@@ -10,22 +10,26 @@
 //! calls included), so the call logs match the generated bodies'; the parameter block is filled by
 //! reloading the pointer from `self+0x24` before every store, as the old body does.
 //!
-//! Floats: no float arithmetic; the gp-loaded literal bits, the `emitter->rate` word and the
-//! constructed vector words are copied raw (the old `lwc1`/`swc1` pairs). The two `f14` arguments
-//! of the emitter configuration calls are set explicitly.
+//! The emitter's three setters (`Emitter_SetDescCurveA`/`B`, `Emitter_SetDescTime`) are the value
+//! cores of `ssx3_game_render::graphicsman`, called directly. The emitter's rate is the typed
+//! `seed_x[0]` of its particle part. Floats: the gp-loaded literal bits and the constructed vector
+//! words are copied raw (the old `lwc1`/`swc1` pairs). The `f14` argument of the flags call is set
+//! explicitly.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from the
 //! published vtable-table scratch), stale argument registers for callees that ignore them, the
-//! incidental `v0` of the void destructor and event back-edge delivery timing (native code charges
-//! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
+//! incidental `v0` of the void destructor, and the event back-edges of the empty loops and table
+//! copies (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
+//! Kernel services: none.
 
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
+use ssx3_game_render::graphicsman::{curve_a, curve_b, set_desc_time};
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,9 +45,13 @@ const BOARD_SPARK_FX_RESET: u32 = 0x002d_aa78;
 const MEMSET: u32 = 0x0041_6210;
 const GFX_CONFIG: u32 = 0x0036_ccb8;
 const GFX_SET_FLAGS: u32 = 0x0036_cbf8;
-const GFX_SET_SCALE: u32 = 0x0036_ce00;
-const GFX_SET_FADE: u32 = 0x0036_ce28;
 const GFX_SETUP: u32 = 0x0036_d008;
+// The three setters below are value cores now; their addresses are only the test's map keys.
+#[cfg(test)]
+const GFX_SET_SCALE: u32 = 0x0036_ce00;
+#[cfg(test)]
+const GFX_SET_FADE: u32 = 0x0036_ce28;
+#[cfg(test)]
 const GFX_SET_ALPHA: u32 = 0x0036_d3d8;
 
 // --- cBoardSparkFX / rider layouts, strings and vtables. ---------------------------------------
@@ -83,15 +91,9 @@ const DTOR_FRAME_SIZE: u32 = 0x130;
 const VECTOR_OFFSET: u32 = 0x100;
 const SLOT_DATA_BYTES: u32 = 0x10;
 
-const CTOR_COPY_A_HEAD: u32 = 0x002d_a440;
-const CTOR_COPY_B_HEAD: u32 = 0x002d_a4a4;
-const CTOR_ELEM_LOOP_HEAD: u32 = 0x002d_a500;
-const CTOR_SLOT_A_LOOP_HEAD: u32 = 0x002d_a530;
-const CTOR_SLOT_B_LOOP_HEAD: u32 = 0x002d_a568;
-const DTOR_COPY_A_HEAD: u32 = 0x002d_a94c;
-const DTOR_COPY_B_HEAD: u32 = 0x002d_a9b0;
-
 const EMITTER_VT: u32 = 0x1f8;
+/// The rate word: `seed_x[0]` of the emitter's particle part (`+0x20 + 0x38`). The test writes it.
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x58;
 const EMITTER_SLOT_DELTA: u32 = 0x18;
 const EMITTER_SLOT_FN: u32 = 0x1c;
@@ -234,16 +236,13 @@ fn install_rider_hooks(c: &mut Cpu, this: u32) {
     wr32(c, vbase.wrapping_add(RIDER_HOOK_6C0), SPARK_VTABLE_B);
 }
 
-/// The two slot id initialisers: two `-1` halfwords with the old loop's event check.
-fn init_ids(c: &mut Cpu, addr: u32, head: u32) {
+/// The two slot id halfwords are set to `-1`. They sit inside the draw-state part, whose typed
+/// struct declares only the bit groups, so they stay raw.
+fn init_ids(c: &mut Cpu, addr: u32) {
     for i in 0..2u32 {
-        // The id halfwords sit inside the draw-state part.
         c.lend_span(addr.wrapping_add(2 * i), 2, |c| {
             wr16(c, addr.wrapping_add(2 * i), 0xffff)
         });
-        if i + 1 < 2 && event_due(c) {
-            deliver_event_here(c, head);
-        }
     }
 }
 
@@ -328,24 +327,11 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         }
         install_rider_hooks(c, this);
         if in_charge == 0 {
-            copy_ctor_tables(c, this, frame);
-        }
-
-        // The empty sBsElem[3] constructor loop: decrements 2 to -1 with an event check.
-        let mut left = 2u32;
-        loop {
-            let next = left.wrapping_sub(1);
-            if next == u32::MAX {
-                break;
-            }
-            left = next;
-            if event_due(c) {
-                deliver_event_here(c, CTOR_ELEM_LOOP_HEAD);
-            }
+            copy_rider_tables(c, this, frame);
         }
 
         with_board_spark_fx(c, this, |b| b.setup_emitters = 1);
-        init_ids(c, this.wrapping_add(FX_SLOT_A_IDS), CTOR_SLOT_A_LOOP_HEAD);
+        init_ids(c, this.wrapping_add(FX_SLOT_A_IDS));
         let data = this.wrapping_add(FX_SLOT_A_DATA);
         c.lend_span(data, SLOT_DATA_BYTES, |c| {
             call_full(
@@ -354,7 +340,7 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
                 [sx(data), 0, SLOT_DATA_BYTES as u64, 0, 0, 0, 0, 0],
             )
         })?;
-        init_ids(c, this.wrapping_add(FX_SLOT_B_IDS), CTOR_SLOT_B_LOOP_HEAD);
+        init_ids(c, this.wrapping_add(FX_SLOT_B_IDS));
         let data = this.wrapping_add(FX_SLOT_B_DATA);
         c.lend_span(data, SLOT_DATA_BYTES, |c| {
             call_full(
@@ -421,34 +407,43 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
         c.f[12] = flags_f12;
         c.f[13] = flags_f13;
         c.f[14] = F32_HALF;
-        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
-        call_full(c, GFX_SET_FLAGS, [gfx, 0x1e, 8, sx(vec), 0, 0, 0, 0])?;
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
+        call_full(c, GFX_SET_FLAGS, [sx(gfx), 0x1e, 8, sx(vec), 0, 0, 0, 0])?;
 
-        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
-        c.f[12] = F32_7_5;
-        c.f[13] = 0;
-        c.f[14] = F32_7_5;
-        call_full(c, GFX_SET_SCALE, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
+        curve_a(
+            c,
+            gfx,
+            [
+                f32::from_bits(F32_7_5),
+                f32::from_bits(0),
+                f32::from_bits(F32_7_5),
+            ],
+        );
 
-        let fade_f13 = gp_word(c, gp, GP_FADE_F13);
         let fade_f12 = gp_word(c, gp, GP_FADE_F12);
-        c.f[13] = fade_f13;
+        let fade_f13 = gp_word(c, gp, GP_FADE_F13);
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
+        curve_b(c, gfx, [f32::from_bits(fade_f12), f32::from_bits(fade_f13)]);
+
+        // The setup call reads the float lanes the old body leaves: the fade pair in f12/f13 and the
+        // scale's 7.5 in f14.
         c.f[12] = fade_f12;
-        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
-        call_full(c, GFX_SET_FADE, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
+        c.f[13] = fade_f13;
+        c.f[14] = F32_7_5;
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
+        call_full(c, GFX_SETUP, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
 
-        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
-        call_full(c, GFX_SETUP, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
-
-        let gfx = sx(read_board_spark_fx(c, this, |b| b.spark_emitter));
-        c.f[12] = 0;
-        call_full(c, GFX_SET_ALPHA, [gfx, 0, 0, 0, 0, 0, 0, 0])?;
+        let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
+        set_desc_time(c, gfx, f32::from_bits(0));
 
         fill_params(c, this, gp);
 
         let (emitter, params) = read_board_spark_fx(c, this, |b| (b.emitter, b.emitter_data));
         let vt = rd32(c, emitter.wrapping_add(EMITTER_VT));
-        let rate = rd32(c, emitter.wrapping_add(EMITTER_RATE));
+        let rate = read_particle_emitter(c, emitter.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+            p.seed_x[0]
+        });
         let delta = rd16(c, vt.wrapping_add(EMITTER_SLOT_DELTA)) as i16 as i32 as u32;
         let target = rd32(c, vt.wrapping_add(EMITTER_SLOT_FN));
         let emitter_this = emitter.wrapping_add(delta);
@@ -464,11 +459,6 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
     Ok(this_full)
 }
 
-/// Constructor-specific table-copy wrapper (event pcs are the constructor's loop heads).
-fn copy_ctor_tables(c: &mut Cpu, this: u32, frame: u32) {
-    copy_rider_tables(c, this, frame, CTOR_COPY_A_HEAD, CTOR_COPY_B_HEAD);
-}
-
 // --- cBoardSparkFX_dtor (0x002da8e8). ----------------------------------------------------------
 
 /// `void cBoardSparkFX_dtor(cBoardSparkFX* self, int flags)` (0x002da8e8): install the rider hooks
@@ -481,7 +471,7 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
     with_frame(c, DTOR_FRAME_SIZE, |c, frame| {
         install_rider_hooks(c, this);
         if flags == 0 {
-            copy_dtor_tables(c, this, frame);
+            copy_rider_tables(c, this, frame);
         }
         let effect = read_board_spark_fx(c, this, |b| b.emitter);
         if effect != 0 {
@@ -506,14 +496,11 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
     })
 }
 
-/// Destructor-specific table-copy wrapper (event pcs are the destructor's loop heads).
-fn copy_dtor_tables(c: &mut Cpu, this: u32, frame: u32) {
-    copy_rider_tables(c, this, frame, DTOR_COPY_A_HEAD, DTOR_COPY_B_HEAD);
-}
-
 // --- Shared table-copy body. -------------------------------------------------------------------
 
-fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32, head_a: u32, head_b: u32) {
+/// Copy both static `cRider` vtable tables into the scratch frame (constructor and destructor on
+/// the zero path), patch their delta words and publish their addresses in the rider hooks.
+fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
     // Table A: 0x40 bytes in 0x20-byte chunks, then one 8-byte tail at frame+0x40.
     let end_a = TABLE_A_TAIL_SRC;
     let mut src = SPARK_VTABLE_A;
@@ -522,9 +509,6 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32, head_a: u32, head_b: u3
         copy_chunk(c, src, dst);
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
-        if src != end_a && event_due(c) {
-            deliver_event_here(c, head_a);
-        }
     }
     let vbase_for_store = rd32(c, this.wrapping_add(FX_VBASE));
     let tail = c.bus.read64(src);
@@ -548,9 +532,6 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32, head_a: u32, head_b: u3
         copy_chunk(c, src, dst);
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
-        if src != end_b && event_due(c) {
-            deliver_event_here(c, head_b);
-        }
     }
     let vbase_for_store = rd32(c, this.wrapping_add(FX_VBASE));
     let patch_b_base = rd16(c, SPARK_VTABLE_B.wrapping_add(TABLE_DELTA_OFFSET)) as u32;
@@ -722,19 +703,9 @@ mod tests {
         ssx3_ee::s12::f_0036ccb8__generated;
     );
     gated_fake!(
-        fake_gfx_set_fade,
-        0x0036_ce28,
-        ssx3_ee::s12::f_0036ce28__generated;
-    );
-    gated_fake!(
         fake_gfx_setup,
         0x0036_d008,
         ssx3_ee::s12::f_0036d008__generated;
-    );
-    gated_fake!(
-        fake_gfx_set_alpha,
-        0x0036_d3d8,
-        ssx3_ee::s12::f_0036d3d8__generated;
     );
     gated_fake!(
         fake_memset,
@@ -817,7 +788,8 @@ mod tests {
         c.bus.write32(JOURNAL, c.f[14]);
     }
 
-    /// `func_0036CE00` fake: logs the call and journals `f14`.
+    /// `func_0036CE00` fake: the setter's effect (`curve_a` on the registers the old body set), logged
+    /// and dropped from the comparison. It clears the argument registers as the fake does.
     fn fake_gfx_set_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -826,9 +798,43 @@ mod tests {
                 ssx3_ee::s12::f_0036ce00__generated,
             );
         }
+        let d = c.g[A0][0] as u32;
+        let v = [c.f[12], c.f[13], c.f[14]].map(f32::from_bits);
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GFX_SET_SCALE, ra);
-        c.bus.write32(JOURNAL + 4, c.f[14]);
+        curve_a(c, d, v);
+    }
+
+    /// `func_0036CE28` fake: the setter's effect (`curve_b` on f12/f13), logged and dropped.
+    fn fake_gfx_set_fade(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_gfx_set_fade),
+                ssx3_ee::s12::f_0036ce28__generated,
+            );
+        }
+        let d = c.g[A0][0] as u32;
+        let v = [c.f[12], c.f[13]].map(f32::from_bits);
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, GFX_SET_FADE, ra);
+        curve_b(c, d, v);
+    }
+
+    /// `func_0036D3D8` fake: the setter's effect (`set_desc_time` on f12), logged and dropped.
+    fn fake_gfx_set_alpha(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_gfx_set_alpha),
+                ssx3_ee::s12::f_0036d3d8__generated,
+            );
+        }
+        let d = c.g[A0][0] as u32;
+        let t = f32::from_bits(c.f[12]);
+        let ra = c.g[RA][0] as u32;
+        fakes::fake(c, GFX_SET_ALPHA, ra);
+        set_desc_time(c, d, t);
     }
 
     fn arm(c: &mut Cpu) {
@@ -934,65 +940,82 @@ mod tests {
     // high-only, noncanonical); four vbase choices exercising positive/negative patch deltas and
     // the reloaded vbase stores; both slot id pairs and data memsets; three allocations with
     // distinct buffers; the six gfx setup calls with their gp literal bits and the two f14 values;
-    // the emitter virtual call with signed positive/negative/edge slot deltas and four targets;
-    // the parameter block fill (gp words real and edge patterns); the final Reset call; the whole
-    // noncanonical `self` returned. Not reached: callee unwinds and event delivery at the copy/elem
-    // and slot-id loop back edges (native code charges no cycles; the 60 Hz fixture has none due).
+    // the three setter cores (curve A, curve B, time) with the gp literal bits and their ports on
+    // the old side; the emitter virtual call with signed positive/negative/edge slot deltas and four
+    // targets; the parameter block fill (gp words real and edge patterns); the final Reset call; the
+    // whole noncanonical `self` returned. Not reached: callee unwinds (native code charges no cycles;
+    // the 60 Hz fixture has no event due).
+
+    /// The typed side calls the three setters as value cores, not by address: their old-side calls
+    /// are not compared. Their fakes run the same core, so the RAM they write is compared.
+    fn gfx_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            GFX_SET_SCALE | GFX_SET_FADE | GFX_SET_ALPHA => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
 
     #[test]
     fn board_spark_fx_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
-            let mut r = prepare(c, seed, C_ENTRY);
-            let this = SELF;
-            fill(c, &mut r, SELF, 0x1000 / 4);
-            fill(c, &mut r, VBASE_ALT, 0x800 / 4);
-            fill(c, &mut r, ALLOC_ARENA, 0x3000 / 4);
-            seed_tables(c, &mut r);
-            gp_seed(c, &mut r, seed);
+        fakes::boundary_mapped(
+            old_ctor,
+            new_ctor,
+            64,
+            &|c, seed| {
+                let mut r = prepare(c, seed, C_ENTRY);
+                let this = SELF;
+                fill(c, &mut r, SELF, 0x1000 / 4);
+                fill(c, &mut r, VBASE_ALT, 0x800 / 4);
+                fill(c, &mut r, ALLOC_ARENA, 0x3000 / 4);
+                seed_tables(c, &mut r);
+                gp_seed(c, &mut r, seed);
 
-            let vbase = match (seed / 8) % 4 {
-                0 => this + RIDER_OFFSET,
-                1 => VBASE_ALT,
-                2 => this + 0x200,
-                _ => this + 0x40,
-            };
-            put32(c, this + FX_VBASE, vbase);
+                let vbase = match (seed / 8) % 4 {
+                    0 => this + RIDER_OFFSET,
+                    1 => VBASE_ALT,
+                    2 => this + 0x200,
+                    _ => this + 0x40,
+                };
+                put32(c, this + FX_VBASE, vbase);
 
-            let emitter = ALLOC_ARENA;
-            let rate = if seed % 3 == 0 {
-                r.edge_f32()
-            } else {
-                r.f32(8.0)
-            };
-            put32(c, emitter + EMITTER_RATE, rate);
-            put32(c, emitter + EMITTER_VT, VT);
-            let delta = [0u16, 8, 0xfffc, 0xfff0][(seed / 4) as usize % 4];
-            put16(c, VT + EMITTER_SLOT_DELTA, delta);
-            put32(
-                c,
-                VT + EMITTER_SLOT_FN,
-                fakes::FAKE + 0x10 * (seed % 4) as u32,
-            );
+                let emitter = ALLOC_ARENA;
+                let rate = if seed % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(8.0)
+                };
+                put32(c, emitter + EMITTER_RATE, rate);
+                put32(c, emitter + EMITTER_VT, VT);
+                let delta = [0u16, 8, 0xfffc, 0xfff0][(seed / 4) as usize % 4];
+                put16(c, VT + EMITTER_SLOT_DELTA, delta);
+                put32(
+                    c,
+                    VT + EMITTER_SLOT_FN,
+                    fakes::FAKE + 0x10 * (seed % 4) as u32,
+                );
 
-            let in_charge = match seed % 8 {
-                0 => 0u64,
-                1 => 1,
-                2 => 2,
-                3 => 0xffff_ffff_ffff_ffff,
-                4 => 1u64 << 32,
-                5 => 0xdead_beef_0000_0002,
-                6 => 0,
-                _ => full64(&mut r) | 1,
-            };
-            let high = high_bits(&mut r, seed);
-            c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
-            c.g[A1][0] = in_charge;
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            c.f[12] = r.edge_f32();
-            c.f[13] = r.edge_f32();
-            c.f[14] = r.edge_f32();
-        });
+                let in_charge = match seed % 8 {
+                    0 => 0u64,
+                    1 => 1,
+                    2 => 2,
+                    3 => 0xffff_ffff_ffff_ffff,
+                    4 => 1u64 << 32,
+                    5 => 0xdead_beef_0000_0002,
+                    6 => 0,
+                    _ => full64(&mut r) | 1,
+                };
+                let high = high_bits(&mut r, seed);
+                c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
+                c.g[A1][0] = in_charge;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.edge_f32();
+                c.f[13] = r.edge_f32();
+                c.f[14] = r.edge_f32();
+            },
+            gfx_map,
+            &[],
+        );
     }
 
     // --- cBoardSparkFX_dtor (0x002da8e8). ------------------------------------------------------

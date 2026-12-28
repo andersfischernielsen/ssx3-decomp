@@ -2,8 +2,9 @@
 //! state and the 3D pan transform, as typed native Rust (cluster n20, list
 //! `list-n20-sound-ssxaudio-1`).
 //!
-//! The audio system and the objects it points at stay in guest RAM at their layout; every field
-//! is read and written at its named offset. Calls into functions not typed here (and calls to the
+//! The audio system is a typed object (`ssx3_game_base::audio::SsxAudio`): its named fields are
+//! read and written through `read_audio`/`with_audio`; the vptrs and virtual-base pointers stay
+//! guest bytes. Calls into functions not typed here (and calls to the
 //! sibling typed functions in this file, so the call logs match) are `gcall`s by address.
 //!
 //! Floats: the FPU arithmetic goes through [`FpuF32`] in the old instruction order; the VU0
@@ -20,11 +21,12 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
-use crate::sound_state::BankMonitorInstance;
+use crate::sound_state::{BankMonitorInstance, instance_source};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -79,8 +81,14 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     Addr(a).read_fpu(c)
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.sw(a, v.0 as u64);
+/// A float of the typed audio system, bit for bit.
+fn fpu(v: f32) -> FpuF32 {
+    FpuF32(v.to_bits())
+}
+
+/// A [`FpuF32`] as the typed audio system's float field.
+fn field_f32(v: FpuF32) -> f32 {
+    f32::from_bits(v.0)
 }
 
 /// A `.lit4` float at `gp + off`.
@@ -149,7 +157,16 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
     let singleton = gp(c).wrapping_add(0x410);
     if rd32(c, singleton) == 0 {
         let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x0048_28b0, 0x8000_0400, 0])?;
-        let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming])?;
+        // The audio system is typed from its allocation on, so its constructors write the
+        // typed fields (adopting after them made each of their typed writes a whole-struct
+        // fallback view).
+        if alloc as u32 != 0 {
+            c.object::<SsxAudio>(alloc as u32);
+        }
+        c.state::<ssx3_game_base::audio::Building>().0 = alloc as u32;
+        let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming]);
+        c.state::<ssx3_game_base::audio::Building>().0 = 0;
+        let built = built?;
         c.sw(singleton, built as u64);
     }
     let sound = rd32(c, singleton);
@@ -205,7 +222,7 @@ pub fn ssx_audio_system_set_output_mode(c: &mut Cpu, sys: u32, mode: u32) -> R<u
     call_ptr(c, SOUND_MANAGER_REF_STOPALL, JOB_RA)?;
     let result = c.g[V0][0];
     if result == 2 {
-        c.sw(sys.wrapping_add(0x62b0), mode as u64);
+        with_audio(c, sys, |a| a.audio_mode = mode as i32);
     }
     Ok(result)
 }
@@ -220,10 +237,9 @@ fn a_ssx_audio_system_set_output_mode(c: &mut Cpu) {
 /// `void SSXAudioSystem_SetMode(SSXAudioSystem* self, int mode)` (0x285be0): store the mode at
 /// `+0x6474` only when it differs (whole-register compare, `sw` of the low word).
 pub fn ssx_audio_system_set_mode(c: &mut Cpu, this: u32, mode: u64) {
-    let field = this.wrapping_add(0x6474);
-    let cur = c.lw(field);
+    let cur = read_audio(c, this, |a| sx(a.audio_update_state as u32));
     if cur != mode {
-        c.sw(field, mode);
+        with_audio(c, this, |a| a.audio_update_state = mode as i32);
     }
 }
 
@@ -355,14 +371,9 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.position);
     let slot = players.wrapping_add(player.wrapping_shl(2));
-    // The emitter keeps a pointer to its source's position, often a rider's own.
-    let (z, x, y) = c.peek_at(&[pos_ptr], |c| {
-        (
-            Addr(pos_ptr.wrapping_add(8)).read_fpu(c),
-            Addr(pos_ptr).read_fpu(c),
-            Addr(pos_ptr.wrapping_add(4)).read_fpu(c),
-        )
-    });
+    // The emitter keeps a pointer to its source's position: its own copy, or the caller's,
+    // often a rider's own.
+    let [x, y, z] = instance_source(c, emitter, pos_ptr).map(FpuF32);
     let listener = rd32(c, slot.wrapping_add(4));
     let m = c.read_object::<GameCamera, _>(listener, |g| g.view_matrix);
     let row = |i: usize| {
@@ -388,7 +399,7 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     let scale = gp_lit(c, -0x4658);
     let raised = ly + PAN_UP;
     let pulled = lz + PAN_BACK;
-    let enabled = rd32(c, this.wrapping_add(0x62b0));
+    let enabled = read_audio(c, this, |a| a.audio_mode) as u32;
     let rx = lx * scale;
     let ry = raised * scale;
     let rz = pulled * scale;
@@ -497,9 +508,17 @@ pub fn ssx_audio_system_load_memory_bank(c: &mut Cpu, this: u32, id: u32, data: 
             SND_BANK_MAN_LOAD_BANK_FROM_MEMORY,
             [queue, bank.wrapping_add(8), data as u32, 0x20000],
         )?;
-        let at = this.wrapping_add(bank << 2);
-        c.sw(at.wrapping_add(0x6c70), 1);
-        c.sw(at.wrapping_add(0x6c78), (id & 0xff) as u64);
+        if bank < 2 {
+            with_audio(c, this, |a| {
+                a.track_bank_loaded[bank as usize] = 1;
+                a.track_bank_loaded_section[bank as usize] = (id & 0xff) as i32;
+            });
+        } else {
+            // A bank past the two slots: the old body wrote on, into the bytes after them.
+            let at = this.wrapping_add(bank << 2);
+            c.sw(at.wrapping_add(0x6c70), 1);
+            c.sw(at.wrapping_add(0x6c78), (id & 0xff) as u64);
+        }
     }
     Ok(())
 }
@@ -524,7 +543,7 @@ pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
     let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
     let table = c.read_object::<GameModule, _>(module, |g| g.ai);
     let value = c.read_object::<Ai, _>(table, |a| a.tick);
-    c.sw(this.wrapping_add(0x582c), value as u64);
+    with_audio(c, this, |a| a.grunt_cycle = value as i32);
     let instance = call_v0(c, BE_LIBRARY_GET_INSTANCE, NO_ARGS)? as u32;
     gcall(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])?;
     let flag = c.lb(0x0053_5c11);
@@ -552,7 +571,7 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu, this: u32) -> R<()> {
         let event_mode = call_v0(c, IS_EVENT_MODE_4, [this])?;
         if event_mode == 0 {
             let world = rd32(c, gp(c).wrapping_sub(0x848));
-            let current = c.lw(this.wrapping_add(0x5824));
+            let current = read_audio(c, this, |a| sx(a.gate_drop_heat as u32));
             let chain = rd32(c, world.wrapping_add(0xc0));
             let target = c.lw(chain.wrapping_add(0x70));
             if !((current as i64) < (target as i64)) {
@@ -601,7 +620,8 @@ pub fn ssx_audio_system_set_music_volume(c: &mut Cpu, this: u32, level: u32) -> 
     gcall(c, SET_CHANNEL_VOLUME, [this, 1])?;
     c.f[12] = volume.0;
     gcall(c, SET_CHANNEL_VOLUME, [this, 8])?;
-    if rd32(c, this.wrapping_add(0x62b8)) != 0 && rd32(c, this.wrapping_add(0x608c)) != 2 {
+    let (dj_speech, radio_mode) = read_audio(c, this, |a| (a.dj_speech, a.radio_mode_id));
+    if dj_speech != 0 && radio_mode != 2 {
         c.f[12] = volume.0;
         gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
     }
@@ -623,7 +643,7 @@ pub fn ssx_audio_system_set_sfx_volume(c: &mut Cpu, this: u32, level: u32) -> R<
         c.f[12] = volume.0;
         gcall(c, SET_CHANNEL_VOLUME, [this, channel])?;
     }
-    if rd32(c, this.wrapping_add(0x62b4)) != 0 {
+    if read_audio(c, this, |a| a.arcade_sfx) != 0 {
         c.f[12] = volume.0;
         gcall(c, SET_CHANNEL_VOLUME, [this, 9])?;
         c.f[12] = volume.0;
@@ -670,7 +690,7 @@ pub fn ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu, this: u32, on:
         c.f[12] = c.f[0];
         gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
     }
-    c.sw(this.wrapping_add(0x62b4), on);
+    with_audio(c, this, |a| a.arcade_sfx = on as i32);
     Ok(())
 }
 
@@ -711,11 +731,22 @@ fn a_get_speech_volume_level(c: &mut Cpu) {
 /// gain at `+0x62c8 + 16*channel`.
 pub fn ssx_audio_system_get_channel_gain(c: &mut Cpu, this: u32, channel: u64, sub: u64) -> FpuF32 {
     if channel != 4 || (sub as i64) >= 10 {
-        let off = (channel as u32) << 4;
-        rdf(c, this.wrapping_add(off).wrapping_add(0x62c8))
+        let index = channel as u32;
+        if index < 11 {
+            fpu(read_audio(c, this, |a| {
+                a.sound_volume[index as usize].applied_volume
+            }))
+        } else {
+            // Not a channel: the old body read on, into the bytes after the table.
+            rdf(c, this.wrapping_add(index << 4).wrapping_add(0x62c8))
+        }
     } else {
-        let off = (sub as u32) << 2;
-        rdf(c, this.wrapping_add(off).wrapping_add(0x636c))
+        let index = sub as u32;
+        if index < 10 {
+            fpu(read_audio(c, this, |a| a.character_volume[index as usize]))
+        } else {
+            rdf(c, this.wrapping_add(index << 2).wrapping_add(0x636c))
+        }
     }
 }
 
@@ -727,23 +758,17 @@ fn a_ssx_audio_system_get_channel_gain(c: &mut Cpu) {
 
 // --- SetFadeGain. -----------------------------------------------------------------------------
 
-fn fade_simple(
-    c: &mut Cpu,
-    this: u32,
-    value: FpuF32,
-    in_a: u32,
-    in_b: u32,
-    out_v: u32,
-    out_p: u32,
-    out_q: u32,
-) {
-    let a = rdf(c, this.wrapping_add(in_a));
-    let b = rdf(c, this.wrapping_add(in_b));
-    let p = a * value;
-    wrf(c, this.wrapping_add(out_v), value);
-    let q = p * b;
-    wrf(c, this.wrapping_add(out_p), p);
-    wrf(c, this.wrapping_add(out_q), q);
+/// One mix channel of `SetFadeGain`: `sound_volume[i].cur_volume` times `value` goes to its
+/// `ducked_volume`, that times `mix_level[i]` to its `applied_volume`, and `value` to
+/// `duck_level[i]`.
+fn fade_simple(a: &mut SsxAudio, i: usize, value: FpuF32) {
+    let cur = fpu(a.sound_volume[i].cur_volume);
+    let level = fpu(a.mix_level[i]);
+    let p = cur * value;
+    a.duck_level[i] = field_f32(value);
+    let q = p * level;
+    a.sound_volume[i].ducked_volume = field_f32(p);
+    a.sound_volume[i].applied_volume = field_f32(q);
 }
 
 /// `void SSXAudioSystem_SetFadeGain(SaMix* self, int mask, float v, float time)` (0x287a10):
@@ -758,85 +783,73 @@ pub fn ssx_audio_system_set_fade_gain(
 ) {
     let zero = FpuF32::ZERO;
     if !time.eq_s(zero) {
-        let current = rdf(c, this.wrapping_add(0x63d0));
+        let current = fpu(read_audio(c, this, |a| a.duck_cur_value));
         let step = gp_lit(c, -0x4620);
         let diff = value - current;
-        c.sw(this.wrapping_add(0x63c4), mask as u64);
-        c.sw(this.wrapping_add(0x63cc), value.0 as u64);
         let rate = diff.div(time) * step;
         let is_zero = rate.eq_s(zero);
-        c.sw(this.wrapping_add(0x63c8), rate.0 as u64);
-        if !is_zero {
-            c.sw(this.wrapping_add(0x63c0), 1);
-        }
+        with_audio(c, this, |a| {
+            a.cur_duck = mask;
+            a.duck_final_value = field_f32(value);
+            a.duck_step = field_f32(rate);
+            if !is_zero {
+                a.ducking = 1;
+            }
+        });
         return;
     }
-    if mask & 0x1 != 0 {
-        fade_simple(c, this, value, 0x62d0, 0x63e8, 0x6398, 0x62d4, 0x62d8);
-    }
-    if mask & 0x2 != 0 {
-        fade_simple(c, this, value, 0x6310, 0x63f8, 0x63a8, 0x6314, 0x6318);
-    }
-    if mask & 0x4 != 0 {
-        let coeff1 = gp_lit(c, 0x43c);
-        let a = rdf(c, this.wrapping_add(0x6300));
-        let b = rdf(c, this.wrapping_add(0x63f4));
-        let av = a * value;
-        let coeff2 = gp_lit(c, 0x440);
-        let coeff4 = gp_lit(c, 0x444);
-        let f0 = av * b;
-        let coeff5 = gp_lit(c, 0x448);
-        let coeff7 = gp_lit(c, 0x44c);
-        let coeff9 = gp_lit(c, 0x450);
-        let coeff10 = gp_lit(c, 0x454);
-        let r1 = f0 * coeff1;
-        let coeff8 = gp_lit(c, 0x458);
-        let r2 = f0 * coeff2;
-        let coeff6 = gp_lit(c, 0x45c);
-        let r4 = f0 * coeff4;
-        let coeff3 = gp_lit(c, 0x460);
-        let r5 = f0 * coeff5;
-        let r7 = f0 * coeff7;
-        wrf(c, this.wrapping_add(0x636c), r1);
-        let r3 = f0 * coeff3;
-        wrf(c, this.wrapping_add(0x6370), r2);
-        let r9 = f0 * coeff9;
-        wrf(c, this.wrapping_add(0x6374), r4);
-        let r10 = f0 * coeff10;
-        wrf(c, this.wrapping_add(0x6378), r5);
-        let r8 = f0 * coeff8;
-        wrf(c, this.wrapping_add(0x637c), r7);
-        let r6 = f0 * coeff6;
-        wrf(c, this.wrapping_add(0x6380), r9);
-        wrf(c, this.wrapping_add(0x6384), r10);
-        wrf(c, this.wrapping_add(0x6388), r8);
-        wrf(c, this.wrapping_add(0x638c), r6);
-        wrf(c, this.wrapping_add(0x6390), r3);
-        wrf(c, this.wrapping_add(0x63a4), value);
-        wrf(c, this.wrapping_add(0x6304), av);
-        wrf(c, this.wrapping_add(0x6308), f0);
-    }
-    if mask & 0x8 != 0 {
-        fade_simple(c, this, value, 0x62e0, 0x63ec, 0x639c, 0x62e4, 0x62e8);
-    }
-    if mask & 0x80 != 0 {
-        fade_simple(c, this, value, 0x62f0, 0x63f0, 0x63a0, 0x62f4, 0x62f8);
-    }
-    if mask & 0x20 != 0 {
-        fade_simple(c, this, value, 0x6320, 0x63fc, 0x63ac, 0x6324, 0x6328);
-    }
-    if mask & 0x40 != 0 {
-        fade_simple(c, this, value, 0x6330, 0x6400, 0x63b0, 0x6334, 0x6338);
-    }
-    if mask & 0x10 != 0 {
-        fade_simple(c, this, value, 0x6340, 0x6404, 0x63b4, 0x6344, 0x6348);
-    }
-    if mask & 0x100 != 0 {
-        fade_simple(c, this, value, 0x6350, 0x6408, 0x63b8, 0x6354, 0x6358);
-    }
-    if mask & 0x200 != 0 {
-        fade_simple(c, this, value, 0x6360, 0x640c, 0x63bc, 0x6364, 0x6368);
-    }
+    // The master's ten coefficients: `gp + 0x43c + 4 * i` scales `character_volume[i]`.
+    let coeffs = if mask & 0x4 != 0 {
+        Some(
+            [
+                0x43c, 0x440, 0x444, 0x448, 0x44c, 0x450, 0x454, 0x458, 0x45c, 0x460,
+            ]
+            .map(|o| gp_lit(c, o)),
+        )
+    } else {
+        None
+    };
+    with_audio(c, this, |a| {
+        if mask & 0x1 != 0 {
+            fade_simple(a, 1, value);
+        }
+        if mask & 0x2 != 0 {
+            fade_simple(a, 5, value);
+        }
+        if let Some(coeffs) = coeffs {
+            let master = fpu(a.sound_volume[4].cur_volume);
+            let level = fpu(a.mix_level[4]);
+            let av = master * value;
+            let f0 = av * level;
+            for (out, k) in a.character_volume.iter_mut().zip(coeffs) {
+                *out = field_f32(f0 * k);
+            }
+            a.duck_level[4] = field_f32(value);
+            a.sound_volume[4].ducked_volume = field_f32(av);
+            a.sound_volume[4].applied_volume = field_f32(f0);
+        }
+        if mask & 0x8 != 0 {
+            fade_simple(a, 2, value);
+        }
+        if mask & 0x80 != 0 {
+            fade_simple(a, 3, value);
+        }
+        if mask & 0x20 != 0 {
+            fade_simple(a, 6, value);
+        }
+        if mask & 0x40 != 0 {
+            fade_simple(a, 7, value);
+        }
+        if mask & 0x10 != 0 {
+            fade_simple(a, 8, value);
+        }
+        if mask & 0x100 != 0 {
+            fade_simple(a, 9, value);
+        }
+        if mask & 0x200 != 0 {
+            fade_simple(a, 10, value);
+        }
+    });
 }
 
 fn a_ssx_audio_system_set_fade_gain(c: &mut Cpu) {
@@ -852,14 +865,23 @@ fn a_ssx_audio_system_set_fade_gain(c: &mut Cpu) {
 /// 32 bits (as a signed integer) and scales by the `.lit4` constant at `gp - 0x4618`.
 pub fn ssx_audio_system_get_preset_gain(c: &mut Cpu, this: u32, index: u32, pct: u64) -> FpuF32 {
     if (pct as i64) < 0 {
-        let custom = rd32(c, this.wrapping_add(0x6410));
-        let at = this.wrapping_add(index.wrapping_shl(2));
-        let addr = if custom != 0 {
-            at.wrapping_add(0x6440)
+        let custom = read_audio(c, this, |a| a.mixing);
+        if index < 11 {
+            fpu(read_audio(c, this, |a| {
+                if custom != 0 {
+                    a.mix_final_value[index as usize]
+                } else {
+                    a.mix_level[index as usize]
+                }
+            }))
         } else {
-            at.wrapping_add(0x63e4)
-        };
-        rdf(c, addr)
+            // Not a preset: the old body read on, into the bytes after the table.
+            let at = this.wrapping_add(index.wrapping_shl(2));
+            rdf(
+                c,
+                at.wrapping_add(if custom != 0 { 0x6440 } else { 0x63e4 }),
+            )
+        }
     } else {
         let factor = gp_lit(c, -0x4618);
         FpuF32::from_i32(pct as u32 as i32) * factor

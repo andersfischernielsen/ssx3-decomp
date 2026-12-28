@@ -24,8 +24,9 @@
 
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
+use crate::fx_buffers::{AIR_STREAMER_SEGS, read_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::vfx_state::VfxMan;
 use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -33,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::world_painter::{WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -153,12 +155,6 @@ const AIR_LEN: u32 = 0x14;
 const AIR_FRAME: u32 = 0x1430;
 const AIR_ARRAY_STRIDE: u32 = 0x9c0;
 const AIR_VERTEX_SIZE: u32 = 0x30;
-const AIR_POINTS_STRIDE: u32 = 0x20;
-const AIR_POINT_PAIR: u32 = 0x10;
-const AIR_EDGE_LOOP_HEAD: u32 = 0x002e_fb50;
-const AIR_POINT_LOOP_HEAD: u32 = 0x002e_fb78;
-const AIR_SEGMENT_HEAD: u32 = 0x002e_fcc8;
-const AIR_EDGE_ITERATIONS: usize = 0x33;
 
 const RENDER_ENTRY: u32 = 0x002e_f950;
 /// The rows of a bone matrix read: the hips' position (row 3) and the board's row 2.
@@ -211,16 +207,6 @@ fn bone_matrix_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: usize) -
             [0; 4]
         }
     }
-}
-
-fn read_quad(c: &mut Cpu, a: u32) -> [u32; 4] {
-    let q = c.bus.read128(a);
-    [
-        q as u32,
-        (q >> 32) as u32,
-        (q >> 64) as u32,
-        (q >> 96) as u32,
-    ]
 }
 
 fn write_quad(c: &mut Cpu, a: u32, v: [u32; 4]) {
@@ -408,17 +394,6 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         gs_edit(c, 8, 0xffff_fc1f, 0x100);
         gs_edit(c, 4, 0xffff_ff83, 0x1c);
 
-        // The compiler's empty vertex-constructor loops: keep their event back edges.
-        for _ in 0..AIR_EDGE_ITERATIONS {
-            if event_due(c) {
-                deliver_event_here(c, AIR_EDGE_LOOP_HEAD);
-            }
-        }
-        for _ in 0..AIR_EDGE_ITERATIONS {
-            if event_due(c) {
-                deliver_event_here(c, AIR_POINT_LOOP_HEAD);
-            }
-        }
         let mut uvy = start;
 
         let gp = c.g[GP][0] as u32;
@@ -448,7 +423,7 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let half = vu_mul_bc(col, half_scalar);
 
         let none = (air_count(c, this) as i64) <= 0;
-        let mut j = read_air_streamer_fx(c, this, |x| x.stream_buf_head);
+        let (mut j, points) = read_air_streamer_fx(c, this, |x| (x.stream_buf_head, x.stream_buf));
         let mut nverts: u32 = 0;
         let mut a = frame.wrapping_add(AIR_ARRAY_STRIDE);
         if !none {
@@ -465,16 +440,22 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
                 let alpha = if f.lt(FpuF32::ZERO) { FpuF32::ZERO } else { f };
                 color[0] = alpha.0;
 
-                let j_used = j;
-                let points = read_air_streamer_fx(c, this, |x| x.stream_buf);
-                let p0 = points.wrapping_add((j_used as u32).wrapping_mul(AIR_POINTS_STRIDE));
+                let j_used = j as usize;
                 j = j.wrapping_sub(1);
-                let pa = vu_add(read_quad(c, p0), offset, false);
-                let points2 = read_air_streamer_fx(c, this, |x| x.stream_buf);
-                let p1 = points2
-                    .wrapping_add((j_used as u32).wrapping_mul(AIR_POINTS_STRIDE))
-                    .wrapping_add(AIR_POINT_PAIR);
-                let pb = vu_add(read_quad(c, p1), offset, false);
+                if j_used >= AIR_STREAMER_SEGS {
+                    (c.hooks.fatal)(
+                        c,
+                        RENDER_ENTRY,
+                        "cAirStreamerFX_Render: segment index past the 25 segments",
+                    );
+                    return Ok(());
+                }
+                let (l, r) = read_air_streamer_segs(c, points, |b| {
+                    let s = &b.segs[j_used];
+                    (s.l.map(f32::to_bits), s.r.map(f32::to_bits))
+                });
+                let pa = vu_add(l, offset, false);
+                let pb = vu_add(r, offset, false);
 
                 let a0 = a;
                 air_write_vertex(
@@ -505,9 +486,6 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
                 uvy = uvy + dv;
                 if !more {
                     break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, AIR_SEGMENT_HEAD);
                 }
             }
         }
@@ -570,10 +548,13 @@ pub fn ps2_visual_effects_man_apply_world_painter(c: &mut Cpu, index: u64) -> R<
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let game = rd32(c, world.wrapping_add(0x84));
         let st = c.read_object::<GameModule, _>(game, |g| g.replay);
-        let on = if rd32(c, st) == 1 {
+        let on = if replay_state(c, st) == 1 {
             1u32
         } else {
-            let ret = call_full(c, PS2_VFX_MAN_IS_HANDLE_NULL, [sx(st), 0, 0, 0, 0, 0, 0, 0])?;
+            // The callee reads the replay's first word raw.
+            let ret = c.peek_span(st, 4, |c| {
+                call_full(c, PS2_VFX_MAN_IS_HANDLE_NULL, [sx(st), 0, 0, 0, 0, 0, 0, 0])
+            })?;
             (ret != 0) as u32
         };
         wr32(c, gp.wrapping_add(GP_PAINTER_TINT_FLAG), on);
@@ -748,6 +729,10 @@ pub fn ps2_visual_effects_man_create(c: &mut Cpu) -> R<u64> {
             0,
         ],
     )?;
+    // The manager is typed state from its allocation on (before the constructors clear it).
+    if alloc as u32 != 0 {
+        c.object::<VfxMan>(alloc as u32);
+    }
     call_full(c, PS2_VISUAL_EFFECTS_MAN_CTOR, [alloc, 0, 0, 0, 0, 0, 0, 0])
 }
 
@@ -938,6 +923,7 @@ mod tests {
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::replay::adopt_replay;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `renderstateman_2`).
@@ -1194,11 +1180,11 @@ mod tests {
 
     // --- cAirStreamerFX_Render. ---------------------------------------------------------------
     // Branches: count < 2 (0, 1, -1, INT_MIN) early return; count 2/3/6/10; head 0, 1, 3, 24,
-    // -1 and random 0..29; glow flag 0 and 1; rider speed <= 0, > 0 and edge bit patterns;
-    // textured/flat GS state (bit edit and texture halves); len 0, 1, 2, 5, 30, -1 (zero and
+    // -1 and random 0..24 (25 segments); glow flag 0 and 1; rider speed <= 0, > 0 and edge bit
+    // patterns; textured/flat GS state (bit edit and texture halves); len 0, 1, 2, 5, 30, -1 (zero and
     // nonzero reciprocal denominators); colour alpha clamp (negative and nonnegative); signed
     // head wrap; both draw-strip calls. The vertex arrays below the skipped stack window compare
-    // exact bytes; the compiler's empty loops deliver no events at 60 Hz.
+    // exact bytes.
 
     fn render_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, 0x002e_f950);
@@ -1255,7 +1241,7 @@ mod tests {
             2 => 3,
             3 => 24,
             4 => 0xffff_ffff,
-            _ => r.next_u32() % 30,
+            _ => r.next_u32() % 25,
         };
         wr32(c, SELF.wrapping_add(AIR_HEAD), head);
         let count = [0u32, 1, 2, 3, 6, 10, 0xffff_ffff, 0x8000_0000][((seed / 2) % 8) as usize];
@@ -1376,6 +1362,9 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | CACHE as u64;
         c.g[A2][0] = r.next_u32() as u64;
         c.g[A3][0] = r.next_u32() as u64;
+        if seed % 2 == 1 {
+            adopt_replay(c, ST);
+        }
     }
 
     pair_void!(

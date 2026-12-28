@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
@@ -52,6 +53,7 @@ const MEM_COPY: u32 = 0x003e_6574;
 // --- Guest data and object field offsets. ------------------------------------------------------
 
 const VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const INSTANCE: u32 = 0x18;
 const FADE: u32 = 0x28;
 const FADE_RATE: u32 = 0x2c;
@@ -83,6 +85,11 @@ const PART_LOOP_HEAD: u32 = 0x0035_08d8;
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
+/// The node's instance word as the old sign-extending `lw`.
+fn instance_lw(c: &mut Cpu, node: u32) -> u64 {
+    node_instance(c, node) as i32 as i64 as u64
+}
+
 fn rd_f32(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
 }
@@ -225,14 +232,14 @@ pub fn dead_fade_ctor(c: &mut Cpu, this: u64, bucket: u64, stream: u64) -> R<u64
 fn node_ctor(c: &mut Cpu, this: u64, node: u64, kind: u32, vtable: u32) -> R<u64> {
     let lo = this as u32;
     call_full(c, WORLD_OBJ_CTOR, [this, 1, kind as u64, node, 0, 0, 0, 0])?;
-    let inst1 = c.lw(lo.wrapping_add(INSTANCE));
+    let inst1 = instance_lw(c, lo);
     c.sw(lo.wrapping_add(VTABLE), vtable as u64);
     let flags1 = c.lw((inst1 as u32).wrapping_add(FLAGS));
     c.sw(
         (inst1 as u32).wrapping_add(FLAGS),
         flags1 & 0xffff_ffff_ffff_ff9f,
     );
-    let inst2 = c.lw(lo.wrapping_add(INSTANCE));
+    let inst2 = instance_lw(c, lo);
     let flags2 = c.lw((inst2 as u32).wrapping_add(FLAGS));
     c.sw(
         (inst2 as u32).wrapping_add(FLAGS),
@@ -304,7 +311,7 @@ pub fn dead_fade_update(c: &mut Cpu, this: u64) -> R<()> {
         let next_fade = fade - fade_rate;
         wr_f32(c, lo.wrapping_add(FADE), next_fade);
     } else {
-        let world = c.lw(lo.wrapping_add(INSTANCE));
+        let world = instance_lw(c, lo);
         let data = sx(lo.wrapping_add(0x1c));
         call_full(c, WORLD_CREATE_DEAD_NODE, [world, data, 0, 0, 0, 0, 0, 0])?;
     }
@@ -314,7 +321,7 @@ pub fn dead_fade_update(c: &mut Cpu, this: u64) -> R<()> {
 /// `void DeadFade_Kill(DeadFade* self)` (0x350c90): `World_CreateDeadNode(inst, &self->data)`.
 pub fn dead_fade_kill(c: &mut Cpu, this: u64) -> R<()> {
     let lo = this as u32;
-    let world = c.lw(lo.wrapping_add(INSTANCE));
+    let world = instance_lw(c, lo);
     let data = sx(lo.wrapping_add(0x1c));
     call_full(c, WORLD_CREATE_DEAD_NODE, [world, data, 0, 0, 0, 0, 0, 0])?;
     Ok(())
@@ -386,7 +393,7 @@ pub fn dead_fade_ctor_2(
     let dist_rate = zvel * update2;
     c.sw(lo.wrapping_add(DIST), 0);
     c.bus.write32(lo.wrapping_add(FADE), 0x3f80_0000);
-    let inst = c.lw(lo.wrapping_add(INSTANCE));
+    let inst = instance_lw(c, lo);
     c.bus.write32(lo.wrapping_add(DIST_RATE), dist_rate.0);
     let model = c.lw((inst as u32).wrapping_add(MODEL));
     let count = c.lw((model as u32).wrapping_add(MODEL_COUNT));
@@ -435,7 +442,7 @@ pub fn dead_fade_ctor_2(
     }
 
     if build_parts {
-        let inst_after = c.lw(lo.wrapping_add(INSTANCE));
+        let inst_after = instance_lw(c, lo);
         if other != 0 {
             let other_lo = other as u32;
             let vt = c.lw(other_lo.wrapping_add(0x0c));
@@ -448,7 +455,7 @@ pub fn dead_fade_ctor_2(
             base_addr = (inst_after as u32).wrapping_add(0x10);
         }
 
-        let inst2 = c.lw(lo.wrapping_add(INSTANCE));
+        let inst2 = instance_lw(c, lo);
         let k_bits = c.bus.read32((inst2 as u32).wrapping_add(SCALE));
         let parts = c.lw((model as u32).wrapping_add(MODEL_PARTS));
         let scale = [VuF32(k_bits), VuF32(k_bits), VuF32(k_bits), VuF32::ONE];
@@ -495,13 +502,13 @@ pub fn dead_fade_ctor_2(
         let del_this = sx(other_lo.wrapping_add(del_delta as u32));
         call_full(c, del_fn, [del_this, 3, 0, 0, 0, 0, 0, 0])?;
     }
-    let inst1 = c.lw(lo.wrapping_add(INSTANCE));
+    let inst1 = instance_lw(c, lo);
     let flags1 = c.lw((inst1 as u32).wrapping_add(FLAGS));
     c.sw(
         (inst1 as u32).wrapping_add(FLAGS),
         flags1 & 0xffff_ffff_ffff_ff9f,
     );
-    let inst2 = c.lw(lo.wrapping_add(INSTANCE));
+    let inst2 = instance_lw(c, lo);
     let flags2 = c.lw((inst2 as u32).wrapping_add(FLAGS));
     c.sw(
         (inst2 as u32).wrapping_add(FLAGS),
@@ -603,14 +610,14 @@ pub(crate) fn copy_global_matrix(c: &mut Cpu, dst: u32) {
 /// `(0, 0, -self->dist)` through draw slot 95 (`fade` in `f12`, the part materials in `t0`).
 pub fn dead_fade_render(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    let inst = rd32(c, this.wrapping_add(INSTANCE));
+    let inst = node_instance(c, this);
     let cache = current_cache(c);
     if !instance_loaded(c, cache, inst) {
         return Ok(());
     }
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
     with_stack(c, RENDER_FRAME, |c, buf| {
-        let inst = rd32(c, this.wrapping_add(INSTANCE));
+        let inst = node_instance(c, this);
         let mut b = [0u32; 6];
         for (i, w) in b.iter_mut().enumerate() {
             *w = rd32(c, inst.wrapping_add(0x60 + 4 * i as u32));
@@ -626,7 +633,7 @@ pub fn dead_fade_render(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, buf.wrapping_add(0x34), 0);
         wr32(c, buf.wrapping_add(0x38), dist ^ 0x8000_0000);
         wr32(c, buf.wrapping_add(0x3c), ONE_BITS);
-        let inst = rd32(c, this.wrapping_add(INSTANCE));
+        let inst = node_instance(c, this);
         let mats = rd32(c, this.wrapping_add(MATS));
         c.f[12] = rd32(c, this.wrapping_add(FADE));
         let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));

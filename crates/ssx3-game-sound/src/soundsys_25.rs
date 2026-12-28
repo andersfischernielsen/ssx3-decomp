@@ -4,11 +4,13 @@
 //! 20BB lines, arcade 2145 line, intro-music scheduler, and the `CrowdAudio` sample-list add,
 //! instance init and constructor.
 //!
-//! The audio system, crowd objects, crowd sample lists, speech system and speech post hook stay
-//! in guest RAM at their addresses and layout because other areas are still register-level;
-//! fields are accessed through named offsets. Calls to every other function stay `gcall`/
-//! `call_ptr` by address so the call logs match the old bodies' (same-file typed functions
-//! included).
+//! The audio system is a typed object (`ssx3_game_base::audio::SsxAudio`): its named fields (the
+//! first-time-on-peak word, the crowd instances) are read and written through
+//! `read_audio`/`with_audio`, and a crowd sample list, a pointer into the audio system's crowd
+//! data, is opened to the raw list code with `peek_at`/`lend_at`. The vptrs, the virtual-base
+//! pointers, the speech system and the speech post hook stay in guest RAM. Calls to every other
+//! function stay `gcall`/`call_ptr` by address so the call logs match the old bodies' (same-file
+//! typed functions included).
 //!
 //! `SSXAudioSystem_LoadGruntBank` (0x0029f3f8) is native: the two bank paths (`"%s%s"` over
 //! `data/audio/` and a `GRNT_*.bnk` name picked by the grunt voice) are Rust byte strings; each
@@ -33,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -67,6 +70,7 @@ const CROWD_INIT_SAMPLE_LIST: u32 = 0x002a_4ba8;
 /// `SSXAudioSystem`: the speech system (`+0x5560`), the music request word (`+0x578c`) and the
 /// sound-root holder (`+0x118`).
 const SYS_SPEECH: u32 = 0x5560;
+#[cfg(test)]
 const SYS_MUSIC_REQUEST: u32 = 0x578c;
 const SYS_SOUND_ROOT: u32 = 0x118;
 
@@ -396,7 +400,7 @@ pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u
 pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
     let be = gcall(c, BE_GET_BE, [this])?;
     let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    if rd32(c, this.wrapping_add(SYS_MUSIC_REQUEST)) != 0 {
+    if read_audio(c, this, |a| a.first_time_on_peak) != 0 {
         return Ok(());
     }
     if c.lb(GAME_MODE_BYTE) != 0 {
@@ -438,27 +442,31 @@ pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
 /// `EAFile_LoadFile(name, flags)` at `list + 4 + 4*count`, and increments the count (returning
 /// 1) when the reloaded slot is nonzero.
 pub fn crowd_audio_add_sample_file(c: &mut Cpu, list: u32, name: u32, flags: u32) -> R<u32> {
-    if c.lw(list) as i64 >= SAMPLE_LIST_MAX {
+    // `list` is a cheer category of the audio system's crowd data (`tCrowdEventData`): the typed
+    // object's bytes at the pointer are open to these reads and writes, not to the file load.
+    if c.peek_at(&[list], |c| c.lw(list)) as i64 >= SAMPLE_LIST_MAX {
         return Ok(0);
     }
     let file = gcall(c, EA_FILE_LOAD_FILE, [name, flags])?;
-    let count = rd32(c, list);
-    let slot = list
-        .wrapping_add(SAMPLE_LIST_ITEMS)
-        .wrapping_add(count.wrapping_shl(2));
-    wr32(c, slot, file);
-    let count2 = rd32(c, list);
-    let slot2 = list
-        .wrapping_add(SAMPLE_LIST_ITEMS)
-        .wrapping_add(count2.wrapping_shl(2));
-    let stored = c.lw(slot2);
-    let next = count2.wrapping_add(1);
-    if stored != 0 {
-        wr32(c, list.wrapping_add(SAMPLE_LIST_COUNT), next);
-        Ok(1)
-    } else {
-        Ok(0)
-    }
+    Ok(c.lend_at(&[list], |c| {
+        let count = rd32(c, list);
+        let slot = list
+            .wrapping_add(SAMPLE_LIST_ITEMS)
+            .wrapping_add(count.wrapping_shl(2));
+        wr32(c, slot, file);
+        let count2 = rd32(c, list);
+        let slot2 = list
+            .wrapping_add(SAMPLE_LIST_ITEMS)
+            .wrapping_add(count2.wrapping_shl(2));
+        let stored = c.lw(slot2);
+        let next = count2.wrapping_add(1);
+        if stored != 0 {
+            wr32(c, list.wrapping_add(SAMPLE_LIST_COUNT), next);
+            1
+        } else {
+            0
+        }
+    }))
 }
 
 /// `CrowdAudio* CrowdAudio_InitInstance(CrowdAudio* self)` (0x2a4d68): clear the instance
@@ -598,8 +606,16 @@ pub fn crowd_audio_ctor(
             Ok(())
         })?;
     }
-    wr32(c, this.wrapping_add(0x14), 0);
-    wr32(c, this.wrapping_add(0x18), 0);
+    if inchrg == 0 {
+        // A base of the audio system: the typed audio system's crowd instances.
+        with_audio(c, this, |a| {
+            a.crowd_num_instances = 0;
+            a.crowd_instances = 0;
+        });
+    } else {
+        wr32(c, this.wrapping_add(0x14), 0);
+        wr32(c, this.wrapping_add(0x18), 0);
+    }
     wr32(c, this.wrapping_add(0xc), VT_CROWD);
     let mut list = this.wrapping_add(CROWD_ENTRY_BASE);
     let mut count: i64 = 2;

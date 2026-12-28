@@ -77,6 +77,13 @@ impl GameModule {
     pub const STATES: u32 = 0xb0;
     /// One past the last state object.
     pub const STATES_END: u32 = 0x1fc;
+
+    /// Sets [`GameModule::world`] of the module at `module`, in guest RAM too. Plugins find a course
+    /// from here (the word at `module + 0x10`), and they look before the load's first frame.
+    pub fn set_world(c: &mut ssx3_ee_rt::Cpu, module: u32, world: u32) {
+        c.object::<GameModule>(module).world = world;
+        c.sync_object(module);
+    }
 }
 
 #[cfg(test)]

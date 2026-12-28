@@ -7,6 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::replay::{is_playback, replay_state};
 
 /// Five presets of four floats: two waveform words, amplitude, range.
 const PRESETS: Addr = Addr(0x004c_53e0);
@@ -25,8 +26,6 @@ const TWO: FpuF32 = FpuF32(0x4000_0000);
 const GP_GAME_MODULE: u32 = 0x848;
 /// `SSXApp -> GameModule`.
 const APP_GAME: u32 = 0x84;
-/// Below this non-zero state, presets 1 to 4 are ignored.
-const STATE_SHAKES_ALLOWED: i64 = 10;
 
 /// `CameraWobble` fields.
 const GP_WOBBLE_SCALE: u32 = 0x6c1c;
@@ -102,8 +101,8 @@ fn add_shake(c: &mut Cpu, camera: Addr, preset: u32, intensity: FpuF32, distance
     let app = gp_off(c, GP_GAME_MODULE).read_u32(c);
     let module = Addr(app).off(APP_GAME).lw(c);
     let replay = c.read_object::<GameModule, _>(module as u32, |g| g.replay);
-    let state = Addr(replay).lw(c) as i64;
-    let restricted = state != 0 && state < STATE_SHAKES_ALLOWED;
+    // Presets 1 to 4 are ignored while a replay plays (its state 1..9).
+    let restricted = is_playback(replay_state(c, replay));
     if restricted && (1..=4).contains(&preset) {
         abi::set_fret(c, distance);
         abi::set_reg(c, V1, module);
@@ -182,11 +181,13 @@ mod tests {
     use crate::camera_dispatch::tests::{run, setup};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fakes, fill, put_words};
     use crate::ssx3_ee::s01;
+    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
 
     const MODULE: u32 = DATA + 0x5000;
     const MANAGER: u32 = DATA + 0x5100;
-    const STATE: u32 = DATA + 0x5200;
+    /// The replay: its 0x688 bytes lie clear of the camera and the wobble.
+    const STATE: u32 = DATA + 0x6000;
     const CAMERA: u32 = DATA + 0x5400;
     const WOBBLE: u32 = DATA + 0x5a00;
 
@@ -291,6 +292,10 @@ mod tests {
                 c.f[13] = distance.to_bits();
                 c.g[A0][0] = u64::from(r.next_u32()) << 32 | u64::from(CAMERA);
                 c.g[A1][0] = u64::from(r.next_u32()) << 32 | u64::from(preset);
+                // Half the seeds adopt the replay after its last raw write.
+                if seed % 2 == 1 {
+                    adopt_replay(c, STATE);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -314,6 +319,10 @@ mod tests {
                 c.f[13] = 6.0f32.to_bits();
                 c.g[A0][0] = u64::from(CAMERA);
                 c.g[A1][0] = 0;
+                // Half the seeds adopt the replay after its last raw write.
+                if seed % 2 == 1 {
+                    adopt_replay(c, STATE);
+                }
             },
             fakes::kernel_map,
             &[],

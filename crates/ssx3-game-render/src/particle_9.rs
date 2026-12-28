@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::with_irradiance;
 
 type R<T> = Result<T, Unwound>;
 type Row = [VuF32; 4];
@@ -113,13 +114,8 @@ const BLEND_INFLUENCE_STRIDE: u32 = 0x04;
 const MATRIX_STRIDE: u32 = 0x40;
 const ROW_STRIDE: u32 = 0x10;
 
-/// `Irradiance_AddDirectionalScaled`: SH coefficient block (channel stride 4, coefficient
-/// block stride 0x10) and the `gp`-relative SH basis constants (offsets from `gp`).
-const SH_BAND0: u32 = 0x00;
-const SH_BAND1_X: u32 = 0x70;
-const SH_BAND1_Y: u32 = 0x80;
-const SH_BAND1_Z: u32 = 0x90;
-const SH_BAND2_END: u32 = 0x60;
+/// `Irradiance_AddDirectionalScaled`: the colour word stride of `rgb`, and the `gp`-relative
+/// SH basis constants (offsets from `gp`).
 const SH_CHANNEL_BYTES: u32 = 4;
 const GP_SH_272C: u32 = 0x272c;
 const GP_SH_2728: u32 = 0x2728;
@@ -149,7 +145,6 @@ const GP_ZCONST_E: u32 = 0x27a0;
 const FRAME_0XC0: u32 = 0x0c0;
 
 /// Loop back-edge heads for event delivery.
-const SH_LOOP_HEAD: u32 = 0x0038_93a8;
 const BLEND_INNER_HEAD: u32 = 0x0038_6c68;
 const BLEND_OUTER_HEAD: u32 = 0x0038_6c00;
 
@@ -682,14 +677,46 @@ pub fn ps2_graphics_man_blend_bone_matrices(
 // --- Irradiance_AddDirectionalScaled (0x389308). ----------------------------------------------
 
 /// `void Irradiance_AddDirectionalScaled(SH9Color* sh, const float rgb[3], float scale,
-/// float x, float y, float z)` (0x0038_9308): for each of the three colour channels add the
-/// scaled directional light's nine-term spherical-harmonic projection into `sh` (band 0 at
-/// `sh+0x00`, band 2 terms at `sh+0x10..+0x60` in 0x10 strides, band 1 terms at
-/// `sh+0x70/+0x80/+0x90`). The `gp`-relative basis constants are read before the channel loop.
+/// float x, float y, float z)` (0x0038_9308), pointer form: reads the three colour words once
+/// and runs [`irradiance_add_directional_scaled_at`].
 pub fn irradiance_add_directional_scaled(
     c: &mut Cpu,
     sh: u32,
     rgb: u32,
+    scale: FpuF32,
+    x: FpuF32,
+    y: FpuF32,
+    z: FpuF32,
+) {
+    let rgb = [
+        rdf(c, rgb),
+        rdf(c, rgb.wrapping_add(SH_CHANNEL_BYTES)),
+        rdf(c, rgb.wrapping_add(2 * SH_CHANNEL_BYTES)),
+    ];
+    irradiance_add_directional_scaled_at(c, sh, rgb, scale, x, y, z);
+}
+
+/// Add `d` to lane `ch` of vector `i` of an irradiance set, bit for bit (`lane + d`).
+fn add_lane(v: &mut [[f32; 4]; 10], i: usize, ch: usize, d: FpuF32) {
+    let sum = FpuF32(v[i][ch].to_bits()) + d;
+    v[i][ch] = f32::from_bits(sum.0);
+}
+
+/// Subtract `d` from lane `ch` of vector `i` of an irradiance set, bit for bit (`lane - d`).
+fn sub_lane(v: &mut [[f32; 4]; 10], i: usize, ch: usize, d: FpuF32) {
+    let diff = FpuF32(v[i][ch].to_bits()) - d;
+    v[i][ch] = f32::from_bits(diff.0);
+}
+
+/// `Irradiance_AddDirectionalScaled` on a set (0x0038_9308): for each of the three colour
+/// channels add the scaled directional light's nine-term spherical-harmonic projection into
+/// `sh` (the set's vectors are band 0 at `[0]`, the band-2 terms at `[1..=6]` and the band-1
+/// axes x, y, z at `[7]`, `[8]`, `[9]`; the lane is the colour channel). `rgb` is the colour by
+/// value. The `gp`-relative basis constants are read before the set is changed.
+pub fn irradiance_add_directional_scaled_at(
+    c: &mut Cpu,
+    sh: u32,
+    rgb: [FpuF32; 3],
     scale: FpuF32,
     x: FpuF32,
     y: FpuF32,
@@ -717,89 +744,49 @@ pub fn irradiance_add_directional_scaled(
     let k_2708 = rdf(c, gp.wrapping_sub(GP_SH_2708));
     let k_2704 = rdf(c, gp.wrapping_sub(GP_SH_2704));
 
-    let mut band0_cursor = sh.wrapping_add(SH_BAND0);
-    let mut rgb_cursor = rgb;
-    let mut band2_cursor = sh.wrapping_add(SH_BAND2_END);
-    let mut channel: u32 = 0;
-    loop {
-        let ch_off = channel.wrapping_shl(2);
-        let rgb_val = rdf(c, rgb_cursor);
-        let band0 = rdf(c, band0_cursor);
-        let band1_x_ptr = sh.wrapping_add(SH_BAND1_X).wrapping_add(ch_off);
-        let band1_y_ptr = sh.wrapping_add(SH_BAND1_Y).wrapping_add(ch_off);
-        let band1_z_ptr = sh.wrapping_add(SH_BAND1_Z).wrapping_add(ch_off);
+    with_irradiance(c, sh, |set| {
+        let v = &mut set.vectors;
+        for (ch, &rgb_val) in rgb.iter().enumerate() {
+            let colour = rgb_val * scale;
+            let f2 = colour * k_272c;
+            let f4_2728 = colour * k_2728;
+            let f11 = f4_2728 * x;
+            let f12 = f4_2728 * y;
+            let f13 = f4_2728 * z;
+            let f4_2724 = colour * k_2724;
+            let f2b = f2 * k_2710;
+            let f11b = f11 * k_2718;
+            let f6 = f4_2724 * x;
+            let f8 = f4_2724 * y;
+            let f4_2720 = colour * k_2720;
+            let f9 = f6 * z;
+            let f8b = f8 * z;
+            let f7 = f4_2720 * z_term;
+            let f4_2714 = colour * k_2714;
+            let f6b = f6 * y;
+            let f1 = f7 * k_270c;
+            let f0b = f4_2714 * xy_diff;
+            let f7b = f7 * k_2704;
+            let f2c = f2b - f1;
+            let f10 = f0b * k_2708;
+            let f6c = f6b * k_271c;
+            let f9b = f9 * k_271c;
+            let f8c = f8b * k_271c;
+            let f12b = f12 * k_2718;
+            let f13b = f13 * k_2718;
 
-        let colour = rgb_val * scale;
-        let f4_272c = colour * k_272c;
-        channel = channel.wrapping_add(1);
-        rgb_cursor = rgb_cursor.wrapping_add(SH_CHANNEL_BYTES);
-        let more = (channel as i32 as i64) < 3;
-        let stored_f4 = f4_272c;
-        let f4_2728 = colour * k_2728;
-        let f2 = stored_f4;
-        let f11 = f4_2728 * x;
-        let f12 = f4_2728 * y;
-        let f13 = f4_2728 * z;
-        let f4_2724 = colour * k_2724;
-        let f2b = f2 * k_2710;
-        let f11b = f11 * k_2718;
-        let f6 = f4_2724 * x;
-        let f8 = f4_2724 * y;
-        let f4_2720 = colour * k_2720;
-        let f9 = f6 * z;
-        let f8b = f8 * z;
-        let f7 = f4_2720 * z_term;
-        let f4_2714 = colour * k_2714;
-        let f6b = f6 * y;
-        let f1 = f7 * k_270c;
-        let f0b = f4_2714 * xy_diff;
-        let f7b = f7 * k_2704;
-        let f2c = f2b - f1;
-        let f10 = f0b * k_2708;
-        let f6c = f6b * k_271c;
-        let new_band0 = band0 + f2c;
-        let f9b = f9 * k_271c;
-        let f8c = f8b * k_271c;
-        wrf(c, band0_cursor, new_band0);
-        let f12b = f12 * k_2718;
-        let f13b = f13 * k_2718;
-        band0_cursor = band0_cursor.wrapping_add(SH_CHANNEL_BYTES);
-
-        let b2 = band2_cursor;
-        let m50 = rdf(c, b2.wrapping_sub(0x50));
-        let m40 = rdf(c, b2.wrapping_sub(0x40));
-        let m30 = rdf(c, b2.wrapping_sub(0x30));
-        let m50 = m50 + f10;
-        let m20 = rdf(c, b2.wrapping_sub(0x20));
-        let m40 = m40 - f10;
-        let m10 = rdf(c, b2.wrapping_sub(0x10));
-        let m30 = m30 + f7b;
-        let m00 = rdf(c, b2);
-        let m20 = m20 + f6c;
-        let m10 = m10 + f9b;
-        wrf(c, b2.wrapping_sub(0x50), m50);
-        let m00 = m00 + f8c;
-        wrf(c, b2.wrapping_sub(0x40), m40);
-        wrf(c, b2.wrapping_sub(0x30), m30);
-        wrf(c, b2.wrapping_sub(0x20), m20);
-        wrf(c, b2.wrapping_sub(0x10), m10);
-        wrf(c, b2, m00);
-        band2_cursor = b2.wrapping_add(SH_CHANNEL_BYTES);
-
-        let b1x = rdf(c, band1_x_ptr) + f11b;
-        wrf(c, band1_x_ptr, b1x);
-        let b1y = rdf(c, band1_y_ptr) + f12b;
-        wrf(c, band1_y_ptr, b1y);
-        let b1z = rdf(c, band1_z_ptr) + f13b;
-        wrf(c, band1_z_ptr, b1z);
-
-        if !more {
-            break;
+            add_lane(v, 0, ch, f2c);
+            add_lane(v, 1, ch, f10);
+            sub_lane(v, 2, ch, f10);
+            add_lane(v, 3, ch, f7b);
+            add_lane(v, 4, ch, f6c);
+            add_lane(v, 5, ch, f9b);
+            add_lane(v, 6, ch, f8c);
+            add_lane(v, 7, ch, f11b);
+            add_lane(v, 8, ch, f12b);
+            add_lane(v, 9, ch, f13b);
         }
-        if event_due(c) {
-            deliver_event_here(c, SH_LOOP_HEAD);
-        }
-    }
+    });
 }
 
 // --- PS2GraphicsMan_v91 (0x37dbe8). -----------------------------------------------------------
@@ -943,6 +930,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::Irradiance;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_9`).
@@ -1415,16 +1403,21 @@ mod tests {
         c.f[13] = word(&mut r);
         c.f[14] = word(&mut r);
         c.f[15] = word(&mut r);
+        // Every other seed holds the set as a typed object (the typed side reads and writes it
+        // through the object; the old body releases it first).
+        if seed % 2 == 1 {
+            c.object::<Irradiance>(IR_SH);
+        }
     }
 
     // --- Irradiance_AddDirectionalScaled. ----------------------------------------------------
-    // Branches reached over 64 seeds: all three colour-channel iterations (continuing after
-    // channels 0 and 1, exiting after channel 2), edge and ordinary floats for rgb/scale/
-    // direction/SH coefficients, and both real and random `gp` basis constants. The event
-    // back-edge check is not reached (no cycles are charged).
+    // Branches reached over 64 seeds: all three colour-channel iterations, edge and ordinary
+    // floats for rgb/scale/direction/SH coefficients, and both real and random `gp` basis
+    // constants. The channel loop has no event back-edge any more.
     #[test]
     fn irradiance_add_directional_scaled_boundary() {
         fn old_entry(c: &mut Cpu) {
+            c.release_object(IR_SH);
             ssx3_ee::s12::f_00389308__generated(c);
         }
         fn new_entry(c: &mut Cpu) {

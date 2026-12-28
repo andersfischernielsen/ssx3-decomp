@@ -28,12 +28,12 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::{FogSprite, read_fog_man};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -57,20 +57,30 @@ const GP_GRAPHICS_MAN: u32 = 0x2a90;
 const SPR_STREAM_SIZE: u32 = 0x10;
 
 /// `sOut_C190` (the fog particle output list): count at +0, sprites at +0x10.
-const OUT_COUNT: u32 = 0x00;
+#[cfg(test)]
 const OUT_SPRITES: u32 = 0x10;
+#[cfg(test)]
 const SPRITE_STRIDE: u32 = 0x30;
+#[cfg(test)]
 const SPRITE_A_X: u32 = 0x00;
+#[cfg(test)]
 const SPRITE_A_Y: u32 = 0x04;
+#[cfg(test)]
 const SPRITE_A_Z: u32 = 0x08;
+#[cfg(test)]
 const SPRITE_A_W: u32 = 0x0c;
+#[cfg(test)]
 const SPRITE_B_X: u32 = 0x10;
+#[cfg(test)]
 const SPRITE_B_Y: u32 = 0x14;
+#[cfg(test)]
 const SPRITE_B_Z: u32 = 0x18;
+#[cfg(test)]
 const SPRITE_COL: u32 = 0x20;
 
 /// `sKey_C190` index table `D_00537AC0` (`sKey { int idx; int depth; }`).
 const FOG_KEY_TABLE: u32 = 0x0053_7ac0;
+#[cfg(test)]
 const FOG_KEY_STRIDE: u32 = 8;
 const FOG_KEY_IDX: u32 = 0;
 
@@ -109,21 +119,11 @@ const PACKET_CURSOR_GAP: u32 = 0x10;
 const ST_ZERO_BITS: u32 = 0x0000_0000;
 const ST_ONE_BITS: u32 = 0x3f80_0000;
 
-/// Event back-edge addresses of the two structured loops.
-const SPRITE_LOOP_HEAD: u32 = 0x002d_c938;
-const CHUNK_LOOP_HEAD: u32 = 0x002d_c838;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// A raw 32-bit float word (the old `lwc1` / `bus.read32` read).
-#[inline]
-fn rdf_bits(c: &mut Cpu, a: u32) -> u32 {
-    c.bus.read32(a)
 }
 
 #[inline]
@@ -231,29 +231,33 @@ fn write_packet_header(c: &mut Cpu, p: u32, n: i32, qwc: u32) {
     c.sd(p.wrapping_add(0x38), 0);
 }
 
-/// Writes one 5-qword sprite record at `p`, reading `out->e[idx]` in the old read/store order.
-fn write_packet_sprite(c: &mut Cpu, p: u32, sprite: u32) {
-    let q = rdf_bits(c, sprite.wrapping_add(SPRITE_A_W));
-    c.sd(p, pack_st(ST_ZERO_BITS, ST_ZERO_BITS, q));
+/// The 5 qwords of one sprite record (ST, RGBAQ, XYZ2, ST, XYZ2) the packet holds for `s`.
+pub fn packet_sprite_words(s: &FogSprite) -> [u64; 5] {
+    let q = s.top_left[3].to_bits();
+    let st0 = pack_st(ST_ZERO_BITS, ST_ZERO_BITS, q);
 
-    let col2 = cvt_sx(rdf_bits(c, sprite.wrapping_add(SPRITE_COL + 0x08)));
-    let col1 = cvt_sx(rdf_bits(c, sprite.wrapping_add(SPRITE_COL + 0x04)));
-    let col3 = cvt_sx(rdf_bits(c, sprite.wrapping_add(SPRITE_COL + 0x0c)));
-    let col0 = cvt_sx(rdf_bits(c, sprite.wrapping_add(SPRITE_COL)));
+    let col2 = cvt_sx(s.colour[2].to_bits());
+    let col1 = cvt_sx(s.colour[1].to_bits());
+    let col3 = cvt_sx(s.colour[3].to_bits());
+    let col0 = cvt_sx(s.colour[0].to_bits());
     let rgba = (col2 << 8) | col1 | (col3 << 16) | (col0 << 24) | (sx(q) << 32);
-    c.sd(p.wrapping_add(0x08), rgba);
 
-    let az = rdf_bits(c, sprite.wrapping_add(SPRITE_A_Z));
-    let ay = rdf_bits(c, sprite.wrapping_add(SPRITE_A_Y));
-    let ax = rdf_bits(c, sprite.wrapping_add(SPRITE_A_X));
-    c.sd(p.wrapping_add(0x10), pack_xyz(ax, ay, az, q));
+    let [ax, ay, az, _] = s.top_left.map(f32::to_bits);
+    let [bx, by, bz, _] = s.bottom_right.map(f32::to_bits);
+    [
+        st0,
+        rgba,
+        pack_xyz(ax, ay, az, q),
+        pack_st(ST_ONE_BITS, ST_ONE_BITS, q),
+        pack_xyz(bx, by, bz, q),
+    ]
+}
 
-    c.sd(p.wrapping_add(0x18), pack_st(ST_ONE_BITS, ST_ONE_BITS, q));
-
-    let bz = rdf_bits(c, sprite.wrapping_add(SPRITE_B_Z));
-    let by = rdf_bits(c, sprite.wrapping_add(SPRITE_B_Y));
-    let bx = rdf_bits(c, sprite.wrapping_add(SPRITE_B_X));
-    c.sd(p.wrapping_add(0x20), pack_xyz(bx, by, bz, q));
+/// Writes one 5-qword sprite record at `p` from the typed sprite.
+fn write_packet_sprite(c: &mut Cpu, p: u32, s: &FogSprite) {
+    for (i, w) in packet_sprite_words(s).into_iter().enumerate() {
+        c.sd(p.wrapping_add(8 * i as u32), w);
+    }
 }
 
 // --- desc_key4_sort_compare (0x002dc168). -----------------------------------------------------
@@ -281,7 +285,14 @@ pub fn desc_key4_sort_compare(c: &mut Cpu, lhs: u32, rhs: u32) -> i32 {
 pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
     let gp_word = gp(c);
     let spr = rd32(c, gp_word.wrapping_add(GP_SPR_STREAM));
-    let mut left = c.lw(out.wrapping_add(OUT_COUNT)) as i32;
+    // One read of the manager: the count, and the sprites when there is something to draw (the
+    // callees below never write them).
+    let (mut left, sprites) = read_fog_man(c, out, |m| {
+        (
+            m.num_sphere,
+            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
+        )
+    });
     let size_word = rd32(c, spr.wrapping_add(SPR_STREAM_SIZE));
     let gfx = rd32(c, gp_word.wrapping_add(GP_GRAPHICS_MAN));
     let max = fog_max_from_size(size_word);
@@ -311,25 +322,19 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         write_packet_header(c, packet, n, qwc);
         let mut p = packet.wrapping_add(PACKET_HEADER_BYTES);
 
-        if (start as i64) < (end as i64) {
-            let mut key_ptr = FOG_KEY_TABLE.wrapping_add((start as u32).wrapping_shl(3));
-            let mut sprites_left = n;
-            loop {
-                let idx = c.lw(key_ptr.wrapping_add(FOG_KEY_IDX)) as i32;
-                sprites_left = sprites_left.wrapping_sub(1);
-                key_ptr = key_ptr.wrapping_add(FOG_KEY_STRIDE);
-                let sprite_offset = idx.wrapping_mul(SPRITE_STRIDE as i32) as u32;
-                let sprite = out.wrapping_add(OUT_SPRITES).wrapping_add(sprite_offset);
-                write_packet_sprite(c, p, sprite);
-                p = p.wrapping_add(PACKET_SPRITE_BYTES);
-                if sprites_left != 0 {
-                    if event_due(c) {
-                        deliver_event_here(c, SPRITE_LOOP_HEAD);
-                    }
-                } else {
-                    break;
-                }
-            }
+        for j in 0..n {
+            let key = FOG_KEY_TABLE.wrapping_add((start.wrapping_add(j) as u32).wrapping_shl(3));
+            let idx = c.lw(key.wrapping_add(FOG_KEY_IDX)) as i32;
+            let Some(sprite) = sprites.as_ref().and_then(|s| s.get(idx as u32 as usize)) else {
+                (c.hooks.fatal)(
+                    c,
+                    ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES,
+                    "fog sort key index outside the sprites",
+                );
+                return Ok(());
+            };
+            write_packet_sprite(c, p, sprite);
+            p = p.wrapping_add(PACKET_SPRITE_BYTES);
         }
 
         let spr_for_end = if odd {
@@ -378,11 +383,7 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         c.sw(gfx.wrapping_add(GFX_VIF_CURSOR), new_buf);
         let more = left > 0;
         start = end;
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, CHUNK_LOOP_HEAD);
-            }
-        } else {
+        if !more {
             break;
         }
     }
@@ -430,10 +431,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::fog::FogParticleMan;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1dcd10`).
     const GATE: u32 = DATA + 0x4460;
@@ -451,7 +453,8 @@ mod tests {
     const DESC_LHS: u32 = FIXTURE + 0x100;
     const DESC_RHS: u32 = FIXTURE + 0x140;
 
-    const OUT: u32 = FIXTURE + 0x1000;
+    /// Outside the 0x3010-byte `FogParticleMan` extent of anything else in the fixture.
+    const OUT: u32 = FIXTURE + 0x14000;
     const SPRITE_SLOTS: u32 = 32;
     const SPR_STREAM: u32 = FIXTURE + 0x2000;
     const CUR_STATE: u32 = FIXTURE + 0x2800;
@@ -709,6 +712,7 @@ mod tests {
         } else {
             0
         };
+        maybe_stale::<FogParticleMan>(c, &mut r, OUT);
         c.g[A0][0] = hi | OUT as u64;
         c.g[A1][0] = r.next_u32() as u64;
         c.g[A2][0] = r.next_u32() as u64;

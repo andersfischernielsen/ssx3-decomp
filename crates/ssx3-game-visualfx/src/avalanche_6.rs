@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_colour_emitter, with_particle_emitter};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -128,14 +129,11 @@ const ACTIVE_POSITION: u32 = 0x60;
 const ACTIVE_ROTATION: u32 = 0x70;
 const ACTIVE_COLOUR: u32 = 0xc0;
 const ACTIVE_EMITTER: u32 = 0xd0;
-const ACTIVE_EMITTER_C0: u32 = 0x1e0;
-const ACTIVE_EMITTER_IS_AVALANCHE: u32 = 0x2d0;
 const ACTIVE_UPDATE_EMITTERS: u32 = 0x2ec;
 
 /// Active-node fields of the instance update, and the data block's (`tAvalancheNode`) length,
 /// rate, base type and emitter flag.
 const ACTIVE_FADE: u32 = 0xb4;
-const ACTIVE_LAST_FADE: u32 = 0x1fc;
 const DATA_LENGTH: u32 = 0x100;
 const DATA_RATE: u32 = 0x10c;
 const DATA_TYPE: u32 = 0xf0;
@@ -543,15 +541,18 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
         let _ = gcall(c, DYNAMIC_COLOUR_EMITTER_RESET, [emitter])?;
         c.f[12] = 0x4000_0000;
         let _ = gcall(c, DYNAMIC_EMITTER_SETUP, [emitter, avnode])?;
-        c.sw(act.wrapping_add(ACTIVE_EMITTER_IS_AVALANCHE), 1);
+        with_colour_emitter(c, emitter, |k| k.is_avalanche = 1);
         let _ = gcall(c, WEATHER_COLOUR_R, [0u32])?;
         let r = c.f[0];
         let _ = gcall(c, WEATHER_COLOUR_G, [0u32])?;
         let g = c.f[0];
         let _ = gcall(c, WEATHER_COLOUR_B, [0u32])?;
         let b = c.f[0];
-        let quad = (r as u128) | ((g as u128) << 32) | ((b as u128) << 64);
-        c.bus.write128(act.wrapping_add(ACTIVE_EMITTER_C0), quad);
+        // The old body stored the three lanes as one u128, so the fourth lane is zero bits.
+        let colour = [f32::from_bits(r), f32::from_bits(g), f32::from_bits(b), 0.0];
+        with_particle_emitter(c, emitter.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+            p.c0 = colour
+        });
     }
     Ok(())
 }
@@ -904,7 +905,10 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
         return Ok(1);
     }
     let fade = rd32(c, node.wrapping_add(ACTIVE_FADE));
-    c.sw(node.wrapping_add(ACTIVE_LAST_FADE), fade as u64);
+    // `+0x1fc` is the emitter's `Cr0.w` (the colour range's alpha lane).
+    with_particle_emitter(c, node + ACTIVE_EMITTER + PARTICLE_IN_DYNAMIC, |p| {
+        p.cr0[3] = f32::from_bits(fade)
+    });
     let before_end = scaled.lt(rdf(c, data.wrapping_add(DATA_LENGTH)));
     let gp = c.g[GP][0] as u32;
     c.f[12] = rd32(c, gp.wrapping_sub(GP_EMITTER_UPDATE_DT));

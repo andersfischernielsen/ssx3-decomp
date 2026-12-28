@@ -36,6 +36,7 @@ use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, find_instance, world_cache, world_resource, world_script_cache,
@@ -2197,8 +2198,7 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
             let app = rd32(c, SSX_APP);
             let game = rd32(c, app + APP_GAME);
             let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-            let state = rd32(c, replay) as i32;
-            let busy = state != 0 && state < 10;
+            let busy = is_playback(replay_state(c, replay));
             if !busy {
                 let current = rd32(c, man);
                 gcall(c, EVENT_QUEUE_PUSH, [man + MC_QUEUE, id, cmd, current])?;
@@ -4322,6 +4322,7 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::store32;
     use crate::difftest::{DATA, Rng};
+    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::world::World;
 
     const CACHE_TABLE: u32 = 0x4;
@@ -6538,6 +6539,10 @@ mod tests {
             REPLAY_CELL,
             pick(r, &[0, 1, 5, 9, 10, 11, 0xffff_ffff, 0x8000_0000]),
         );
+        // Half of the seeds hold the replay as a live typed object (its state is read).
+        if r.next_u32() % 2 == 0 {
+            adopt_replay(c, REPLAY_CELL);
+        }
         put32(c, MISSION + MC_MISSION_ID, pick(r, &[0xffff_ffff, 3, 0x44]));
         put32(c, MISSION + MC_MISSION_VTABLE, MC_VT);
         for s in [MC_SLOT_START, MC_SLOT_STOP, MC_SLOT_ABORT, MC_SLOT_RESTART] {

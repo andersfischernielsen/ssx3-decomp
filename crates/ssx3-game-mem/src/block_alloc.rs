@@ -77,6 +77,11 @@ fn alloc_internal(c: &mut Cpu, size: u64, align: u64, flags: u64, offset: u64) -
             };
             call(c, allocate)?
         };
+        // A new block: no typed object lives in it, and typed arrays in it learn their length
+        // here, whichever wrapper asked for it.
+        if block != 0 {
+            c.note_block(block as u32, size as u32);
+        }
         if block != 0 && (flags as i64) < 0 {
             c.g[A0][0] = block;
             c.g[A1][0] = size;

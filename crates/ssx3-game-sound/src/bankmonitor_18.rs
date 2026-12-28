@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,13 +69,22 @@ const PLAYER_VOICES: u32 = 0x58;
 const PLAYER_EVENTS: u32 = 0xdc;
 const PLAYER_CONTEXT: u32 = 0x18;
 
+/// The voices are `PathTrack`s: the gain is `volume`, the ramp's start tick `level_tick`, its
+/// start, middle and target bytes `level`, the node volume `scale`. The offsets the fixtures
+/// write:
+#[cfg(test)]
 const VOICE_GAIN: u32 = 0x4;
+#[cfg(test)]
 const VOICE_START_TICK: u32 = 0x8;
+#[cfg(test)]
 const VOICE_START: u32 = 0xc;
-const VOICE_MID: u32 = 0xd;
+#[cfg(test)]
 const VOICE_TARGET: u32 = 0xe;
+#[cfg(test)]
 const VOICE_NODE_VOL: u32 = 0x34;
+#[cfg(test)]
 const VOICE_NODE: u32 = 0x36;
+#[cfg(test)]
 const VOICE_HANDLE: u32 = 0x54;
 
 const BRANCH_COUNT: u32 = 0x0d;
@@ -157,9 +167,9 @@ pub fn path_stop_all_tracks(c: &mut Cpu, mask: u64) -> R<()> {
                     .wrapping_add(j.wrapping_mul(4)),
             );
             if voice != 0 {
-                let handle = rd32(c, voice.wrapping_add(VOICE_HANDLE));
+                let handle = read_track(c, voice, |t| t.handle);
                 gcall(c, PATH_PLAT_STOP_TRACK_SOUND, [handle])?;
-                c.sh(voice.wrapping_add(VOICE_NODE), 0xffff_ffff_ffff_ffff);
+                with_track(c, voice, |t| t.node = -1);
             }
             if j + 1 < 24 && event_due(c) {
                 deliver_event_here(c, 0x003d_1548);
@@ -447,36 +457,42 @@ pub fn path_update_fade_stops(c: &mut Cpu, mask: u32) -> R<()> {
                 .wrapping_add(i.wrapping_mul(4)),
         );
         if voice != 0 && (((mask >> (i & 31)) & 1) != 0) {
-            let node = c.lh(voice.wrapping_add(VOICE_NODE)) as i64;
+            let node = read_track(c, voice, |t| t.node as i64);
             if node >= 0 {
-                let node_byte = c.lb(voice.wrapping_add(VOICE_NODE_VOL)) as i32;
-                let gain = c.lb(voice.wrapping_add(VOICE_GAIN)) as i32;
+                let (node_byte, gain, fade_target) = read_track(c, voice, |t| {
+                    (
+                        t.scale as i32,
+                        t.volume as i8 as i32,
+                        t.level[2] as i8 as i32,
+                    )
+                });
                 let node_vol = node_byte.wrapping_mul(gain) / 100;
-                let fade_target = c.lb(voice.wrapping_add(VOICE_TARGET)) as i32;
                 if fade_target >= 0 {
                     let scaled = fade_target.wrapping_mul(gain) / 100;
-                    let handle = c.lw(voice.wrapping_add(VOICE_HANDLE));
+                    let handle = sx(read_track(c, voice, |t| t.handle));
                     let volume = gcall_full(c, PATH_PLAT_GET_TRACK_VOLUME, &[handle, 0x64])?;
                     if sx(scaled as u32) == volume {
-                        if c.lb(voice.wrapping_add(VOICE_TARGET)) != 0 {
+                        if read_track(c, voice, |t| t.level[2]) != 0 {
                             if node_vol >= 0 {
-                                let h = c.lw(voice.wrapping_add(VOICE_HANDLE)) as u32;
+                                let h = read_track(c, voice, |t| t.handle);
                                 gcall(c, PATH_PLAT_SET_VOLUME, [h, node_vol as u32])?;
                             }
-                            c.sb(voice.wrapping_add(VOICE_TARGET), 0xff);
+                            with_track(c, voice, |t| t.level[2] = 0xff);
                         } else {
-                            let h = c.lw(voice.wrapping_add(VOICE_HANDLE)) as u32;
+                            let h = read_track(c, voice, |t| t.handle);
                             gcall(c, PATH_PLAT_STOP_TRACK_SOUND, [h])?;
-                            c.sh(voice.wrapping_add(VOICE_NODE), 0xffff_ffff_ffff_ffff);
-                            c.sb(voice.wrapping_add(VOICE_TARGET), 0xff);
+                            with_track(c, voice, |t| {
+                                t.node = -1;
+                                t.level[2] = 0xff;
+                            });
                         }
                     }
                 } else {
                     if node_vol >= 0 {
-                        let h = c.lw(voice.wrapping_add(VOICE_HANDLE)) as u32;
+                        let h = read_track(c, voice, |t| t.handle);
                         gcall(c, PATH_PLAT_SET_VOLUME, [h, node_vol as u32])?;
                     }
-                    c.sb(voice.wrapping_add(VOICE_TARGET), 0xff);
+                    with_track(c, voice, |t| t.level[2] = 0xff);
                 }
             }
         }
@@ -494,8 +510,9 @@ pub fn path_update_fade_stops(c: &mut Cpu, mask: u32) -> R<()> {
 /// evaluate the player's curve (mode 1 linear, 2 square, 3 hyperbolic) with PS2 float ops and set
 /// the scaled volume when the curve is in 0..1.
 pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
-    let target = c.lb(voice.wrapping_add(VOICE_TARGET)) as i32;
-    let start = c.lb(voice.wrapping_add(VOICE_START)) as i32;
+    let (target, start) = read_track(c, voice, |t| {
+        (t.level[2] as i8 as i32, t.level[0] as i8 as i32)
+    });
     let diff = FpuF32::from_i32(target) - FpuF32::from_i32(start);
     let neg = !diff.lt(FpuF32::ZERO);
     let selected = rd32(c, PATH_SELECTED_PLAYER);
@@ -503,7 +520,7 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
     let dur = c.lhu(selected.wrapping_add(PLAYER_RAMP_DUR));
 
     let tick = c.lw(PATH_TICK) as u32;
-    let start_tick = c.lw(voice.wrapping_add(VOICE_START_TICK)) as u32;
+    let start_tick = read_track(c, voice, |t| t.level_tick);
     let ticks = tick.wrapping_sub(start_tick);
     let elapsed_ticks = if (ticks as i32) < 0 {
         let u = (ticks >> 1) | (ticks & 1);
@@ -516,14 +533,13 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
     let elapsed = elapsed_ticks.div(dur_f);
 
     if FpuF32::ONE.le(elapsed) {
-        let handle = c.lw(voice.wrapping_add(VOICE_HANDLE)) as u32;
-        let node_vol = c.lb(voice.wrapping_add(VOICE_NODE_VOL)) as u32;
+        let (handle, node_vol) = read_track(c, voice, |t| (t.handle, t.scale as i32 as u32));
         gcall(c, PATH_PLAT_SET_VOLUME, [handle, node_vol])?;
-        c.sb(voice.wrapping_add(VOICE_NODE_VOL), 0xff);
-        c.sb(voice.wrapping_add(VOICE_START), 0xff);
-        c.sb(voice.wrapping_add(VOICE_TARGET), 0xff);
-        c.sb(voice.wrapping_add(VOICE_MID), 0xff);
-        c.sw(voice.wrapping_add(VOICE_START_TICK), 0);
+        with_track(c, voice, |t| {
+            t.scale = -1;
+            t.level = [0xff; 3];
+            t.level_tick = 0;
+        });
         return Ok(());
     }
 
@@ -539,8 +555,9 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
         _ => MINUS_ONE_F32,
     };
 
-    let target_now = c.lb(voice.wrapping_add(VOICE_TARGET)) as i32;
-    let start_now = c.lb(voice.wrapping_add(VOICE_START)) as i32;
+    let (target_now, start_now) = read_track(c, voice, |t| {
+        (t.level[2] as i8 as i32, t.level[0] as i8 as i32)
+    });
     let low = if target_now < start_now {
         target_now
     } else {
@@ -553,7 +570,7 @@ pub fn path_track_update_volume_fade(c: &mut Cpu, voice: u32) -> R<()> {
         let product = abs_diff * curve;
         let sum = low_f + product;
         let value = sum.to_i32();
-        let handle = c.lw(voice.wrapping_add(VOICE_HANDLE)) as u32;
+        let handle = read_track(c, voice, |t| t.handle);
         gcall(c, PATH_PLAT_SET_VOLUME, [handle, value as u32])?;
     }
     Ok(())

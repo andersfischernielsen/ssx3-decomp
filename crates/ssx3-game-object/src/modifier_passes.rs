@@ -9,6 +9,7 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_flags, set_node_flags};
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, boost_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -56,9 +57,8 @@ const BOOST_TABLE: u32 = 4;
 const NODE_TABLE: u32 = 8;
 const OBJECT_TABLE: u32 = 0xc;
 
-/// Moving object fields.
-const OBJECT_FLAGS: u32 = 0x12;
-const TRANSFORM_CHANGED: u64 = 1;
+/// Bit 0 of a moving object's flags: its transform changed.
+const TRANSFORM_CHANGED: u16 = 1;
 
 /// Moving object methods. The names of the first three are not known.
 const METHOD_78: u32 = 0x78;
@@ -158,9 +158,8 @@ fn update_modifiers(c: &mut Cpu, object: u32) -> Flow {
     call(c, UPDATE_BLOCK, &[block])?;
     let block = block_of(c, object);
     if call(c, HAS_TRANSFORM_CHANGED, &[block])? != 0 {
-        let at = object.wrapping_add(OBJECT_FLAGS);
-        let flags = c.lhu(at);
-        c.sh(at, flags | TRANSFORM_CHANGED);
+        let flags = node_flags(c, object);
+        set_node_flags(c, object, flags | TRANSFORM_CHANGED);
     }
     Ok(())
 }

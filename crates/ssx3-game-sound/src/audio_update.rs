@@ -22,7 +22,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
 use ssx3_game_base::world_painter::{WpMix, read_kind};
 
@@ -75,14 +77,20 @@ const FIXUNSSFSI: u32 = 0x0041_39f8;
 /// `SSXAudioSystem`: the word pointing at the sound manager (the music player starts here too),
 /// the boost sound's handle and its number of users.
 const SYS_AUDIO: u32 = 0x118;
+#[cfg(test)]
 const SYS_BOOST_HANDLE: u32 = 0x59e0;
+#[cfg(test)]
 const SYS_BOOST_USERS: u32 = 0x59e4;
 /// Set while the game's sounds are paused.
+#[cfg(test)]
 const SYS_AUDIO_PAUSED: u32 = 0x5fb4;
 /// The second the last countdown beep check saw.
+#[cfg(test)]
 const SYS_COUNTDOWN_SECOND: u32 = 0x607c;
 /// The music fade: its state and the ticks it has run.
+#[cfg(test)]
 const SYS_MUSIC_FADE_STATE: u32 = 0x6288;
+#[cfg(test)]
 const SYS_MUSIC_FADE_TICKS: u32 = 0x628c;
 const MUSIC_FADING_IN: u64 = 2;
 /// Channel gains: 16 bytes for each group, and one word for each of the ten channels of group 4.
@@ -91,10 +99,13 @@ const SYS_INDEXED_GAINS: u32 = 0x636c;
 const INDEXED_GAIN_GROUP: u64 = 4;
 const INDEXED_GAIN_COUNT: i64 = 10;
 /// The stream the rest of the mix is ducked for (3: none), and whether it was heard playing.
+#[cfg(test)]
 const SYS_DUCK_STREAM: u32 = 0x63d4;
+#[cfg(test)]
 const SYS_DUCK_STREAM_STARTED: u32 = 0x63e0;
 const NO_DUCK_STREAM: u64 = 3;
 /// What the sound system is updating for (6: the race).
+#[cfg(test)]
 const SYS_UPDATE_STATE: u32 = 0x6474;
 const UPDATE_STATE_RACE: u64 = 6;
 
@@ -122,8 +133,6 @@ const MODULE_REPLAY: u32 = 0x28;
 #[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const MODULE_STATE_AIR_UPDATES: u64 = 4;
-/// A replay's state (its first word): 0 is stopped, 1..9 are the playing ones.
-const REPLAY_NOT_PLAYING_FROM: i64 = 10;
 /// The game mode manager: the time limit in ticks and whether it is in force.
 const MODE_TIME_LIMIT: u32 = 0x78;
 const MODE_TIME_LIMIT_ON: u32 = 0x88;
@@ -266,7 +275,7 @@ pub fn ssx_audio_system_update(c: &mut Cpu, this: u64, dt: FpuF32) -> R<u64> {
             // The speech ducking may leave `v0` alone, so from here on it holds what the game has
             // in it before that call: this constant, or what the race part ends with.
             c.g[V0][0] = UPDATE_STATE_RACE;
-            if c.lw(sys.wrapping_add(SYS_UPDATE_STATE)) == UPDATE_STATE_RACE {
+            if sx(read_audio(c, sys, |a| a.audio_update_state) as u32) == UPDATE_STATE_RACE {
                 update_race(c, this)?;
             }
         }
@@ -277,15 +286,16 @@ pub fn ssx_audio_system_update(c: &mut Cpu, this: u64, dt: FpuF32) -> R<u64> {
 /// The part of [`ssx_audio_system_update`] that watches the stream the mix is ducked for.
 fn update_duck_stream(c: &mut Cpu, this: u64) -> R<()> {
     let sys = this as u32;
-    let stream = c.lw(sys.wrapping_add(SYS_DUCK_STREAM));
+    let (stream, started) = read_audio(c, sys, |a| {
+        (sx(a.duck_stream as u32), a.ducked_stream_has_started != 0)
+    });
     if stream == NO_DUCK_STREAM {
         return Ok(());
     }
-    let started = c.lw(sys.wrapping_add(SYS_DUCK_STREAM_STARTED)) != 0;
     let streams = c.lw(sys.wrapping_add(SYS_AUDIO));
     let playing = call_words(c, STREAM_ARRAY_IS_PLAYING, &[streams, stream])? != 0;
     if !started && playing {
-        c.sw(sys.wrapping_add(SYS_DUCK_STREAM_STARTED), 1);
+        with_audio(c, sys, |a| a.ducked_stream_has_started = 1);
     } else if started && !playing {
         c.f[12] = DUCK_END_SCALE.0;
         c.f[13] = DUCK_END_NEXT_SCALE.0;
@@ -297,7 +307,7 @@ fn update_duck_stream(c: &mut Cpu, this: u64) -> R<()> {
 /// The race part of [`ssx_audio_system_update`].
 fn update_race(c: &mut Cpu, this: u64) -> R<()> {
     let sys = this as u32;
-    if c.lw(sys.wrapping_add(SYS_AUDIO_PAUSED)) == 0 {
+    if read_audio(c, sys, |a| a.audio_paused) == 0 {
         call_words(c, UPDATE_MUSIC_FADE_IN, &[this])?;
     }
     call_words(c, UPDATE_TRACKED_SOUNDS, &[this])?;
@@ -320,7 +330,7 @@ fn update_race(c: &mut Cpu, this: u64) -> R<()> {
     ] {
         call_words(c, update, &[this])?;
     }
-    let paused = c.lw(sys.wrapping_add(SYS_AUDIO_PAUSED)) != 0;
+    let paused = read_audio(c, sys, |a| a.audio_paused) != 0;
     let flags = c.lw(gp(c).wrapping_sub(GP_PAUSE_FLAGS));
     c.g[V0][0] = flags;
     if paused {
@@ -417,8 +427,7 @@ pub fn ssx_audio_system_is_replay_playing(c: &mut Cpu) -> R<bool> {
         }
         let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
         let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
-        let state = c.lw(replay) as i64;
-        Ok(state != 0 && state < REPLAY_NOT_PLAYING_FROM)
+        Ok(is_playback(replay_state(c, replay)))
     })
 }
 
@@ -483,10 +492,12 @@ pub fn ssx_audio_system_update_music_fade_in(c: &mut Cpu, this: u64) -> R<u64> {
             c.g[V0][0] = 1;
             return call_words(c, MUSIC_PLAYER_PATH_CMD_A, &[music, PATH_CONTROL_MAX]);
         }
-        if c.lw(sys.wrapping_add(SYS_MUSIC_FADE_STATE)) != MUSIC_FADING_IN {
-            c.sw(sys.wrapping_add(SYS_MUSIC_FADE_STATE), MUSIC_FADING_IN);
-            c.sw(sys.wrapping_add(SYS_MUSIC_FADE_TICKS), 0);
-        }
+        with_audio(c, sys, |a| {
+            if sx(a.music_ramp_state as u32) != MUSIC_FADING_IN {
+                a.music_ramp_state = MUSIC_FADING_IN as i32;
+                a.music_ramp_counter = 0;
+            }
+        });
         let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
         let frames = match call_words(c, GET_RIDER_RATING_TIER, &[this, leader])? {
             1 => FADE_FRAMES[1],
@@ -494,10 +505,10 @@ pub fn ssx_audio_system_update_music_fade_in(c: &mut Cpu, this: u64) -> R<u64> {
             _ => FADE_FRAMES[0],
         };
         let length = tick::ticks_from_frames60(c, frames) as i32;
-        let ticks = c.lw(sys.wrapping_add(SYS_MUSIC_FADE_TICKS)) as i32;
+        let ticks = read_audio(c, sys, |a| a.music_ramp_counter);
         let share = FpuF32::from_i32(ticks).div(FpuF32::from_i32(length));
         let next = if ticks < length { ticks + 1 } else { length };
-        c.sw(sys.wrapping_add(SYS_MUSIC_FADE_TICKS), next as u32 as u64);
+        with_audio(c, sys, |a| a.music_ramp_counter = next);
         let share = share.min(FpuF32::ONE).max(FpuF32::ZERO);
         let control = (share * PATH_CONTROL_MAX_F).to_i32();
         // As above; here it is the next count, also when the stored one stopped at the length.
@@ -516,7 +527,6 @@ pub fn ssx_audio_system_update_music_fade_in(c: &mut Cpu, this: u64) -> R<u64> {
 /// Returns what is left in `v0`: the replay test's result, 0 for another rider, the new number of
 /// users (also when negative, before it is set to zero), or the stop call's result.
 pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<u64> {
-    let users_at = sys.wrapping_add(SYS_BOOST_USERS);
     with_stack(c, 0x30, |c| {
         let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
         if replay != 0 {
@@ -525,22 +535,24 @@ pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R
         if !is_local_player(c, rider) {
             return Ok(0);
         }
-        let users = sx((c.lw(users_at) as u32).wrapping_sub(1));
-        c.sw(users_at, users);
+        let users = with_audio(c, sys, |a| {
+            a.turbo_ref = a.turbo_ref.wrapping_sub(1);
+            sx(a.turbo_ref as u32)
+        });
         if users as i64 > 0 {
             return Ok(users);
         }
         let mut left = users;
         if users == 0 {
             let audio = c.lw(sys.wrapping_add(SYS_AUDIO));
-            let handle = c.lw(sys.wrapping_add(SYS_BOOST_HANDLE));
+            let handle = sx(read_audio(c, sys, |a| a.turbo_handle) as u32);
             let monitor = sx((c.lw(audio as u32) as u32).wrapping_add(BANK_MONITOR));
             c.f[12] = 0;
             // The stop may leave `v0` alone; the game has the sound manager's pointer in it.
             c.g[V0][0] = audio;
             left = call_words(c, BANK_MONITOR_STOP_HANDLE, &[monitor, handle, 1])?;
         }
-        c.sw(users_at, 0);
+        with_audio(c, sys, |a| a.turbo_ref = 0);
         Ok(left)
     })
 }
@@ -556,7 +568,6 @@ pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R
 /// Returns what is left in `v0`, which differs by the way out (the test names each).
 pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64> {
     let sys = this as u32;
-    let second_at = sys.wrapping_add(SYS_COUNTDOWN_SECOND);
     with_stack(c, 0x50, |c| {
         let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
         if replay != 0 {
@@ -588,7 +599,7 @@ pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64>
             return Ok(sx(left as u32));
         }
 
-        let result = if second == c.lw(second_at) as i32 {
+        let result = if second == read_audio(c, sys, |a| a.last_time) {
             (second < 11) as u64
         } else {
             match second {
@@ -597,7 +608,7 @@ pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64>
                 _ => 10,
             }
         };
-        c.sw(second_at, second as u64);
+        with_audio(c, sys, |a| a.last_time = second);
         Ok(result)
     })
 }
@@ -806,6 +817,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use crate::ssx3_ee;
+    use ssx3_game_base::replay::adopt_replay;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x65_0000` ..
@@ -847,8 +859,10 @@ mod tests {
     const RACE: u32 = BASE + 0x8700;
     const RACE_B: u32 = BASE + 0x8800;
     const VIEW: u32 = BASE + 0x8900;
-    const REPLAY: u32 = BASE + 0x8a00;
-    const REPLAY_B: u32 = BASE + 0x8a10;
+    /// Two replays, each 0x688 bytes, past the span the snapshot compares (the sound system
+    /// and its globals fill the span).
+    const REPLAY: u32 = BASE + 0x1_0000;
+    const REPLAY_B: u32 = BASE + 0x1_1000;
     const MODE: u32 = BASE + 0x8b00;
     const AUDIO: u32 = BASE + 0x8c00;
     const PAINT: u32 = BASE + 0x8d00;
@@ -1654,6 +1668,11 @@ mod tests {
         put32(c, REPLAY_B, STATES[(seed / 16 % 9) as usize]);
         let other = pick(r, &STATES);
         put32(c, REPLAY, other);
+        // Half the seeds adopt both replays after their last raw write.
+        if seed % 2 == 1 {
+            adopt_replay(c, REPLAY);
+            adopt_replay(c, REPLAY_B);
+        }
     }
 
     /// Branches: no game, no replay, state 0, 1..9 with both ends, 10 and up, negative (playing).

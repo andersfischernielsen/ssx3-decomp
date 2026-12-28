@@ -7,11 +7,14 @@
 //! stays in guest RAM where the register-level code still reads it, through named
 //! offsets: a cache `+4` the list head, a list node `+4` next and `+8` previous (circular, the
 //! head's previous is the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a
-//! hash entry `+0` the key and `+0xc` the next entry of the bucket (ascending keys); a spatial
-//! hash is eight roots of 0x14 bytes laid out `x * 0x50 + y * 0x28 + z * 0x14` by the sign bits
-//! of a key (`+0` level, `+4/+8/+0xc` the cell, `+0x10` the table of objects); a spatial key is
-//! four words `{level, x, y, z}`; a box is two quadwords, the minimum at `+0` and the maximum at
-//! `+0x10`.
+//! hash entry `+0` the key and `+0xc` the next entry of the bucket (ascending keys); a spatial key
+//! is four words `{level, x, y, z}`; a box is two quadwords, the minimum at `+0` and the maximum
+//! at `+0x10`. The spatial hash and its cells are typed (`ssx3_game_base::nash`: `NashHash`, eight
+//! roots by the sign octant of a key, each a key and the root cell; `NashCell`): the roots and the
+//! cells are read and written through `read_hash`/`with_hash` and `read_cell`. A root's key handed
+//! by address to a callee that reads it through the pointer (`SpatialHash_Remove`'s and
+//! `SpatialHash_Move`'s key of the node) is peeked for the call, and `SpatialKey_ClassifyAABB`
+//! reads its key (a root of the hash for most callers) through a peek.
 //!
 //! Calls the old bodies make through the call table stay calls by address (`gcall`, or the whole
 //! registers with `gcall_wide`): `SphereTree_GetRadius`, `SphereTree_CollideTriangle`,
@@ -61,6 +64,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashCell, NashHash, NashRoot, read_cell, read_hash, with_hash};
 use ssx3_game_base::race::{
     read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
@@ -109,7 +113,9 @@ const TREE_CENTRE: u32 = 0x80;
 /// The size of the scratch frame of `SphereTree_CollideTriangle2Sided` and `SpatialHash_Update`.
 const FRAME_SIZE: u32 = 0xb0;
 
-/// A cell key `{level, x, y, z}`, and a box: the minimum and the maximum quadwords.
+/// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box: the minimum and the maximum
+/// quadwords.
+const KEY_BYTES: u32 = 0x10;
 const KEY_X: u32 = 0x4;
 const KEY_Y: u32 = 0x8;
 const KEY_Z: u32 = 0xc;
@@ -117,10 +123,11 @@ const BOX_MAX: u32 = 0x10;
 const BOX_MAX_Y: u32 = 0x14;
 const BOX_MAX_Z: u32 = 0x18;
 
-/// The spatial hash roots: `{level, x, y, z, table}` of 0x14 bytes, laid out by the sign bits.
+/// Test fixtures: a root's table of objects (its cell, `+0x10`), 11 words that are all zero when
+/// it is empty.
+#[cfg(test)]
 const ROOT_TABLE: u32 = 0x10;
-const ROOT_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
-/// A root's table of objects: 11 words that are all zero when it is empty.
+#[cfg(test)]
 const TABLE_WORDS: u32 = 11;
 
 /// Floats at negative offsets from `gp`: the margin of the classification, the size factor of
@@ -446,6 +453,16 @@ impl Key {
             (self.z as u32) >> 31,
         ]
     }
+
+    /// The sign octant of the cell: the index of the root that holds it.
+    pub fn octant(self) -> u32 {
+        octant(self.signs())
+    }
+}
+
+/// The sign octant of sign bits `[x, y, z]`: `4 * x + 2 * y + z`.
+pub(crate) fn octant(signs: [u32; 3]) -> u32 {
+    signs[0] * 4 + signs[1] * 2 + signs[2]
 }
 
 pub(crate) fn put_key(c: &mut Cpu, at: u32, k: Key) {
@@ -475,18 +492,21 @@ fn spatial_key_classify_aabb(c: &mut Cpu, cell: u32, aabb: u32) -> u32 {
     classify_box(c, cell, min, max)
 }
 
-/// The box `min`..`max` against the cell whose key is at `cell`: 1 when the box is outside the
-/// cell (grown by the margin), 2 when it is not inside the cell's upper half-open range, else 0
-/// (it touches the cell's upper corner exactly: the last test of the old body, on z, is not made).
+/// The box `min`..`max` against the cell whose key is at `cell` (see [`classify_key`]). The key
+/// is usually a root of the typed hash, so its words are read through a peek.
 pub(crate) fn classify_box(c: &mut Cpu, cell: u32, min: [FpuF32; 3], max: [FpuF32; 3]) -> u32 {
-    let x = rd32(c, cell.wrapping_add(KEY_X)) as i32;
-    let level = rd32(c, cell) as i32;
-    let size = cell_size(level);
+    let key = c.peek_span(cell, KEY_BYTES, |c| get_key(c, cell));
+    classify_key(c, key, min, max)
+}
+
+/// The box `min`..`max` against the cell of `key`: 1 when the box is outside the cell (grown by
+/// the margin), 2 when it is not inside the cell's upper half-open range, else 0 (it touches the
+/// cell's upper corner exactly: the last test of the old body, on z, is not made).
+pub(crate) fn classify_key(c: &mut Cpu, key: Key, min: [FpuF32; 3], max: [FpuF32; 3]) -> u32 {
+    let size = cell_size(key.level);
     let g = gp(c);
     let margin = rdf(c, g.wrapping_sub(GP_CLASSIFY_MARGIN));
-    let y = rd32(c, cell.wrapping_add(KEY_Y)) as i32;
-    let z = rd32(c, cell.wrapping_add(KEY_Z)) as i32;
-    let at = [x, y, z];
+    let at = [key.x, key.y, key.z];
     let lo = at.map(|v| (FpuF32::from_i32(v) - margin) * size);
     let hi = at.map(|v| (FpuF32::from_i32(v.wrapping_add(1)) + margin) * size);
     if (0..3).any(|i| max[i].lt(lo[i]) || hi[i].lt(min[i])) {
@@ -648,58 +668,58 @@ pub fn spatial_key_from_aabb_value(c: &mut Cpu, min: [u32; 3], max: [u32; 3]) ->
     Ok(k)
 }
 
-/// The root of the spatial hash for the sign bits of a key.
+/// The address of the root of the spatial hash `this` for the sign bits of a key (the root's key
+/// is its first 16 bytes): what the old bodies hand the hash's callees.
 pub(crate) fn root_address(this: u32, signs: [u32; 3]) -> u32 {
-    this.wrapping_add(signs[0].wrapping_mul(ROOT_STRIDE[0]))
-        .wrapping_add(signs[1].wrapping_mul(ROOT_STRIDE[1]))
-        .wrapping_add(signs[2].wrapping_mul(ROOT_STRIDE[2]))
+    this.wrapping_add(NashHash::root_offset(octant(signs)))
 }
 
-/// Remove the object from the root's table (with the key it was put in with), and free the
-/// table when it is left empty. `ty` and `node` are the whole registers the caller got.
-fn remove_from_root(c: &mut Cpu, root: u32, ty: u64, node: u64, key: u32) -> R<()> {
-    remove_from_table(c, root, ty, node, key)?;
-    free_empty_table(c, root)
+/// Remove the object from the table of the hash's root `octant` (with the key it was put in
+/// with), and free the table when it is left empty. `ty` and `node` are the whole registers the
+/// caller got.
+fn remove_from_root(c: &mut Cpu, hash: u32, octant: u32, ty: u64, node: u64, key: u32) -> R<()> {
+    remove_from_table(c, hash, octant, ty, node, key)?;
+    free_empty_table(c, hash, octant)
 }
 
-/// Remove the object from the root's table, which can stay empty.
-pub(crate) fn remove_from_table(c: &mut Cpu, root: u32, ty: u64, node: u64, key: u32) -> R<()> {
-    let table = rd32(c, root.wrapping_add(ROOT_TABLE));
+/// Remove the object from the table of the hash's root `octant`, which can stay empty.
+/// `SpatialHash_Remove` gets the root's address in `t0` and reads its key through it: peeked.
+pub(crate) fn remove_from_table(
+    c: &mut Cpu,
+    hash: u32,
+    octant: u32,
+    ty: u64,
+    node: u64,
+    key: u32,
+) -> R<()> {
+    let table = read_hash(c, hash, |h| h.roots[octant as usize].cell);
+    let root = hash.wrapping_add(NashHash::root_offset(octant));
     c.g[T0][0] = sx(root);
-    gcall_wide(c, SPATIAL_HASH_REMOVE, [sx(table), ty, node, sx(key)])
+    c.peek_span(root, KEY_BYTES, |c| {
+        gcall_wide(c, SPATIAL_HASH_REMOVE, [sx(table), ty, node, sx(key)])
+    })
 }
 
-/// Free the root's table if nothing is left in it.
-pub(crate) fn free_empty_table(c: &mut Cpu, root: u32) -> R<()> {
-    let table = rd32(c, root.wrapping_add(ROOT_TABLE));
-    let mut empty = true;
-    for i in 0..TABLE_WORDS {
-        if rd32(c, table.wrapping_add(4 * i)) != 0 {
-            empty = false;
-            break;
-        }
-    }
-    if empty {
+/// Free the table of the hash's root `octant` if nothing is left in it.
+pub(crate) fn free_empty_table(c: &mut Cpu, hash: u32, octant: u32) -> R<()> {
+    let o = octant as usize;
+    let table = read_hash(c, hash, |h| h.roots[o].cell);
+    if read_cell(c, table, NashCell::is_empty) {
         gcall(c, BUILTIN_DELETE, [table])?;
-        wr32(c, root.wrapping_add(ROOT_TABLE), 0);
+        with_hash(c, hash, |h| h.roots[o].cell = 0);
     }
     Ok(())
 }
 
 /// Whether the root's cell (at its level) holds the key's cell: the root is at least as coarse
 /// and the key's cell shifted up to the root's level is the root's.
-fn root_holds(c: &mut Cpu, root: u32, key: Key) -> bool {
-    let d = rd32(c, root).wrapping_sub(key.level as u32) as i32;
+pub(crate) fn root_holds(root: &NashRoot, key: Key) -> bool {
+    let d = root.level.wrapping_sub(key.level);
     if d < 0 {
         return false;
     }
     let shift = (d as u32) & 31;
-    let want = [
-        rd32(c, root.wrapping_add(KEY_X)),
-        rd32(c, root.wrapping_add(KEY_Y)),
-        rd32(c, root.wrapping_add(KEY_Z)),
-    ];
-    [key.x >> shift, key.y >> shift, key.z >> shift].map(|v| v as u32) == want
+    [key.x >> shift, key.y >> shift, key.z >> shift] == root.xyz
 }
 
 /// `SpatialHash_Update(this, type, node, new box, old box)`: put the object in the cell of its
@@ -727,17 +747,24 @@ fn spatial_hash_update(
         if old == new {
             return Ok(());
         }
+        let new_octant = new.octant();
         let new_root = root_address(this, new.signs());
         if old.signs() != new.signs() {
-            remove_from_root(c, root_address(this, old.signs()), ty, node, old_at)?;
+            remove_from_root(c, this, old.octant(), ty, node, old_at)?;
             gcall_wide(c, SPATIAL_HASH_INSERT, [sx(new_root), ty, node, sx(new_at)])?;
-        } else if root_holds(c, new_root, new) {
-            let table = rd32(c, new_root.wrapping_add(ROOT_TABLE));
+            return Ok(());
+        }
+        let root = read_hash(c, this, |h| h.roots[new_octant as usize]);
+        if root_holds(&root, new) {
             c.g[T0][0] = sx(new_at);
             c.g[T1][0] = sx(new_root);
-            gcall_wide(c, SPATIAL_HASH_MOVE, [sx(table), ty, node, sx(old_at)])?;
+            // `SpatialHash_Move` reads the root's key (`t1`, the key of its node) through the
+            // pointer.
+            c.peek_span(new_root, KEY_BYTES, |c| {
+                gcall_wide(c, SPATIAL_HASH_MOVE, [sx(root.cell), ty, node, sx(old_at)])
+            })?;
         } else {
-            remove_from_root(c, new_root, ty, node, old_at)?;
+            remove_from_root(c, this, new_octant, ty, node, old_at)?;
             gcall_wide(c, SPATIAL_HASH_INSERT, [sx(new_root), ty, node, sx(new_at)])?;
         }
         Ok(())

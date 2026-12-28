@@ -42,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,6 +59,7 @@ const TEX_FLIP_SIGNAL: u32 = 0x0035_f598;
 
 /// The world object's v-table word, its node reference (an instance node) and the node's flags.
 const OBJ_VTABLE: u32 = 0xc;
+#[cfg(test)]
 const WORLD_NODE_REF: u32 = 0x18;
 const NODE_FLAGS: u32 = 0x8;
 /// The v-table's destructor `(this, flags)`: the `this` adjustment halfword at the slot, the
@@ -145,17 +147,17 @@ pub fn world_obj_kill_restorable(c: &mut Cpu, this: u64, run_script: u64) -> R<(
         return Ok(());
     }
     let this32 = this as u32;
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let flags = rd32(c, at(node, NODE_FLAGS));
     wr32(c, at(node, NODE_FLAGS), flags & KEEP_FLAGS);
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let flags = rd32(c, at(node, NODE_FLAGS));
     wr32(
         c,
         at(node, NODE_FLAGS),
         flags | ((flags as i32) >> 16) as u32,
     );
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let flags = rd32(c, at(node, NODE_FLAGS));
     wr32(c, at(node, NODE_FLAGS), flags | KILLED_FLAG);
     if this != 0 {

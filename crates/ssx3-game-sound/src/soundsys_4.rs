@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -72,20 +73,13 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 /// (`+0x57f8`..`+0x5818`) and the DJ intro words (`+0x5774`/`+0x5778`).
 const SYS_STREAM: u32 = 0x118;
 const SYS_SPEECH: u32 = 0x5560;
+#[cfg(test)]
 const SYS_DJ_INTRO_PENDING: u32 = 0x5774;
+#[cfg(test)]
 const SYS_DJ_INTRO_SED: u32 = 0x5778;
+#[cfg(test)]
 const SYS_SECTION_SPEECH_ACTIVE: u32 = 0x5818;
-const PENDING_SPEECH_FIELDS: [u32; 14] = [
-    0x5788, 0x5740, 0x5744, 0x574c, 0x5750, 0x5754, 0x5758, 0x5760, 0x5768, 0x576c, 0x5770, 0x5774,
-    0x577c, 0x5784,
-];
-const RR_PENDING: u32 = 0x57f8;
-const RR_FINISHED: u32 = 0x57fc;
-const RR_LAST: u32 = 0x5800;
-const RR_ACC_A: u32 = 0x5804;
-const RR_ACC_B: u32 = 0x5808;
-const RR_ALT: u32 = 0x580c;
-const RR_TRACK: u32 = 0x5810;
+#[cfg(test)]
 const RR_POSITION: u32 = 0x5814;
 const TRACK_OBJ_EVENT_ARG: u32 = 0x128;
 const TRACK_OBJ_TRACK_ARG: u32 = 0x114;
@@ -188,10 +182,10 @@ pub fn ssx_audio_system_play_dj_song_intro(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, DJ_SAY_20E5, [this, 0, 0])?;
     let speech = this.wrapping_add(SYS_SPEECH);
     gcall(c, SPEECH_SYSTEM_CANCEL_PENDING, [speech, 0])?;
-    wr32(c, this.wrapping_add(SYS_DJ_INTRO_PENDING), 1);
+    with_audio(c, this, |a| a.song_announce_pending = 1);
     let song = this.wrapping_add(SYS_STREAM);
     let sed = call4(c, MUSIC_PLAYER_GET_SELECTED_SONG_SED, [sx(song), 0, 0, 0])?;
-    wr32(c, this.wrapping_add(SYS_DJ_INTRO_SED), sed as u32);
+    with_audio(c, this, |a| a.song_announce_num = sed as i32);
     Ok(())
 }
 
@@ -453,26 +447,39 @@ pub fn ssx_audio_system_is_race_type9_to11(c: &mut Cpu) -> R<u32> {
 /// `void SSXAudioSystem_ClearPendingSpeech(this)` (0x2a4550): zeroes the fourteen pending-speech
 /// words.
 pub fn ssx_audio_system_clear_pending_speech(c: &mut Cpu, this: u32) {
-    for off in PENDING_SPEECH_FIELDS {
-        wr32(c, this.wrapping_add(off), 0);
-    }
+    with_audio(c, this, |a| {
+        a.rider_remark_pending = 0;
+        a.pending_line_8422 = 0;
+        a.pending_place_line = 0;
+        a.pending_between_events_line = 0;
+        a.pending_between_events_line2 = 0;
+        a.pending_bonus_between_events_line = 0;
+        a.pending_location_part_line = 0;
+        a.pending_other_line = 0;
+        a.pending_choice_line = 0;
+        a.pending_peak_line_8378 = 0;
+        a.pending_location_line = 0;
+        a.song_announce_pending = 0;
+        a.pending_line_8492 = 0;
+        a.pending_peak_line_8491 = 0;
+    });
 }
 
 /// `void SSXAudioSystem_ResetRaceResultState(self, int flag)` (0x2a4590): clear the race-result
 /// state; the "no result yet" cells become -1 (and `+0x580c` when `flag`), the position 0x17.
 pub fn ssx_audio_system_reset_race_result_state(c: &mut Cpu, this: u32, flag: u64) {
-    let minus_one = 0xffff_ffffu32;
-    let base = this;
-    wr32(c, base.wrapping_add(RR_PENDING), 0);
-    wr32(c, base.wrapping_add(RR_FINISHED), 0);
-    wr32(c, base.wrapping_add(RR_ACC_A), 0);
-    wr32(c, base.wrapping_add(RR_ACC_B), 0);
-    wr32(c, base.wrapping_add(RR_LAST), minus_one);
-    wr32(c, base.wrapping_add(RR_TRACK), minus_one);
-    if flag != 0 {
-        wr32(c, base.wrapping_add(RR_ALT), minus_one);
-    }
-    wr32(c, base.wrapping_add(RR_POSITION), 0x17);
+    with_audio(c, this, |a| {
+        a.event_result_pending = 0;
+        a.event_finished = 0;
+        a.event_result_frags = 0;
+        a.event_result_uber_tricks = 0;
+        a.event_result_place = -1;
+        a.event_result_location = -1;
+        if flag != 0 {
+            a.last_event_result_line = -1;
+        }
+        a.last_transport_track = 0x17;
+    });
 }
 
 /// `void SSXAudioSystem_RecordRaceResult(self)` (0x2a45c0): when the current race event is
@@ -525,25 +532,27 @@ pub fn ssx_audio_system_store_race_result(
     }
 
     let base_a: u32 = if early {
-        rd32(c, this.wrapping_add(RR_ACC_A))
+        read_audio(c, this, |a| a.event_result_frags) as u32
     } else {
-        wr32(c, this.wrapping_add(RR_PENDING), 1);
+        with_audio(c, this, |a| a.event_result_pending = 1);
         if flags != 0 && c.lw(state) == 3 {
-            wr32(c, this.wrapping_add(RR_FINISHED), 1);
+            with_audio(c, this, |a| a.event_finished = 1);
         }
-        wr32(c, this.wrapping_add(RR_LAST), source);
+        with_audio(c, this, |a| a.event_result_place = source as i32);
         let module = call4(c, GET_GAME_MODULE, [0, 0, 0, 0])?;
         let iface = call4(c, BE_GET_INTERFACE, [module, 0, 0, 0])?;
         let info = call4(c, GET_TRACK_INFO, [iface, 0, 0, 0])?;
         let track = rd32(c, info as u32);
-        wr32(c, this.wrapping_add(RR_TRACK), track);
-        rd32(c, this.wrapping_add(RR_ACC_A))
+        with_audio(c, this, |a| a.event_result_location = track as i32);
+        read_audio(c, this, |a| a.event_result_frags) as u32
     };
-    let base_b = rd32(c, this.wrapping_add(RR_ACC_B));
+    let base_b = read_audio(c, this, |a| a.event_result_uber_tricks) as u32;
     let next_a = base_a.wrapping_add(add_a);
     let next_b = base_b.wrapping_add(add_b);
-    wr32(c, this.wrapping_add(RR_ACC_A), next_a);
-    wr32(c, this.wrapping_add(RR_ACC_B), next_b);
+    with_audio(c, this, |a| {
+        a.event_result_frags = next_a as i32;
+        a.event_result_uber_tricks = next_b as i32;
+    });
     Ok(())
 }
 
@@ -554,7 +563,7 @@ pub fn ssx_audio_system_has_track_changed(c: &mut Cpu, this: u32) -> R<u32> {
     let iface = call4(c, BE_GET_INTERFACE, [inst, 0, 0, 0])?;
     let info = call4(c, GET_TRACK_INFO, [iface, 0, 0, 0])?;
     let track = c.lw(info as u32);
-    let saved = c.lw(this.wrapping_add(RR_POSITION));
+    let saved = sx(read_audio(c, this, |a| a.last_transport_track) as u32);
     if track == saved {
         return Ok(0);
     }
@@ -567,7 +576,7 @@ pub fn ssx_audio_system_has_track_changed(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void SSXAudioSystem_StartSectionSpeechTimer(self)` (0x2a49e8): mark the section speech
 /// active and arm the bank monitor's 30 s timer.
 pub fn ssx_audio_system_start_section_speech_timer(c: &mut Cpu, this: u32) -> R<()> {
-    wr32(c, this.wrapping_add(SYS_SECTION_SPEECH_ACTIVE), 1);
+    with_audio(c, this, |a| a.scripted_dj_line = 1);
     let stream = rd32(c, this.wrapping_add(SYS_STREAM));
     let timer_arg = c.ld(TIMER_CONST_SECTION);
     let inner = rd32(c, stream);
@@ -598,10 +607,13 @@ pub fn ssx_audio_system_stop_speech_on_reset(c: &mut Cpu, this: u32) -> R<()> {
 /// `void CrowdAudio_InitSampleList(list)` (0x2a4ba8): clear the list's count and its five
 /// per-category buckets.
 pub fn crowd_audio_init_sample_list(c: &mut Cpu, this: u32) {
-    wr32(c, this, 0);
-    for i in (1..=5u32).rev() {
-        wr32(c, this.wrapping_add(i * 4), 0);
-    }
+    // The list is a `tCrowdEventData` of the audio system: raw writes through a window.
+    c.lend_at(&[this], |c| {
+        wr32(c, this, 0);
+        for i in (1..=5u32).rev() {
+            wr32(c, this.wrapping_add(i * 4), 0);
+        }
+    });
 }
 
 /// `void CrowdAudio_DeleteSampleList(list, flags)` (0x2a4be0): free the sample list and, when
@@ -617,7 +629,8 @@ pub fn crowd_audio_delete_sample_list(c: &mut Cpu, this: u32, flags: u64) -> R<(
 /// `void* CrowdAudio_PickRandomSample(list)` (0x2a4ca0): a random entry of the sample list, or
 /// 0 when the list is empty.
 pub fn crowd_audio_pick_random_sample(c: &mut Cpu, list: u32) -> R<u64> {
-    let count = c.lw(list);
+    // The list is a `tCrowdEventData` of the audio system: raw reads through a window.
+    let count = c.peek_at(&[list], |c| c.lw(list));
     if count == 0 {
         return Ok(0);
     }
@@ -625,7 +638,8 @@ pub fn crowd_audio_pick_random_sample(c: &mut Cpu, list: u32) -> R<u64> {
     let n = count as u32;
     let rem = r % n;
     let idx = sx(list.wrapping_add(rem.wrapping_shl(2)));
-    let sample = c.lw((idx as u32).wrapping_add(4));
+    let at = (idx as u32).wrapping_add(4);
+    let sample = c.peek_at(&[list, at], |c| c.lw(at));
     Ok(sample)
 }
 

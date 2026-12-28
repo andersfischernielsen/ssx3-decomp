@@ -23,7 +23,9 @@
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::fx_buffers::AirStreamerSegs;
 use crate::ps2f::FpuF32;
+use crate::vfx_state::{EFFECTS, with_vfx_man};
 use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -374,6 +376,8 @@ pub fn c_air_streamer_fx_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u6
                 0,
             ],
         )?;
+        // The segments are typed state from their allocation on (before the Reset).
+        c.object::<AirStreamerSegs>(alloc as u32);
         with_air_streamer_fx(c, this, |x| x.stream_buf = alloc as u32);
         c.lend_span(this, AIR_FX_LEN, |c| {
             call_full(c, AIR_STREAMER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])
@@ -392,18 +396,12 @@ pub fn visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let rs = rd32(c, gp.wrapping_add(GP_RENDER_STATE_TABLE));
-    wr32(c, this, 0);
+    with_vfx_man(c, this, |m| m.effects = [0; EFFECTS]);
     wr32(
         c,
         this.wrapping_add(VFX_MAN_VPTR),
         VISUAL_EFFECTS_MAN_VTABLE,
     );
-    for off in (0x04u32..=0x18).step_by(4) {
-        wr32(c, this.wrapping_add(off), 0);
-    }
-    for off in (0x1cu32..=0x40).step_by(4) {
-        wr32(c, this.wrapping_add(off), 0);
-    }
     wr32(c, gp.wrapping_add(GP_GLOW_FLAGS), 0x37);
     wr32(c, gp.wrapping_add(GP_GLOW_BLEND), 0x30);
     wr32(c, gp.wrapping_add(GP_VISUAL_EFFECTS_MAN), this);
@@ -468,6 +466,11 @@ pub fn c_air_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
 
 // --- PS2VisualEffectsMan_ctor (0x002f0548). --------------------------------------------------
 
+/// Store effect pointer `field / 4` of the manager.
+fn set_effect(c: &mut Cpu, this: u32, field: u32, obj: u32) {
+    with_vfx_man(c, this, |m| m.effects[(field / 4) as usize] = obj);
+}
+
 /// `PS2VisualEffectsMan* PS2VisualEffectsMan_ctor(PS2VisualEffectsMan* self)` (0x2f0548): the
 /// base `VisualEffectsMan_ctor`, the PS2 v-table at `+0x44`, then the 17 owned objects:
 /// 15 four-byte v-table-only allocations, `DetailSystem` at `+0x18` and `PathArrow` at `+0x40`.
@@ -487,11 +490,11 @@ pub fn ps2_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     )?;
     for (vtable, name, field) in VFX_PARTS_BEFORE_DETAIL {
         wr32(c, obj as u32, vtable);
-        wr32(c, this.wrapping_add(field), obj as u32);
+        set_effect(c, this, field, obj as u32);
         obj = call_full(c, EA_MEM_ALLOC_NAMED, [4, name as u64, 0, 0, 0, 0, 0, 0])?;
     }
     let detail = call_full(c, DETAIL_SYSTEM_CTOR, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(c, this.wrapping_add(0x18), detail as u32);
+    set_effect(c, this, 0x18, detail as u32);
     let mut obj = call_full(
         c,
         EA_MEM_ALLOC_NAMED,
@@ -499,11 +502,11 @@ pub fn ps2_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     )?;
     for (vtable, name, field) in VFX_PARTS_AFTER_DETAIL {
         wr32(c, obj as u32, vtable);
-        wr32(c, this.wrapping_add(field), obj as u32);
+        set_effect(c, this, field, obj as u32);
         obj = call_full(c, EA_MEM_ALLOC_NAMED, [4, name as u64, 0, 0, 0, 0, 0, 0])?;
     }
     let path = call_full(c, PATH_ARROW_CTOR, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(c, this.wrapping_add(0x40), path as u32);
+    set_effect(c, this, 0x40, path as u32);
     Ok(this_full)
 }
 

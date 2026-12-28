@@ -2,6 +2,8 @@
 //! each struct survives only as its view, written back at the RAM dump, at a free and after
 //! each side of a boundary test.
 
+use ssx3_game_base::audio::MemberFn;
+
 ssx3_ee_rt::guest_struct! {
     /// One listener's nearby-emitter list of `cWorldSound` (0x120 bytes at the sound object and
     /// again at `+0x120`): how many emitters are near, their ids, and the position the list was
@@ -29,15 +31,20 @@ pub fn world_sound_list_entry(c: &mut ssx3_ee_rt::Cpu, list: u32, i: u32) -> u32
 ssx3_ee_rt::guest_struct! {
     /// One playing sound of the bank monitor (`BankMonitorInstance`, 0xc0 bytes; 64 of them in
     /// one allocation behind the monitor, adopted one by one at `base + i * 0xc0`). What plays
-    /// it (`kind`: 0 free, 1 voice, 2 MIDI, 3 stream), its driver handle, and the pan, pitch
-    /// and volume last sent. Floats keep their bits. The play-parameter words at
-    /// `+0x14..+0x54` and `+0x6c` have no reader outside the driver's parameter copy and keep
-    /// their bytes.
+    /// it (`kind`: 0 free, 1 voice, 2 MIDI, 3 stream), its driver handle, what it plays (the
+    /// bank and sample, or a stream and its name), where it is, its per-frame callback, and the
+    /// pan, pitch and volume last sent. Floats keep their bits. The rest of a stream's name
+    /// (`+0x14..+0x50`) stays guest bytes: `strcpy` writes it (in a lent span) and nothing reads
+    /// it back.
     pub struct BankMonitorInstance: 0xc0 {
         0x00 => pub kind: u32,
         0x04 => pub handle: u32,
         0x08 => pub playing: u32,
         0x0c => pub bank: u32,
+        0x10 =>
+            /// The sample: a voice's patch, a MIDI player's sequence
+            /// (`SoundRequest_SetBankSample`). A stream's name starts here instead.
+            pub sample: u32,
         0x50 => pub stream_offset: u32,
         0x54 => pub fading: u32,
         0x58 => pub locked: u32,
@@ -45,6 +52,10 @@ ssx3_ee_rt::guest_struct! {
         0x60 => pub gain_ptr: u32,
         0x64 => pub volume: u32,
         0x68 => pub position: u32,
+        0x70 =>
+            /// The copy of a static source's position (`mPosStatic`); `position` then points
+            /// here.
+            pub source: [u32; 4],
         0x80 => pub owner: u32,
         0x84 => pub player: u32,
         0x88 => pub radius: u32,
@@ -55,11 +66,44 @@ ssx3_ee_rt::guest_struct! {
         0x9c => pub close_on_end: u32,
         0xa0 => pub word_a0: u32,
         0xa4 => pub word_a4: u32,
+        0xa8 =>
+            /// The per-frame callback, `(audio system->*callback)(instance, dt)`
+            /// (`SSXAudioSystem_UpdateBankMonitorInstance`), taken from the play options.
+            pub callback: MemberFn,
         0xb0 => pub sent_pitch: u32,
         0xb4 => pub sent_volume: u32,
         0xb8 => pub sent_pan: u32,
     }
-    skip [(0x10, 0x40), (0x70, 0x10), (0xa8, 0x8)]
+    skip [(0x14, 0x3c)]
+}
+
+/// The offset of [`BankMonitorInstance::source`].
+pub const INSTANCE_SOURCE: u32 = 0x70;
+
+/// The pointer to a member function stored as the two words `lo` (delta, index) and `hi` (the
+/// function), as the play options' table holds it outside the typed audio system.
+pub fn member_fn_from_words(lo: u32, hi: u32) -> MemberFn {
+    let mut bytes = [0u8; 8];
+    bytes[..4].copy_from_slice(&lo.to_le_bytes());
+    bytes[4..].copy_from_slice(&hi.to_le_bytes());
+    <MemberFn as ssx3_ee_rt::guest_struct::GuestField>::from_le(&bytes)
+}
+
+/// The source position (x, y, z bit patterns) of the instance `inst` whose `position` pointer
+/// is `pos`: its own copy, typed, when the pointer points there; otherwise the caller's
+/// position, often a rider's own, read through a window.
+pub fn instance_source(c: &mut ssx3_ee_rt::Cpu, inst: u32, pos: u32) -> [u32; 3] {
+    if pos == inst.wrapping_add(INSTANCE_SOURCE) {
+        let s = c.read_object::<BankMonitorInstance, _>(inst, |i| i.source);
+        return [s[0], s[1], s[2]];
+    }
+    c.peek_at(&[pos], |c| {
+        [
+            crate::guest::Addr(pos).read_u32(c),
+            crate::guest::Addr(pos.wrapping_add(4)).read_u32(c),
+            crate::guest::Addr(pos.wrapping_add(8)).read_u32(c),
+        ]
+    })
 }
 
 ssx3_ee_rt::guest_struct! {
@@ -243,6 +287,12 @@ mod tests {
         assert_eq!(super::WorldSoundList::SIZE, 0x120);
         super::BankMonitorInstance::check_layout();
         assert_eq!(super::BankMonitorInstance::SIZE, 0xc0);
+    }
+
+    #[test]
+    fn a_member_from_words_takes_delta_index_and_function() {
+        let m = super::member_fn_from_words(0xffff_0004, 0x0029_e4a0);
+        assert_eq!((m.delta, m.index, m.pfn), (4, -1, 0x0029_e4a0));
     }
 
     #[test]

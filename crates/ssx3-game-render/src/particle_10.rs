@@ -39,6 +39,7 @@ use crate::waits::{At, pass_to_event};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{read_dyn_emitter, with_dyn_emitter};
 
 type R<T> = Result<T, Unwound>;
 
@@ -99,15 +100,16 @@ const DEFER_6AED0: u32 = 0x2ed0;
 const GP_SPR_FREE: u32 = 0x2a94;
 
 /// Dynamic emitter fields.
+#[cfg(test)]
 const EM_TEX_BASE: u32 = 0x04;
+#[cfg(test)]
 const EM_KIND: u32 = 0x08;
+#[cfg(test)]
 const EM_FRAME: u32 = 0x10;
+#[cfg(test)]
 const EM_ACTIVE: u32 = 0x174;
+#[cfg(test)]
 const EM_PARTICLES: u32 = 0x1e0;
-const EM_RS: u32 = 0x1e4;
-const EM_RS_FLAGS_A: u32 = 0x1e8;
-const EM_RS_FLAGS_B: u32 = 0x1ec;
-const EM_RS_TEX: u32 = 0x1f4;
 const KIND_BLEND: u32 = 0x0044_b420;
 
 /// Particle context and render-state stack.
@@ -417,16 +419,21 @@ pub fn defer_man_reset_frame(c: &mut Cpu, dm: u32) -> R<()> {
 /// read at `+0x1f4`, and the masked blend word).
 pub fn dynamic_emitter_render(c: &mut Cpu, em_full: u64, blend: u32) -> R<()> {
     let em = em_full as u32;
-    if c.lw(em.wrapping_add(EM_ACTIVE)) == 0 {
-        return Ok(());
-    }
-    if c.lw(em.wrapping_add(EM_PARTICLES)) == 0 {
+    let (active, particles, time, base, kind) = read_dyn_emitter(c, em, |d| {
+        (
+            d.enabled,
+            d.enabled_count,
+            d.current_flip_texture,
+            d.texture_id as u32,
+            d.blend_mode,
+        )
+    });
+    if active == 0 || particles == 0 {
         return Ok(());
     }
     let gp = c.g[GP][0] as u32;
     let ctx = c.lw(gp.wrapping_add(PT_CTX)) as u32;
-    let frame = FpuF32(c.bus.read32(em.wrapping_add(EM_FRAME))).to_i32() as u32;
-    let base = c.lw(em.wrapping_add(EM_TEX_BASE)) as u32;
+    let frame = FpuF32(time.to_bits()).to_i32() as u32;
     let index = base.wrapping_add(frame);
     let tex = c.lw(ctx
         .wrapping_add(PT_TEX_IDS)
@@ -435,23 +442,32 @@ pub fn dynamic_emitter_render(c: &mut Cpu, em_full: u64, blend: u32) -> R<()> {
         return Ok(());
     }
 
-    let kind = c.lw(em.wrapping_add(EM_KIND)) as u32;
     let mode = c.lw(KIND_BLEND.wrapping_add(kind.wrapping_shl(2))) as u32;
-    let flags_a = c.lw(em.wrapping_add(EM_RS_FLAGS_A)) as u32;
-    let flags_b = c.lw(em.wrapping_add(EM_RS_FLAGS_B)) as u32;
-    let new_a = (flags_a & !0x7c) | ((mode << 2) & 0x7c);
     let masked_blend = (blend << 5) & 0x3e0;
-    let new_b = (flags_b & !0x3e0) | masked_blend;
-    c.sw(em.wrapping_add(EM_RS_FLAGS_A), new_a as u64);
-    c.sw(em.wrapping_add(EM_RS_FLAGS_B), new_b as u64);
-    c.sh(em.wrapping_add(EM_RS_TEX), tex);
+    // Patch the layer, blend and texture bits; the render state is the patched draw state.
+    let (state, state_word) = with_dyn_emitter(c, em, |d| {
+        d.draw_bits[1] = (d.draw_bits[1] & !0x7c) | ((mode << 2) & 0x7c);
+        d.draw_bits[2] = (d.draw_bits[2] & !0x3e0) | masked_blend;
+        d.draw_ids[0] = tex as u16;
+        let mut state = [0u8; RS_SIZE as usize];
+        for (k, w) in d.draw_bits.iter().enumerate() {
+            state[4 * k..4 * k + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        state[0x10..0x12].copy_from_slice(&d.draw_ids[0].to_le_bytes());
+        state[0x12..0x14].copy_from_slice(&d.draw_ids[1].to_le_bytes());
+        let word = u32::from_le_bytes(state[0x10..0x14].try_into().expect("word"));
+        (state, word as u64)
+    });
 
     let top = c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32;
     let _ = copy_render_state(c, top, top.wrapping_add(RS_SIZE));
     let top = c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32;
     let new_top = top.wrapping_add(RS_SIZE);
     c.sw(ctx.wrapping_add(PT_RS_TOP), new_top as u64);
-    let state_word = copy_render_state(c, em.wrapping_add(EM_RS), new_top);
+    let q = |at: usize| u64::from_le_bytes(state[at..at + 8].try_into().expect("qword"));
+    wr64_unaligned(c, new_top, q(0));
+    wr64_unaligned(c, new_top.wrapping_add(8), q(8));
+    c.sw(new_top.wrapping_add(RS_WORD), state_word);
 
     let vt = c.lw(ctx.wrapping_add(PT_VTABLE)) as u32;
     let delta = c.lh(vt.wrapping_add(PT_VT_DRAW)) as u32;

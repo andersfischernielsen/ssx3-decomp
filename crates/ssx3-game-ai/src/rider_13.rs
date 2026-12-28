@@ -30,6 +30,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
 use ssx3_game_base::anim::{read_sequence, with_anim, with_sequence};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{GameModule, OverlapList, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -83,6 +84,7 @@ const BOUNDS: u32 = 0x400;
 const COUNTER_A30: u32 = 0xa30;
 const POSITION: u32 = 0x110;
 const APP_MODULE: u32 = 0x84;
+#[cfg(test)]
 const TREE_STAMP: u32 = 0xa0;
 const CONTROL_MODE: u32 = 0x70;
 const DEFAULT_MODEL_OFFSET: u32 = 0x0050_0000 - 0xee0;
@@ -605,7 +607,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         let module = rd32(c, app + APP_MODULE);
         let list_stamp = c.read_object::<OverlapList, _>(list, |l| l.deletions);
         let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
-        let tree_stamp = rd32(c, tree + TREE_STAMP);
+        let tree_stamp = read_hash(c, tree, |h| h.removals);
         if list_stamp != tree_stamp {
             true
         } else {

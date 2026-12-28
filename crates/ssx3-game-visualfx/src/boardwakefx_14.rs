@@ -21,11 +21,14 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::fx_buffers::WakeLines;
 use crate::lensfx_state::LensFx;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, SPRAY_STRIDE, read_particle_emitter};
+use ssx3_game_base::lens::{LensViews, with_lens_views};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
@@ -108,14 +111,13 @@ const SPRAY_AI_VALUES: [u32; 6] = [
     0x4100_0000, // 8.0
     0x421c_0000, // 39.0
 ];
-const SPRAY_EMITTER5_VTABLE: u32 = 0xc48;
-const SPRAY_EMITTER5_OBJ: u32 = 0xa50;
+/// Spray elements 5 and 6 (element `i` is `i * SPRAY_STRIDE` past the array's first element) and
+/// the vptr of a dynamic emitter (guest, read raw).
+const SPRAY_EMITTER5_OBJ: u32 = 5 * SPRAY_STRIDE;
 const SPRAY_EMITTER5_PARAMS: u32 = 0x488;
-const SPRAY_EMITTER5_F12: u32 = 0xaa8;
-const SPRAY_EMITTER6_VTABLE: u32 = 0xe58;
-const SPRAY_EMITTER6_OBJ: u32 = 0xc60;
+const SPRAY_EMITTER6_OBJ: u32 = 6 * SPRAY_STRIDE;
 const SPRAY_EMITTER6_PARAMS: u32 = 0x570;
-const SPRAY_EMITTER6_F12: u32 = 0xcb8;
+const VPTR_IN_DYNAMIC: u32 = 0x1f8;
 const VSLOT_DELTA: u32 = 0x18;
 const VSLOT_FUNC: u32 = 0x1c;
 const SPRAY_BONE_NAMES: [u32; 30] = [
@@ -154,7 +156,6 @@ const SPRAY_BONE_NAMES: [u32; 30] = [
 /// `cLensFxMan` fields, table constants and callback registration.
 const LENS_VTABLE_OFF: u32 = 0x649c;
 const LENS_VTABLE: u32 = 0x0048_86b0;
-const LENS_LOCKED: u32 = 0x6494;
 const GP_EFFECT_CONTEXT: u32 = 0x2a90;
 const CTX_VTABLE: u32 = 0x10d8;
 const SLOT_REGISTER_DRAW: u32 = 0x3a8;
@@ -374,6 +375,8 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
             OPERATOR_NEW_NAMED,
             [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
         )?;
+        // The wake lines are typed state from their allocation on (nothing wrote them yet).
+        c.object::<WakeLines>(first);
         with_board_wake_fx(c, this, |w| w.wake_lines = first);
         let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
         with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
@@ -423,6 +426,23 @@ fn spray_store(c: &mut Cpu, this: u32, off: u32, bits: u32) {
     c.bus.write32(params.wrapping_add(off), bits);
 }
 
+/// Notify one spray element through vtable slot 3 (`setupEmitter(def, seed)`): the element's
+/// `seed_x[0]` goes in f12, the parameter slice is the second argument. The callee is guest code
+/// that writes the element through its `this`, so the element's bytes are lent to it.
+fn notify_spray_element(c: &mut Cpu, this: u32, element: u32, params_off: u32) -> R<()> {
+    let (emitters, params) = read_dynamic_spray_fx(c, this, |s| (s.emitters, s.spray_data));
+    let obj = emitters.wrapping_add(element);
+    let vt = c.bus.read32(obj.wrapping_add(VPTR_IN_DYNAMIC));
+    let seed = read_particle_emitter(c, obj.wrapping_add(PARTICLE_IN_DYNAMIC), |p| p.seed_x[0]);
+    let a1 = params.wrapping_add(params_off);
+    let delta = c.bus.read16(vt.wrapping_add(VSLOT_DELTA)) as i16 as i32 as u32;
+    let func = c.bus.read32(vt.wrapping_add(VSLOT_FUNC));
+    c.f[12] = seed;
+    let a0 = obj.wrapping_add(delta);
+    let _ = c.lend_span(obj, SPRAY_STRIDE, |c| gcall(c, func, [a0, a1]))?;
+    Ok(())
+}
+
 /// `void cDynamicSprayFX_ConfigureForRider(cDynamicSprayFX* this)` (0x2e26b8): set
 /// `mIsPlayer` from the rider's signed view index, write either tuning's six floats to the
 /// parameter block (reloading its pointer before each store), then notify emitters 5 and 6
@@ -442,27 +462,8 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
         spray_store(c, this, off, values[idx as usize]);
     }
 
-    let (emitters, params) = read_dynamic_spray_fx(c, this, |s| (s.emitters, s.spray_data));
-    let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_VTABLE));
-    let obj = emitters.wrapping_add(SPRAY_EMITTER5_OBJ);
-    let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER5_F12));
-    let a1 = params.wrapping_add(SPRAY_EMITTER5_PARAMS);
-    let delta = c.bus.read16(vt.wrapping_add(VSLOT_DELTA)) as i16 as i32 as u32;
-    let func = c.bus.read32(vt.wrapping_add(VSLOT_FUNC));
-    c.f[12] = f12;
-    let a0 = obj.wrapping_add(delta);
-    let _ = gcall(c, func, [a0, a1])?;
-
-    let (emitters, params) = read_dynamic_spray_fx(c, this, |s| (s.emitters, s.spray_data));
-    let vt = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_VTABLE));
-    let obj = emitters.wrapping_add(SPRAY_EMITTER6_OBJ);
-    let f12 = c.bus.read32(emitters.wrapping_add(SPRAY_EMITTER6_F12));
-    let a1 = params.wrapping_add(SPRAY_EMITTER6_PARAMS);
-    let delta = c.bus.read16(vt.wrapping_add(VSLOT_DELTA)) as i16 as i32 as u32;
-    let func = c.bus.read32(vt.wrapping_add(VSLOT_FUNC));
-    c.f[12] = f12;
-    let a0 = obj.wrapping_add(delta);
-    let _ = gcall(c, func, [a0, a1])?;
+    notify_spray_element(c, this, SPRAY_EMITTER5_OBJ, SPRAY_EMITTER5_PARAMS)?;
+    notify_spray_element(c, this, SPRAY_EMITTER6_OBJ, SPRAY_EMITTER6_PARAMS)?;
     Ok(())
 }
 
@@ -475,6 +476,8 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
 /// vtable slot 117 and set `gp+0xa28`; returns the whole incoming `this`.
 pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
+    // The view count and busy words are typed from here on (the vptr word stays guest).
+    c.object::<LensViews>(LensViews::at(this));
     c.bus
         .write32(this.wrapping_add(LENS_VTABLE_OFF), LENS_VTABLE);
     for block in 0..LensFx::LISTS {
@@ -487,7 +490,7 @@ pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         let addr = LensFx::set_at(this, i);
         let _ = gcall(c, LENS_FX_INIT_FLARE_SET, [addr])?;
     }
-    c.bus.write32(this.wrapping_add(LENS_LOCKED), 1);
+    with_lens_views(c, this, |v| v.busy = 1);
     c.object::<LensFx>(this).counts = [0; 2];
 
     let gp = c.g[GP][0] as u32;
@@ -613,6 +616,15 @@ mod tests {
     const SPRAY_PARAMS: u32 = 0x2c;
     const SPRAY_BONES: u32 = 0x7c;
     const SPRAY_READY: u32 = 0x80;
+    const SPRAY_EMITTER5_VTABLE: u32 = SPRAY_EMITTER5_OBJ + VPTR_IN_DYNAMIC;
+    const SPRAY_EMITTER6_VTABLE: u32 = SPRAY_EMITTER6_OBJ + VPTR_IN_DYNAMIC;
+    /// `seed_x[0]` of spray elements 5 and 6 (the dynamic emitter's `+0x58`).
+    const SPRAY_EMITTER5_F12: u32 = SPRAY_EMITTER5_OBJ
+        + PARTICLE_IN_DYNAMIC
+        + ssx3_game_base::emitter::ParticleEmitter::SEEDS[0];
+    const SPRAY_EMITTER6_F12: u32 = SPRAY_EMITTER6_OBJ
+        + PARTICLE_IN_DYNAMIC
+        + ssx3_game_base::emitter::ParticleEmitter::SEEDS[0];
     use super::*;
 
     const BOARD_VIEW_INDEX: u32 = 0x870;

@@ -36,6 +36,7 @@ use crate::streamsys::{STATE_PLAYING, STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{STREAM_SYS, read_audio_base};
 use ssx3_game_sys::sndstrm::RequestStatus;
 
 type R<T> = Result<T, Unwound>;
@@ -72,7 +73,9 @@ const STREAM_ARRAY_DTOR: u32 = 0x002a_a648;
 
 /// `StreamArray`: the parent object pointer, the buffer count and the buffer pointer table.
 const SA_PARENT: u32 = 0x0;
+#[cfg(test)]
 const SA_COUNT: u32 = 0x4;
+#[cfg(test)]
 const SA_BUFFERS: u32 = 0x8;
 
 /// `SoundRequest`: bank and sample words.
@@ -124,13 +127,13 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 /// The address of the buffer pointer in slot `index` (`*(array + 8) + index * 4`).
 fn stream_slot(c: &mut Cpu, array: u32, index: u32) -> u32 {
-    let buffers = rd32(c, array.wrapping_add(SA_BUFFERS));
+    let buffers = read_audio_base(c, array, STREAM_SYS, |a| a.stream_instance);
     buffers.wrapping_add(index.wrapping_mul(4))
 }
 
-/// A signed 32-bit word loaded with `lw` as the old bodies compare it (`sx`).
-fn sword(c: &mut Cpu, a: u32) -> i64 {
-    c.lw(a) as i64
+/// The stream array's `mNumStreams` as the old bodies compare it (`sx`).
+fn stream_count(c: &mut Cpu, array: u32) -> i64 {
+    read_audio_base(c, array, STREAM_SYS, |a| a.stream_num_streams as i64)
 }
 
 /// Copy `count` quadwords from `src` to `dst` (the rodata vtable tables into the scratch frame).
@@ -157,7 +160,7 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// buffer walk: for each slot below the count, call `op` on every non-null buffer. The count and
 /// the table pointer are re-read after each call; a signed `count <= 0` skips the loop.
 fn for_each_buffer(c: &mut Cpu, array: u32, op: u32) -> R<()> {
-    if sword(c, array.wrapping_add(SA_COUNT)) > 0 {
+    if stream_count(c, array) > 0 {
         let mut i: u32 = 0;
         loop {
             let slot = stream_slot(c, array, i);
@@ -165,7 +168,7 @@ fn for_each_buffer(c: &mut Cpu, array: u32, op: u32) -> R<()> {
             if stream != 0 {
                 gcall(c, op, [stream])?;
             }
-            let count = sword(c, array.wrapping_add(SA_COUNT));
+            let count = stream_count(c, array);
             i = i.wrapping_add(1);
             if !((sx(i) as i64) < count) {
                 break;
@@ -388,7 +391,7 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let delta = this.wrapping_sub(root.wrapping_sub(0x14));
             c.sh(local.wrapping_add(0x28), lhu_b.wrapping_add(delta) as u64);
         }
-        if sword(c, this.wrapping_add(SA_COUNT)) > 0 {
+        if stream_count(c, this) > 0 {
             let mut i: u32 = 0;
             loop {
                 let slot = stream_slot(c, this, i);
@@ -396,14 +399,14 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 if stream != 0 {
                     gcall(c, STREAM_BUFFER_DTOR, [stream, 3])?;
                 }
-                let count = sword(c, this.wrapping_add(SA_COUNT));
+                let count = stream_count(c, this);
                 i = i.wrapping_add(1);
                 if !((sx(i) as i64) < count) {
                     break;
                 }
             }
         }
-        let table = rd32(c, this.wrapping_add(SA_BUFFERS));
+        let table = read_audio_base(c, this, STREAM_SYS, |a| a.stream_instance);
         if table != 0 {
             gcall(c, EA_MEM_FREE, [table])?;
         }

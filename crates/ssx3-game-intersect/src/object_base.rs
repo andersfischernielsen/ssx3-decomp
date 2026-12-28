@@ -69,6 +69,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    AnimNodePart, adopt_node, is_typed_node, node_flags, node_instance, node_type, set_node_flags,
+    with_node,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,10 +111,13 @@ const WORLD_OBJ_VTABLE: u32 = 0x0049_1c80;
 const SYNC_PROCESS_VTABLE: u32 = 0x0049_1e00;
 const ANIM_BASE_VTABLE: u32 = 0x0049_0cc8;
 const OBJ_VTABLE: u32 = 0xc;
+#[cfg(test)]
 const OBJ_FLAGS: u32 = 0x12;
 /// The four bytes the sync process reads from the stream.
 const SYNC_DATA: u32 = 0x14;
-/// The world object's node reference (the stream's `ReadNodeRef`; the kill script's argument).
+/// The world object's node reference (the stream's `ReadNodeRef`; the kill script's argument):
+/// the node part's `instance`.
+#[cfg(test)]
 const WORLD_NODE_REF: u32 = 0x18;
 /// The first of the three words the move node reads from the stream.
 const MOD_DATA: u32 = 0x20;
@@ -214,13 +221,21 @@ pub fn anim_object_base_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> 
     let table = call64(c, OPERATOR_NEW_NAMED, [size, ALLOC_NAME, ALLOC_FLAGS, 0])?;
     wr32(c, at(this32, ANIM_NODES), table as u32);
     call64(c, ANIM_OBJECT_ALLOC_NODE_INFO, [this, 0, 0, 0])?;
-    vcall(
-        c,
-        stream as u32,
-        0,
-        STREAM_READ,
-        [this, ANIM_HEADER_BYTES, 0],
-    )?;
+    // The stream writes the header into the anim node's own words.
+    c.lend_span(this32, ANIM_HEADER_BYTES as u32, |c| {
+        vcall(
+            c,
+            stream as u32,
+            0,
+            STREAM_READ,
+            [this, ANIM_HEADER_BYTES, 0],
+        )
+    })?;
+    // The base constructors have written the node's type; the anim node's words are typed from
+    // here for every gated class.
+    if is_typed_node(node_type(c, base)) {
+        c.object::<AnimNodePart>(this32);
+    }
     framed(c, SCRATCH, |c, unused| {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(unused), 4, 0])
     })?;
@@ -235,13 +250,16 @@ pub fn world_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> 
     call64(c, SYNC_PROCESS_CTOR_2, [this, a1, stream, 0])?;
     wr32(c, at(this32, OBJ_VTABLE), WORLD_OBJ_VTABLE);
     let node = vcall(c, stream as u32, 0, STREAM_READ_NODE, [this, 0, 0])?;
-    wr32(c, at(this32, WORLD_NODE_REF), node as u32);
+    with_node(c, this32, |n| n.instance = node as u32);
+    // The type and the sort index came in with the stream's constructors; `ReadNodeRef` has
+    // run, so the register-level callees saw the guest words.
+    adopt_node(c, this32);
     Ok(this)
 }
 
 /// `WorldObj_RunKillScript(this)`: the kill script of the node reference.
 pub fn world_obj_run_kill_script(c: &mut Cpu, this: u32) -> R<()> {
-    let node = rd32(c, at(this, WORLD_NODE_REF));
+    let node = node_instance(c, this);
     call64(c, WSCRIPT_TRY_RUN_KILL_SCRIPT, [sx(node), 0, 0, 0])?;
     Ok(())
 }
@@ -260,7 +278,10 @@ pub fn sync_process_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u6
     call64(c, TYPED_PROCESS_CTOR_2, [this, a1, stream, 0])?;
     wr32(c, at(this32, OBJ_VTABLE), SYNC_PROCESS_VTABLE);
     let data = sx(at(this32, SYNC_DATA));
-    vcall(c, stream as u32, 0, STREAM_READ, [data, 4, 0])?;
+    // The stream writes the sort index into the node's words.
+    c.lend_span(at(this32, SYNC_DATA), 4, |c| {
+        vcall(c, stream as u32, 0, STREAM_READ, [data, 4, 0])
+    })?;
     Ok(this)
 }
 
@@ -270,14 +291,19 @@ pub fn sync_process_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u6
 pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
     let this32 = this as u32;
     call64(c, WORLD_OBJ_CTOR_2, [this, a1, stream, 0])?;
-    // The stream writes the three words into the object.
-    c.release_object(this32);
+    if is_typed_node(node_type(c, this32)) {
+        c.object::<ModPart>(this32);
+    }
     c.with_view(this32, |o: &mut ModPart| o.block = 0);
     wr32(c, at(this32, OBJ_VTABLE), MOD_OBJ_VTABLE);
-    for off in [MOD_DATA, MOD_DATA + 4, MOD_DATA + 8] {
-        let dst = sx(at(this32, off));
-        vcall(c, stream as u32, 0, STREAM_READ, [dst, 4, 0])?;
-    }
+    // The stream writes the three words (countdown, alpha, hidden) into the object.
+    c.lend_span(at(this32, MOD_DATA), 12, |c| {
+        for off in [MOD_DATA, MOD_DATA + 4, MOD_DATA + 8] {
+            let dst = sx(at(this32, off));
+            vcall(c, stream as u32, 0, STREAM_READ, [dst, 4, 0])?;
+        }
+        Ok(())
+    })?;
     let has_block = framed(c, SCRATCH, |c, flag| {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(flag), 4, 0])?;
         Ok(rd32(c, flag) != 0)
@@ -288,8 +314,8 @@ pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
         call64(c, MODIFIER_BLOCK_LOAD, [sx(block), stream, 0, 0])?;
     }
     call64(c, MOD_OBJ_V48, [this, 0, 0, 0])?;
-    let flags = c.lhu(at(this32, OBJ_FLAGS));
-    c.sh(at(this32, OBJ_FLAGS), flags | 1);
+    let flags = node_flags(c, this32);
+    set_node_flags(c, this32, flags | 1);
     Ok(this)
 }
 

@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::read_replay;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units};
 
@@ -1696,7 +1697,7 @@ pub fn replay_menu_init(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let owner = rd(c, app, APP_GAME_MODULE_OWNER);
     let replay = sx(c.read_object::<GameModule, _>(owner as u32, |g| g.replay));
-    let camera = rd(c, replay, 0x608);
+    let camera = read_replay(c, replay as u32, |r| r.loaded);
     wr(c, this, 0xb4, (camera != 0) as u64);
     let hash = hash_of(c, STR_REPLAY_MENU)?;
     let screen = rd(c, this, SCREEN);
@@ -3144,6 +3145,7 @@ mod tests {
     use crate::difftest::{self, LiveQuads, fakes, hold_live};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
+    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
@@ -5313,6 +5315,10 @@ mod tests {
                 0x90,
                 [0, 8, u32::MAX][(seed / 3) as usize % 3],
             );
+            // Half of the seeds hold the replay as a live typed object (its `Loaded` is read).
+            if seed % 2 == 0 {
+                adopt_replay(c, REPLAY_OBJ);
+            }
         }
     );
     boundary_test!(

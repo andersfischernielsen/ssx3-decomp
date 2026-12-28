@@ -426,6 +426,8 @@ pub fn cwscriptcache_alloc(c: &mut Cpu, self_full: u64, count_full: u64) -> R<()
     let w = cache(c, me);
     w.entries = arr as u32;
     w.loading = 0;
+    // Plugins find a section's scripts through this word (`docs/plugins.md`).
+    c.sync_object(me);
     Ok(())
 }
 
@@ -1974,6 +1976,29 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | me as u64;
             c.g[A1][0] = count as u64;
         });
+    }
+
+    /// Plugins read the word at `cache + 4`, the sections' script entries, from guest memory
+    /// (`docs/plugins.md`), while the cache is a live object. The read stands in for theirs: do not
+    /// replace it with a typed one.
+    #[test]
+    fn guest_memory_holds_the_script_entries_for_plugins() {
+        fakes::in_child(
+            module_path!(),
+            "guest_memory_holds_the_script_entries_for_plugins",
+            || {
+                let mut c = Cpu::detached();
+                prepare(&mut c, 0, 0x003a_c800);
+                for k in 0..4 {
+                    put32(&mut c, SELF + 4 * k, 0);
+                }
+                crate::difftest::adopt_stale::<WScriptCache>(&mut c, SELF);
+                assert!(cwscriptcache_alloc(&mut c, u64::from(SELF), 3).is_ok());
+                let raw = c.bus.read32(SELF + 4);
+                assert_ne!(raw, 0);
+                assert_eq!(raw, read_cache(&mut c, SELF).entries);
+            },
+        );
     }
 
     // --- cWScriptCache_SetData (0x3aca10). -----------------------------------------------------

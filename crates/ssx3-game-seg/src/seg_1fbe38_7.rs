@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -84,6 +85,7 @@ const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
 
 /// `cInstanceNode::Instance` (`+0x18`), the parent record passed to `cMoveNode_addParent`.
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 
 /// Virtual slots of `cInstanceNode` (`{i16 delta; i16; u32 fn}`): `isType(type)` at `+0x50`
@@ -303,7 +305,7 @@ pub fn wscript_fn_add_parent_modifier(
                             c.sw(off_ptr.wrapping_add(4), rec[4] as u64);
                             c.sw(off_ptr.wrapping_add(8), rec[5] as u64);
                             c.sw(off_ptr.wrapping_add(0x0c), 0);
-                            let parent_record = c.lw(parent_node.wrapping_add(NODE_INSTANCE));
+                            let parent_record = node_instance(c, parent_node) as i32 as i64 as u64;
                             call_full(
                                 c,
                                 MOD_OBJ_ADD_PARENT,

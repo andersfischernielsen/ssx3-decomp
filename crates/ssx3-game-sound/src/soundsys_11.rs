@@ -31,9 +31,11 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
+use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -62,9 +64,12 @@ const MEMSET: u32 = 0x0041_6210;
 /// `SSXAudioSystem`: bank monitor (`+0`), push-bank/sample array pointers (`+4`, `+8`), sound
 /// root (`*root` is the monitor, `+0x118`) and the object-sound suppression word (`+0x62a8`).
 const AUDIO_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
 const AUDIO_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_POS_SUPPRESS: u32 = 0x62a8;
 
 /// The audio settings byte that enables the race-type check.
@@ -83,26 +88,38 @@ const RACE_MAN_COUNT_B: u32 = 0x80;
 /// record base pointer (queue `+0x20`) and the time word (`+0x260`).
 const MONITOR_PUSH_QUEUE: u32 = 0x1d8;
 const MONITOR_TEMPLATE: u32 = 0x1dc;
+#[cfg(test)]
 const MONITOR_PUSH_COUNT: u32 = 0x1f4;
 const MONITOR_PUSH_POSITIONS: u32 = 0x1fc;
-const MONITOR_GAIN_TABLE: u32 = 0x214;
-const MONITOR_LISTENER_TABLE: u32 = 0x23c;
-const MONITOR_PRIORITY_TABLE: u32 = 0x250;
+#[cfg(test)]
 const MONITOR_PUSH_TIME: u32 = 0x260;
-const QUEUE_COUNT_ALIAS: u32 = 0x1c;
+#[cfg(test)]
 const QUEUE_TEMPLATE_BASE: u32 = 0x20;
+#[cfg(test)]
 const QUEUE_TABLE_34: u32 = 0x34;
+#[cfg(test)]
 const QUEUE_TABLE_38: u32 = 0x38;
+#[cfg(test)]
 const QUEUE_TABLE_3C: u32 = 0x3c;
+#[cfg(test)]
 const QUEUE_TABLE_60: u32 = 0x60;
+#[cfg(test)]
 const QUEUE_TABLE_64: u32 = 0x64;
+#[cfg(test)]
 const QUEUE_TABLE_68: u32 = 0x68;
+#[cfg(test)]
 const QUEUE_TABLE_6C: u32 = 0x6c;
+#[cfg(test)]
 const QUEUE_TABLE_70: u32 = 0x70;
+#[cfg(test)]
 const QUEUE_TABLE_74: u32 = 0x74;
+#[cfg(test)]
 const QUEUE_TABLE_78: u32 = 0x78;
+#[cfg(test)]
 const QUEUE_TABLE_7C: u32 = 0x7c;
+#[cfg(test)]
 const QUEUE_TABLE_80: u32 = 0x80;
+#[cfg(test)]
 const QUEUE_TABLE_84: u32 = 0x84;
 
 const RECORD_SIZE: u32 = 0x18;
@@ -132,6 +149,36 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     result
 }
 
+/// `mPosition[count] = value`, the array inline in the bank manager (`opts_position`).
+fn set_position(c: &mut Cpu, monitor: u32, count: u32, value: u32) {
+    if (count as usize) < 4 {
+        bm_mut(c, monitor, |a| a.opts_position[count as usize] = value);
+    } else {
+        let at = monitor
+            .wrapping_add(MONITOR_PUSH_POSITIONS)
+            .wrapping_add(count.wrapping_mul(4));
+        wr(c, at, value);
+    }
+}
+
+/// `table[count * stride + extra] = value`: `count` (`opts_inst`) and the `opts_*` table pointer
+/// `field` reads are read at the write, as the old body does.
+fn table_set(
+    c: &mut Cpu,
+    monitor: u32,
+    field: fn(&SsxAudio) -> u32,
+    stride: u32,
+    extra: u32,
+    value: u32,
+) {
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let table = bm(c, monitor, field);
+    let at = table
+        .wrapping_add(count.wrapping_mul(stride))
+        .wrapping_add(extra);
+    wr(c, at, value);
+}
+
 /// The inlined `PushPlayParams` prefix shared by the three sounds: bump the monitor's push
 /// count, copy the 24-byte template into the new record, clear the position entry, copy the
 /// template's first byte to the `+0x38` table, zero the `+0x34`/`+0x3c` entries, `memset` the
@@ -139,11 +186,11 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// pointer is re-read at the old points.
 fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let queue = monitor.wrapping_add(MONITOR_PUSH_QUEUE);
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT)).wrapping_add(1);
-    wr(c, monitor.wrapping_add(MONITOR_PUSH_COUNT), count);
+    let count = bm(c, monitor, |a| a.opts_inst as u32).wrapping_add(1);
+    bm_mut(c, monitor, |a| a.opts_inst = count as i32);
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let base = rd(c, queue.wrapping_add(QUEUE_TEMPLATE_BASE));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let base = bm(c, monitor, |a| a.opts_current);
     let record = base.wrapping_add(count.wrapping_mul(RECORD_SIZE));
     let mut tmp = [0u8; 24];
     let template = monitor.wrapping_add(MONITOR_TEMPLATE);
@@ -154,89 +201,40 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
         c.bus.write8(record.wrapping_add(i), tmp[i as usize]);
     }
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let at = monitor
-        .wrapping_add(MONITOR_PUSH_POSITIONS)
-        .wrapping_add(count.wrapping_mul(4));
-    wr(c, at, 0);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_position(c, monitor, count, 0);
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t34 = rd(c, queue.wrapping_add(QUEUE_TABLE_34));
-    wr(c, t34.wrapping_add(count.wrapping_mul(4)), 0);
+    table_set(c, monitor, |a| a.opts_pos_static, 4, 0, 0);
 
-    let c1 = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let c2 = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let tbase = rd(c, queue.wrapping_add(QUEUE_TEMPLATE_BASE));
-    let t38 = rd(c, queue.wrapping_add(QUEUE_TABLE_38));
+    let c1 = bm(c, monitor, |a| a.opts_inst as u32);
+    let c2 = bm(c, monitor, |a| a.opts_inst as u32);
+    let tbase = bm(c, monitor, |a| a.opts_current);
+    let t38 = bm(c, monitor, |a| a.opts_base_vol);
     let byte = c
         .bus
         .read8(tbase.wrapping_add(c2.wrapping_mul(RECORD_SIZE))) as i8 as i32 as u32;
     let t38_entry = t38.wrapping_add(c1.wrapping_mul(4));
     wr(c, t38_entry, byte);
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t3c = rd(c, queue.wrapping_add(QUEUE_TABLE_3C));
-    wr(c, t3c.wrapping_add(count.wrapping_mul(4)), 0);
+    table_set(c, monitor, |a| a.opts_vol_control, 4, 0, 0);
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     let dst = queue.wrapping_add(count.wrapping_mul(8)).wrapping_add(0x40);
-    gcall(c, MEMSET, [dst, 0, 8, t38_entry])?;
+    c.lend_at(&[dst], |c| gcall(c, MEMSET, [dst, 0, 8, t38_entry]))?;
 
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t60 = rd(c, queue.wrapping_add(QUEUE_TABLE_60));
-    wr(c, t60.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t64 = rd(c, queue.wrapping_add(QUEUE_TABLE_64));
-    wr(c, t64.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t68 = rd(c, queue.wrapping_add(QUEUE_TABLE_68));
-    wr(c, t68.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t6c = rd(c, queue.wrapping_add(QUEUE_TABLE_6C));
-    wr(c, t6c.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t70 = rd(c, queue.wrapping_add(QUEUE_TABLE_70));
-    let at = t70.wrapping_add(count.wrapping_mul(16));
-    wr(c, at.wrapping_add(4), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t70 = rd(c, queue.wrapping_add(QUEUE_TABLE_70));
-    let at = t70.wrapping_add(count.wrapping_mul(16));
-    wr(c, at, 0x64);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t70 = rd(c, queue.wrapping_add(QUEUE_TABLE_70));
-    let at = t70.wrapping_add(count.wrapping_mul(16));
-    wr(c, at.wrapping_add(8), 0x5a);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t70 = rd(c, queue.wrapping_add(QUEUE_TABLE_70));
-    let at = t70.wrapping_add(count.wrapping_mul(16));
-    wr(c, at.wrapping_add(0xc), 0x32);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t74 = rd(c, queue.wrapping_add(QUEUE_TABLE_74));
-    wr(c, t74.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t80 = rd(c, queue.wrapping_add(QUEUE_TABLE_80));
-    wr(c, t80.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t84 = rd(c, queue.wrapping_add(QUEUE_TABLE_84));
-    wr(c, t84.wrapping_add(count.wrapping_mul(4)), 0);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t78 = rd(c, queue.wrapping_add(QUEUE_TABLE_78));
-    wr(c, t78.wrapping_add(count.wrapping_mul(4)), 0x7f);
-
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let t7c = rd(c, queue.wrapping_add(QUEUE_TABLE_7C));
-    wr(c, t7c.wrapping_add(count.wrapping_mul(4)), 1);
+    table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_vanish, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_radius, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 4, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0, 0x64);
+    table_set(c, monitor, |a| a.opts_delay, 16, 8, 0x5a);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0xc, 0x32);
+    table_set(c, monitor, |a| a.opts_external_vol, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_pan, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_side, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
+    table_set(c, monitor, |a| a.opts_close_on_end, 4, 0, 1);
     Ok(())
 }
 
@@ -244,22 +242,23 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
 /// the push-sample array pointer the old body leaves in `a3`.
 fn push_bank_sample(c: &mut Cpu, sys: u32, bank: u32, sample: u32) -> u32 {
     let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
-    let bank_arr = rd(c, sys.wrapping_add(AUDIO_PUSH_BANK));
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
+    let bank_arr = read_audio(c, sys, |a| a.bank_sys_bank);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr(c, bank_arr.wrapping_add(count.wrapping_mul(4)), bank);
     let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
-    let sample_arr = rd(c, sys.wrapping_add(AUDIO_PUSH_SAMPLE));
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
+    let sample_arr = read_audio(c, sys, |a| a.bank_sys_patch);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr(c, sample_arr.wrapping_add(count.wrapping_mul(4)), sample);
     sample_arr
 }
 
-/// Store the channel-gain answer in the monitor's gain table (`+0x214`) and return the monitor
-/// pointer and the table pointer the old body has in `a1`/`a2` for the following call.
+/// Store the channel-gain answer in the monitor's gain table (`+0x214`, `opts_vol_control`) and
+/// return the monitor pointer and the table pointer the old body has in `a1`/`a2` for the
+/// following call.
 fn store_gain(c: &mut Cpu, snd_root: u32, gain: u32) -> (u32, u32) {
     let monitor = rd(c, snd_root);
-    let count = rd(c, monitor.wrapping_add(MONITOR_PUSH_COUNT));
-    let table = rd(c, monitor.wrapping_add(MONITOR_GAIN_TABLE));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let table = bm(c, monitor, |a| a.opts_vol_control);
     wr(c, table.wrapping_add(count.wrapping_mul(4)), gain);
     (monitor, table)
 }
@@ -324,7 +323,7 @@ pub fn ssx_audio_system_on_race_position_change(
         let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
         let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
         let monitor = rd(c, snd_root);
-        let time = rd(c, monitor.wrapping_add(MONITOR_PUSH_TIME));
+        let time = bm(c, monitor, |a| a.monitor_counter as u32);
         let deadline = time.wrapping_add(0xc8);
         gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
     }
@@ -354,7 +353,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
             return Ok(());
         }
     }
-    if (rd(c, sys.wrapping_add(AUDIO_POS_SUPPRESS)) as i32) >= 0 {
+    if read_audio(c, sys, |a| a.loading_loop_handle) >= 0 {
         return Ok(());
     }
     if gcall(c, IS_TRACKED_PLAYING, [sys, obj, 0])? != 0 {
@@ -382,15 +381,14 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     // before storing it back into the record's first byte.
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let mon = rd(c, snd_root);
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let queue = mon.wrapping_add(MONITOR_PUSH_QUEUE);
-    let t38 = rd(c, queue.wrapping_add(QUEUE_TABLE_38));
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    let t38 = bm(c, mon, |a| a.opts_base_vol);
     wr(c, t38.wrapping_add(count.wrapping_mul(4)), 0x7f);
 
-    let count_a = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let count_b = rd(c, queue.wrapping_add(QUEUE_COUNT_ALIAS));
-    let t38_base = rd(c, queue.wrapping_add(QUEUE_TABLE_38));
-    let template_base = rd(c, queue.wrapping_add(QUEUE_TEMPLATE_BASE));
+    let count_a = bm(c, mon, |a| a.opts_inst as u32);
+    let count_b = bm(c, mon, |a| a.opts_inst as u32);
+    let t38_base = bm(c, mon, |a| a.opts_base_vol);
+    let template_base = bm(c, mon, |a| a.opts_current);
     let record = template_base.wrapping_add(count_a.wrapping_mul(RECORD_SIZE));
     let entry = t38_base.wrapping_add(count_b.wrapping_mul(4));
     let val = rd(c, entry) as i32 as i64;
@@ -408,23 +406,20 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 5, 0, t38_base])?;
     let mon = rd(c, snd_root);
     c.f[12] = RADIUS_300_BITS;
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let gain_table = rd(c, mon.wrapping_add(MONITOR_GAIN_TABLE));
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    let gain_table = bm(c, mon, |a| a.opts_vol_control);
     c.f[13] = VANISH_MINUS_ONE_BITS;
     wr(c, gain_table.wrapping_add(count.wrapping_mul(4)), gain);
 
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let mon = rd(c, snd_root);
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let at = mon
-        .wrapping_add(MONITOR_PUSH_POSITIONS)
-        .wrapping_add(count.wrapping_mul(4));
-    wr(c, at, frame_sp);
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    set_position(c, mon, count, frame_sp);
 
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let mon = rd(c, snd_root);
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let table = rd(c, mon.wrapping_add(0x20c));
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    let table = bm(c, mon, |a| a.opts_pos_static);
     wr(c, table.wrapping_add(count.wrapping_mul(4)), 1);
 
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
@@ -443,8 +438,8 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let closer = gcall(c, IS_CLOSER_SECOND_VIEW, [sys, frame_sp, 1, t38_base])?;
     let mon = rd(c, snd_root);
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let listener_table = rd(c, mon.wrapping_add(MONITOR_LISTENER_TABLE));
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    let listener_table = bm(c, mon, |a| a.opts_viewport);
     wr(
         c,
         listener_table.wrapping_add(count.wrapping_mul(4)),
@@ -453,8 +448,8 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
 
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let mon = rd(c, snd_root);
-    let count = rd(c, mon.wrapping_add(MONITOR_PUSH_COUNT));
-    let priority_table = rd(c, mon.wrapping_add(MONITOR_PRIORITY_TABLE));
+    let count = bm(c, mon, |a| a.opts_inst as u32);
+    let priority_table = bm(c, mon, |a| a.opts_map_to_max_vol);
     wr(c, priority_table.wrapping_add(count.wrapping_mul(4)), 0x50);
     let handle = gcall(
         c,
@@ -464,7 +459,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
 
     let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
     let mon = rd(c, snd_root);
-    let time = rd(c, mon.wrapping_add(MONITOR_PUSH_TIME));
+    let time = bm(c, mon, |a| a.monitor_counter as u32);
     let deadline = time.wrapping_add(0x32);
     gcall(c, TRACK_SOUND, [sys, obj, handle, deadline, 0, 0])?;
     Ok(())

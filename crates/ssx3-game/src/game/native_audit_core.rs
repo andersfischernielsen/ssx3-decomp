@@ -29,7 +29,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::replay::{read_replay, replay_state};
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,42 +88,74 @@ const PAINT_SCALE_SOUND: u32 = GP_BASE - 0x45dc;
 const VIEW_RANGE: u32 = 0x42c8_0000;
 const MINUS_ONE: u32 = 0xbf80_0000;
 
-// The audio system (`this`).
-const AS_BANKS: u32 = 4;
-const AS_PATCHES: u32 = 8;
+// The audio system (`this`): the holder is `cMusicSys`'s guest pointer to the shared base
+// (`lw(holder)` is the bank manager's address); the named fields are `SsxAudio`'s.
 const AS_HOLDER: u32 = 0x118;
-const AS_TRICK_HANDLE: u32 = 0x5fdc;
-const AS_PAINT_MUSIC: u32 = 0x625c;
-const AS_PAINT_MIX: u32 = 0x6c80;
-const AS_PAINT_SOUND: u32 = 0x5fa0;
 /// Sound IDs: the track slot of the collision sound.
 const SOUND_COLLISION: u32 = 7;
 
-// The sound manager (`lw(this)`, and `lw(lw(holder))` for the viewer side).
+// The bank manager (`lw(this)`, and `lw(lw(holder))` for the viewer side): the play-option
+// levels of `cSndPlayOpts` live in `SsxAudio` (`opts_*`); the rest is guest.
 const M_PARAMS: u32 = 0x1d8;
 const M_TEMPLATE: u32 = 0x1dc;
-const M_CUR: u32 = 0x1f4;
-const M_ENTRIES: u32 = 0x1f8;
 const ENTRY_SIZE: u32 = 0x18;
-/// Four inline position words, then the arrays: each an array pointer indexed by `cur`.
+/// The inline position words (`opts_position`) and 8-byte callback records (`opts_callback`);
+/// an open level past the four (never in the game) falls back to the guest words at these.
 const M_POS: u32 = 0x1fc;
-const M_ZERO_20C: u32 = 0x20c;
-const M_VOLUMES: u32 = 0x210;
-const M_ANSWERS: u32 = 0x214;
-/// Four inline 8-byte records.
 const M_RECORD: u32 = 0x218;
-const M_WC: u32 = 0x238;
-const M_VIEWS: u32 = 0x23c;
-const M_ARR_240: u32 = 0x240;
-const M_ARR_244: u32 = 0x244;
-/// Four 16-byte records: `{.., 0, 100, 90, 50}`.
-const M_REC16: u32 = 0x248;
-const M_ARR_24C: u32 = 0x24c;
-const M_ARR_250: u32 = 0x250;
-const M_LOOPING: u32 = 0x254;
-const M_LISTENER: u32 = 0x258;
-const M_LISTENER_PLAYER: u32 = 0x25c;
-const M_TRACK: u32 = 0x260;
+/// The play-option levels' arrays: each an array pointer indexed by the open level.
+#[derive(Clone, Copy)]
+enum Level {
+    PosStatic,
+    BaseVol,
+    VolControl,
+    Ptr,
+    Viewport,
+    Vanish,
+    Radius,
+    ExternalVol,
+    MapToMaxVol,
+    CloseOnEnd,
+    TwoPlayerPan,
+    TwoPlayerSide,
+}
+
+fn level_array(a: &SsxAudio, l: Level) -> u32 {
+    match l {
+        Level::PosStatic => a.opts_pos_static,
+        Level::BaseVol => a.opts_base_vol,
+        Level::VolControl => a.opts_vol_control,
+        Level::Ptr => a.opts_ptr,
+        Level::Viewport => a.opts_viewport,
+        Level::Vanish => a.opts_vanish,
+        Level::Radius => a.opts_radius,
+        Level::ExternalVol => a.opts_external_vol,
+        Level::MapToMaxVol => a.opts_map_to_max_vol,
+        Level::CloseOnEnd => a.opts_close_on_end,
+        Level::TwoPlayerPan => a.opts_two_player_pan,
+        Level::TwoPlayerSide => a.opts_two_player_side,
+    }
+}
+
+/// The open level (`mInst`) of the play options at the bank manager `base`.
+fn opts_inst(c: &mut Cpu, base: u32) -> u32 {
+    read_audio_base(c, base, BANK_MANAGER, |a| a.opts_inst as u32)
+}
+
+fn set_opts_inst(c: &mut Cpu, base: u32, v: u32) {
+    with_audio_base(c, base, BANK_MANAGER, |a| a.opts_inst = v as i32);
+}
+
+/// The levels' `SNDPLAYOPTS` array (`mCurrent`).
+fn opts_current(c: &mut Cpu, base: u32) -> u32 {
+    read_audio_base(c, base, BANK_MANAGER, |a| a.opts_current)
+}
+
+/// The address of the 8-byte callback record of the open level `cur`.
+fn callback_record(base: u32, cur: u32) -> u32 {
+    base.wrapping_add(M_RECORD)
+        .wrapping_add(cur.wrapping_mul(8))
+}
 
 // A rider.
 const RIDER_POS: u32 = 0x110;
@@ -133,11 +169,40 @@ const LAYER_VTABLE: u32 = 4;
 const LAYER_SAMPLE_SLOT: u32 = 2;
 /// A wipeout loop's controller (`wc`): its rider at `+0x80`.
 const WC_RIDER: u32 = 0x80;
-/// A replay (`Replay_OnRiderReset`).
+/// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
+#[cfg(test)]
 const REPLAY_BUSY_A: u32 = 0x61c;
+#[cfg(test)]
 const REPLAY_BUSY_B: u32 = 0x620;
-/// The bank monitor: its array of 64 instances of 0xc0 bytes behind `+0x8ec`.
-const BM_INSTANCES: u32 = 0x8ec;
+/// The bank monitor's array of 64 instances of 0xc0 bytes (`bank_monitor_instance`).
+/// The guest offsets of the typed fields, for the fixtures that lay them out as guest bytes.
+#[cfg(test)]
+mod guest_offsets {
+    pub const AS_BANKS: u32 = 4;
+    pub const AS_PATCHES: u32 = 8;
+    pub const AS_TRICK_HANDLE: u32 = 0x5fdc;
+    pub const AS_PAINT_MUSIC: u32 = 0x625c;
+    pub const AS_PAINT_MIX: u32 = 0x6c80;
+    pub const AS_PAINT_SOUND: u32 = 0x5fa0;
+    pub const M_CUR: u32 = 0x1f4;
+    pub const M_ENTRIES: u32 = 0x1f8;
+    pub const M_ZERO_20C: u32 = 0x20c;
+    pub const M_VOLUMES: u32 = 0x210;
+    pub const M_ANSWERS: u32 = 0x214;
+    pub const M_WC: u32 = 0x238;
+    pub const M_VIEWS: u32 = 0x23c;
+    pub const M_ARR_240: u32 = 0x240;
+    pub const M_ARR_244: u32 = 0x244;
+    pub const M_REC16: u32 = 0x248;
+    pub const M_ARR_24C: u32 = 0x24c;
+    pub const M_ARR_250: u32 = 0x250;
+    pub const M_LOOPING: u32 = 0x254;
+    pub const M_LISTENER: u32 = 0x258;
+    pub const M_LISTENER_PLAYER: u32 = 0x25c;
+    pub const BM_INSTANCES: u32 = 0x8ec;
+}
+#[cfg(test)]
+use guest_offsets::*;
 const INSTANCE_SIZE: u32 = 0xc0;
 const INSTANCE_COUNT: u32 = 64;
 const SIGNED_MINUS_ONE: u32 = 0xffff_ffff;
@@ -230,10 +295,8 @@ pub fn game_module_get_splash_manager(c: &mut Cpu, this: u32, index: u32) -> u32
 /// of the rider's index is cancelled and the instant replay with it. The audit's `a2` / `a3` are
 /// stale.
 pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(REPLAY_BUSY_A)) != 0
-        || rd32(c, replay.wrapping_add(REPLAY_BUSY_B)) != 0
-        || rd32(c, replay) != 0
-    {
+    let busy = read_replay(c, replay, |r| r.auto_replay != 0 || r.instant_replay != 0);
+    if busy || replay_state(c, replay) != 0 {
         return Ok(());
     }
     let index = gcall64(c, REPLAY_FIND_RIDER_INDEX, [rider])?;
@@ -260,10 +323,10 @@ pub fn ssx_audio_system_rider_release(c: &mut Cpu, this: u32, rider: u32) -> R<(
 pub fn bank_monitor_find_instance(c: &mut Cpu, bm: u32, id: u64, kind: u64) -> R<u32> {
     let mut off = 0u32;
     for _ in 0..INSTANCE_COUNT {
-        let base = rd32(c, bm.wrapping_add(BM_INSTANCES));
+        let base = read_audio_base(c, bm, BANK_MONITOR, |a| a.bank_monitor_instance);
         let polled = gcall64(c, BANK_POLL_FREE, [base.wrapping_add(off)])?;
         if polled == 0 {
-            let base = rd32(c, bm.wrapping_add(BM_INSTANCES));
+            let base = read_audio_base(c, bm, BANK_MONITOR, |a| a.bank_monitor_instance);
             let p = base.wrapping_add(off);
             let (inst_kind, inst_handle) = c
                 .read_object::<ssx3_game_sound::sound_state::BankMonitorInstance, _>(p, |i| {
@@ -307,34 +370,39 @@ pub fn stop_trick_meter_sound(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
             return Ok(());
         }
     }
-    let handle = rd32(c, this.wrapping_add(AS_TRICK_HANDLE));
+    let handle = read_audio(c, this, |a| a.uber_spin_handle as u32);
     if handle == SIGNED_MINUS_ONE {
         return Ok(());
     }
     let holder = rd32(c, this.wrapping_add(AS_HOLDER));
     let vs = rd32(c, holder);
     bank_monitor_stop_handle(c, vs.wrapping_add(M_PARAMS), sx(handle), 1, FpuF32::ZERO)?;
-    wr32(c, this.wrapping_add(AS_TRICK_HANDLE), SIGNED_MINUS_ONE);
+    with_audio(c, this, |a| a.uber_spin_handle = -1);
     Ok(())
 }
 
 // --- The sound manager's per-sound arrays. -------------------------------------------------------
 
 /// `array[cur] = v` for the array pointer at `base + arr`, `cur` and the pointer read each time.
-fn put_cur(c: &mut Cpu, base: u32, arr: u32, v: u32) {
-    let cur = rd32(c, base.wrapping_add(M_CUR));
-    let array = rd32(c, base.wrapping_add(arr));
+fn put_cur(c: &mut Cpu, base: u32, level: Level, v: u32) {
+    let (cur, array) = read_audio_base(c, base, BANK_MANAGER, |a| {
+        (a.opts_inst as u32, level_array(a, level))
+    });
     wr32(c, array.wrapping_add(cur.wrapping_mul(4)), v);
 }
 
-/// The inline word `cur` of the array at `base + off`.
-fn put_inline(c: &mut Cpu, base: u32, off: u32, v: u32) {
-    let cur = rd32(c, base.wrapping_add(M_CUR));
-    wr32(
-        c,
-        base.wrapping_add(cur.wrapping_mul(4)).wrapping_add(off),
-        v,
-    );
+/// The inline position word of the open level.
+fn put_position(c: &mut Cpu, base: u32, v: u32) {
+    let cur = opts_inst(c, base);
+    if cur < 4 {
+        with_audio_base(c, base, BANK_MANAGER, |a| a.opts_position[cur as usize] = v);
+    } else {
+        wr32(
+            c,
+            base.wrapping_add(cur.wrapping_mul(4)).wrapping_add(M_POS),
+            v,
+        );
+    }
 }
 
 /// The viewer-side sound manager (`lw(lw(this + 0x118))`).
@@ -343,14 +411,14 @@ fn viewer_side(c: &mut Cpu, this: u32) -> u32 {
     rd32(c, holder)
 }
 
-fn put_viewer(c: &mut Cpu, this: u32, arr: u32, v: u32) {
+fn put_viewer(c: &mut Cpu, this: u32, level: Level, v: u32) {
     let vs = viewer_side(c, this);
-    put_cur(c, vs, arr, v);
+    put_cur(c, vs, level, v);
 }
 
 fn store_pos(c: &mut Cpu, this: u32, pos: u32) {
     let vs = viewer_side(c, this);
-    put_inline(c, vs, M_POS, pos);
+    put_position(c, vs, pos);
 }
 
 /// The listener index of `who` goes in the viewer side's views array (the holder is read before
@@ -359,7 +427,7 @@ fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
     let holder = rd32(c, this.wrapping_add(AS_HOLDER));
     let view = gcall(c, GET_RIDER_LISTENER_INDEX, [this, who])?;
     let vs = rd32(c, holder);
-    put_cur(c, vs, M_VIEWS, view);
+    put_cur(c, vs, Level::Viewport, view);
     Ok(())
 }
 
@@ -369,11 +437,10 @@ fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
 /// word.
 fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     let mgr = rd32(c, this);
-    let cur = rd32(c, mgr.wrapping_add(M_CUR)).wrapping_add(1);
-    wr32(c, mgr.wrapping_add(M_CUR), cur);
+    let cur = opts_inst(c, mgr).wrapping_add(1);
+    set_opts_inst(c, mgr, cur);
 
-    let cur = rd32(c, mgr.wrapping_add(M_CUR));
-    let entries = rd32(c, mgr.wrapping_add(M_ENTRIES));
+    let entries = opts_current(c, mgr);
     let mut template = [0u32; 6];
     for (i, w) in template.iter_mut().enumerate() {
         *w = rd32(c, mgr.wrapping_add(M_TEMPLATE + 4 * i as u32));
@@ -382,59 +449,52 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     for (i, w) in template.iter().enumerate() {
         wr32(c, entry.wrapping_add(4 * i as u32), *w);
     }
-    put_inline(c, mgr, M_POS, 0);
-    put_cur(c, mgr, M_ZERO_20C, 0);
-    let cur = rd32(c, mgr.wrapping_add(M_CUR));
-    let entries = rd32(c, mgr.wrapping_add(M_ENTRIES));
+    put_position(c, mgr, 0);
+    put_cur(c, mgr, Level::PosStatic, 0);
+    let cur = opts_inst(c, mgr);
+    let entries = opts_current(c, mgr);
     let first = c.lb(entries.wrapping_add(cur.wrapping_mul(ENTRY_SIZE))) as u32;
-    put_cur(c, mgr, M_VOLUMES, first);
-    put_cur(c, mgr, M_ANSWERS, 0);
-    let cur = rd32(c, mgr.wrapping_add(M_CUR));
-    gcall(
-        c,
-        MEMSET,
-        [
-            mgr.wrapping_add(M_RECORD).wrapping_add(cur.wrapping_mul(8)),
-            0,
-            8,
-        ],
-    )?;
-    for arr in [M_WC, M_VIEWS, M_ARR_240, M_ARR_244] {
-        put_cur(c, mgr, arr, 0);
+    put_cur(c, mgr, Level::BaseVol, first);
+    put_cur(c, mgr, Level::VolControl, 0);
+    // The callback record is cleared by the guest `memset`: lent to it.
+    let record = callback_record(mgr, cur);
+    c.lend_at(&[record], |c| gcall(c, MEMSET, [record, 0, 8]))?;
+    for level in [Level::Ptr, Level::Viewport, Level::Vanish, Level::Radius] {
+        put_cur(c, mgr, level, 0);
     }
     for (off, v) in [(4u32, 0u32), (0, 100), (8, 90), (0xc, 50)] {
-        let cur = rd32(c, mgr.wrapping_add(M_CUR));
-        let records = rd32(c, mgr.wrapping_add(M_REC16));
+        let (cur, records) =
+            read_audio_base(c, mgr, BANK_MANAGER, |a| (a.opts_inst as u32, a.opts_delay));
         wr32(
             c,
             records.wrapping_add(cur.wrapping_mul(16)).wrapping_add(off),
             v,
         );
     }
-    for (arr, v) in [
-        (M_ARR_24C, 0u32),
-        (M_LISTENER, 0),
-        (M_LISTENER_PLAYER, 0),
-        (M_ARR_250, 0x7f),
-        (M_LOOPING, 1),
+    for (level, v) in [
+        (Level::ExternalVol, 0u32),
+        (Level::TwoPlayerPan, 0),
+        (Level::TwoPlayerSide, 0),
+        (Level::MapToMaxVol, 0x7f),
+        (Level::CloseOnEnd, 1),
     ] {
-        put_cur(c, mgr, arr, v);
+        put_cur(c, mgr, level, v);
     }
 
     let mgr = rd32(c, this);
-    let banks = rd32(c, this.wrapping_add(AS_BANKS));
-    let cur = rd32(c, mgr.wrapping_add(M_CUR));
+    let banks = read_audio(c, this, |a| a.bank_sys_bank);
+    let cur = opts_inst(c, mgr);
     wr32(c, banks.wrapping_add(cur.wrapping_mul(4)), bank);
     let mgr = rd32(c, this);
-    let patches = rd32(c, this.wrapping_add(AS_PATCHES));
-    let cur = rd32(c, mgr.wrapping_add(M_CUR));
+    let patches = read_audio(c, this, |a| a.bank_sys_patch);
+    let cur = opts_inst(c, mgr);
     wr32(c, patches.wrapping_add(cur.wrapping_mul(4)), patch);
 
     let vs = viewer_side(c, this);
-    put_cur(c, vs, M_VOLUMES, vol);
-    let cur = rd32(c, vs.wrapping_add(M_CUR));
-    let volumes = rd32(c, vs.wrapping_add(M_VOLUMES));
-    let entries = rd32(c, vs.wrapping_add(M_ENTRIES));
+    put_cur(c, vs, Level::BaseVol, vol);
+    let (cur, volumes, entries) = read_audio_base(c, vs, BANK_MANAGER, |a| {
+        (a.opts_inst as u32, a.opts_base_vol, a.opts_current)
+    });
     let level = rd32(c, volumes.wrapping_add(cur.wrapping_mul(4))) as i32;
     let byte = if level >= 127 {
         0x7f
@@ -451,7 +511,7 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
     let holder = rd32(c, this.wrapping_add(AS_HOLDER));
     let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [this, 5, 0])?;
     let vs = rd32(c, holder);
-    put_cur(c, vs, M_ANSWERS, gain);
+    put_cur(c, vs, Level::VolControl, gain);
     Ok(())
 }
 
@@ -528,9 +588,9 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     store_pos(c, this, rider.wrapping_add(RIDER_POS));
     view_of(c, this, rider)?;
     if flag {
-        put_viewer(c, this, M_LISTENER, 1);
+        put_viewer(c, this, Level::TwoPlayerPan, 1);
         let player = read_rider(c, rider, |r| r.view_index) as u32;
-        put_viewer(c, this, M_LISTENER_PLAYER, player);
+        put_viewer(c, this, Level::TwoPlayerSide, player);
     }
     gcall(c, PLAY_PUSHED_SOUND, [this])?;
     Ok(())
@@ -579,20 +639,29 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
     store_pos(c, this, rider.wrapping_add(RIDER_POS));
     let rider = rd32(c, wc.wrapping_add(WC_RIDER));
     view_of(c, this, rider)?;
-    put_viewer(c, this, M_WC, wc);
+    put_viewer(c, this, Level::Ptr, wc);
     let lo = rd32(c, l.ptmf);
     let hi = rd32(c, l.ptmf.wrapping_add(4));
     let vs = viewer_side(c, this);
-    let cur = rd32(c, vs.wrapping_add(M_CUR));
-    let record = vs.wrapping_add(M_RECORD).wrapping_add(cur.wrapping_mul(8));
-    wr32(c, record, lo);
-    wr32(c, record.wrapping_add(4), hi);
-    put_viewer(c, this, M_LOOPING, 0);
+    let cur = opts_inst(c, vs);
+    if cur < 4 {
+        with_audio_base(c, vs, BANK_MANAGER, |a| {
+            let cb = &mut a.opts_callback[cur as usize];
+            cb.delta = lo as i16;
+            cb.index = (lo >> 16) as i16;
+            cb.pfn = hi;
+        });
+    } else {
+        let record = callback_record(vs, cur);
+        wr32(c, record, lo);
+        wr32(c, record.wrapping_add(4), hi);
+    }
+    put_viewer(c, this, Level::CloseOnEnd, 0);
     if flag {
-        put_viewer(c, this, M_LISTENER, 1);
+        put_viewer(c, this, Level::TwoPlayerPan, 1);
         let rider = rd32(c, wc.wrapping_add(WC_RIDER));
         let player = read_rider(c, rider, |r| r.view_index) as u32;
-        put_viewer(c, this, M_LISTENER_PLAYER, player);
+        put_viewer(c, this, Level::TwoPlayerSide, player);
     }
     let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
     let rider = rd32(c, wc.wrapping_add(WC_RIDER));
@@ -663,7 +732,7 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     c.g[T0][0] = 0;
     c.g[T1][0] = 0;
     let vs = viewer_side(c, this);
-    let track = rd32(c, vs.wrapping_add(M_TRACK));
+    let track = read_audio_base(c, vs, BANK_MANAGER, |a| a.monitor_counter as u32);
     gcall(
         c,
         TRACK_SOUND,
@@ -693,18 +762,17 @@ pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
     let pos = gvcall(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_POS, &[])?;
     let q = c.peek_at(&[pos], |c| c.bus.read128(pos));
     let (x, y) = (q as u32, (q >> 32) as u32);
-    let slot = player.wrapping_mul(4);
     if gcall64(c, IS_GAME_MUSIC_ENABLED, [sys])? != 0 {
         let scale = rd32(c, PAINT_SCALE_MUSIC);
-        let layer = rd32(c, sys.wrapping_add(slot).wrapping_add(AS_PAINT_MUSIC));
+        let layer = read_audio(c, sys, |a| a.music_trigger_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
         gcall(c, HANDLE_MUSIC_TRIGGER, [sys, rider, v])?;
-        let layer = rd32(c, sys.wrapping_add(slot).wrapping_add(AS_PAINT_MIX));
+        let layer = read_audio(c, sys, |a| a.mix_query[player as usize]);
         let v = sample(c, layer, x, y, scale)?;
         gcall(c, APPLY_MIX_PAINT, [sys, rider, v])?;
     }
     if gcall64(c, IS_SOUND_MODE_2, [sys])? != 0 {
-        let layer = rd32(c, sys.wrapping_add(slot).wrapping_add(AS_PAINT_SOUND));
+        let layer = read_audio(c, sys, |a| a.ambience_query[player as usize]);
         let scale = rd32(c, PAINT_SCALE_SOUND);
         let v = sample(c, layer, x, y, scale)?;
         gcall(c, APPLY_MUSIC_TRIGGER_PAINT, [sys, rider, v])?;
@@ -882,6 +950,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1422,6 +1491,9 @@ mod tests {
                     put32(c, REPLAY + off, v);
                 }
                 let rider = pick(&mut r, &[1, 2, 0x1234_5678, 0xffff_fff0]);
+                if seed % 2 == 1 {
+                    adopt_replay(c, REPLAY);
+                }
                 args(c, &[REPLAY, rider]);
             },
             vmap,

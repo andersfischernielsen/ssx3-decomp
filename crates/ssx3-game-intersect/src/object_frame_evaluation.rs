@@ -19,8 +19,8 @@
 //! the first segment with the cursor at 0 and walks forward until a segment's end is above the
 //! time or the next-to-last segment is reached (the last one when nothing holds the time). The
 //! whole `v0` is the sign-extended segment address. The reads are fresh, in the old order (the
-//! cursor word may be the channel's own count word: the store comes before the count read); the
-//! entry pointer is read once after the first store and before the cursor is cleared.
+//! cursor is a value in `find_key_segment_value`; the register-level adapter reads and stores
+//! the word around it).
 //!
 //! `Evaluate(info; f12 = time)` walks the 16 bits of the action's mask (the action pointer and its
 //! mask are read again for every bit, the channel pointer array once). A set bit takes the next
@@ -69,6 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{read_frame, with_frame, with_frame_matrix};
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -90,11 +91,12 @@ const FIND_KEY_SEGMENT: u32 = 0x0035_1a80;
 /// action at +0x40, 16 output floats at +0x44 (outputs 0..2 the translation, 3..5 the rotation
 /// in degrees), the vtable at +0x84, and the matrix (four rows of four floats) at +0x90, the
 /// fourth row the translation.
+#[cfg(test)]
 const INFO_ACTION: u32 = 0x40;
+#[cfg(test)]
 const INFO_OUT: u32 = 0x44;
+#[cfg(test)]
 const INFO_ROTATION: u32 = 0x50;
-const INFO_MATRIX: u32 = 0x90;
-const MATRIX_ROW: u32 = 0x10;
 /// The action: the channel mask (bit `n` = output `n` is animated) and the array of channel
 /// pointers, one per set bit.
 const ACTION_MASK: u32 = 0x18;
@@ -142,10 +144,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A `.lit4` constant at `gp - off`.
@@ -240,14 +238,14 @@ pub fn intersect_info_evaluate_matrix(c: &mut Cpu, this: u64, time: FpuF32) -> R
     c.f[12] = time.0;
     call_regs(c, EVALUATE, &[this])?;
     let to_radians = lit(c, LIT_DEG_TO_RAD);
-    let angles: [FpuF32; 3] =
-        std::array::from_fn(|k| -rdf(c, at(info, INFO_ROTATION + 4 * k as u32)) * to_radians);
+    let (rotation, translation) = read_frame(c, info, |f| {
+        (
+            [f.vals[3], f.vals[4], f.vals[5]].map(|v| FpuF32(v.to_bits())),
+            [f.vals[0], f.vals[1], f.vals[2]].map(f32::to_bits),
+        )
+    });
+    let angles: [FpuF32; 3] = rotation.map(|r| -r * to_radians);
     let [(sin_x, cos_x), (sin_y, cos_y), (sin_z, cos_z)] = angles.map(sin_cos);
-    let translation = [
-        rd32(c, at(info, INFO_OUT)),
-        rd32(c, at(info, INFO_OUT + 4)),
-        rd32(c, at(info, INFO_OUT + 8)),
-    ];
 
     let sin_x_sin_y = sin_x * sin_y;
     let cos_x_sin_y = cos_x * sin_y;
@@ -266,18 +264,18 @@ pub fn intersect_info_evaluate_matrix(c: &mut Cpu, this: u64, time: FpuF32) -> R
             cos_x * cos_y,
         ],
     ];
-    for (k, row) in rows.into_iter().enumerate() {
-        let row_at = at(info, INFO_MATRIX + MATRIX_ROW * k as u32);
-        for (j, v) in row.into_iter().enumerate() {
-            wrf(c, at(row_at, 4 * j as u32), v);
+    with_frame_matrix(c, info, |f| {
+        for (k, row) in rows.into_iter().enumerate() {
+            for (j, v) in row.into_iter().enumerate() {
+                f.matrix[4 * k + j] = f32::from_bits(v.0);
+            }
+            f.matrix[4 * k + 3] = 0.0;
         }
-        wr32(c, at(row_at, 12), 0);
-    }
-    let row_at = at(info, INFO_MATRIX + 3 * MATRIX_ROW);
-    for (j, v) in translation.into_iter().enumerate() {
-        wr32(c, at(row_at, 4 * j as u32), v);
-    }
-    wrf(c, at(row_at, 12), FpuF32::ONE);
+        for (j, v) in translation.into_iter().enumerate() {
+            f.matrix[12 + j] = f32::from_bits(v);
+        }
+        f.matrix[15] = 1.0;
+    });
     c.f[12] = minus_sin_x_cos_y.0;
     c.f[13] = translation[1];
     Ok(())
@@ -286,69 +284,80 @@ pub fn intersect_info_evaluate_matrix(c: &mut Cpu, this: u64, time: FpuF32) -> R
 /// `IntersectInfo_Evaluate(this; f12 = time)` (0x351538): evaluate the animated outputs.
 pub fn intersect_info_evaluate(c: &mut Cpu, this: u64, time: FpuF32) -> R<()> {
     let info = this as u32;
-    let action = rd32(c, at(info, INFO_ACTION));
+    let action = read_frame(c, info, |f| f.record);
     let mut channels = rd32(c, at(action, ACTION_CHANNELS));
     let mut cursor = this;
-    let mut out = at(info, INFO_OUT);
-    for bit in 0..16u32 {
-        let action = rd32(c, at(info, INFO_ACTION));
+    // The index of the next cursor word (one per set bit, compacted).
+    let mut next_key = 0usize;
+    for bit in 0..16usize {
+        let (action, key) = read_frame(c, info, |f| (f.record, f.seg[next_key.min(15)]));
         if rd32(c, at(action, ACTION_MASK)) & (1 << bit) != 0 {
             let channel = rd32(c, channels);
-            let key = rd32(c, cursor as u32);
             let entries = rd32(c, at(channel, CHANNEL_SEGMENTS));
             let mut segment = entries.wrapping_add(key.wrapping_mul(SEGMENT_STRIDE));
             c.f[12] = time.0;
             let this_cursor = cursor;
             channels = at(channels, 4);
             cursor = sx(at(cursor as u32, 4));
+            next_key += 1;
             if !segment_holds(c, segment, time) {
-                segment = call_regs(c, FIND_KEY_SEGMENT, &[sx(channel), this_cursor])? as u32;
+                // The key search writes the cursor word: its bytes are the callee's meanwhile.
+                segment = c.lend_span(this_cursor as u32, 4, |c| {
+                    call_regs(c, FIND_KEY_SEGMENT, &[sx(channel), this_cursor])
+                })? as u32;
             }
             let [k0, k1, k2, k3] = [0u32, 4, 8, 12].map(|off| rdf(c, at(segment, off)));
-            wrf(c, out, ((k0 * time + k1) * time + k2) * time + k3);
+            let value = ((k0 * time + k1) * time + k2) * time + k3;
+            with_frame(c, info, |f| f.vals[bit] = f32::from_bits(value.0));
         }
-        out = at(out, 4);
     }
     Ok(())
 }
 
-/// `IntersectInfo_FindKeySegment(channel, cursor; f12 = time)` (0x351a80): the segment of
-/// `channel` that holds `time`, trying the one after the cursor first and updating the cursor
-/// word; the address of the last segment when none holds it (a channel with no segments gives
-/// its entry pointer).
+/// The value core of `IntersectInfo_FindKeySegment`: the segment of `channel` that holds `time`,
+/// trying the one after `cursor` first, and the new cursor; the address of the last segment when
+/// none holds it (a channel with no segments gives its entry pointer).
+pub fn find_key_segment_value(c: &mut Cpu, channel: u32, cursor: u32, time: FpuF32) -> (u32, u32) {
+    let next = cursor.wrapping_add(1);
+    let count = rd32(c, at(channel, CHANNEL_COUNT)) as i32;
+    let entries = rd32(c, at(channel, CHANNEL_SEGMENTS));
+    if (next as i32) < count {
+        let segment = entries.wrapping_add(next.wrapping_mul(SEGMENT_STRIDE));
+        if segment_holds(c, segment, time) {
+            return (segment, next);
+        }
+    }
+    let mut cursor = 0u32;
+    let mut segment = entries;
+    let last = count.wrapping_sub(1);
+    if last <= 0 {
+        return (segment, cursor);
+    }
+    loop {
+        if time.lt(rdf(c, at(segment, SEGMENT_END))) {
+            return (segment, cursor);
+        }
+        cursor = cursor.wrapping_add(1);
+        segment = at(segment, SEGMENT_STRIDE);
+        if (cursor as i32) >= last {
+            return (segment, cursor);
+        }
+    }
+}
+
+/// `IntersectInfo_FindKeySegment(channel, cursor; f12 = time)` (0x351a80): the register-level
+/// form of [`find_key_segment_value`] over the cursor word at `cursor` (the caller lends the
+/// word when it lies in a typed frame).
 pub fn intersect_info_find_key_segment(
     c: &mut Cpu,
     channel: u32,
     cursor: u32,
     time: FpuF32,
 ) -> u32 {
-    let next = rd32(c, cursor).wrapping_add(1);
-    wr32(c, cursor, next);
-    let count = rd32(c, at(channel, CHANNEL_COUNT)) as i32;
-    let entries = rd32(c, at(channel, CHANNEL_SEGMENTS));
-    if (next as i32) < count {
-        let segment = entries.wrapping_add(next.wrapping_mul(SEGMENT_STRIDE));
-        if segment_holds(c, segment, time) {
-            return segment;
-        }
-    }
-    wr32(c, cursor, 0);
-    let mut segment = entries;
-    if (rd32(c, at(channel, CHANNEL_COUNT)) as i32).wrapping_sub(1) <= 0 {
-        return segment;
-    }
-    loop {
-        if time.lt(rdf(c, at(segment, SEGMENT_END))) {
-            return segment;
-        }
-        let next = rd32(c, cursor).wrapping_add(1);
-        wr32(c, cursor, next);
-        let last = (rd32(c, at(channel, CHANNEL_COUNT)) as i32).wrapping_sub(1);
-        segment = at(segment, SEGMENT_STRIDE);
-        if (next as i32) >= last {
-            return segment;
-        }
-    }
+    let key = rd32(c, cursor);
+    let (segment, key) = find_key_segment_value(c, channel, key, time);
+    wr32(c, cursor, key);
+    segment
 }
 
 // --- Override adapters. ------------------------------------------------------------------------
@@ -920,7 +929,7 @@ mod tests {
     // answers the entry pointer at once; the scan stops at the first segment whose end is above
     // the time, else at the last one). The times and the bounds include edge floats (the PS2
     // total order of the compares), the counts none, one, a few, the pool's size and negative.
-    // The cursor word is the channel's own count word one seed in eight. `a0` and `a1` have a
+    // `a0` and `a1` have a
     // random upper half one seed in four, the answer is the whole `v0`; the cursor and count
     // words are compared through the RAM, `f12` and `f13` through the wrapper.
     #[test]
@@ -933,7 +942,9 @@ mod tests {
             put32(c, CH + CHANNEL_COUNT, n as u32);
             put32(c, CH + CHANNEL_SEGMENTS, SEG);
             let hit = hit_index(c, SEG, n, time);
-            let cursor = if r.next_u32() % 8 == 0 { CH } else { CUR };
+            // The cursor word is never the count word (a typed cursor cannot alias one).
+            let _ = r.next_u32();
+            let cursor = CUR;
             let value = cursor_for(r, n, hit);
             put32(c, cursor, value);
             c.f[12] = time;

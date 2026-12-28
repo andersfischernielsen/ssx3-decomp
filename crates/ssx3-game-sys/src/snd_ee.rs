@@ -24,6 +24,9 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4};
+use crate::snd_state::{
+    output_channels, output_rate, read_hooks, read_set, spdif_mode, voices_iop, voices_spu,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -157,15 +160,22 @@ const N_NEXT: u32 = 0x8;
 const N_ORDER: u32 = 0x18;
 const N_REQUESTER: u32 = 0x1a;
 
-/// The driver state (`sndgs`, 0x50a8e8): the output rate (u16), the two voice index bases
-/// (bytes), the channel array, the fast-RAM pool and the thread's hooks.
+/// The driver state (`sndgs`, 0x50a8e8): the channel array and the thread's hooks (its settings,
+/// the output rate, the voice counts and the fast-RAM pool, are typed: `snd_state`).
 const SND_STATE: u32 = 0x0050_a8e8;
+#[cfg(test)]
 const S_POOL_ADDR: u32 = 0x64;
+#[cfg(test)]
 const S_POOL_SIZE: u32 = 0x68;
+#[cfg(test)]
 const S_RATE: u32 = 0x2a;
+#[cfg(test)]
 const S_SPEAKERS: u32 = 0x47;
+#[cfg(test)]
 const S_OUTPUT_MODE: u32 = 0x49;
+#[cfg(test)]
 const S_EE_VOICE_BASE: u32 = 0x2f;
+#[cfg(test)]
 const S_VOICE_BASE: u32 = 0x30;
 const S_CHANNELS: u32 = 0x1f0;
 const S_TICKS: u32 = 0x1c0;
@@ -197,6 +207,7 @@ const Y_SWAP_B: u32 = 0xcb8;
 /// Globals: the pre-mix hook, the last hook, the output hook, the tag buffer.
 const PRE_MIX_HOOK: u32 = 0x0044_c46c;
 const LAST_HOOK: u32 = 0x0044_c470;
+#[cfg(test)]
 const OUTPUT_HOOK: u32 = 0x0050_c848;
 const TAG_BUFFER: u32 = 0x0050_c800;
 /// The resampler's mode byte (`D_0050AA62`).
@@ -566,7 +577,7 @@ pub fn voice_set_highpass(c: &mut Cpu, voice: u32, cutoff: i32) -> R<()> {
         gcall(c, HIGHPASS_INIT, [node])?;
         link_node(c, ent, ent + V_HIGHPASS)?;
     }
-    let rate = rd16(c, SND_STATE + S_RATE);
+    let rate = output_rate(c);
     with_stack(c, 0x10, |c, params| {
         wr32(c, params, (cutoff as u32) << 8);
         wr32(c, params + 4, rate << 8);
@@ -595,7 +606,7 @@ pub fn voice_set_lowpass(c: &mut Cpu, voice: u32, cutoff: u32) -> R<()> {
         gcall(c, LOWPASS_INIT, [node])?;
         link_node(c, ent, ent + V_LOWPASS)?;
     }
-    let rate = rd16(c, SND_STATE + S_RATE);
+    let rate = output_rate(c);
     let scaled = cutoff * FpuF32::from_i32(rate as i32);
     // Round half away from zero (add +-0.5, truncate).
     let half = if scaled.lt(FpuF32::ZERO) {
@@ -620,8 +631,8 @@ pub fn voice_set_lowpass(c: &mut Cpu, voice: u32, cutoff: u32) -> R<()> {
 
 /// The channel index of voice `voice`: the voice plus the two index bases of the driver state.
 fn channel_index(c: &mut Cpu, voice: u32) -> u32 {
-    let a = rd8(c, SND_STATE + S_VOICE_BASE);
-    let b = rd8(c, SND_STATE + S_EE_VOICE_BASE);
+    let a = voices_spu(c);
+    let b = voices_iop(c);
     voice.wrapping_add(a).wrapping_add(b)
 }
 
@@ -715,8 +726,8 @@ pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
         c.sb(MIXER + i as u32, *b as u64);
     }
     gcall(c, SND_LOCK, NO_ARGS)?;
-    let mut pool = rd32(c, SND_STATE + S_POOL_ADDR);
-    let size = rd32(c, SND_STATE + S_POOL_SIZE);
+    let mut pool = read_set(c, |s| s.fast_ram_addr);
+    let size = read_set(c, |s| s.fast_ram_size);
     wr32(c, MIXER + POOL_LEFT, size);
     for i in 0..2 {
         take_buffer(c, &mut pool, 0x2058, (UNALIGNED_TEMPBUF, TEMPBUF), i)?;
@@ -1053,8 +1064,8 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
     }
     let size = rd16s(c, SND_SYNC + Y_BLOCK_SIZE);
     gcall(c, MIX_FN, [SND_SYNC + Y_MIX_OUTS, size as u32])?;
-    let out_hook = rd32(c, OUTPUT_HOOK);
-    if rd8(c, SND_STATE + S_OUTPUT_MODE) & 2 != 0 {
+    let out_hook = read_hooks(c, |h| h.encode_frame);
+    if spdif_mode(c) & 2 != 0 {
         // S/PDIF: the encoder's hook, unset (0) when the native driver takes the speaker
         // channels as they are (the game's DTS mode without its encoder).
         if out_hook != 0 {
@@ -1062,7 +1073,7 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
             let buf = rd32(c, SND_SYNC + Y_OUT_HOOK_BUF);
             gcall(c, out_hook, [SND_SYNC + Y_OUT_HOOK_ARG, size, buf])?;
         }
-    } else if rd8(c, SND_STATE + S_SPEAKERS) == 1 {
+    } else if output_channels(c) == 1 {
         let n = rd16s(c, SND_SYNC + Y_BLOCK_SIZE) as u32;
         let dst = rd32(c, SND_SYNC + Y_COPY_DST);
         let src = rd32(c, SND_SYNC + Y_MIX_OUTS);

@@ -3,13 +3,15 @@
 //! `PATH_ExecuteAction` (0x003cfc30), the PATH event-interpreter action runner.
 //!
 //! The PATH selected-player state (`0x0044f420`), the path clock (`0x0044f438`), the debug flags
-//! (`0x0044f43c`), the event/item records, voices and node records stay in guest RAM at their
-//! game addresses and layouts, accessed through the named offsets below. Every other function
-//! stays a call by address (`gcall`), so the call logs match the generated body's and the
-//! replacements installed over them are still reached.
+//! (`0x0044f43c`), the event/item records and node records stay in guest RAM at their game
+//! addresses and layouts, accessed through the named offsets below; the voices (PATH tracks) are
+//! typed (`ssx3_game_base::pathfinder::PathTrack`). Every other function stays a call by address
+//! (`gcall`), so the call logs match the generated body's and the replacements installed over
+//! them are still reached.
 //!
 //! Opcode 3 takes the track's position from [`beat_pos`] as a value; the voice that opcode 4 saves
-//! before a queue submit and restores after a failed one is a Rust value too.
+//! before a queue submit and restores after a failed one is a Rust value too (a copy of all its
+//! bytes, the name included, taken and put back through a window on the typed track).
 //!
 //! The event/item flags word uses `0x0400_0000` as the skip bit, `0x0040_0000` as the condition
 //! flag, `0x0030_0000` as the opcode-1 block kind (0x10 if, 0x20 else, 0x30 end) and bits 23-25
@@ -32,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, T0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,16 +88,27 @@ const ITEM_FLAGS: u32 = 0x8;
 const ITEM_OPCODE: u32 = 0x9;
 const ITEM_VALUE: u32 = 0xc;
 
-/// `sPathVoice` fields.
+/// `sPathVoice` fields (`ssx3_game_base::pathfinder::PathTrack`, typed), where the fixtures write
+/// them.
+#[cfg(test)]
 const VOICE_F01: u32 = 0x01;
+#[cfg(test)]
 const VOICE_F03: u32 = 0x03;
+#[cfg(test)]
 const VOICE_VOLUME: u32 = 0x04;
+#[cfg(test)]
 const VOICE_F2F: u32 = 0x2f;
+#[cfg(test)]
 const VOICE_F30: u32 = 0x30;
+#[cfg(test)]
 const VOICE_F34: u32 = 0x34;
+#[cfg(test)]
 const VOICE_NODE: u32 = 0x36;
+#[cfg(test)]
 const VOICE_F4C: u32 = 0x4c;
+#[cfg(test)]
 const VOICE_HANDLE: u32 = 0x54;
+#[cfg(test)]
 const VOICE_STATE: u32 = 0x100;
 
 /// Action flags.
@@ -119,14 +133,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn lw_i(c: &mut Cpu, a: u32) -> i64 {
     c.lw(a) as i64
-}
-
-fn lh_i(c: &mut Cpu, a: u32) -> i64 {
-    c.lh(a) as i64
-}
-
-fn lb_i(c: &mut Cpu, a: u32) -> i64 {
-    c.lb(a) as i64
 }
 
 fn mark_skip(c: &mut Cpu, item: u32) {
@@ -257,7 +263,7 @@ fn op1_sub1(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> 
         let flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
         let flags = (flags & 0xfff0_ffff) | 0x0002_0000 | FLAG_MET | FLAG_SKIP;
         wr32(c, item.wrapping_add(ITEM_FLAGS), flags);
-        let node = c.lh(track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64 as u64);
         c.sh(item.wrapping_add(0x0e), 0);
         c.sh(item.wrapping_add(ITEM_VALUE), node);
         cond_tail(c, event, item)
@@ -287,7 +293,7 @@ fn sub2_t1_1(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         if c.lh(rec) != 0 {
             return false;
         }
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -295,10 +301,10 @@ fn sub2_t1_1(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v1 = lw_i(c, f30.wrapping_add(8)) & !0x000f_ffff_i64;
         v0 == v1
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         node == val_lo
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -310,7 +316,7 @@ fn sub2_t1_1(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
 
 fn sub2_t1_2(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> bool {
     if val_hi == 1 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -324,10 +330,10 @@ fn sub2_t1_2(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v1 = lw_i(c, f30.wrapping_add(8)) & !0x000f_ffff_i64;
         v0 != v1
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         node != val_lo
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -339,7 +345,7 @@ fn sub2_t1_2(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
 
 fn sub2_t1_3(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> bool {
     if val_hi == 1 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -353,10 +359,10 @@ fn sub2_t1_3(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v0 = (rd32(c, f30.wrapping_add(8)) >> 20) as i64;
         v1 < v0
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         val_lo < node
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -372,7 +378,7 @@ fn sub2_t1_3(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
 
 fn sub2_t1_4(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> bool {
     if val_hi == 1 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -386,13 +392,13 @@ fn sub2_t1_4(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v0 = (rd32(c, f30.wrapping_add(8)) >> 20) as i64;
         v0 < v1
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         if event_due(c) {
             deliver_event_here(c, 0x003d_06a8);
         }
         node < val_lo
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -414,7 +420,7 @@ fn sub2_t1_5(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         if c.lh(rec) != 0 {
             return false;
         }
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -422,10 +428,10 @@ fn sub2_t1_5(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v0 = (rd32(c, f30.wrapping_add(8)) >> 20) as i64;
         !(v0 < v1)
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         !(node < val_lo)
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -447,7 +453,7 @@ fn sub2_t1_6(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         if c.lh(rec) != 0 {
             return false;
         }
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -455,13 +461,13 @@ fn sub2_t1_6(c: &mut Cpu, track: u32, rec: u32, val_hi: i64, val_lo: i64) -> boo
         let v0 = (rd32(c, f30.wrapping_add(8)) >> 20) as i64;
         !(v1 < v0)
     } else if val_hi == 0 {
-        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+        let node = read_track(c, track, |t| t.node as i64);
         if event_due(c) {
             deliver_event_here(c, 0x003d_07f0);
         }
         !(val_lo < node)
     } else if val_hi == 2 {
-        let f30 = rd32(c, track.wrapping_add(VOICE_F30));
+        let f30 = read_track(c, track, |t| t.header);
         if f30 == 0 {
             return false;
         }
@@ -523,12 +529,12 @@ fn compare_table(c: &mut Cpu, event: u32, item: u32, t1: u32, a1: i64, s4: i64) 
 fn op1_sub3(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
     let flags0 = rd32(c, item.wrapping_add(ITEM_FLAGS));
     let t1 = (flags0 >> 23) & 7;
-    let a1 = lb_i(c, track.wrapping_add(VOICE_F34));
+    let a1 = read_track(c, track, |t| t.scale as i64);
     compare_table(c, event, item, t1, a1, item_value as i32 as i64)
 }
 
 fn op1_sub4(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
-    let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+    let handle = read_track(c, track, |t| t.handle);
     let a1 = call_words(c, PATHX_SND_GET_FX_LEVEL, &[sx(handle)])? as i64;
     let flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
     let t1 = (flags >> 23) & 7;
@@ -536,7 +542,7 @@ fn op1_sub4(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> 
 }
 
 fn op1_sub5(c: &mut Cpu, event: u32, item: u32, track: u32, item_value: u32) -> R<()> {
-    let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+    let handle = read_track(c, track, |t| t.handle);
     let a1 = call_words(c, PATHX_SND_GET_DRY_LEVEL, &[sx(handle)])? as i64;
     let flags = rd32(c, item.wrapping_add(ITEM_FLAGS));
     let t1 = (flags >> 23) & 7;
@@ -608,7 +614,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 }
             }
             3 => {
-                let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+                let handle = read_track(c, track, |t| t.handle);
                 gcall(c, PATHX_SND_MARK_DIRTY, [handle])?;
                 let position = beat_pos(c, track)?;
                 if position.beat >= 0 {
@@ -624,7 +630,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                     } else if a3 == 3 {
                         let state = rd32(c, PATH_SELECTED_PLAYER);
                         let a2 = t0 & 0xf;
-                        let node = lh_i(c, track.wrapping_add(VOICE_NODE));
+                        let node = read_track(c, track, |t| t.node as i64);
                         let index_table = rd32(c, state.wrapping_add(PATH_NODE_INDEX));
                         let hdr = rd32(c, state.wrapping_add(PATH_DATA));
                         let at = index_table.wrapping_add((node as i32).wrapping_shl(1) as u32);
@@ -651,7 +657,10 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
             4 => {
                 let aligned = (track & 7) == 0;
                 let head = if aligned { 0x003c_feb8 } else { 0x003c_fe54 };
-                let snap = snapshot_voice(c, track, aligned, head);
+                // A copy of all 0x110 bytes: the typed fields are written back for it.
+                let snap = c.peek_span(track, PathTrack::SIZE, |c| {
+                    snapshot_voice(c, track, aligned, head)
+                });
                 let low16 = (item_value as u16 as i16) as i64;
                 let mut s0 = low16;
                 let mut s3 = (item_value >> 16) as u8 as i8 as i64;
@@ -676,7 +685,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                         gcall(c, PATHI_DEBUG_PRINTF, [BAD_NODE_FMT, s0 as u32])?;
                     }
                     s0 = -1;
-                    t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
+                    t0_u16 = read_track(c, track, |t| t.node as u16 as u32);
                 } else {
                     let state = rd32(c, PATH_SELECTED_PLAYER);
                     let hdr = rd32(c, state.wrapping_add(PATH_DATA));
@@ -686,9 +695,9 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                             gcall(c, PATHI_DEBUG_PRINTF, [BAD_NODE_FMT, s0 as u32])?;
                         }
                         s0 = -1;
-                        t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
+                        t0_u16 = read_track(c, track, |t| t.node as u16 as u32);
                     } else {
-                        t0_u16 = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
+                        t0_u16 = read_track(c, track, |t| t.node as u16 as u32);
                         if s3 == -32 {
                             s3 = lw_i(c, state.wrapping_add(PATH_STATE_FIELD8));
                         }
@@ -734,21 +743,21 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                     }
                 }
                 if item_value & 0x0100_0000 != 0 {
-                    let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+                    let handle = read_track(c, track, |t| t.handle);
                     gcall(c, PATHX_SND_STOP, [handle])?;
-                } else if rd32(c, track.wrapping_add(VOICE_F4C)) != 0
-                    && c.lbu(track.wrapping_add(VOICE_F2F)) == 0
+                } else if read_track(c, track, |t| t.stop_at) != 0
+                    && read_track(c, track, |t| t.streamed) == 0
                 {
                     gcall(c, PATHI_COMPUTE_VOICE_STATE, [track])?;
-                    let st = rd32(c, track.wrapping_add(VOICE_STATE));
+                    let st = read_track(c, track, |t| t.word100);
                     if st != 2 && st != 5 {
                         last_result = -9999;
                     }
                 }
                 if last_result != -9999 {
-                    let a2 = c.lbu(track.wrapping_add(VOICE_F01)) as u32;
+                    let a2 = read_track(c, track, |t| t.control as u32);
                     let v0 = gcall(c, PATHI_FOLLOW_PATH, [s6 as u32, s0 as u32, a2])?;
-                    c.sh(track.wrapping_add(VOICE_NODE), v0 as u64);
+                    with_track(c, track, |t| t.node = v0 as u16 as i16);
                     let r = gcall(c, PATHI_TRACK_SUBMIT_QUEUE, [track])?;
                     last_result = r as i32;
                     if last_result >= 0 {
@@ -757,15 +766,17 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                         let state = rd32(c, PATH_SELECTED_PLAYER);
                         wr32(c, state.wrapping_add(PATH_PENDING_COUNT), saved_count);
                         let head = if aligned { 0x003d_0168 } else { 0x003d_0110 };
-                        restore_voice(c, track, aligned, head, &snap);
+                        c.lend_span(track, PathTrack::SIZE, |c| {
+                            restore_voice(c, track, aligned, head, &snap)
+                        });
                     }
                 }
             }
             5 => {
                 let bit0 = item_value & 1;
-                let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+                let handle = read_track(c, track, |t| t.handle);
                 gcall(c, PATHX_SND_SET_PAUSED, [handle, bit0])?;
-                c.sb(track.wrapping_add(VOICE_F03), bit0 as u64);
+                with_track(c, track, |t| t.paused = bit0 as u8);
                 mark_skip(c, item);
             }
             6 => {
@@ -779,21 +790,21 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 mark_skip(c, item);
             }
             7 => {
-                let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+                let handle = read_track(c, track, |t| t.handle);
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 let a2 = (item_value >> 8) as u8 as i8 as i32 as u32;
                 gcall(c, PATHX_SND_SET_FX_LEVEL, [handle, a1, a2])?;
                 mark_skip(c, item);
             }
             8 => {
-                let handle = rd32(c, track.wrapping_add(VOICE_HANDLE));
+                let handle = read_track(c, track, |t| t.handle);
                 let a1 = (item_value as u8 as i8) as i32 as u32;
                 gcall(c, PATHX_SND_SET_DRY_LEVEL, [handle, a1])?;
                 mark_skip(c, item);
             }
             9 => {
-                c.sb(track.wrapping_add(VOICE_F34), item_value as u64);
-                let volume = c.lb(track.wrapping_add(VOICE_VOLUME)) as u32;
+                with_track(c, track, |t| t.scale = item_value as u8 as i8);
+                let volume = read_track(c, track, |t| t.volume as i8 as i32 as u32);
                 gcall(c, PATHI_SET_VOICE_LEVEL, [track, volume])?;
                 mark_skip(c, item);
             }
@@ -804,7 +815,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 } else {
                     let low16 = (item_value as u16 as i16) as i64;
                     if low16 == -33 {
-                        let node = c.lhu(track.wrapping_add(VOICE_NODE)) as u32;
+                        let node = read_track(c, track, |t| t.node as u16 as u32);
                         item_value = (item_value & 0xffff_0000) | (node & 0xffff);
                     } else if low16 == -32 {
                         let state = rd32(c, PATH_SELECTED_PLAYER);

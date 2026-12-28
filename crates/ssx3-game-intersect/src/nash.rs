@@ -2,20 +2,22 @@
 //! and comes out with the same box.
 //!
 //! The hash has eight roots, one for each combination of signs of a cell's coordinates. A root
-//! holds a tree of cells, and a cell three lists of items.
+//! holds a tree of cells, and a cell three lists of items. The hash is typed
+//! (`ssx3_game_base::nash::NashHash`): its count of removals is changed through `with_hash`.
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::call::Unwound;
+use ssx3_game_base::nash::with_hash;
 
 use crate::aifwddiff::{
     Key, SPATIAL_HASH_INSERT, free_empty_table, gcall_wide, put_key, remove_from_table,
     root_address, spatial_key_from_aabb_value,
 };
 
-/// How many items were ever removed. A reader that keeps a list of items compares it to see whether
-/// the list is out of date.
+/// Test fixtures: how many items were ever removed (`NashHash::removals`).
+#[cfg(test)]
 const REMOVALS: u32 = 0xa0;
 
 /// A key in guest memory: four words, aligned like the stack.
@@ -57,15 +59,15 @@ pub fn remove(
     min: [u32; 3],
     max: [u32; 3],
 ) -> Result<(), Unwound> {
-    let at = hash.wrapping_add(REMOVALS);
-    let removals = c.bus.read32(at);
-    c.bus.write32(at, removals.wrapping_add(1));
+    // A reader that keeps a list of items compares the count to see whether the list is out of
+    // date.
+    with_hash(c, hash, |h| h.removals = h.removals.wrapping_add(1));
     let key = spatial_key_from_aabb_value(c, min, max)?;
-    let root = root_address(hash, key.signs());
+    let octant = key.octant();
     with_key(c, key, |c, key_at| {
-        remove_from_table(c, root, list as u64, item, key_at)
+        remove_from_table(c, hash, octant, list as u64, item, key_at)
     })?;
-    free_empty_table(c, root)
+    free_empty_table(c, hash, octant)
 }
 
 /// Lend `key` to a call by address, below the stack pointer. An unwind leaves the pointer there.

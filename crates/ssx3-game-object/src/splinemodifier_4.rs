@@ -38,6 +38,7 @@ use crate::splinemodifier_3::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
 use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::{MultiSplineModifier, NodeSquares};
@@ -157,7 +158,7 @@ pub fn multi_spline_modifier_v22(c: &mut Cpu, this: u32, info: u32) {
     // Linear search for the object whose pointer equals the key (the old loop increments the
     // index after a miss and delivers a due event at the loop head).
     let mut index: i32 = 0;
-    if rd32(c, objs) != key {
+    if table_word(c, objs) != key {
         index = 1;
         let mut slot = objs;
         loop {
@@ -165,7 +166,7 @@ pub fn multi_spline_modifier_v22(c: &mut Cpu, this: u32, info: u32) {
                 return;
             }
             slot = slot.wrapping_add(4);
-            if rd32(c, slot) == key {
+            if table_word(c, slot) == key {
                 break;
             }
             index = index.wrapping_add(1);
@@ -341,13 +342,18 @@ pub fn multi_spline_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u6
                     [man, id, 0, 0, 0, 0, 0, 0],
                 )?;
                 let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
-                c.sw(insts.wrapping_add((done as u32) << 2), inst);
+                set_table_word(c, insts.wrapping_add((done as u32) << 2), inst as u32);
                 done = done.wrapping_add(1);
                 if done >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
                     return Ok(());
                 }
             }
         })?;
+        // The array is complete: from here on it is a typed array.
+        let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
+        if insts != 0 {
+            adopt_words(c, insts);
+        }
     }
     call_full(
         c,
@@ -375,7 +381,7 @@ pub fn multi_spline_modifier_remove_node_instances(c: &mut Cpu, this: u32) -> R<
     let mut i: i32 = 1;
     loop {
         let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
-        let item = c.lw(insts.wrapping_add((i as u32) << 2)) as u32;
+        let item = table_word(c, insts.wrapping_add((i as u32) << 2));
         let hash = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
         let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
         let at = nodes

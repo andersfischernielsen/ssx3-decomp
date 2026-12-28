@@ -8,6 +8,8 @@
 //! sound code still reads it: the state block at `0x50a8e8` ([`STATE`]), the second block at
 //! `0x50ad00` ([`SYNC`]: its voice parameter table pointer, the SPU window words, the per-voice
 //! gain table), and the channel table (`0x8c` bytes per channel), all through named offsets.
+//! The settings at the start of the state block (the options record and the saved settings) are
+//! typed state ([`crate::snd_state`]), adopted by the first `SND_GetConfig` or by `SND_Init`.
 //!
 //! Calls into code that is still register-level stay `gcall`s by address (the per-channel
 //! helpers, `SND_ChannelRelease`, the pan lookups, `SND_EeVoiceSet*`, `__muldi3`, the tick
@@ -27,6 +29,11 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd_state::{
+    self, SndOptions, max_banks, output_channels, output_lfe, output_rate, output_rate_iop,
+    read_set, read_settings, render_mode, route_main_fx_to_iop, spdif_mode, speaker_angle,
+    voices_iop, voices_spu, with_set, with_settings,
+};
 use crate::waits::{At, SCANLINE_CYCLES, cycles_to_event, pass_cycles, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -80,14 +87,21 @@ const LAYOUT_SIZE: u32 = 0x18;
 const CENTS_TABLE: u32 = 0x0044_c480;
 
 // State block fields.
+#[cfg(test)]
 const ST_EE_RATE: u32 = 0x2a;
+#[cfg(test)]
 const ST_IOP_RATE: u32 = 0x2c;
+#[cfg(test)]
 /// The EE voice base (subtracted after `ST_COUNT_A`); also the second channel group's count.
 const ST_COUNT_B: u32 = 0x2f;
+#[cfg(test)]
 /// The first voice number of the IOP block; also the first channel group's count.
 const ST_COUNT_A: u32 = 0x30;
+#[cfg(test)]
 const ST_SPEAKERS: u32 = 0x47;
+#[cfg(test)]
 const ST_AUX_SENDS: u32 = 0x48;
+#[cfg(test)]
 /// SPU output mode; 2 drives a second voice block (`+0x18`).
 const ST_OUTPUT_MODE: u32 = 0x49;
 const ST_INSTALLED: u32 = 0x174;
@@ -391,17 +405,17 @@ pub fn random(c: &mut Cpu) -> u32 {
 pub fn get_group_voice_range(c: &mut Cpu, group: u32, lo: u32, hi: u32) {
     if group & F_SPU != 0 {
         wr32(c, lo, 0);
-        let spu = rd8(c, STATE + ST_COUNT_A);
+        let spu = voices_spu(c);
         wr32(c, hi, spu);
     } else if group & F_IOP != 0 {
-        let spu = rd8(c, STATE + ST_COUNT_A);
+        let spu = voices_spu(c);
         wr32(c, lo, spu);
-        let iop = rd8(c, STATE + ST_COUNT_B);
-        let spu = rd8(c, STATE + ST_COUNT_A);
+        let iop = voices_iop(c);
+        let spu = voices_spu(c);
         wr32(c, hi, spu.wrapping_add(iop));
     } else if group & 0x4 != 0 {
-        let iop = rd8(c, STATE + ST_COUNT_B);
-        let spu = rd8(c, STATE + ST_COUNT_A);
+        let iop = voices_iop(c);
+        let spu = voices_spu(c);
         wr32(c, lo, spu.wrapping_add(iop));
         let total = rds16(c, STATE + ST_CHANNEL_COUNT);
         wr32(c, hi, total as u32);
@@ -447,7 +461,7 @@ pub fn channel_apply_pitch(c: &mut Cpu, index: u32) -> R<u32> {
             let params = rd32(c, SYNC + SY_PARAMS);
             let at = params.wrapping_add((voice as u32) << 3).wrapping_add(0x24);
             wr16(c, at, rate);
-            if rd8(c, STATE + ST_OUTPUT_MODE) == 2 {
+            if spdif_mode(c) == 2 {
                 let voice = rds16(c, slot);
                 let params = rd32(c, SYNC + SY_PARAMS);
                 let twin = (voice as u32).wrapping_add(MIRROR) << 3;
@@ -455,24 +469,24 @@ pub fn channel_apply_pitch(c: &mut Cpu, index: u32) -> R<u32> {
             }
         }
     } else if flags & F_IOP != 0 {
-        let rate_base = rd16(c, STATE + ST_IOP_RATE);
+        let rate_base = output_rate_iop(c);
         let rate = pitch_product(c, ch, rate_base) >> 12;
         let count = rd8(c, ch + CH_VOICE_COUNT);
         for i in 0..count {
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
-            let base = rd8(c, STATE + ST_COUNT_A);
+            let base = voices_spu(c);
             let params = rd32(c, SYNC + SY_PARAMS);
             let entry = params.wrapping_add(voice.wrapping_sub(base) << 4);
             wr16(c, entry.wrapping_add(0x1a4), rate);
         }
     } else {
-        let rate_base = rd16(c, STATE + ST_EE_RATE);
+        let rate_base = output_rate(c);
         let rate = pitch_product(c, ch, rate_base) >> 8;
         let mut i = 0u32;
         let mut count = rd8(c, ch + CH_VOICE_COUNT);
         while i < count {
-            let base = rd8(c, STATE + ST_COUNT_A);
-            let ee_base = rd8(c, STATE + ST_COUNT_B);
+            let base = voices_spu(c);
+            let ee_base = voices_iop(c);
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
             let local = voice.wrapping_sub(base.wrapping_add(ee_base));
             gcall(c, EE_VOICE_SET_PITCH, [local, rate])?;
@@ -532,10 +546,10 @@ fn volume_spu(c: &mut Cpu, ch: u32) {
     let mut i = 0u32;
     loop {
         let slot = ch + CH_VOICES + 2 * i;
-        if rd8(c, STATE + ST_OUTPUT_MODE) != 2 {
+        if spdif_mode(c) != 2 {
             spu_level(c, ch, slot, 0x4, 0, 0x26);
             spu_level(c, ch, slot, 0x0, 0, 0x27);
-        } else if rd8(c, STATE + ST_SPEAKERS) != 4 {
+        } else if output_channels(c) != 4 {
             spu_level(c, ch, slot, 0x10, 0, 0x26);
             spu_level(c, ch, slot, 0x4, 0, 0x27);
             spu_level(c, ch, slot, 0xc, MIRROR, 0x26);
@@ -575,8 +589,8 @@ pub fn channel_apply_volume(c: &mut Cpu, index: u32) -> R<()> {
     let pan = rds8(c, ch + CH_PAN);
     let volume = rdf(c, ch + CH_VOLUME);
     let pan_f = FpuF32::from_i32(pan);
-    let sends = rd8(c, STATE + ST_AUX_SENDS);
-    let speakers = rd8(c, STATE + ST_SPEAKERS);
+    let sends = output_lfe(c);
+    let speakers = output_channels(c);
     let panned = volume * pan_f;
     let count = rd8(c, ch + CH_VOICE_COUNT);
     let outputs = speakers + sends;
@@ -592,7 +606,7 @@ pub fn channel_apply_volume(c: &mut Cpu, index: u32) -> R<()> {
                 let mut k = 0u32;
                 loop {
                     let voice = rds16(c, slot);
-                    let base = rd8(c, STATE + ST_COUNT_A);
+                    let base = voices_spu(c);
                     let params = rd32(c, SYNC + SY_PARAMS);
                     let g = rdf(c, gain_block(voice).wrapping_add(k << 2));
                     let dst = params
@@ -618,8 +632,8 @@ pub fn channel_apply_volume(c: &mut Cpu, index: u32) -> R<()> {
             let mut voice = rds16(c, slot);
             let mut k = 0u32;
             loop {
-                let base = rd8(c, STATE + ST_COUNT_A);
-                let ee_base = rd8(c, STATE + ST_COUNT_B);
+                let base = voices_spu(c);
+                let ee_base = voices_iop(c);
                 let g = rdf(c, gain_block(voice).wrapping_add(k << 2));
                 let send = gain * g;
                 c.f[12] = send.0;
@@ -682,9 +696,9 @@ pub fn set_volume(c: &mut Cpu, handle: u32, volume: u32) -> R<u32> {
 
 /// One voice of a single-voice channel: the channel's angle into its gain block (`gains`).
 fn pan_one_voice(c: &mut Cpu, ch: u32, gains: u32) -> R<()> {
-    if rd8(c, STATE + ST_AUX_SENDS) != 0 {
+    if output_lfe(c) != 0 {
         // Nothing on the first aux send.
-        let speakers = rd8(c, STATE + ST_SPEAKERS);
+        let speakers = output_channels(c);
         wr32(c, gains.wrapping_add(speakers << 2), 0);
     }
     let flags = rd16(c, ch + CH_FLAGS);
@@ -704,7 +718,7 @@ fn pan_one_voice(c: &mut Cpu, ch: u32, gains: u32) -> R<()> {
     } else {
         gcall(c, GET_PAN_GAINS, [angle, gains])?;
     }
-    if rd8(c, STATE + ST_SPEAKERS) == 5 && rd16(c, ch + CH_FLAGS) & F_SPU != 0 {
+    if output_channels(c) == 5 && rd16(c, ch + CH_FLAGS) & F_SPU != 0 {
         // SPU voices on 5 speakers: the opposite angle's front/rear gains go to the centre and
         // rear slots.
         let opposite = rd16(c, ch + CH_ANGLE).wrapping_sub(0x8000) & 0xffff;
@@ -725,9 +739,9 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
     let voices = ch + CH_VOICES;
     let angles = ch + CH_VOICE_ANGLES;
     let two_i = i << 1;
-    if i == 5 && rd8(c, STATE + ST_AUX_SENDS) != 0 {
+    if i == 5 && output_lfe(c) != 0 {
         // The sixth voice (LFE): all to the first aux send.
-        let speakers = rd8(c, STATE + ST_SPEAKERS);
+        let speakers = output_channels(c);
         let voice_at = voices + two_i;
         let mut k = 0u32;
         if speakers != 0 {
@@ -760,11 +774,7 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
             [angle.wrapping_add(offset), gain_block(voice)],
         )?;
         let count = rd8(c, ch + CH_VOICE_COUNT);
-        if count >= 5
-            && i == 1
-            && rd8(c, STATE + ST_SPEAKERS) == 5
-            && rd16(c, ch + CH_FLAGS) & F_SPU != 0
-        {
+        if count >= 5 && i == 1 && output_channels(c) == 5 && rd16(c, ch + CH_FLAGS) & F_SPU != 0 {
             // SPU voices on 5 speakers: the second voice's centre and rear slots get the
             // opposite angle's gains.
             framed(c, 0x20, |c, buf| {
@@ -781,7 +791,7 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
     }
 
     // Scale the voice's outputs by the layout's level / 32767.
-    let outputs = rd8(c, STATE + ST_SPEAKERS) + rd8(c, STATE + ST_AUX_SENDS);
+    let outputs = output_channels(c) + output_lfe(c);
     if outputs != 0 {
         let level = rds16(c, LAYOUT_LEVELS + (i << 2) + layout);
         let level = FpuF32::from_i32(level);
@@ -818,11 +828,11 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
 /// every voice by its own angle plus the layout's offset.
 fn pan_voices(c: &mut Cpu, ch: u32, speakers: u32) -> R<()> {
     let count = rd8(c, ch + CH_VOICE_COUNT);
-    let layout = if speakers == 5 && rd8(c, STATE + ST_AUX_SENDS) == 0 {
+    let layout = if speakers == 5 && output_lfe(c) == 0 {
         // 5 speakers without aux sends: layout 1 for 6 voices.
         (count == 6) as u32
     } else {
-        match rd8(c, STATE + ST_SPEAKERS) {
+        match output_channels(c) {
             // Quad: layout 2 for 5-6 voices.
             4 => {
                 if (count.wrapping_sub(5) & 0xff) > 1 {
@@ -873,7 +883,7 @@ fn pan_voices(c: &mut Cpu, ch: u32, speakers: u32) -> R<()> {
 pub fn channel_apply_pan(c: &mut Cpu, index: u32) -> R<()> {
     let ch = chan_addr(c, index);
     let gains = (index << 5).wrapping_add(GAINS);
-    let speakers = rd8(c, STATE + ST_SPEAKERS);
+    let speakers = output_channels(c);
     if speakers == 1 {
         // Mono: both sides of every voice at half power.
         if rd8(c, ch + CH_VOICE_COUNT) != 0 {
@@ -1135,7 +1145,7 @@ pub fn tick(c: &mut Cpu) -> R<()> {
 ///   and `SND_ChannelRelease(voice)`.
 pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
     // First group.
-    if rd8(c, STATE + ST_COUNT_A) != 0 {
+    if voices_spu(c) != 0 {
         let mut i = 0u32;
         loop {
             let status = rd32(c, SYNC + SY_PARAMS);
@@ -1161,7 +1171,7 @@ pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
                             let entry = status.wrapping_add(voice << 3);
                             wr32(c, entry.wrapping_add(KEY_A), 0);
                             gcall(c, CHANNEL_RELEASE, [voice])?;
-                            if rd8(c, STATE + ST_OUTPUT_MODE) == 2 {
+                            if spdif_mode(c) == 2 {
                                 let status = rd32(c, SYNC + SY_PARAMS);
                                 let twin = voice.wrapping_add(MIRROR) << 3;
                                 wr32(c, status.wrapping_add(twin).wrapping_add(KEY_A), 0);
@@ -1177,19 +1187,19 @@ pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
                 }
             }
             i += 1;
-            if i >= rd8(c, STATE + ST_COUNT_A) {
+            if i >= voices_spu(c) {
                 break;
             }
         }
     }
     // Second group.
-    if rd8(c, STATE + ST_COUNT_B) != 0 {
+    if voices_iop(c) != 0 {
         let mut i = 0u32;
         loop {
             let status = rd32(c, SYNC + SY_PARAMS);
             let key = rd32(c, status.wrapping_add(i << 4).wrapping_add(KEY_B));
             if key != 0 {
-                let first = rd8(c, STATE + ST_COUNT_A);
+                let first = voices_spu(c);
                 let chans = rd32(c, STATE + ST_CHANNELS);
                 let off = i.wrapping_add(first).wrapping_mul(CH_SIZE);
                 let ch = off.wrapping_add(chans);
@@ -1199,13 +1209,13 @@ pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
                         wr32(c, seen + 4, 0);
                     }
                     if rd32(c, seen + 4) == u32::MAX {
-                        let first = rd8(c, STATE + ST_COUNT_A);
+                        let first = voices_spu(c);
                         let chans = rd32(c, STATE + ST_CHANNELS);
                         let off = i.wrapping_add(first).wrapping_mul(CH_SIZE);
                         let n = rd8(c, off.wrapping_add(chans) + CH_VOICE_COUNT);
                         let mut j = 0u32;
                         while j < n {
-                            let first = rd8(c, STATE + ST_COUNT_A);
+                            let first = voices_spu(c);
                             let chans = rd32(c, STATE + ST_CHANNELS);
                             let status = rd32(c, SYNC + SY_PARAMS);
                             let off = i.wrapping_add(first).wrapping_mul(CH_SIZE);
@@ -1215,7 +1225,7 @@ pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
                             wr32(c, entry.wrapping_add(KEY_B), 0);
                             gcall(c, CHANNEL_RELEASE, [voice])?;
                             j += 1;
-                            let first = rd8(c, STATE + ST_COUNT_A);
+                            let first = voices_spu(c);
                             let chans = rd32(c, STATE + ST_CHANNELS);
                             let off = i.wrapping_add(first).wrapping_mul(CH_SIZE);
                             let n_now = rd8(c, off.wrapping_add(chans) + CH_VOICE_COUNT);
@@ -1227,7 +1237,7 @@ pub fn release_finished_voices(c: &mut Cpu) -> R<()> {
                 }
             }
             i += 1;
-            if i >= rd8(c, STATE + ST_COUNT_B) {
+            if i >= voices_iop(c) {
                 break;
             }
         }
@@ -1373,8 +1383,10 @@ const ST_SERVICE_COUNT: u32 = 0x178;
 const ST_SERVICE_FNS: u32 = 0x19c;
 const ST_CHANGE_LIST: u32 = 0x1b4;
 const ST_CHANGE_COUNT: u32 = 0x1c0;
-/// `u8` count and `u16[]` masks of the voice groups.
+/// `u8` count and `u16[]` masks of the voice groups (`numrendermodes`, `rendermode`).
+#[cfg(test)]
 const ST_GROUP_COUNT: u32 = 0x4c;
+#[cfg(test)]
 const ST_GROUP_MASKS: u32 = 0x4e;
 /// `u16[layout][6]`: the output offsets per speaker layout (12 bytes a layout).
 const ST_LAYOUT_TABLE: u32 = 0x2e0;
@@ -1657,7 +1669,7 @@ pub fn parse_stream_header(
         while ch >= 0 {
             let n = ch as u32;
             let val_at = vals + 4 * n;
-            if rd8(c, STATE + ST_SPEAKERS) == 2 && rd8(c, hdr + HDR_CHANNELS) == 2 {
+            if output_channels(c) == 2 && rd8(c, hdr + HDR_CHANNELS) == 2 {
                 wr32(c, val_at, 0);
             }
             // out->chanOff[ch] = table[channels - 1][ch] + (u16)vals[ch]
@@ -1769,7 +1781,7 @@ pub fn is_voice_reserved(c: &mut Cpu, voice: i32, count: i32) -> u32 {
 /// `table[ch][pan >> 8] / 255.0`.
 pub fn get_pan_gains(c: &mut Cpu, pan: u32, gains: u32) {
     let index = (pan & 0xffff) >> 8;
-    if rd8(c, STATE + ST_SPEAKERS) == 0 {
+    if output_channels(c) == 0 {
         return;
     }
     let mut i = 0u32;
@@ -1782,7 +1794,7 @@ pub fn get_pan_gains(c: &mut Cpu, pan: u32, gains: u32) {
             FpuF32::from_i32(level as i32).div(K255),
         );
         i += 1;
-        if i >= rd8(c, STATE + ST_SPEAKERS) {
+        if i >= output_channels(c) {
             return;
         }
     }
@@ -1807,12 +1819,13 @@ pub fn get_fx_params(voice: u32, flags: u32) -> u32 {
 /// table is exhausted (`*idx` then past the end).
 pub fn next_voice_group(c: &mut Cpu, idx_ptr: u32, req: u32) -> u32 {
     let mut idx = rd32(c, idx_ptr);
-    if (idx as i32) >= rd8(c, STATE + ST_GROUP_COUNT) as i32 {
+    let count = |c: &mut Cpu| read_set(c, |s| s.num_render_modes) as i32;
+    if (idx as i32) >= count(c) {
         return 0;
     }
     loop {
         let flags = rd16(c, req + RQ_FLAGS);
-        let group = rd16(c, (STATE + ST_GROUP_MASKS).wrapping_add(idx << 1));
+        let group = render_mode(c, idx);
         let want = flags & 0x71c;
         let mut found = if want == 0 {
             group & 0x71c
@@ -1842,7 +1855,7 @@ pub fn next_voice_group(c: &mut Cpu, idx_ptr: u32, req: u32) -> u32 {
         }
         idx = idx.wrapping_add(1);
         wr32(c, idx_ptr, idx);
-        if (idx as i32) >= rd8(c, STATE + ST_GROUP_COUNT) as i32 {
+        if (idx as i32) >= count(c) {
             return 0;
         }
     }
@@ -1970,7 +1983,7 @@ fn spu_effect_mask(c: &mut Cpu, ch: u32, field: u32, halfword: bool, mask_off: u
         let params = rd32(c, SYNC + SY_PARAMS);
         let voice = rds16(c, slot) as u32;
         mask_bit(c, params.wrapping_add(mask_off), voice, flag);
-        if rd8(c, STATE + ST_OUTPUT_MODE) == 2 {
+        if spdif_mode(c) == 2 {
             let flag = on(c);
             let params = rd32(c, SYNC + SY_PARAMS);
             let voice = rds16(c, slot) as u32;
@@ -2017,7 +2030,7 @@ pub fn channel_apply_send(c: &mut Cpu, index: u32, send: u32) -> R<()> {
         let mut i = 0u32;
         loop {
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
-            let base = rd8(c, STATE + ST_COUNT_A);
+            let base = voices_spu(c);
             let params = rd32(c, SYNC + SY_PARAMS);
             let dst = params
                 .wrapping_add(send)
@@ -2035,8 +2048,8 @@ pub fn channel_apply_send(c: &mut Cpu, index: u32, send: u32) -> R<()> {
     }
     let mut i = 0u32;
     loop {
-        let base = rd8(c, STATE + ST_COUNT_A);
-        let ee_base = rd8(c, STATE + ST_COUNT_B);
+        let base = voices_spu(c);
+        let ee_base = voices_iop(c);
         let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
         c.f[12] = scaled.0;
         let local = voice.wrapping_sub(base.wrapping_add(ee_base));
@@ -2085,7 +2098,7 @@ pub fn channel_stop_voices(c: &mut Cpu, channel: u32) -> R<()> {
             wr32(c, params.wrapping_add(voice << 3) + KEY_A, 0);
             let voice = rds16(c, slot) as u32;
             gcall(c, CHANNEL_RELEASE, [voice])?;
-            if rd8(c, STATE + ST_OUTPUT_MODE) == 2 {
+            if spdif_mode(c) == 2 {
                 let voice = rds16(c, slot) as u32;
                 let params = rd32(c, SYNC + SY_PARAMS);
                 wr32(
@@ -2105,7 +2118,7 @@ pub fn channel_stop_voices(c: &mut Cpu, channel: u32) -> R<()> {
         loop {
             let slot = ch + CH_VOICES + 2 * i;
             let voice = rds16(c, slot) as u32;
-            let base = rd8(c, STATE + ST_COUNT_A);
+            let base = voices_spu(c);
             let params = rd32(c, SYNC + SY_PARAMS);
             wr32(
                 c,
@@ -2123,8 +2136,8 @@ pub fn channel_stop_voices(c: &mut Cpu, channel: u32) -> R<()> {
     let mut i = 0u32;
     loop {
         let slot = ch + CH_VOICES + 2 * i;
-        let base = rd8(c, STATE + ST_COUNT_A);
-        let ee_base = rd8(c, STATE + ST_COUNT_B);
+        let base = voices_spu(c);
+        let ee_base = voices_iop(c);
         let voice = rds16(c, slot) as u32;
         gcall(
             c,
@@ -2167,7 +2180,7 @@ fn start_spu_voices(c: &mut Cpu, desc: u32, ch: u32) {
         wr32(c, SYNC + SY_KEY_SEQ, seq);
         let addr = rd32(c, start);
         wr32(c, params.wrapping_add(voice << 3) + KEY_A, addr | seq);
-        let mode = rd8(c, STATE + ST_OUTPUT_MODE);
+        let mode = spdif_mode(c);
         let addr = rd32(c, start);
         wr32(c, (SYNC + SY_SPU_SHADOW).wrapping_add(voice << 3), addr);
         if mode == 2 {
@@ -2196,7 +2209,7 @@ fn start_iop_voices(c: &mut Cpu, desc: u32, ch: u32) {
     loop {
         let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
         let start = write_start_address(c, desc, i, voice);
-        let first = rd8(c, STATE + ST_COUNT_A);
+        let first = voices_spu(c);
         let seq = rd32(c, SYNC + SY_KEY_SEQ).wrapping_add(KEY_STEP);
         let params = rd32(c, SYNC + SY_PARAMS);
         wr32(c, SYNC + SY_KEY_SEQ, seq);
@@ -2206,7 +2219,7 @@ fn start_iop_voices(c: &mut Cpu, desc: u32, ch: u32) {
             params.wrapping_add(voice.wrapping_sub(first) << 4) + KEY_B,
             addr | seq,
         );
-        let first = rd8(c, STATE + ST_COUNT_A);
+        let first = voices_spu(c);
         wr32(
             c,
             (SYNC + SY_IOP_SHADOW).wrapping_add(voice.wrapping_sub(first) << 3),
@@ -2265,8 +2278,8 @@ pub fn channel_start_voices(
                 let arg5c = rd32(c, desc + D_ARG5C);
                 let arg60 = rd32(c, desc + D_ARG60);
                 let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
-                let ee_first = rd8(c, STATE + ST_COUNT_B);
-                let first = rd8(c, STATE + ST_COUNT_A);
+                let ee_first = voices_iop(c);
+                let first = voices_spu(c);
                 let off0 = rd32(c, desc + D_OFFSETS);
                 let loop_off = rd32(c, desc + D_LOOPS + 4 * i);
                 let off_i = rd32(c, desc + D_OFFSETS + 4 * i);
@@ -2321,8 +2334,8 @@ pub fn channel_start_voices(
     if rd8(c, ch + CH_VOICE_COUNT) != 0 {
         let mut i = 0u32;
         loop {
-            let ee_first = rd8(c, STATE + ST_COUNT_B);
-            let first = rd8(c, STATE + ST_COUNT_A);
+            let ee_first = voices_iop(c);
+            let first = voices_spu(c);
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
             gcall(
                 c,
@@ -2664,8 +2677,6 @@ mod k {
     pub const CAPS: u32 = 0x0044_c460;
     /// Set once the sound system task is registered.
     pub const SYSTASK_ADDED: u32 = 0x0044_c464;
-    /// The options' abort-message hook (`SNDSYSVEC.abortmsg`).
-    pub const ABORT_HOOK: u32 = 0x0050_a9b0;
     /// A byte `SND_Init` always writes (0x53).
     pub const INIT_BYTE: u32 = 0x0044_e180;
     /// The default envelope (`snddefaultenvelope`).
@@ -2676,16 +2687,10 @@ mod k {
     pub const WAIT_ROUNDS: u32 = 0x4000;
 
     // State block (`SNDGLOBALSTATE`) fields not named at the top of the file.
-    pub const S_OPTIONS: u32 = 0x20;
-    pub const S_SEED: u32 = 0x24;
+    #[cfg(test)]
     pub const S_MAX_BANKS: u32 = 0x28;
-    pub const S_UPDATE_PERIOD: u32 = 0x34;
+    #[cfg(test)]
     pub const S_STEAL_EQUAL: u32 = 0x3c;
-    pub const S_HEAP_THRESHOLD: u32 = 0x4b;
-    pub const S_SAVED: u32 = 0xd4;
-    pub const S_FREQ_A: u32 = 0x90;
-    pub const S_FREQ_B: u32 = 0x92;
-    pub const S_FREQ_C: u32 = 0x94;
     pub const S_BANK_REMOVE: u32 = 0x1e4;
     pub const S_BANKS: u32 = 0x1f4;
     pub const S_MIXER_CONFIG: u32 = 0x2ec;
@@ -2823,9 +2828,9 @@ fn ee_voices_apply(c: &mut Cpu, index: u32, setter: u32, a1: u32, f12: Option<Fp
         return Ok(());
     }
     let mut i = 0u32;
-    let mut base_a = rd8(c, STATE + ST_COUNT_B);
+    let mut base_a = voices_iop(c);
     loop {
-        let base_b = rd8(c, STATE + ST_COUNT_A);
+        let base_b = voices_spu(c);
         let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
         i += 1;
         let local = voice.wrapping_sub(base_b.wrapping_add(base_a));
@@ -2841,7 +2846,7 @@ fn ee_voices_apply(c: &mut Cpu, index: u32, setter: u32, a1: u32, f12: Option<Fp
         if i >= rd8(c, ch + CH_VOICE_COUNT) {
             return Ok(());
         }
-        base_a = rd8(c, STATE + ST_COUNT_B);
+        base_a = voices_iop(c);
     }
 }
 
@@ -2861,7 +2866,7 @@ pub fn channel_apply_lowpass(c: &mut Cpu, index: u32, cutoff: i32) -> R<()> {
     if rd16(c, ch + CH_FLAGS) & 4 == 0 {
         return Ok(());
     }
-    let rate = rd16(c, STATE + ST_EE_RATE);
+    let rate = output_rate(c);
     let nyquist = FpuF32::from_i32(rate as i32) * FpuF32(0x3f00_0000);
     let f = FpuF32::from_i32(cutoff) * FpuF32::ONE.div(nyquist);
     ee_voices_apply(c, index, k::EE_SET_LOWPASS, 0, Some(f))
@@ -2905,8 +2910,8 @@ pub fn init_patch_params(c: &mut Cpu, p: u32) -> u32 {
 /// `void SND_IopReleaseChannelCallback(int index)` (0x3c0be8): release the channel `index`
 /// shifted by the two voice bases (the IOP calls back with a slot number).
 pub fn iop_release_channel_callback(c: &mut Cpu, index: u32) -> R<()> {
-    let base_b = rd8(c, STATE + ST_COUNT_A);
-    let base_a = rd8(c, STATE + ST_COUNT_B);
+    let base_b = voices_spu(c);
+    let base_a = voices_iop(c);
     gcall(
         c,
         CHANNEL_RELEASE,
@@ -2946,8 +2951,8 @@ pub fn channel_start_stream_voices(
             let mut priority = rd8(c, desc.wrapping_add(7));
             loop {
                 let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
-                let ee_first = rd8(c, STATE + ST_COUNT_B);
-                let first = rd8(c, STATE + ST_COUNT_A);
+                let ee_first = voices_iop(c);
+                let first = voices_spu(c);
                 let offset = rd32(c, desc.wrapping_add(0x18 + 4 * i));
                 let byte3 = rd8(c, params.wrapping_add(3));
                 let ee_param = rd32(c, ch + CH_EE_PARAM);
@@ -2999,9 +3004,9 @@ pub fn channel_start_stream_voices(
     // Activate each voice.
     if rd8(c, ch + CH_VOICE_COUNT) != 0 {
         let mut i = 0u32;
-        let mut ee_first = rd8(c, STATE + ST_COUNT_B);
+        let mut ee_first = voices_iop(c);
         loop {
-            let first = rd8(c, STATE + ST_COUNT_A);
+            let first = voices_spu(c);
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
             i += 1;
             gcall(
@@ -3012,7 +3017,7 @@ pub fn channel_start_stream_voices(
             if i >= rd8(c, ch + CH_VOICE_COUNT) {
                 break;
             }
-            ee_first = rd8(c, STATE + ST_COUNT_B);
+            ee_first = voices_iop(c);
         }
     }
     Ok(())
@@ -3085,7 +3090,7 @@ pub fn alloc_voices(c: &mut Cpu, n: i32, tag: i32, out: u32, lo: i32, hi: i32) -
     if sel < n {
         let mut round = sel;
         while round < n {
-            let mut lim = if rd8(c, STATE + k::S_STEAL_EQUAL) != 0 {
+            let mut lim = if read_set(c, |s| s.steal_equal_priority_voices) != 0 {
                 tag
             } else {
                 tag.wrapping_sub(1)
@@ -3366,7 +3371,7 @@ pub fn parse_patch(c: &mut Cpu, src: u32, patch: u32) -> R<u32> {
             let mut i = 0u32;
             loop {
                 let n = rds8(c, at(k::H_NUMCHAN));
-                if rd8(c, STATE + ST_SPEAKERS) == 2 && n == 2 {
+                if output_channels(c) == 2 && n == 2 {
                     wr32(c, offsets + 4 * i, 0);
                 }
                 let offset = rd16(c, offsets + 4 * i);
@@ -3718,34 +3723,16 @@ pub fn play_patch(
     })
 }
 
-/// Copy `n` bytes: all read first, then written (the unrolled `ld`/`sd` or `ldl`/`ldr`/`sdl`/`sdr`
-/// groups of the old copies did the same per group; the groups never overlap in the game).
-fn copy_bytes(c: &mut Cpu, dst: u32, src: u32, n: u32) {
-    let mut buf = [0u8; 32];
-    for (j, byte) in buf[..n as usize].iter_mut().enumerate() {
-        *byte = c.lbu(src.wrapping_add(j as u32)) as u8;
-    }
-    for (j, byte) in buf[..n as usize].iter().enumerate() {
-        c.sb(dst.wrapping_add(j as u32), *byte as u64);
-    }
-}
-
-/// Copy `blocks` blocks of 32 bytes, each read whole and then written.
-fn copy_blocks(c: &mut Cpu, dst: u32, src: u32, blocks: u32) {
-    for b in 0..blocks {
-        copy_bytes(c, dst.wrapping_add(32 * b), src.wrapping_add(32 * b), 32);
-    }
-}
-
 /// `int SND_GetConfig(SndOptions* out)` (0x3b4dd8): on the first call load the default options
 /// (`SND_SetDefaultConfig`: the platform capabilities word, cached at `0x44c460`), set a few
 /// (16 bank slots, heap threshold 90, equal-priority stealing, update period -1.0) and save a
-/// copy of the settings block (`+0x20 .. +0xc0` to `+0xd4`); then copy the 0xd4-byte options
-/// record at the start of the SND state to `out`. Returns the capabilities word.
+/// copy of the settings (`prev_set`); then copy the 0xd4-byte options record (the typed
+/// [`SndOptions`]) to `out`. Returns the capabilities word.
 pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
-    load_default_config(c)?;
-    copy_blocks(c, out, STATE, 6);
-    copy_bytes(c, out.wrapping_add(0xc0), STATE + 0xc0, 0x14);
+    let options = options(c)?;
+    for (at, byte) in (out..).zip(options.to_bytes()) {
+        c.sb(at, byte.into());
+    }
     Ok(rd32(c, k::CAPS))
 }
 
@@ -3753,34 +3740,52 @@ pub fn get_config(c: &mut Cpu, out: u32) -> R<u32> {
 pub const CONFIG_SIZE: usize = 0xd4;
 
 /// [`get_config`] for typed callers, who get the record as a value.
-pub fn config_value(c: &mut Cpu) -> R<[u8; CONFIG_SIZE]> {
+pub fn options(c: &mut Cpu) -> R<SndOptions> {
     load_default_config(c)?;
-    Ok(std::array::from_fn(|i| c.lbu(STATE + i as u32) as u8))
+    Ok(read_settings(c, |s| s.options))
 }
 
-/// The first use of the options record sets it to the defaults.
+/// [`options`] as the record's guest bytes.
+pub fn config_value(c: &mut Cpu) -> R<[u8; CONFIG_SIZE]> {
+    Ok(options(c)?.to_bytes())
+}
+
+/// The first use of the options record adopts the settings and sets them to the defaults.
 fn load_default_config(c: &mut Cpu) -> R<()> {
     if rd32(c, k::CAPS_SEEN) == 0 {
+        snd_state::adopt(c);
         let caps = gcall(c, k::SET_DEFAULT_CONFIG, NO_ARGS)?;
         wr32(c, k::CAPS, caps);
         wr32(c, k::CAPS_SEEN, 1);
-        wr16(c, STATE + k::S_MAX_BANKS, 0x10);
-        wr8(c, STATE + k::S_HEAP_THRESHOLD, 0x5a);
-        wr8(c, STATE + k::S_STEAL_EQUAL, 1);
-        wr32(c, STATE + k::S_UPDATE_PERIOD, 0xbf80_0000);
-        copy_blocks(c, STATE + k::S_SAVED, STATE + k::S_OPTIONS, 5);
+        with_settings(c, |s| {
+            let set = &mut s.options.set;
+            set.max_banks = 0x10;
+            set.snd_heap_threshold = 0x5a;
+            set.steal_equal_priority_voices = 1;
+            // -1.0: the VBlank paces the driver.
+            set.update_period = f32::from_bits(0xbf80_0000);
+            s.prev_set = s.options.set;
+        });
     }
     Ok(())
 }
 
-/// `int SND_SetConfig(const SndOptions* cfg)` (0x3b4fc0): copy the settings block (`cfg + 0x20 ..
-/// + 0xc0`) and the 0x14 bytes after it into the SND state, apply them (`SND_ApplyConfig`) and
-/// save a copy of the applied settings (to `+0xd4`). Returns 0.
+/// `int SND_SetConfig(const SndOptions* cfg)` (0x3b4fc0): take the settings and the callbacks
+/// (`cfg + 0x20 .. + 0xd4`) into the typed options, apply them (`SND_ApplyConfig`) and save a
+/// copy of the applied settings (`prev_set`). Returns 0.
 pub fn set_config(c: &mut Cpu, cfg: u32) -> R<u32> {
-    copy_blocks(c, STATE + k::S_OPTIONS, cfg.wrapping_add(0x20), 5);
-    copy_bytes(c, STATE + 0xc0, cfg.wrapping_add(0xc0), 0x14);
+    const FROM: usize = 0x20;
+    let mut given = [0u8; CONFIG_SIZE - FROM];
+    for (at, byte) in (cfg.wrapping_add(FROM as u32)..).zip(given.iter_mut()) {
+        *byte = c.lbu(at) as u8;
+    }
+    with_settings(c, |s| {
+        let mut bytes = s.options.to_bytes();
+        bytes[FROM..].copy_from_slice(&given);
+        s.options = SndOptions::from_bytes(&bytes);
+    });
     gcall(c, k::APPLY_CONFIG, NO_ARGS)?;
-    copy_blocks(c, STATE + k::S_SAVED, STATE + k::S_OPTIONS, 5);
+    with_settings(c, |s| s.prev_set = s.options.set);
     Ok(0)
 }
 
@@ -3794,16 +3799,19 @@ pub fn init(c: &mut Cpu, heap: u32, size: u32) -> R<u32> {
     if rds8(c, STATE + ST_INSTALLED) != 0 {
         return Ok(0);
     }
+    snd_state::adopt(c);
     gcall(c, MEMSET, [heap, 0, size])?;
     gcall(c, k::MEM_INIT_HEAP, [heap, size])?;
     if rds16(c, STATE + ST_CHANNEL_COUNT) == 0 {
-        let r = gcall(c, k::GET_CONFIG, [STATE])?;
+        // The options record is the start of the state block: lent to the two.
+        let record = CONFIG_SIZE as u32;
+        let r = c.lend_span(STATE, record, |c| gcall(c, k::GET_CONFIG, [STATE]))?;
         if (r as i32) < 0 {
             return Ok(r);
         }
-        gcall(c, k::SET_CONFIG, [STATE])?;
+        c.lend_span(STATE, record, |c| gcall(c, k::SET_CONFIG, [STATE]))?;
     }
-    let seed = rd32(c, STATE + k::S_SEED);
+    let seed = read_set(c, |s| s.random_seed);
     gcall(c, k::RANDOM_SEED, [seed])?;
     gcall(c, k::MUTEX_INIT, NO_ARGS)?;
     wr8(c, STATE + ST_INSTALLED, 1);
@@ -3811,7 +3819,7 @@ pub fn init(c: &mut Cpu, heap: u32, size: u32) -> R<u32> {
     let channels = rds16(c, STATE + ST_CHANNEL_COUNT);
     let table = gcall(c, MEM_ALLOC, [channels.wrapping_mul(CH_SIZE as i32) as u32])?;
     wr32(c, STATE + ST_CHANNELS, table);
-    let banks = rd16(c, STATE + k::S_MAX_BANKS) << 4;
+    let banks = max_banks(c) << 4;
     let table = gcall(c, MEM_ALLOC, [banks])?;
     wr32(c, STATE + k::S_BANKS, table);
     gcall(c, k::UNLOCK, NO_ARGS)?;
@@ -3828,22 +3836,18 @@ pub fn init(c: &mut Cpu, heap: u32, size: u32) -> R<u32> {
         wr8(c, STATE + ST_INSTALLED, 0);
         return Ok(r);
     }
-    let (a, b) = if rd8(c, STATE + ST_SPEAKERS) == 2 {
+    let (a, b) = if output_channels(c) == 2 {
         (0xc000, 0x4000)
     } else {
         (0xe000, 0x2000)
     };
     wr16(c, STATE + k::S_MIXER_CONFIG_END, b);
     wr16(c, STATE + k::S_MIXER_CONFIG, a);
-    // The mixer's frequency tables: three words from the options, then the fixed ladders.
-    let (f2, f1, f0) = (
-        rd16(c, STATE + k::S_FREQ_C),
-        rd16(c, STATE + k::S_FREQ_A),
-        rd16(c, STATE + k::S_FREQ_B),
-    );
-    wr16(c, STATE + 0x2f8, f2);
-    wr16(c, STATE + 0x2fa, f1);
-    wr16(c, STATE + 0x2fc, f0);
+    // The mixer's speaker angles: the three-speaker row of the options, then the fixed ladders.
+    let row = read_set(c, |s| s.virtual_speakers[2]);
+    wr16(c, STATE + 0x2f8, row[2].into());
+    wr16(c, STATE + 0x2fa, row[0].into());
+    wr16(c, STATE + 0x2fc, row[1].into());
     for (off, v) in [
         (0x31c, 0xe000),
         (0x320, 0x2000),
@@ -3871,7 +3875,7 @@ pub fn init(c: &mut Cpu, heap: u32, size: u32) -> R<u32> {
 /// sound system task once (`SYNCTASK_add(SND_TimerServiceCallback, 0, 1)`) and the exit
 /// handler. Returns 0.
 pub fn start_timer_service(c: &mut Cpu) -> R<u32> {
-    wr32(c, k::ABORT_HOOK, k::ABORT_MSG);
+    with_settings(c, |s| s.options.vec.abort_msg = k::ABORT_MSG);
     if rd32(c, k::SYSTASK_ADDED) == 0 {
         gcall(c, k::SYNCTASK_ADD, [k::TIMER_SERVICE, 0, 1])?;
         wr32(c, k::SYSTASK_ADDED, 1);
@@ -4261,6 +4265,7 @@ mod k4 {
     pub const RANDOM_SEED_TABLE: u32 = 0x0044_c690;
     /// `char*`: the default IOP module path (`D_0044DD3C`).
     pub const MODULE_PATH: u32 = 0x0044_dd3c;
+    #[cfg(test)]
     /// `u16[count][6]`: the speaker angles of each output channel count (12 bytes a count).
     pub const SPEAKER_ANGLES: u32 = 0x0050_a954;
     /// The voice block pointer (`SYNC + SY_PARAMS`'s twin, `D_0050B9B0`).
@@ -4275,18 +4280,24 @@ mod k4 {
     pub const CMD_BUFFER_LEN: u32 = 0x2c00;
 
     // State block (`SNDGLOBALSTATE`) fields.
+    #[cfg(test)]
     pub const S_MAX_CHANNELS_MIN: u32 = 0x04;
+    #[cfg(test)]
     pub const S_MAX_CHANNELS_MAX: u32 = 0x05;
+    #[cfg(test)]
     pub const S_VOICES_MAX: u32 = 0x06;
     pub const S_MASTER_VOLUME: u32 = 0x175;
+    #[cfg(test)]
     pub const S_FAST_RAM: u32 = 0x64;
+    #[cfg(test)]
     pub const S_ROUTE_FX: u32 = 0x42;
-    pub const S_RESAMPLE: u32 = 0x40;
-    pub const S_IOP_RESAMPLE: u32 = 0x41;
+    #[cfg(test)]
     pub const S_SAVED_CHANNELS: u32 = 0xfb;
+    #[cfg(test)]
     pub const S_SAVED_SPDIF: u32 = 0xfd;
     pub const S_FX_BUS_TYPE: u32 = 0x1f8;
     pub const S_FX_BUS_DATA: u32 = 0x1fc;
+    #[cfg(test)]
     pub const S_SPDIF_MODE: u32 = 0x49;
 
     // Second block fields (`SNDDRV_state`).
@@ -4314,7 +4325,7 @@ mod k4 {
 pub fn bank_remove(c: &mut Cpu, handle: i32) -> R<i32> {
     if handle == -1 {
         let mut i = 0i32;
-        while i < rd16(c, STATE + k::S_MAX_BANKS) as i32 {
+        while i < max_banks(c) as i32 {
             gcall(c, k4::BANK_REMOVE, [i as u32])?;
             i += 1;
         }
@@ -4495,13 +4506,13 @@ fn pan_pair(
 /// and speaker 0 (both wrapped), otherwise between the two speakers that bracket it.
 pub fn init_pan_tables(c: &mut Cpu) -> R<()> {
     gcall(c, k::LOCK, NO_ARGS)?;
-    let n = rd8(c, STATE + ST_SPEAKERS);
+    let n = output_channels(c);
     let table = gcall(c, MEM_ALLOC, [n << 8])?;
     wr32(c, k4::PAN_BASE, table);
     gcall(c, k::UNLOCK, NO_ARGS)?;
-    if rd8(c, STATE + ST_SPEAKERS) != 0 {
+    if output_channels(c) != 0 {
         let mut base = rd32(c, k4::PAN_BASE);
-        for j in 0..rd8(c, STATE + ST_SPEAKERS) {
+        for j in 0..output_channels(c) {
             wr32(c, PAN_TABLES + 4 * j, base);
             base = base.wrapping_add(0x100);
         }
@@ -4509,42 +4520,40 @@ pub fn init_pan_tables(c: &mut Cpu) -> R<()> {
     framed(c, 0x10, |c, out| {
         for step in 0..256u32 {
             let pos = step << 8;
-            if rd8(c, STATE + ST_SPEAKERS) == 1 {
+            if output_channels(c) == 1 {
                 let row = rd32(c, PAN_TABLES);
                 wr8(c, row.wrapping_add(step), 0x7f);
                 continue;
             }
-            if rd8(c, STATE + ST_SPEAKERS) != 0 {
+            if output_channels(c) != 0 {
                 let mut j = 0u32;
                 loop {
                     let row = rd32(c, PAN_TABLES + 4 * j);
                     wr8(c, row.wrapping_add(step), 0);
                     j += 1;
-                    if j >= rd8(c, STATE + ST_SPEAKERS) {
+                    if j >= output_channels(c) {
                         break;
                     }
                 }
             }
-            let n = rd8(c, STATE + ST_SPEAKERS);
-            let row = k4::SPEAKER_ANGLES.wrapping_add(12 * n);
-            let first = rd16(c, row);
-            let last_at = row.wrapping_add(n << 1).wrapping_sub(2);
-            let last_chan = |c: &mut Cpu| rd8(c, STATE + ST_SPEAKERS).wrapping_sub(1);
+            let n = output_channels(c);
+            let first = speaker_angle(c, n, 0);
+            let last_chan = |c: &mut Cpu| output_channels(c).wrapping_sub(1);
             if first < pos {
-                let last = rd16(c, last_at);
+                let last = speaker_angle(c, n, n.wrapping_sub(1));
                 if pos < last {
                     if n != 0 {
                         let mut j = 0u32;
                         loop {
-                            let from = rd16(c, row + 2 * j);
+                            let from = speaker_angle(c, n, j);
                             if pos >= from {
-                                let to = rd16(c, row + 2 * j + 2);
+                                let to = speaker_angle(c, n, j + 1);
                                 if to >= pos {
                                     pan_pair(c, out, step, (from, to), pos, (j, j + 1))?;
                                 }
                             }
                             j += 1;
-                            if j as i32 >= rd8(c, STATE + ST_SPEAKERS) as i32 {
+                            if j as i32 >= output_channels(c) as i32 {
                                 break;
                             }
                         }
@@ -4561,7 +4570,7 @@ pub fn init_pan_tables(c: &mut Cpu) -> R<()> {
                     )?;
                 }
             } else if n < 5 {
-                let last = rd16(c, last_at);
+                let last = speaker_angle(c, n, n.wrapping_sub(1));
                 let ch = last_chan(c);
                 pan_pair(
                     c,
@@ -4572,7 +4581,7 @@ pub fn init_pan_tables(c: &mut Cpu) -> R<()> {
                     (0, ch),
                 )?;
             } else {
-                let second = rd16(c, row + 2);
+                let second = speaker_angle(c, n, 1);
                 pan_pair(c, out, step, (first, second), pos, (0, 1))?;
             }
         }
@@ -4596,84 +4605,42 @@ pub fn random_seed(c: &mut Cpu, seed: u32) {
 /// path read from `0x44dd3c`). Straight-line stores; returns 0.
 pub fn set_default_config(c: &mut Cpu) -> u32 {
     let path = rd32(c, k4::MODULE_PATH);
-    const HALFWORDS: [(u32, u32); 28] = [
-        (0x00, 0x5dc0),
-        (0x1a, 0x48),
-        (0x1c, 0x44),
-        (0x1e, 0x140),
-        (0x02, 0xbb80),
-        (0x2c, 0xbb80),
-        (0x2a, 0xbb80),
-        (0x14, 0x28),
-        (0x16, 0x24),
-        (0x18, 0x120),
-        (0x4e, 0x28),
-        (0x50, 0x24),
-        (0x52, 0x120),
-        (0xaa, 0x2000),
-        (0xac, 0x6000),
-        (0xae, 0xa000),
-        (0x9c, 0x2000),
-        (0x9e, 0x6000),
-        (0xa0, 0xa000),
-        (0xb0, 0xe000),
-        (0x84, 0x4000),
-        (0x86, 0xc000),
-        (0x90, 0x2aaa),
-        (0x92, 0x8000),
-        (0x94, 0xd555),
-        (0x78, 0),
-        (0xa2, 0xe000),
-        (0xa8, 0),
-    ];
-    const BYTES: [(u32, u32); 19] = [
-        (0x06, 0x20),
-        (0x07, 0x10),
-        (0x05, 5),
-        (0x13, 6),
-        (0x30, 0x30),
-        (0x47, 2),
-        (0x08, 0x30),
-        (0x4c, 3),
-        (0x46, 8),
-        (0x3f, 1),
-        (0x0c, 0),
-        (0x04, 1),
-        (0x49, 1),
-        (0x3e, 0),
-        (0x2e, 8),
-        (0x2f, 8),
-        (0x42, 0),
-        (0x40, 0x19),
-        (0x41, 0x19),
-    ];
-    for (off, v) in HALFWORDS {
-        wr16(c, STATE + off, v);
-    }
-    for (off, v) in BYTES {
-        wr8(c, STATE + off, v);
-    }
-    wr32(c, STATE + 0x6c, path);
+    with_settings(c, |s| {
+        let cap = &mut s.options.cap;
+        cap.output_rate_min = 24_000;
+        cap.output_rate_max = 48_000;
+        cap.output_channels_min = 1;
+        cap.output_channels_max = 5;
+        cap.voices_max = [0x20, 0x10, 0x30];
+        cap.unk_0c = 0;
+        cap.num_render_modes = 6;
+        cap.render_mode = [0x28, 0x24, 0x120, 0x48, 0x44, 0x140];
+        let set = &mut s.options.set;
+        set.output_rate = 48_000;
+        set.output_rate_iop_cpu = 48_000;
+        set.voices_main_cpu = 8;
+        set.voices_iop_cpu = 8;
+        set.voices_spu = 0x30;
+        set.use_eax = 0;
+        set.load_iop_modules = 1;
+        set.resample_quality = 0x19;
+        set.iop_cpu_resample_quality = 0x19;
+        set.route_main_cpu_fx_to_iop_cpu = 0;
+        set.max_streams = 8;
+        set.output_channels = 2;
+        set.output_spdif_mode = 1;
+        set.num_render_modes = 3;
+        set.render_mode[..3].copy_from_slice(&[0x28, 0x24, 0x120]);
+        set.iop_module_path = path;
+        // The speaker angles of one to five speakers (row n: n + 1 of them).
+        let rows = &mut set.virtual_speakers;
+        rows[0][0] = 0;
+        rows[1][..2].copy_from_slice(&[0x4000, 0xc000]);
+        rows[2][..3].copy_from_slice(&[0x2aaa, 0x8000, 0xd555]);
+        rows[3][..4].copy_from_slice(&[0x2000, 0x6000, 0xa000, 0xe000]);
+        rows[4][..5].copy_from_slice(&[0, 0x2000, 0x6000, 0xa000, 0xe000]);
+    });
     0
-}
-
-/// A halfword of the requested options copy.
-fn q16(q: &[u8; 0xa0], at: usize) -> u32 {
-    q[at] as u32 | (q[at + 1] as u32) << 8
-}
-
-fn q32(q: &[u8; 0xa0], at: usize) -> u32 {
-    q16(q, at) | q16(q, at + 2) << 16
-}
-
-fn set_q16(q: &mut [u8; 0xa0], at: usize, v: u32) {
-    q[at] = v as u8;
-    q[at + 1] = (v >> 8) as u8;
-}
-
-fn set_q32(q: &mut [u8; 0xa0], at: usize, v: u32) {
-    set_q16(q, at, v);
-    set_q16(q, at + 2, v >> 16);
 }
 
 /// A requested sample rate snapped up to 24, 36 or 48 kHz.
@@ -4699,72 +4666,72 @@ fn snap_rate(v: u32) -> u32 {
 /// Otherwise the channel count becomes the sum of the voice counts and the settings are
 /// stored. Returns 0.
 pub fn apply_config(c: &mut Cpu) -> R<u32> {
-    let mut q = [0u8; 0xa0];
-    for (i, b) in q.iter_mut().enumerate() {
-        *b = c.lbu(STATE + k::S_OPTIONS + i as u32) as u8;
-    }
+    let mut q = read_set(c, |s| *s);
     if rds8(c, STATE + ST_INSTALLED) != 0 {
-        copy_blocks(c, STATE + k::S_OPTIONS, STATE + k::S_SAVED, 5);
-        if rd8(c, STATE + k4::S_SAVED_SPDIF) != q[0x29] as u32 {
+        let applied = with_settings(c, |s| {
+            s.options.set = s.prev_set;
+            s.prev_set.output_spdif_mode
+        });
+        if applied != q.output_spdif_mode {
             return Ok(0);
         }
     }
-    let rate = snap_rate(q16(&q, 0xa));
-    set_q16(&mut q, 0xa, rate);
-    let rate = snap_rate(q16(&q, 0xc));
-    set_q16(&mut q, 0xc, rate);
-    if q[0x29] & 2 != 0 {
-        q[0x10] = 0x18;
-        if q[0x27] < 4 {
-            q[0x27] = 4;
+    q.output_rate = snap_rate(q.output_rate.into()) as u16;
+    q.output_rate_iop_cpu = snap_rate(q.output_rate_iop_cpu.into()) as u16;
+    if q.output_spdif_mode & 2 != 0 {
+        q.voices_spu = 0x18;
+        if q.output_channels < 4 {
+            q.output_channels = 4;
         }
     }
-    if q[0x29] & 1 != 0 {
-        if q[0x27] >= 3 {
-            q[0x27] = 2;
+    if q.output_spdif_mode & 1 != 0 {
+        if q.output_channels >= 3 {
+            q.output_channels = 2;
         }
-        q[0x28] = 0;
+        q.output_lfe = 0;
     }
-    if q[0x2a] >= 0x65 {
-        q[0x2a] = 0x64;
+    if q.dts_quality >= 0x65 {
+        q.dts_quality = 0x64;
     }
-    let min = rd8(c, STATE + k4::S_MAX_CHANNELS_MIN) as u8;
-    if q[0x27] < min {
-        q[0x27] = min;
-    } else {
-        let max = rd8(c, STATE + k4::S_MAX_CHANNELS_MAX) as u8;
-        if max < q[0x27] {
-            q[0x27] = max;
+    let cap = read_settings(c, |s| s.options.cap);
+    if q.output_channels < cap.output_channels_min {
+        q.output_channels = cap.output_channels_min;
+    } else if cap.output_channels_max < q.output_channels {
+        q.output_channels = cap.output_channels_max;
+    }
+    q.output_lfe = (q.output_channels == 5) as u8;
+    let voices = [
+        &mut q.voices_main_cpu,
+        &mut q.voices_iop_cpu,
+        &mut q.voices_spu,
+    ];
+    for (v, max) in voices.into_iter().zip(cap.voices_max) {
+        if max < *v {
+            *v = max;
         }
     }
-    q[0x28] = (q[0x27] == 5) as u8;
-    for (at, cap) in [(0xe, 0), (0xf, 1), (0x10, 2)] {
-        let max = rd8(c, STATE + k4::S_VOICES_MAX + cap) as u8;
-        if max < q[at] {
-            q[at] = max;
-        }
+    if q.max_streams >= 0x21 {
+        q.max_streams = 0x20;
     }
-    if q[0x26] >= 0x21 {
-        q[0x26] = 0x20;
-    }
-    gcall(c, k4::MIXER_SET_MODE, [q[0x20] as u32])?;
-    if rd32(c, STATE + k4::S_FAST_RAM) != 0 {
-        let addr = q32(&q, 0x44);
-        if addr & 0xf != 0 {
-            set_q32(&mut q, 0x44, (addr.wrapping_add(0xf) >> 4) << 4);
-            let size = q32(&q, 0x48).wrapping_sub(0x10);
-            set_q32(&mut q, 0x48, size);
-        }
+    gcall(c, k4::MIXER_SET_MODE, [u32::from(q.resample_quality)])?;
+    if read_set(c, |s| s.fast_ram_addr) != 0 && q.fast_ram_addr & 0xf != 0 {
+        q.fast_ram_addr = (q.fast_ram_addr.wrapping_add(0xf) >> 4) << 4;
+        q.fast_ram_size = q.fast_ram_size.wrapping_sub(0x10);
     }
     if rds8(c, STATE + ST_INSTALLED) != 0 {
-        wr8(c, STATE + k4::S_RESAMPLE, q[0x20] as u32);
-        wr8(c, STATE + k4::S_IOP_RESAMPLE, q[0x21] as u32);
+        with_set(c, |s| {
+            s.resample_quality = q.resample_quality;
+            s.iop_cpu_resample_quality = q.iop_cpu_resample_quality;
+        });
         let block = rd32(c, k4::VOICE_BLOCK);
-        wr8(c, block.wrapping_add(0x13), q[0x21] as u32);
-        let channels = q[0x27] as u32;
-        if rd8(c, STATE + k4::S_SAVED_CHANNELS) != channels {
+        wr8(
+            c,
+            block.wrapping_add(0x13),
+            q.iop_cpu_resample_quality.into(),
+        );
+        if read_settings(c, |s| s.prev_set.output_channels) != q.output_channels {
             let count = rds16(c, STATE + ST_CHANNEL_COUNT);
-            wr8(c, STATE + ST_SPEAKERS, channels);
+            with_set(c, |s| s.output_channels = q.output_channels);
             if count > 0 {
                 let mut i = 0u32;
                 loop {
@@ -4781,14 +4748,13 @@ pub fn apply_config(c: &mut Cpu) -> R<u32> {
         }
         return Ok(0);
     }
+    let channels = u32::from(q.voices_main_cpu) + u32::from(q.voices_iop_cpu);
     wr16(
         c,
         STATE + ST_CHANNEL_COUNT,
-        q[0xe] as u32 + q[0xf] as u32 + q[0x10] as u32,
+        channels + u32::from(q.voices_spu),
     );
-    for (i, b) in q.iter().enumerate() {
-        c.sb(STATE + k::S_OPTIONS + i as u32, *b as u64);
-    }
+    with_set(c, |s| *s = q);
     Ok(0)
 }
 
@@ -4807,7 +4773,7 @@ pub fn init_iop_cmd_buffer(c: &mut Cpu) -> R<()> {
     let buf = k4::CMD_BUFFER_UNCACHED;
     wr32(c, b + k4::Y_CMD_BUF, buf);
     gcall(c, MEMSET, [buf, 0, k4::CMD_BUFFER_LEN])?;
-    let rate = div_i32((rd16(c, STATE + ST_EE_RATE) << 9) as i32, 48000) as u32;
+    let rate = div_i32((output_rate(c) << 9) as i32, 48000) as u32;
     let set = |c: &mut Cpu, pos: u32| wr16(c, b + k4::Y_CMD_POS, pos);
     // Tag 0 and its 0xc-byte block.
     set(c, 0);
@@ -4835,7 +4801,7 @@ pub fn init_iop_cmd_buffer(c: &mut Cpu) -> R<()> {
         wr32(c, size_field, size);
     }
     // Tag 2: the effect output.
-    if rd8(c, STATE + k4::S_ROUTE_FX) != 0 {
+    if route_main_fx_to_iop(c) != 0 {
         wr32(c, buf + pos, 2);
         pos = (pos + 0x10) & 0xffff;
         set(c, pos);
@@ -4845,20 +4811,20 @@ pub fn init_iop_cmd_buffer(c: &mut Cpu) -> R<()> {
     }
     // Tag 1: the PCM buffers.
     wr32(c, buf + pos, 1);
-    let lfe = rd8(c, STATE + ST_AUX_SENDS);
+    let lfe = output_lfe(c);
     pos = (pos + 4) & 0xffff;
     set(c, pos);
     let size_at = buf + pos;
-    let channels = rd8(c, STATE + ST_SPEAKERS).wrapping_add(lfe);
+    let channels = output_channels(c).wrapping_add(lfe);
     pos = (pos + 0xc) & 0xffff;
     set(c, pos);
     for i in 0..channels {
         let at = buf + rd16(c, b + k4::Y_CMD_POS) + i.wrapping_mul(rate << 1);
         wr32(c, b + k4::Y_CMD_CHANNELS + 4 * i, at);
     }
-    let both = rd8(c, STATE + ST_SPEAKERS).wrapping_add(rd8(c, STATE + ST_AUX_SENDS));
+    let both = output_channels(c).wrapping_add(output_lfe(c));
     wr16(c, size_at, (both << 1).wrapping_mul(rate));
-    if rd8(c, STATE + ST_SPEAKERS) == 1 {
+    if output_channels(c) == 1 {
         let at = buf + rd16(c, b + k4::Y_CMD_POS) + (rate << 1);
         wr32(c, b + k4::Y_CMD_CHANNELS + 4, at);
         let size = rd16(c, size_at) + (rate << 1);
@@ -4867,7 +4833,7 @@ pub fn init_iop_cmd_buffer(c: &mut Cpu) -> R<()> {
     pos = (rd16(c, b + k4::Y_CMD_POS) + rd16(c, size_at)) & 0xffff;
     set(c, pos);
     // Tag 4: the S/PDIF buffer.
-    if rd8(c, STATE + k4::S_SPDIF_MODE) & 2 != 0 {
+    if spdif_mode(c) & 2 != 0 {
         wr32(c, buf + pos, 4);
         pos = (pos + 4) & 0xffff;
         wr32(c, b + k4::Y_CMD_SPDIF, buf + ((pos + 0xc) & 0xffff));
@@ -4912,10 +4878,10 @@ pub fn apply_group_effect(c: &mut Cpu, effect: u32) -> R<()> {
         gcall(c, k4::IOP_SET_EFFECT, [level as u32])?;
     } else if effect == 4 {
         let bus = rds16(c, STATE + k4::S_FX_BUS_TYPE);
-        let route = rd8(c, STATE + k4::S_ROUTE_FX);
+        let route = route_main_fx_to_iop(c);
         if bus == 1 && route == 0 {
             let data = rd32(c, STATE + k4::S_FX_BUS_DATA);
-            let rate = rd16(c, STATE + ST_EE_RATE);
+            let rate = output_rate(c);
             gcall(c, k4::EE_FX_LOAD, [rate, data])?;
         } else {
             if route == 0 {
@@ -5091,7 +5057,7 @@ pub fn add_service_callback(c: &mut Cpu, client: u32) {
 /// `int SND_BankFindFreeSlot(void)` (0x3c6500): the index of the first bank slot whose header
 /// pointer is 0, or -9 when all `maxbanks` slots are in use.
 pub fn bank_find_free_slot(c: &mut Cpu) -> i32 {
-    let max = rd16(c, STATE + k::S_MAX_BANKS) as i32;
+    let max = max_banks(c) as i32;
     if max != 0 {
         let mut entry = rd32(c, STATE + k::S_BANKS);
         let mut i = 0i32;

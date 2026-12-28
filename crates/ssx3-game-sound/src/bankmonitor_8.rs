@@ -26,6 +26,8 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::pathfinder::{PathPlayer, PathRequest, read_player, with_player};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,18 +59,11 @@ const PATH_BANK_SIZE: u32 = 0x28;
 const PATH_BANK_MEMORY: u32 = 0x14;
 const GP_FREE_HOOK: u32 = 0x6a4;
 
-/// A PATH player record: stream handle (`+0`), current/dry/fx levels (`+0x10`/`+0x14`), name
-/// (`+0x1c`), play options (`+0x30`, fx-level-0 byte `+0x35`), request count byte (`+0x66`),
-/// bank-player byte (`+0x64`), request table (`+0x6c`).
-const PLAT_HANDLE: u32 = 0x0;
-const PLAT_FX_LEVEL: u32 = 0x10;
-const PLAT_DRY_LEVEL: u32 = 0x14;
+/// A PATH player record (`ssx3_game_base::pathfinder::PathPlayer` owns its named fields): the
+/// name text (`+0x1c`) and the play options (`+0x30`, fx-level-0 byte `+0x35`) stay guest bytes.
 const PLAT_NAME: u32 = 0x1c;
 const PLAT_OPTS: u32 = 0x30;
 const PLAT_OPTS_FX0: u32 = 0x35;
-const PLAT_IS_BANK_PLAYER: u32 = 0x64;
-const PLAT_REQUEST_COUNT: u32 = 0x66;
-const PLAT_REQUESTS: u32 = 0x6c;
 const PLAT_PLAYER_SIZE: u32 = 0x70;
 const PLAT_NAME_FORMAT: u32 = 0x004a_37a8;
 
@@ -77,12 +72,9 @@ const PLAT_NAME_FORMAT: u32 = 0x004a_37a8;
 const SPEECH_INSTANCE_READY: u32 = 0x900;
 const GP_SPEECH_SYSTEM: u32 = 0x6c4;
 
-/// `SpeechSystem` fields and vtable tables written by the constructor.
-const SPEECH_INSTANCES: u32 = 0x4;
-const SPEECH_CALLBACK_INSTANCE: u32 = 0x10;
+/// `SpeechSystem` vtable tables written by the constructor (its data members are `SsxAudio`
+/// fields: `speech_instance`, `speech_bank_mem`, `speech_callback`, `speech_callback_instance`).
 const SPEECH_VTABLE: u32 = 0x1bc;
-const SPEECH_BANK_MEM: u32 = 0x8;
-const SPEECH_CALLBACK: u32 = 0xc;
 const SPEECH_BIG_NAMES: u32 = 0x158;
 const SPEECH_SOUNDSYS_BASE: u32 = 0x1c0;
 const SPEECH_BANKMANAGER_BASE: u32 = 0x1c8;
@@ -192,8 +184,11 @@ pub fn path_plat_add_track(
     )?;
     let player = rd32(c, slot_at);
     let count_lo = count as u32;
+    // The player: from here on its fields live in the typed object (each request from the
+    // loop below that clears it).
+    c.object::<PathPlayer>(player);
     let req_bytes = count_lo.wrapping_mul(0x0c);
-    wr32(c, player.wrapping_add(PLAT_REQUESTS), mem_cur);
+    with_player(c, player, |p| p.requests = mem_cur);
     mem_cur = mem_cur.wrapping_add(req_bytes);
     let off = mem_cur.wrapping_sub(player);
     let off64 = sx(off);
@@ -213,10 +208,10 @@ pub fn path_plat_add_track(
         let mut left = count;
         let mut offset: u32 = 0;
         loop {
-            let requests = rd32(c, player.wrapping_add(PLAT_REQUESTS));
+            let requests = read_player(c, player, |p| p.requests);
             left = sx((left as u32).wrapping_sub(1));
             let at = offset.wrapping_add(requests);
-            wr32(c, at.wrapping_add(4), 0xffff_ffff);
+            c.object::<PathRequest>(at).handle = 0xffff_ffff;
             let more = left != 0;
             offset = offset.wrapping_add(0x0c);
             if !more {
@@ -250,13 +245,16 @@ pub fn path_plat_add_track(
         )?;
     }
     c.sb(player.wrapping_add(PLAT_OPTS_FX0), 0);
-    gcall(
-        c,
-        LIBC_SPRINTF,
-        [player.wrapping_add(PLAT_NAME), PLAT_NAME_FORMAT, 0x0b, name],
-    )?;
+    // The name text is guest bytes; a long name would run on into the typed fields behind it.
+    c.lend_span(player.wrapping_add(PLAT_NAME), PLAT_OPTS - PLAT_NAME, |c| {
+        gcall(
+            c,
+            LIBC_SPRINTF,
+            [player.wrapping_add(PLAT_NAME), PLAT_NAME_FORMAT, 0x0b, name],
+        )
+    })?;
     if (max_chunks as i64) <= 0 {
-        c.sb(player.wrapping_add(PLAT_IS_BANK_PLAYER), 1);
+        with_player(c, player, |p| p.is_bank = 1);
     } else {
         let handle = gcall(
             c,
@@ -269,15 +267,17 @@ pub fn path_plat_add_track(
                 size_rem,
             ],
         )?;
-        wr32(c, player.wrapping_add(PLAT_HANDLE), handle);
+        with_player(c, player, |p| p.handle = handle);
     }
-    let handle = c.lw(player);
-    if (handle as i64) < 0 && c.lb(player.wrapping_add(PLAT_IS_BANK_PLAYER)) == 0 {
-        return Ok(handle as u32);
+    let (handle, is_bank) = read_player(c, player, |p| (p.handle, p.is_bank));
+    if (sx(handle) as i64) < 0 && is_bank == 0 {
+        return Ok(handle);
     }
-    c.sb(player.wrapping_add(PLAT_REQUEST_COUNT), count);
-    wr32(c, player.wrapping_add(PLAT_DRY_LEVEL), 0x7f);
-    wr32(c, player.wrapping_add(PLAT_FX_LEVEL), 0);
+    with_player(c, player, |p| {
+        p.request_count = count as i8;
+        p.dry_level = 0x7f;
+        p.fx_level = 0;
+    });
     Ok(slot as u32)
 }
 
@@ -288,7 +288,7 @@ pub fn path_plat_add_track(
 pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
     let slot_at = PATH_PLAT_PLAYERS.wrapping_add(idx.wrapping_shl(2));
     let player = rd32(c, slot_at);
-    if c.lb(player.wrapping_add(PLAT_IS_BANK_PLAYER)) != 0 {
+    if read_player(c, player, |p| p.is_bank) != 0 {
         gcall(c, PATH_PLAT_FIND_BANK_SLOT, [idx, 0xffff_ffff])?;
         let first = c.g[V0][0];
         if (first as i64) >= 0 {
@@ -317,8 +317,8 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
         }
         gcall(c, PATH_PLAT_FORGET_PLAYER, [player, 0xffff_ffff])?;
     } else {
-        let handle = c.lw(player);
-        gcall(c, SNDSTRM_DESTROY, [handle as u32])?;
+        let handle = read_player(c, player, |p| p.handle);
+        gcall(c, SNDSTRM_DESTROY, [handle])?;
         gcall(c, PATH_PLAT_FORGET_PLAYER, [player])?;
     }
     Ok(())
@@ -415,17 +415,19 @@ pub fn speech_system_ctor(
                 orig_bank.wrapping_add(delta) as u64,
             );
         }
-        wr32(c, this.wrapping_add(SPEECH_CALLBACK_INSTANCE), 0xffff_ffff);
+        with_audio_base(c, this, SPEECH_SYS, |a| a.speech_callback_instance = -1);
         wr32(c, this.wrapping_add(SPEECH_VTABLE), VT_SPEECH_SYSTEM);
-        wr32(c, this.wrapping_add(SPEECH_BANK_MEM), 0);
-        wr32(c, this.wrapping_add(SPEECH_CALLBACK), 0);
+        with_audio_base(c, this, SPEECH_SYS, |a| {
+            a.speech_bank_mem = 0;
+            a.speech_callback = 0;
+        });
         let at = gp(c, GP_SPEECH_SYSTEM);
         wr32(c, at, this);
         let array = gcall(c, OPERATOR_NEW, [8, SPEECH_INSTANCE_NAME, 0, 0])?;
-        wr32(c, this.wrapping_add(SPEECH_INSTANCES), array);
+        with_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance = array);
         let mut i: u32 = 0;
         loop {
-            let array = rd32(c, this.wrapping_add(SPEECH_INSTANCES));
+            let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
             let at = i.wrapping_shl(2).wrapping_add(array);
             i = sx(i.wrapping_add(1)) as u32;
             let more = (i as i64) < 2;

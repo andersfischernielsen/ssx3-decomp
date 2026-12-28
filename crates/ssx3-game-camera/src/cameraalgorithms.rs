@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule, with_chase};
+use ssx3_game_base::replay::{is_playback, replay_state};
 
 type R<T> = Result<T, Unwound>;
 
@@ -308,8 +309,7 @@ fn build_superpipe_or_bounded(c: &mut Cpu, ctx: u32) -> R<u32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
     let net = c.read_object::<GameModule, _>(game, |g| g.replay);
-    let replays = rd32(c, net) as i32;
-    let busy = replays != 0 && replays < 10;
+    let busy = is_playback(replay_state(c, net));
     if !busy {
         let bound = rd32(c, ctx + CTX_BOUND);
         if rd32(c, bound + BOUND_KIND) == BOUND_KIND_LINE {
@@ -475,6 +475,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_game_base::replay::adopt_replay;
 
     /// The gate word of the fakes.
     const GATE: u32 = DATA + 0x5000;
@@ -485,7 +486,8 @@ mod tests {
     const CTRL: u32 = DATA + 0x100;
     const CTX: u32 = DATA + 0x200;
     const BOUND: u32 = DATA + 0x300;
-    const NET: u32 = DATA + 0x380;
+    /// The camera net is a replay: its 0x688 bytes are kept clear of the other fixtures.
+    const NET: u32 = DATA + 0x1000;
     /// `SSXApp`, `Game`, the camera manager and two cameras (0x800 apart), their chase
     /// controllers and method tables.
     const APP: u32 = DATA + 0x6000;
@@ -703,6 +705,10 @@ mod tests {
                     _ => r.edge_f32(),
                 };
                 args(c, &[CTRL, kind, CTX]);
+                // Half the seeds adopt the net after its last raw write.
+                if seed % 2 == 1 {
+                    adopt_replay(c, NET);
+                }
             },
         );
     }

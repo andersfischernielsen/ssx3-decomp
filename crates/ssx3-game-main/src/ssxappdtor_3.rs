@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::replay::replay_state;
 
 type R<T> = Result<T, Unwound>;
 
@@ -382,7 +383,7 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     )?;
 
     let replay = sx(c.read_object::<GameModule, _>(this, |g| g.replay));
-    let mode = c.lw(replay as u32) as i64;
+    let mode = replay_state(c, replay as u32) as i32 as i64;
     let paused_at_three = mode != 0 && mode < 10 && (mode ^ 3) == 0;
     if !paused_at_three {
         let views = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
@@ -841,7 +842,7 @@ mod tests {
     const JOURNAL: u32 = F + 0x2000;
     const THIS: u32 = F + 0x4000;
     const SYNC: u32 = F + 0x5000;
-    const M_PTR: u32 = F + 0x5100;
+    const REPLAY: u32 = F + 0x8000;
     const SCRIPT: u32 = F + 0x5200;
     const SCRIPT_VT: u32 = F + 0x5300;
     const GLOBAL_OBJ: u32 = F + 0x5400;
@@ -1251,7 +1252,7 @@ mod tests {
         put32(c, THIS + GM_INPUT_SYNC, sync);
         let states = [3u32, 0, 1, 2, 3, 4, 5, 3];
         put32(c, THIS + GM_CUR_STATE_ID, states[(q % 8) as usize]);
-        put32(c, THIS + GM_REPLAY, M_PTR);
+        put32(c, THIS + GM_REPLAY, REPLAY);
         put32(c, THIS + GM_PLAYBACK, raw(seed, 1));
         put32(c, THIS + GM_SCRIPT_MAN, raw(seed, 2));
         put32(c, THIS + GM_CROWD2D, raw(seed, 3));
@@ -1264,7 +1265,7 @@ mod tests {
         put32(c, THIS + GM_FRAME_TICKS, ticks);
 
         let modes = [0u32, 3, 5, 9, 10, 0xffff_ffff, 0x8000_0000, 3];
-        put32(c, M_PTR, modes[(q % 8) as usize]);
+        put32(c, REPLAY, modes[(q % 8) as usize]);
 
         put32(c, SCRIPT + 0xcc, SCRIPT_VT);
         let delta = [0i16, 8, -8, 0x10][(seed % 4) as usize];
@@ -1287,6 +1288,9 @@ mod tests {
         let flags = (r.next_u32() & !0x1f) | (seed & 0x1f);
         put32(c, GAME_GP.wrapping_sub(GP_PAUSE_FLAGS), flags);
 
+        if seed % 2 == 0 {
+            ssx3_game_base::replay::adopt_replay(c, REPLAY);
+        }
         let high = high_bits(&mut r, seed);
         c.g[A0][0] = high | THIS as u64;
     }

@@ -42,6 +42,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 
 type R<T> = Result<T, Unwound>;
 
@@ -321,8 +322,7 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
     let session = rd32(c, world + WORLD_SESSION);
     let replay = c.read_object::<GameModule, _>(session, |g| g.replay);
-    let replay_state = rd32(c, replay) as i32;
-    if replay_state != 0 && replay_state < 10 {
+    if is_playback(replay_state(c, replay)) {
         return Ok(());
     }
     let timer = c.read_object::<Ai, _>(this, |a| a.tick as u32);
@@ -775,6 +775,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::replay::adopt_replay;
 
     const RIDER_FINISH_TIME: u32 = 0x470;
     const RIDER_UBER_LEVEL: u32 = 0x2f4;
@@ -800,7 +801,7 @@ mod tests {
     const RIDERS: u32 = DATA + 0x12000;
     const WORLD: u32 = DATA + 0x1a000;
     const SESSION: u32 = DATA + 0x1a100;
-    const REPLAY: u32 = DATA + 0x1a200;
+    const REPLAY: u32 = DATA + 0x14000;
     const COMM: u32 = DATA + 0x1a300;
     /// The trick machine: the sub-state, the rider, the controller, the metrix, the sequences
     /// (0x200 apart, one per layer 0..3).
@@ -994,7 +995,7 @@ mod tests {
 
     // --- AI_UpdateRaceTimeLimit. ---------------------------------------------------------------
 
-    fn limit_fixture(c: &mut Cpu, r: &mut Rng) {
+    fn limit_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, MANAGER, 0x24);
         let state = pick(r, &[5, 5, 5, 3, 3, 0, 7]);
         put32(c, MANAGER + AI_STATE, state);
@@ -1050,6 +1051,9 @@ mod tests {
         put32(c, RACE_ACTIVE, pick(r, &[0, 1, 1, 1, 1]));
         let mode = pick(r, &[0, 4, 0, 4, 1, 2]);
         c.bus.write8(RACE_MODE, mode as u8);
+        if seed % 2 == 1 {
+            adopt_replay(c, REPLAY);
+        }
         arg_regs(c, &[MANAGER]);
     }
 
@@ -1067,7 +1071,7 @@ mod tests {
             a_ai_update_race_time_limit,
             0x0012_bb20,
             SEEDS_LIMIT,
-            &|c, r, _| limit_fixture(c, r),
+            &|c, r, seed| limit_fixture(c, r, seed),
         );
     }
 

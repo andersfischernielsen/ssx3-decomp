@@ -63,6 +63,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::hud::{Hud1P, read_hud};
+use ssx3_game_base::pathfinder::with_track;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
@@ -200,9 +201,13 @@ const INSTANCE_FLAGS: u32 = 0x08;
 
 /// `PATH_TrackSetVolume`: track volume (`+0x4`), status (`+0xe`), scale (`+0x34`), platform
 /// voice (`+0x54`), and the streaming mode's refill priority/handle on a stream file.
+#[cfg(test)]
 const TRACK_VOLUME: u32 = 0x04;
+#[cfg(test)]
 const TRACK_STATUS: u32 = 0x0e;
+#[cfg(test)]
 const TRACK_SCALE: u32 = 0x34;
+#[cfg(test)]
 const TRACK_PLAT: u32 = 0x54;
 
 /// `StreamFile_ConsumeBytes`: stream file fields.
@@ -994,15 +999,15 @@ pub fn world_light_man_light_instance_cb(c: &mut Cpu, inst: u64) -> R<()> {
 /// answer the sign-extended status byte.
 pub fn path_track_set_volume(c: &mut Cpu, track: u32, volume: u32) -> R<u64> {
     let signed_volume = ((volume << 24) as i32 >> 24) as u32;
-    c.sb(track.wrapping_add(TRACK_VOLUME), signed_volume as u64);
-    let status = c.lb(track.wrapping_add(TRACK_STATUS));
-    if (status as i64) >= 0 {
-        return Ok(status);
+    let (status, scale, plat) = with_track(c, track, |t| {
+        t.volume = signed_volume as u8;
+        (t.level[2] as i8, t.scale as i32 as u32, t.handle)
+    });
+    if status >= 0 {
+        return Ok(status as i64 as u64);
     }
-    let scale = c.lb(track.wrapping_add(TRACK_SCALE)) as u32;
     let product = crate::abi::mult(c, scale, signed_volume);
     let (q, _) = crate::abi::div(c, product, 100);
-    let plat = c.lw(track.wrapping_add(TRACK_PLAT)) as u32;
     gcall(c, PATH_PLAT_SET_VOLUME, [plat, q])?;
     Ok(c.g[V0][0])
 }

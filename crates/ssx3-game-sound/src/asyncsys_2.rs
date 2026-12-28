@@ -23,12 +23,14 @@
 //! reproduced.
 
 use crate::abi::{arg, arg64};
+use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest_call;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{ASYNC_SYS, SOUND_SYS, read_audio_base, with_audio_base};
 use ssx3_game_sys::eafile::{LoadedFile, ea_file_load_file_get_size_value};
 
 type R<T> = Result<T, Unwound>;
@@ -40,21 +42,33 @@ type R<T> = Result<T, Unwound>;
 /// (slot numbers), `+0x1ac` (memory types) and `+0x1bc` (memory flags); a ring is `{ u32 size;
 /// u32 data; u32 head; u32 tail; }`. The async buffer pointer/size are at `+0x1cc`/`+0x1d0`;
 /// `+0x1d4` is the sound manager object whose vtable method is used by the queue.
+#[cfg(test)]
 const Q_BUSY: u32 = 0x4;
+#[cfg(test)]
 const Q_SLOT: u32 = 0x8;
 const Q_NAMES: u32 = 0xc;
+#[cfg(test)]
 const Q_RING_BANK: u32 = 0x18c;
+#[cfg(test)]
 const Q_RING_SLOT: u32 = 0x19c;
+#[cfg(test)]
 const Q_RING_TYPE: u32 = 0x1ac;
+#[cfg(test)]
 const Q_RING_FLAGS: u32 = 0x1bc;
+#[cfg(test)]
 const Q_BUFFER: u32 = 0x1cc;
+#[cfg(test)]
 const Q_BUFFER_SIZE: u32 = 0x1d0;
 const Q_MANAGER: u32 = 0x1d4;
 
 /// A ring queue's fields relative to its base.
+#[cfg(test)]
 const RING_SIZE: u32 = 0x0;
+#[cfg(test)]
 const RING_DATA: u32 = 0x4;
+#[cfg(test)]
 const RING_HEAD: u32 = 0x8;
+#[cfg(test)]
 const RING_TAIL: u32 = 0xc;
 
 /// The sound bank instance (`cBankInstance`): the loaded flag (`+0`), the sound-driver handle
@@ -153,75 +167,56 @@ fn call_words(c: &mut Cpu, target: u32, args: [u64; 4]) -> R<u64> {
 
 /// Peek the tail entry of a ring queue (`0xffff_ffff` when the head equals the tail, the old
 /// body's `-1`).
-fn ring_peek(c: &mut Cpu, base: u32) -> u32 {
-    let head = rd32(c, base.wrapping_add(RING_HEAD));
-    let tail = rd32(c, base.wrapping_add(RING_TAIL));
-    if head == tail {
-        return 0xffff_ffff;
+fn ring_peek(c: &mut Cpu, queue: u32, ring: Ring) -> u32 {
+    peek_queue(c, queue, ring)
+}
+
+/// Move a ring's tail (or head) past one entry, wrapping at the size.
+fn ring_next(index: i32, size: i32) -> i32 {
+    let next = index.wrapping_add(1);
+    if (next as i64) < (size as i64) {
+        next
+    } else {
+        0
     }
-    let data = rd32(c, base.wrapping_add(RING_DATA));
-    rd32(c, data.wrapping_add(tail.wrapping_shl(2)))
 }
 
 /// Pop the tail entry of a ring queue, advancing the tail and wrapping at the size; `-1` (the
 /// old body's `0xffff_ffff_ffff_ffff`) when the ring is empty. The empty sentinel is returned as
 /// its low word; callers compare it sign-extended.
-fn ring_pop(c: &mut Cpu, base: u32) -> u32 {
-    let head = rd32(c, base.wrapping_add(RING_HEAD));
-    let tail = rd32(c, base.wrapping_add(RING_TAIL));
-    if head == tail {
+fn ring_pop(c: &mut Cpu, queue: u32, ring: Ring) -> u32 {
+    let r = ring_state(c, queue, ring);
+    if r.head == r.tail {
         return 0xffff_ffff;
     }
-    let tail_reloaded = rd32(c, base.wrapping_add(RING_TAIL));
-    let next = (tail as i32).wrapping_add(1);
-    let data = rd32(c, base.wrapping_add(RING_DATA));
-    let value = rd32(c, data.wrapping_add(tail_reloaded.wrapping_shl(2)));
-    let size = rd32(c, base.wrapping_add(RING_SIZE)) as i32;
-    let in_range = (next as i64) < (size as i64);
-    wr32(c, base.wrapping_add(RING_TAIL), next as u32);
-    if !in_range {
-        wr32(c, base.wrapping_add(RING_TAIL), 0);
-    }
+    let value = rd32(c, r.array.wrapping_add((r.tail as u32).wrapping_shl(2)));
+    ring_set_tail(c, queue, ring, ring_next(r.tail, r.array_size));
     value
 }
 
 /// Advance the tail of a ring queue without reading its entry (the matching-bank case of
 /// `SndLoadQueue_CancelBank`).
-fn ring_pop_discard(c: &mut Cpu, base: u32) {
-    let head = rd32(c, base.wrapping_add(RING_HEAD));
-    let tail = rd32(c, base.wrapping_add(RING_TAIL));
-    if head == tail {
+fn ring_pop_discard(c: &mut Cpu, queue: u32, ring: Ring) {
+    let r = ring_state(c, queue, ring);
+    if r.head == r.tail {
         return;
     }
-    let next = (tail as i32).wrapping_add(1);
-    let size = rd32(c, base.wrapping_add(RING_SIZE)) as i32;
-    let in_range = (next as i64) < (size as i64);
-    wr32(c, base.wrapping_add(RING_TAIL), next as u32);
-    if !in_range {
-        wr32(c, base.wrapping_add(RING_TAIL), 0);
-    }
+    ring_set_tail(c, queue, ring, ring_next(r.tail, r.array_size));
 }
 
 /// Push `value` at the head of a ring queue when `(head + 1) % size != tail` (the ring's one
 /// free slot), then advance the head and wrap at the size.
-fn ring_push(c: &mut Cpu, base: u32, value: u32) {
-    let head = rd32(c, base.wrapping_add(RING_HEAD)) as i32;
-    let size = rd32(c, base.wrapping_add(RING_SIZE)) as i32;
-    let rem = div_rem(head.wrapping_add(1), size);
-    let tail = rd32(c, base.wrapping_add(RING_TAIL)) as i32;
-    if rem == tail {
+fn ring_push(c: &mut Cpu, queue: u32, ring: Ring, value: u32) {
+    let r = ring_state(c, queue, ring);
+    if div_rem(r.head.wrapping_add(1), r.array_size) == r.tail {
         return;
     }
-    let head_w = rd32(c, base.wrapping_add(RING_HEAD));
-    let data = rd32(c, base.wrapping_add(RING_DATA));
-    wr32(c, data.wrapping_add(head_w.wrapping_shl(2)), value);
-    let head_i = rd32(c, base.wrapping_add(RING_HEAD)) as i32;
-    let size_i = rd32(c, base.wrapping_add(RING_SIZE)) as i32;
-    let next = head_i.wrapping_add(1);
-    wr32(c, base.wrapping_add(RING_HEAD), next as u32);
-    if !((next as i64) < (size_i as i64)) {
-        wr32(c, base.wrapping_add(RING_HEAD), 0);
-    }
+    wr32(
+        c,
+        r.array.wrapping_add((r.head as u32).wrapping_shl(2)),
+        value,
+    );
+    ring_set_head(c, queue, ring, ring_next(r.head, r.array_size));
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -240,39 +235,37 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// slot/type/flags entries to the ring heads and dropping the matching ones); at the end starts
 /// the next load when no load is in flight.
 pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
-    if rd32(c, this.wrapping_add(Q_BUSY)) != 0 {
-        let current = ring_peek(c, this.wrapping_add(Q_RING_BANK));
+    if async_busy(c, this) != 0 {
+        let current = ring_peek(c, this, Ring::UserHandle);
         if sx(current) == bank {
             gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 0])?;
             return Ok(());
         }
     }
-    let head = rd32(c, this.wrapping_add(Q_RING_BANK + RING_HEAD)) as i32;
-    let tail = rd32(c, this.wrapping_add(Q_RING_BANK + RING_TAIL)) as i32;
-    let size = rd32(c, this.wrapping_add(Q_RING_BANK + RING_SIZE)) as i32;
-    let count = div_rem(head.wrapping_sub(tail).wrapping_add(size), size);
+    let banks = ring_state(c, this, Ring::UserHandle);
+    let count = div_rem(
+        banks
+            .head
+            .wrapping_sub(banks.tail)
+            .wrapping_add(banks.array_size),
+        banks.array_size,
+    );
     if count > 0 {
         let mut remaining = count;
         loop {
-            let head_now = rd32(c, this.wrapping_add(Q_RING_BANK + RING_HEAD));
-            let tail_now = rd32(c, this.wrapping_add(Q_RING_BANK + RING_TAIL));
-            let entry = if head_now != tail_now {
-                ring_pop(c, this.wrapping_add(Q_RING_BANK))
-            } else {
-                0xffff_ffff
-            };
+            let entry = ring_pop(c, this, Ring::UserHandle);
             if sx(entry) == bank {
-                ring_pop_discard(c, this.wrapping_add(Q_RING_SLOT));
-                ring_pop_discard(c, this.wrapping_add(Q_RING_TYPE));
-                ring_pop_discard(c, this.wrapping_add(Q_RING_FLAGS));
+                ring_pop_discard(c, this, Ring::FilenameIndex);
+                ring_pop_discard(c, this, Ring::MemType);
+                ring_pop_discard(c, this, Ring::MainMemFlags);
             } else {
-                ring_push(c, this.wrapping_add(Q_RING_BANK), entry);
-                let v = ring_pop(c, this.wrapping_add(Q_RING_SLOT));
-                ring_push(c, this.wrapping_add(Q_RING_SLOT), v);
-                let v = ring_pop(c, this.wrapping_add(Q_RING_TYPE));
-                ring_push(c, this.wrapping_add(Q_RING_TYPE), v);
-                let v = ring_pop(c, this.wrapping_add(Q_RING_FLAGS));
-                ring_push(c, this.wrapping_add(Q_RING_FLAGS), v);
+                ring_push(c, this, Ring::UserHandle, entry);
+                let v = ring_pop(c, this, Ring::FilenameIndex);
+                ring_push(c, this, Ring::FilenameIndex, v);
+                let v = ring_pop(c, this, Ring::MemType);
+                ring_push(c, this, Ring::MemType, v);
+                let v = ring_pop(c, this, Ring::MainMemFlags);
+                ring_push(c, this, Ring::MainMemFlags, v);
             }
             remaining = remaining.wrapping_sub(1);
             if remaining == 0 {
@@ -280,7 +273,7 @@ pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
             }
         }
     }
-    if rd32(c, this.wrapping_add(Q_BUSY)) == 0 {
+    if async_busy(c, this) == 0 {
         gcall(c, LOAD_QUEUE_START_NEXT, [this])?;
     }
     Ok(())
@@ -404,7 +397,8 @@ fn keep_header(c: &mut Cpu, bank: u32, file: u64, loaded: LoadedFile) -> R<()> {
 fn call_sound_manager(c: &mut Cpu, slot: u32, args: impl FnOnce(u64) -> [u64; 3]) -> R<u64> {
     let manager = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_SOUND_MANAGER));
     let holder = rd32(c, manager.wrapping_add(MANAGER_OBJECT));
-    let object = rd32(c, holder);
+    // `holder` is the `cSoundSys` base: its first word is `pManager`.
+    let object = read_audio_base(c, holder, SOUND_SYS, |a| a.sound_sys_manager);
     let method = rd32(c, object).wrapping_add(slot);
     let this = object.wrapping_add(c.lh(method) as u32);
     let target = rd32(c, method.wrapping_add(4));
@@ -421,9 +415,11 @@ fn call_sound_manager(c: &mut Cpu, slot: u32, args: impl FnOnce(u64) -> [u64; 3]
 /// size are forwarded whole; a zero size does nothing.
 pub fn snd_load_queue_alloc_async_buffer(c: &mut Cpu, this: u32, size: u64, flags: u64) -> R<()> {
     if size != 0 {
-        wr32(c, this.wrapping_add(Q_BUFFER_SIZE), size as u32);
+        with_audio_base(c, this, ASYNC_SYS, |a| {
+            a.async_buffer_size = size as u32 as i32
+        });
         let buffer = call_words(c, OPERATOR_NEW_NAMED, [size, NEW_NAMED_NAME, flags, 0])?;
-        wr32(c, this.wrapping_add(Q_BUFFER), buffer as u32);
+        with_audio_base(c, this, ASYNC_SYS, |a| a.async_buffer = buffer as u32);
     }
     Ok(())
 }
@@ -443,23 +439,26 @@ pub fn snd_load_queue_push(
     mem_type: u32,
     mem_flags: u32,
 ) -> R<()> {
-    ring_push(c, this.wrapping_add(Q_RING_BANK), bank_id);
-    ring_push(c, this.wrapping_add(Q_RING_TYPE), mem_type);
-    ring_push(c, this.wrapping_add(Q_RING_FLAGS), mem_flags);
+    ring_push(c, this, Ring::UserHandle, bank_id);
+    ring_push(c, this, Ring::MemType, mem_type);
+    ring_push(c, this, Ring::MainMemFlags, mem_flags);
 
-    let slot = rd32(c, this.wrapping_add(Q_SLOT));
+    let slot = read_audio_base(c, this, ASYNC_SYS, |a| a.async_file_index as u32);
     let dst = this
         .wrapping_add(Q_NAMES)
         .wrapping_add(slot.wrapping_shl(6));
     gcall(c, STRCPY, [dst, name])?;
 
-    let old_slot = rd32(c, this.wrapping_add(Q_SLOT));
-    wr32(c, this.wrapping_add(Q_SLOT), old_slot.wrapping_add(1));
-    ring_push(c, this.wrapping_add(Q_RING_SLOT), old_slot);
-    let new_slot = rd32(c, this.wrapping_add(Q_SLOT)) as i32;
-    if !((new_slot as i64) < 6) {
-        wr32(c, this.wrapping_add(Q_SLOT), 0);
-    }
+    let old_slot = read_audio_base(c, this, ASYNC_SYS, |a| a.async_file_index as u32);
+    with_audio_base(c, this, ASYNC_SYS, |a| {
+        a.async_file_index = old_slot.wrapping_add(1) as i32;
+    });
+    ring_push(c, this, Ring::FilenameIndex, old_slot);
+    with_audio_base(c, this, ASYNC_SYS, |a| {
+        if !((a.async_file_index as i64) < 6) {
+            a.async_file_index = 0;
+        }
+    });
     gcall(c, LOAD_QUEUE_START_NEXT, [this])?;
     Ok(())
 }
@@ -471,8 +470,8 @@ pub fn snd_load_queue_push(
 /// calls vtable slot 3 of the manager object at `self + 0x1d4` with `(self + delta, first,
 /// queue, second)`.
 pub fn snd_bank_man_notify_queue_heads(c: &mut Cpu, this: u32, queue: u64) -> R<()> {
-    let first = ring_peek(c, this.wrapping_add(Q_RING_BANK));
-    let second = ring_peek(c, this.wrapping_add(Q_RING_FLAGS));
+    let first = ring_peek(c, this, Ring::UserHandle);
+    let second = ring_peek(c, this, Ring::MainMemFlags);
     let vt = rd32(c, this.wrapping_add(Q_MANAGER));
     let delta = c.lh(vt.wrapping_add(0x18)) as u32;
     let method = rd32(c, vt.wrapping_add(0x1c));
@@ -493,16 +492,18 @@ pub fn snd_bank_man_notify_queue_heads(c: &mut Cpu, this: u32, queue: u64) -> R<
 pub fn snd_load_queue_flush(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         gcall(c, LOAD_QUEUE_FINISH_CURRENT, [this, 1])?;
-        if rd32(c, this.wrapping_add(Q_BUSY)) == 0 {
+        if async_busy(c, this) == 0 {
             break;
         }
         gcall(c, TIMER_DELAY, [2])?;
     }
-    let buffer = rd32(c, this.wrapping_add(Q_BUFFER));
+    let buffer = read_audio_base(c, this, ASYNC_SYS, |a| a.async_buffer);
     if buffer != 0 {
         gcall(c, EA_MEM_FREE, [buffer])?;
-        wr32(c, this.wrapping_add(Q_BUFFER_SIZE), 0);
-        wr32(c, this.wrapping_add(Q_BUFFER), 0);
+        with_audio_base(c, this, ASYNC_SYS, |a| {
+            a.async_buffer_size = 0;
+            a.async_buffer = 0;
+        });
     }
     Ok(())
 }

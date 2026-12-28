@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
@@ -379,7 +380,7 @@ pub fn multisplinemodifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> 
             let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
             let slot = ((i as u32) << 2).wrapping_add(insts);
             i = i.wrapping_add(1);
-            let inst = c.lw(slot);
+            let inst = sx(table_word(c, slot));
             call_full(c, INSTANCES_MAN_FREE, [man, inst, 0, 0, 0, 0, 0, 0])?;
             let count_now = c.read_object(this, |m: &MultiSplineModifier| m.count) as i64;
             let more = (i as i64) < count_now;
@@ -417,7 +418,7 @@ pub fn multi_spline_modifier_alloc_node_instances(c: &mut Cpu, this: u32) -> R<(
             let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
             let slot = ((i as u32) << 2).wrapping_add(insts);
             i = i.wrapping_add(1);
-            c.sw(slot, inst);
+            set_table_word(c, slot, inst as u32);
             let count_now = c.read_object(this, |m: &MultiSplineModifier| m.count) as i64;
             let more = (i as i64) < count_now;
             if !more {
@@ -428,6 +429,9 @@ pub fn multi_spline_modifier_alloc_node_instances(c: &mut Cpu, this: u32) -> R<(
             }
         }
     }
+    // The loop was the last raw writer of the array: the typed copy owns it from here.
+    let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
+    adopt_words(c, insts);
     Ok(())
 }
 
@@ -503,17 +507,17 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
             wrq(c, frame.wrapping_add(0x10), old_max);
             let ext = [radius, radius, radius, VuF32::ZERO];
             // box.min = instPos(i) - ext
-            let inst1 = c.lw(inst_slot) as u32;
+            let inst1 = table_word(c, inst_slot);
             let pos1 = rdq(c, inst1.wrapping_add(MS_INST_POS));
             let min = std::array::from_fn(|l| pos1[l] - ext[l]);
             wrq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MIN), min);
             // Read the instance and its position again after the store.
-            let inst2 = c.lw(inst_slot) as u32;
+            let inst2 = table_word(c, inst_slot);
             let pos2 = rdq(c, inst2.wrapping_add(MS_INST_POS));
             let max = std::array::from_fn(|l| pos2[l] + ext[l]);
             wrq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MAX), max);
             // Instance pointer for the update, then World_GetNash().
-            let inst_full = c.lw(inst_slot);
+            let inst_full = sx(table_word(c, inst_slot));
             let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
             let boxes3 = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
             let new_box_ptr = boxes3.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
@@ -527,7 +531,7 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
                 c.read_object(this, |m: &MultiSplineModifier| (m.nodes, m.node_instances));
             let min_ptr = boxes4.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
             let v = rd32(c, min_ptr);
-            let inst4 = c.lw(insts4.wrapping_add(s2)) as u32;
+            let inst4 = table_word(c, insts4.wrapping_add(s2));
             c.sw(inst4.wrapping_add(MS_INST_BOX_MIN), v as u64);
             let v = rd32(c, min_ptr.wrapping_add(4));
             c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4), v as u64);
@@ -536,7 +540,7 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
             // Copy the box max into instance +0x6c/+0x70/+0x74.
             let max_ptr = boxes4.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MAX);
             let v = rd32(c, max_ptr);
-            let inst5 = c.lw(insts4.wrapping_add(s2)) as u32;
+            let inst5 = table_word(c, insts4.wrapping_add(s2));
             c.sw(inst5.wrapping_add(MS_INST_BOX_MAX), v as u64);
             let v = rd32(c, max_ptr.wrapping_add(4));
             c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4), v as u64);
@@ -615,7 +619,7 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
                     let (insts, mode) = c.read_object(this, |m: &MultiSplineModifier| {
                         (m.node_instances, m.anim_mats)
                     });
-                    let item = rd32(c, insts.wrapping_add((i as u32) << 2));
+                    let item = table_word(c, insts.wrapping_add((i as u32) << 2));
                     gvcall(
                         c,
                         object,

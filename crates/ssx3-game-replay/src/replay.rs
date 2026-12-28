@@ -2,12 +2,12 @@
 //! `list-n6-replay-replay-1`): the replay's snapshot list and stepping, the highlight slots, and
 //! the world-state restore (`WorldState_Read` and the object, dead-object and process-list passes).
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named offsets.
-//! A snapshot list (`SnapshotList`) is `{ head, tail, count }`; its nodes (`Snapshot`) are doubly
-//! linked at `+0x14` (next) and `+0x18` (previous), with the frame at `+0x30`. The replay keeps
-//! its current snapshot index at `+0x484`, the current snapshot at `+0x488` and the two input
-//! run lists at `+0x48c` and `+0x490`. A highlight slot is `{ index; data[0xac] @ +4; ...; rider
-//! @ +0xb0 }`; a rider's per-slot highlight bits are the byte at `+0x1e`.
+//! The replay's state is typed (`ssx3_game_base::replay`): a snapshot list is a
+//! `ReplayFrameList` (`tail` the oldest, `head` the newest), its nodes are `ReplayFrame`s linked
+//! by `next` and `prev` with their `frame_start_tick`; the replay keeps its playback tick, the
+//! playback frame and the two input caches; a highlight slot is a `ReplayHighlight` (player id,
+//! `stats`, frame) and a frame's per-player highlight bits are its `highlights` byte. The frame
+//! vptr stays a guest word, as do the stats sources the callers peek.
 //!
 //! The world-state functions read through the replay stream's virtual `read` (slot 2, vtable at
 //! `+0x0`) into small buffers below `sp` for the duration of the calls. The object-type jump table
@@ -33,7 +33,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::{
+    read_frame, read_frame_list, read_highlight, read_replay, with_frame, with_frame_list,
+    with_highlight, with_replay,
+};
 use ssx3_game_base::world::{current_world, find_instance};
 
 type R<T> = Result<T, Unwound>;
@@ -125,32 +131,12 @@ const OBJ_NODE_NO_SORT_INDEX: u32 = GP + 0x2a8c;
 /// A process node's vtable pointer (`+0xc`).
 const NODE_VTABLE: u32 = 0xc;
 
-// A snapshot list and its nodes.
-const L_HEAD: u32 = 0x0;
-const L_TAIL: u32 = 0x4;
-const L_COUNT: u32 = 0x8;
-const S_NEXT: u32 = 0x14;
-const S_PREV: u32 = 0x18;
-const S_FRAME: u32 = 0x30;
-
-// A `Replay`.
-const R_SNAPSHOT_INDEX: u32 = 0x484;
-const R_SNAPSHOT: u32 = 0x488;
-const R_RUN_LISTS: u32 = 0x48c;
-
-// A highlight slot and a rider.
-const H_INDEX: u32 = 0x0;
-const H_DATA: u32 = 0x4;
-const H_RIDER: u32 = 0xb0;
-const RIDER_HIGHLIGHT_BITS: u32 = 0x1e;
-/// The slot fields `Replay_HighlightSlotScore` compares, and the candidate's.
-const H_DISTANCE: u32 = 0xa0;
-const H_TIME: u32 = 0xa8;
+// The candidate's totals record (the rider metrix's `tRiderStats`, a stats source read raw inside
+// a peek): the fields `Replay_HighlightSlotScore` compares.
 const D_DISTANCE: u32 = 0x9c;
 const D_TIME: u32 = 0xa4;
 const D_SPEED: u32 = 0x44;
-/// The data block of a slot: 0xac bytes.
-const DATA_CHUNKS: u32 = 5;
+/// The size of a `tRiderStats`.
 const DATA_BYTES: u32 = 0xac;
 
 /// The vtable of `ReplayStream`.
@@ -222,73 +208,71 @@ fn game_ai(c: &mut Cpu) -> u32 {
 
 // --- Snapshot list. ----------------------------------------------------------------------------
 
-/// `SnapshotList* SnapshotList_ctor(list)` (0x26e5a8): empty the list. Returns `list`.
+/// `SnapshotList* SnapshotList_ctor(list)` (0x26e5a8, `cReplayFrameList::cReplayFrameList`):
+/// empty the list. Returns `list`.
 pub fn snapshot_list_ctor(c: &mut Cpu, list: u32) -> u32 {
-    wr32(c, list + L_TAIL, 0);
-    wr32(c, list + L_HEAD, 0);
-    wr32(c, list + L_COUNT, 0);
+    snapshot_list_clear(c, list);
     list
 }
 
 /// `void SnapshotList_Clear(list)` (0x26e5c0): empty the list.
 pub fn snapshot_list_clear(c: &mut Cpu, list: u32) {
-    wr32(c, list + L_COUNT, 0);
-    wr32(c, list + L_TAIL, 0);
-    wr32(c, list + L_HEAD, 0);
+    with_frame_list(c, list, |l| {
+        l.num_frames = 0;
+        l.tail = 0;
+        l.head = 0;
+    });
 }
 
-/// `int SnapshotList_Remove(list, node)` (0x26e608): unlink `node` from the doubly linked list
-/// (the head and tail follow) and decrement the count. Returns the new count.
+/// `int SnapshotList_Remove(list, node)` (0x26e608): unlink `node` (a frame) from the doubly
+/// linked list (the tail and head follow) and decrement the count. Returns the new count.
 pub fn snapshot_list_remove(c: &mut Cpu, list: u32, node: u32) -> u32 {
-    if node == rd32(c, list + L_HEAD) {
-        let next = rd32(c, node + S_NEXT);
-        wr32(c, list + L_HEAD, next);
-    }
-    if node == rd32(c, list + L_TAIL) {
-        let prev = rd32(c, node + S_PREV);
-        wr32(c, list + L_TAIL, prev);
-    }
-    let next = rd32(c, node + S_NEXT);
+    let (next, prev) = read_frame(c, node, |f| (f.next, f.prev));
+    let count = with_frame_list(c, list, |l| {
+        if node == l.tail {
+            l.tail = next;
+        }
+        if node == l.head {
+            l.head = prev;
+        }
+        l.num_frames = l.num_frames.wrapping_sub(1);
+        l.num_frames
+    });
     if next != 0 {
-        let prev = rd32(c, node + S_PREV);
-        wr32(c, next + S_PREV, prev);
+        with_frame(c, next, |f| f.prev = prev);
     }
-    let prev = rd32(c, node + S_PREV);
     if prev != 0 {
-        let next = rd32(c, node + S_NEXT);
-        wr32(c, prev + S_NEXT, next);
+        with_frame(c, prev, |f| f.next = next);
     }
-    wr32(c, node + S_PREV, 0);
-    wr32(c, node + S_NEXT, 0);
-    let count = rd32(c, list + L_COUNT).wrapping_sub(1);
-    wr32(c, list + L_COUNT, count);
-    count
+    with_frame(c, node, |f| {
+        f.prev = 0;
+        f.next = 0;
+    });
+    count as u32
 }
 
-/// `Snapshot* SnapshotList_PopFront(list)` (0x26e670): unlink and return the first node.
+/// `Snapshot* SnapshotList_PopFront(list)` (0x26e670): unlink and return the first (oldest)
+/// frame.
 pub fn snapshot_list_pop_front(c: &mut Cpu, list: u32) -> R<u32> {
-    let node = rd32(c, list + L_HEAD);
+    let node = read_frame_list(c, list, |l| l.tail);
     gcall(c, SNAPSHOT_LIST_REMOVE, [list, node])?;
     Ok(node)
 }
 
 /// `Snapshot* SnapshotList_FindByFrame(list, frame)` (0x26e6a0): walk the next links from the
-/// head; stop at the last node, at a node whose frame is `frame`, or at the first node with a
-/// smaller frame whose successor has a greater one (signed compares). Returns that node.
+/// oldest frame; stop at the last frame, at a frame whose start tick is `frame`, or at the
+/// first frame with a smaller tick whose successor has a greater one (signed compares).
+/// Returns that frame.
 pub fn snapshot_list_find_by_frame(c: &mut Cpu, list: u32, frame: u32) -> u32 {
     let frame = frame as i32;
-    let mut node = rd32(c, list + L_HEAD);
+    let mut node = read_frame_list(c, list, |l| l.tail);
     loop {
-        let next = rd32(c, node + S_NEXT);
-        if next == 0 {
-            break;
-        }
-        let time = rd32(c, node + S_FRAME) as i32;
-        if time == frame {
+        let (next, time) = read_frame(c, node, |f| (f.next, f.frame_start_tick));
+        if next == 0 || time == frame {
             break;
         }
         if time < frame {
-            let next_time = rd32(c, next + S_FRAME) as i32;
+            let next_time = read_frame(c, next, |f| f.frame_start_tick);
             if frame < next_time {
                 break;
             }
@@ -304,7 +288,7 @@ pub fn snapshot_list_find_by_frame(c: &mut Cpu, list: u32, frame: u32) -> u32 {
 /// `frame`, or its successor when it has one.
 pub fn replay_find_next_snapshot(c: &mut Cpu, replay: u32, frame: u32) -> R<u32> {
     let found = gcall(c, FIND_SNAPSHOT, [replay, frame])?;
-    let next = rd32(c, found.wrapping_add(S_NEXT));
+    let next = read_frame(c, found, |f| f.next);
     Ok(if next != 0 { next } else { found })
 }
 
@@ -312,51 +296,50 @@ pub fn replay_find_next_snapshot(c: &mut Cpu, replay: u32, frame: u32) -> R<u32>
 /// `frame`, or its predecessor when it has one.
 pub fn replay_find_prev_snapshot(c: &mut Cpu, replay: u32, frame: u32) -> R<u32> {
     let found = gcall(c, FIND_SNAPSHOT, [replay, frame])?;
-    let prev = rd32(c, found.wrapping_add(S_PREV));
+    let prev = read_frame(c, found, |f| f.prev);
     Ok(if prev != 0 { prev } else { found })
 }
 
-/// `void Replay_SnapToSnapshot(replay)` (0x26e4b8): find the snapshot for the current index,
-/// keep it as the current one, step the index to its frame and seek both input run lists there.
+/// Keep `snapshot` as the playback frame and step the playback tick to its start tick.
+fn playback_at(c: &mut Cpu, replay: u32, snapshot: u32) {
+    let tick = read_frame(c, snapshot, |f| f.frame_start_tick);
+    with_replay(c, replay, |r| {
+        r.playback_frame = snapshot;
+        r.playback_tick = tick;
+    });
+}
+
+/// `void Replay_SnapToSnapshot(replay)` (0x26e4b8): find the snapshot for the current tick,
+/// keep it as the current one, step the tick to its frame and seek both input caches there.
 pub fn replay_snap_to_snapshot(c: &mut Cpu, replay: u32) -> R<()> {
-    let index = rd32(c, replay + R_SNAPSHOT_INDEX);
-    let snapshot = gcall(c, FIND_SNAPSHOT, [replay, index])?;
-    wr32(c, replay + R_SNAPSHOT, snapshot);
-    let frame = rd32(c, snapshot.wrapping_add(S_FRAME));
-    wr32(c, replay + R_SNAPSHOT_INDEX, frame);
-    // The second run list is read after the first one's seek, as the old body did.
-    let mut run_list = rd32(c, replay + R_RUN_LISTS);
+    let tick = read_replay(c, replay, |r| r.playback_tick);
+    let snapshot = gcall(c, FIND_SNAPSHOT, [replay, tick as u32])?;
+    playback_at(c, replay, snapshot);
+    // The second cache is read after the first one's seek, as the old body did.
     for i in 0..2 {
-        if run_list != 0 {
-            let index = rd32(c, replay + R_SNAPSHOT_INDEX);
-            gcall(c, RUN_LIST_SEEK, [run_list, index])?;
-        }
-        if i == 0 {
-            run_list = rd32(c, replay + R_RUN_LISTS + 4);
+        let (cache, tick) = read_replay(c, replay, |r| (r.input_cache[i], r.playback_tick));
+        if cache != 0 {
+            gcall(c, RUN_LIST_SEEK, [cache, tick as u32])?;
         }
     }
     Ok(())
 }
 
-/// `void Replay_SeekNextSnapshot(replay)` (0x26e528): find the snapshot after the current index,
-/// keep it as the current one, step the index to its frame and snap the replay there.
+/// `void Replay_SeekNextSnapshot(replay)` (0x26e528): find the snapshot after the current tick,
+/// keep it as the current one, step the tick to its frame and snap the replay there.
 pub fn replay_seek_next_snapshot(c: &mut Cpu, replay: u32) -> R<()> {
-    let index = rd32(c, replay + R_SNAPSHOT_INDEX);
-    let snapshot = gcall(c, REPLAY_FIND_NEXT_SNAPSHOT, [replay, index])?;
-    wr32(c, replay + R_SNAPSHOT, snapshot);
-    let frame = rd32(c, snapshot.wrapping_add(S_FRAME));
-    wr32(c, replay + R_SNAPSHOT_INDEX, frame);
+    let tick = read_replay(c, replay, |r| r.playback_tick);
+    let snapshot = gcall(c, REPLAY_FIND_NEXT_SNAPSHOT, [replay, tick as u32])?;
+    playback_at(c, replay, snapshot);
     gcall(c, REPLAY_SNAP_TO_SNAPSHOT, [replay])?;
     Ok(())
 }
 
 /// `void Replay_SeekPrevSnapshot(replay)` (0x26e568): the same one snapshot backwards.
 pub fn replay_seek_prev_snapshot(c: &mut Cpu, replay: u32) -> R<()> {
-    let index = rd32(c, replay + R_SNAPSHOT_INDEX);
-    let snapshot = gcall(c, REPLAY_FIND_PREV_SNAPSHOT, [replay, index])?;
-    wr32(c, replay + R_SNAPSHOT, snapshot);
-    let frame = rd32(c, snapshot.wrapping_add(S_FRAME));
-    wr32(c, replay + R_SNAPSHOT_INDEX, frame);
+    let tick = read_replay(c, replay, |r| r.playback_tick);
+    let snapshot = gcall(c, REPLAY_FIND_PREV_SNAPSHOT, [replay, tick as u32])?;
+    playback_at(c, replay, snapshot);
     gcall(c, REPLAY_SNAP_TO_SNAPSHOT, [replay])?;
     Ok(())
 }
@@ -364,64 +347,42 @@ pub fn replay_seek_prev_snapshot(c: &mut Cpu, replay: u32) -> R<()> {
 // --- Replay highlight. -------------------------------------------------------------------------
 
 /// `void Replay_HighlightSlotClear(slot)` (0x26e800): clear the slot's highlight bit in its
-/// rider's flag byte and drop the rider.
+/// frame's highlights byte and drop the frame.
 pub fn replay_highlight_slot_clear(c: &mut Cpu, slot: u32) {
-    let rider = rd32(c, slot + H_RIDER);
-    if rider != 0 {
-        let index = rd32(c, slot + H_INDEX);
-        let bits = c.lbu(rider + RIDER_HIGHLIGHT_BITS) as u32;
-        c.sb(
-            rider + RIDER_HIGHLIGHT_BITS,
-            (bits & !(1u32 << (index & 31))) as u64,
-        );
-        wr32(c, slot + H_RIDER, 0);
+    let (frame, player) = read_highlight(c, slot, |h| (h.frame, h.player_id as u32));
+    if frame != 0 {
+        with_frame(c, frame, |f| {
+            f.highlights = (f.highlights as u32 & !(1u32 << (player & 31))) as u8;
+        });
+        with_highlight(c, slot, |h| h.frame = 0);
     }
 }
 
-/// `void Replay_HighlightSlotDetach(slot)` (0x26e7f8): forget the slot's rider.
+/// `void Replay_HighlightSlotDetach(slot)` (0x26e7f8): forget the slot's frame.
 pub fn replay_highlight_slot_detach(c: &mut Cpu, slot: u32) {
-    wr32(c, slot + H_RIDER, 0);
+    with_highlight(c, slot, |h| h.frame = 0);
 }
 
-/// `void Replay_HighlightSlotBegin(slot, rider, src)` (0x26e6e0): set the rider's highlight bit
-/// for the slot, tell the snapshot system, attach the rider and copy the 0xac-byte data block
-/// from `src` (0x20 bytes at a time, the last 12 bytes separately).
-pub fn replay_highlight_slot_begin(c: &mut Cpu, slot: u32, rider: u32, src: u32) -> R<()> {
-    let index = rd32(c, slot + H_INDEX);
-    let bits = c.lbu(rider + RIDER_HIGHLIGHT_BITS) as u32;
-    c.sb(
-        rider + RIDER_HIGHLIGHT_BITS,
-        (bits | (1u32 << (index & 31))) as u64,
-    );
-    let index = rd32(c, slot + H_INDEX);
-    gcall(c, SET_HIGHLIGHT_VALUE, [rider, index, 0])?;
-    wr32(c, slot + H_RIDER, rider);
-    let dst = slot + H_DATA;
-    // `src` is the rider metrix's totals record: read the block out of the typed object.
-    c.peek_span(src, DATA_BYTES, |c| {
-        for k in 0..DATA_CHUNKS {
-            let (s, d) = (src.wrapping_add(0x20 * k), dst.wrapping_add(0x20 * k));
-            let mut words = [0u32; 8];
-            for (i, w) in words.iter_mut().enumerate() {
-                *w = rd32(c, s.wrapping_add(4 * i as u32));
-            }
-            for (i, w) in words.iter().enumerate() {
-                wr32(c, d.wrapping_add(4 * i as u32), *w);
-            }
-        }
-        let (s, d) = (
-            src.wrapping_add(0x20 * DATA_CHUNKS),
-            dst.wrapping_add(0x20 * DATA_CHUNKS),
-        );
-        let tail = [
-            rd32(c, s),
-            rd32(c, s.wrapping_add(4)),
-            rd32(c, s.wrapping_add(8)),
-        ];
-        for (i, w) in tail.iter().enumerate() {
-            wr32(c, d.wrapping_add(4 * i as u32), *w);
-        }
+/// `void Replay_HighlightSlotBegin(slot, frame, src)` (0x26e6e0): set the frame's highlight bit
+/// for the slot, set its ranking, attach the frame and copy the 0xac-byte stats block from
+/// `src`.
+pub fn replay_highlight_slot_begin(c: &mut Cpu, slot: u32, frame: u32, src: u32) -> R<()> {
+    let player = read_highlight(c, slot, |h| h.player_id as u32);
+    with_frame(c, frame, |f| {
+        f.highlights = (f.highlights as u32 | (1u32 << (player & 31))) as u8;
     });
+    gcall(c, SET_HIGHLIGHT_VALUE, [frame, player, 0])?;
+    with_highlight(c, slot, |h| h.frame = frame);
+    // `src` is the rider metrix's totals record: read the block out of the typed object (the
+    // old copy ran forward in chunks, so an overlapping source reads like a `memmove`).
+    let words: Vec<u32> = c.peek_span(src, DATA_BYTES, |c| {
+        (0..DATA_BYTES / 4)
+            .map(|i| rd32(c, src.wrapping_add(4 * i)))
+            .collect()
+    });
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let stats = RiderStats::from_le(&bytes);
+    with_highlight(c, slot, |h| h.stats = stats);
     Ok(())
 }
 
@@ -436,10 +397,18 @@ fn data_word(c: &mut Cpu, data: u32, field: u32) -> u32 {
 /// 1000) or time against the slot's; when it differs, hand the difference to the snapshot system
 /// and return 1, else 0.
 pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32) -> R<u32> {
+    let (distance, time, frame, player) = read_highlight(c, slot, |h| {
+        (
+            h.stats.total_points as u32,
+            h.stats.total_points_lost_to_wipeouts as u32,
+            h.frame,
+            h.player_id as u32,
+        )
+    });
     let value;
     'time: {
         if mode != 0 {
-            let diff = data_word(c, data, D_DISTANCE).wrapping_sub(rd32(c, slot + H_DISTANCE));
+            let diff = data_word(c, data, D_DISTANCE).wrapping_sub(distance);
             if diff == 0 {
                 return Ok(0);
             }
@@ -455,19 +424,17 @@ pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32)
         } else {
             break 'time;
         }
-        let (rider, index) = (rd32(c, slot + H_RIDER), rd32(c, slot + H_INDEX));
-        gcall(c, SET_HIGHLIGHT_VALUE, [rider, index, value])?;
+        gcall(c, SET_HIGHLIGHT_VALUE, [frame, player, value])?;
         return Ok(1);
     }
-    let diff = data_word(c, data, D_TIME).wrapping_sub(rd32(c, slot + H_TIME));
+    let diff = data_word(c, data, D_TIME).wrapping_sub(time);
     if diff == 0 {
         return Ok(0);
     }
-    let (rider, index) = (rd32(c, slot + H_RIDER), rd32(c, slot + H_INDEX));
     gcall(
         c,
         SET_HIGHLIGHT_VALUE,
-        [rider, index, 0u32.wrapping_sub(diff)],
+        [frame, player, 0u32.wrapping_sub(diff)],
     )?;
     Ok(1)
 }
@@ -475,11 +442,14 @@ pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32)
 /// `ReplayStream* ReplayStream_ctor(stream)` (0x26e8e0): the stream vtable and an empty buffer.
 /// Returns `stream`.
 pub fn replay_stream_ctor(c: &mut Cpu, stream: u32) -> u32 {
-    wr32(c, stream + 0x4, 0);
+    with_frame(c, stream, |f| {
+        f.block = 0;
+        f.write_data = 0;
+        f.read_data = 0;
+        f.size = 0;
+    });
+    // The vptr stays a guest word.
     wr32(c, stream, REPLAY_STREAM_VTABLE);
-    wr32(c, stream + 0x8, 0);
-    wr32(c, stream + 0xc, 0);
-    wr32(c, stream + 0x10, 0);
     stream
 }
 
@@ -817,8 +787,54 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use crate::sections;
+    use ssx3_game_base::replay::{
+        ReplayFrameList, ReplayHighlight, adopt_replay, adopt_replay_frame,
+    };
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    // Offsets of the fixtures' raw writes (C++ names): the frame list's `Tail` and `Head`, a
+    // frame's links and start tick, the replay's playback tick and input caches, a highlight's
+    // fields (`Stats` at 0x4: `total_points` at 0xa0 and `total_points_lost_to_wipeouts` at 0xa8).
+    const LIST_TAIL: u32 = 0x0;
+    const LIST_HEAD: u32 = 0x4;
+    const LIST_NUM: u32 = 0x8;
+    const FRAME_NEXT: u32 = 0x14;
+    const FRAME_PREV: u32 = 0x18;
+    const FRAME_START_TICK: u32 = 0x30;
+    const PLAYBACK_TICK: u32 = 0x484;
+    const INPUT_CACHE: u32 = 0x48c;
+    const PLAYER_ID: u32 = 0x0;
+    const STATS: u32 = 0x4;
+    const HL_FRAME: u32 = 0xb0;
+    const STATS_TOTAL_POINTS: u32 = 0xa0;
+    const STATS_WIPEOUT_LOSS: u32 = 0xa8;
+
+    /// Half of the seeds: the highlight slot and its frame are live typed objects.
+    fn adopt_slot(c: &mut Cpu, seed: u32, slot: u32, frame: u32) {
+        if seed % 2 == 1 {
+            c.object::<ReplayHighlight>(slot);
+            adopt_replay_frame(c, frame);
+        }
+    }
+
+    /// Half of the seeds: the replay at `SELF` and the found snapshot are live typed objects.
+    fn adopt_replay_side(c: &mut Cpu, seed: u32) {
+        if seed % 2 == 1 {
+            adopt_replay(c, SELF);
+            adopt_replay_frame(c, SNAPS);
+        }
+    }
+
+    /// Half of the seeds: the list and its frames are live typed objects.
+    fn adopt_list(c: &mut Cpu, seed: u32, nodes: &[u32]) {
+        if seed % 2 == 1 {
+            c.object::<ReplayFrameList>(LIST);
+            for &n in nodes {
+                adopt_replay_frame(c, n);
+            }
+        }
+    }
 
     const THE_WORLD: u32 = GP + 0x16c8;
 
@@ -902,9 +918,13 @@ mod tests {
     }
 
     /// The stream: vtable with the read at slot 2.
-    fn stream(c: &mut Cpu, r: &mut Rng) {
+    fn stream(c: &mut Cpu, r: &mut Rng, seed: u32) {
         put32(c, STREAM, STREAM_VT);
         slot(c, r, STREAM_VT, 0x10, READER);
+        // Half of the seeds: the stream is a live typed frame (its vptr stays a guest word).
+        if seed % 2 == 1 {
+            adopt_replay_frame(c, STREAM);
+        }
     }
 
     fn miss(c: &mut Cpu, target: u32) {
@@ -1109,13 +1129,13 @@ mod tests {
         for i in 0..n {
             let next = if i + 1 < n { nodes[i + 1] } else { 0 };
             let prev = if i > 0 { nodes[i - 1] } else { 0 };
-            put32(c, nodes[i] + S_NEXT, next);
-            put32(c, nodes[i] + S_PREV, prev);
-            put32(c, nodes[i] + S_FRAME, frames[i]);
+            put32(c, nodes[i] + FRAME_NEXT, next);
+            put32(c, nodes[i] + FRAME_PREV, prev);
+            put32(c, nodes[i] + FRAME_START_TICK, frames[i]);
         }
-        put32(c, LIST + L_HEAD, nodes[0]);
-        put32(c, LIST + L_TAIL, nodes[n - 1]);
-        put32(c, LIST + L_COUNT, n as u32);
+        put32(c, LIST + LIST_TAIL, nodes[0]);
+        put32(c, LIST + LIST_HEAD, nodes[n - 1]);
+        put32(c, LIST + LIST_NUM, n as u32);
         nodes
     }
 
@@ -1123,10 +1143,10 @@ mod tests {
     fn found(c: &mut Cpu, r: &mut Rng) {
         let next = pick(r, &[0, SNAPS + 0x40]);
         let prev = pick(r, &[0, SNAPS + 0x80]);
-        put32(c, SNAPS + S_NEXT, next);
-        put32(c, SNAPS + S_PREV, prev);
+        put32(c, SNAPS + FRAME_NEXT, next);
+        put32(c, SNAPS + FRAME_PREV, prev);
         let frame = r.next_u32();
-        put32(c, SNAPS + S_FRAME, frame);
+        put32(c, SNAPS + FRAME_START_TICK, frame);
         put32(c, A_FOUND, SNAPS);
     }
 
@@ -1134,10 +1154,11 @@ mod tests {
     fn snapshot_list_ctor_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e5a8__generated);
         store_v0!(t, a_snapshot_list_ctor);
-        run(o, t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, _| {
+        run(o, t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..4 {
                 put32(c, LIST + 4 * w, r.next_u32());
             }
+            adopt_list(c, seed, &[]);
             args(c, &[LIST]);
         });
     }
@@ -1150,10 +1171,11 @@ mod tests {
             0x0026_e5c0,
             40,
             fakes::kernel_map,
-            &|c, r, _| {
+            &|c, r, seed| {
                 for w in 0..4 {
                     put32(c, LIST + 4 * w, r.next_u32());
                 }
+                adopt_list(c, seed, &[]);
                 args(c, &[LIST]);
             },
         );
@@ -1165,30 +1187,46 @@ mod tests {
     fn snapshot_list_remove_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e608__generated);
         store_v0!(t, a_snapshot_list_remove);
-        run(o, t, 0x0026_e608, SEEDS, fakes::kernel_map, &|c, r, _| {
-            let n = 1 + r.next_u32() as usize % 4;
-            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-            let nodes = snapshots(c, &frames);
-            if r.next_u32() % 4 == 0 {
-                let count = r.next_u32();
-                put32(c, LIST + L_COUNT, count);
-            }
-            let node = nodes[r.next_u32() as usize % n];
-            args(c, &[LIST, node]);
-        });
+        run(
+            o,
+            t,
+            0x0026_e608,
+            SEEDS,
+            fakes::kernel_map,
+            &|c, r, seed| {
+                let n = 1 + r.next_u32() as usize % 4;
+                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+                let nodes = snapshots(c, &frames);
+                if r.next_u32() % 4 == 0 {
+                    let count = r.next_u32();
+                    put32(c, LIST + LIST_NUM, count);
+                }
+                let node = nodes[r.next_u32() as usize % n];
+                adopt_list(c, seed, &nodes);
+                args(c, &[LIST, node]);
+            },
+        );
     }
 
     #[test]
     fn snapshot_list_pop_front_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e670__generated);
         store_v0!(t, a_snapshot_list_pop_front);
-        run(o, t, 0x0026_e670, SEEDS, fakes::kernel_map, &|c, r, _| {
-            arm(c);
-            let n = 1 + r.next_u32() as usize % 4;
-            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-            snapshots(c, &frames);
-            args(c, &[LIST]);
-        });
+        run(
+            o,
+            t,
+            0x0026_e670,
+            SEEDS,
+            fakes::kernel_map,
+            &|c, r, seed| {
+                arm(c);
+                let n = 1 + r.next_u32() as usize % 4;
+                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+                let nodes = snapshots(c, &frames);
+                adopt_list(c, seed, &nodes);
+                args(c, &[LIST]);
+            },
+        );
     }
 
     /// Lists of one to five nodes with frames from a small signed set (equal, smaller, greater,
@@ -1198,7 +1236,7 @@ mod tests {
     fn snapshot_list_find_by_frame_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e6a0__generated);
         store_v0!(t, a_snapshot_list_find_by_frame);
-        run(o, t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, _| {
+        run(o, t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, seed| {
             let set = [
                 0xffff_fff0u32,
                 0,
@@ -1213,7 +1251,8 @@ mod tests {
             ];
             let n = 1 + r.next_u32() as usize % 5;
             let frames: Vec<u32> = (0..n).map(|_| pick(r, &set)).collect();
-            snapshots(c, &frames);
+            let nodes = snapshots(c, &frames);
+            adopt_list(c, seed, &nodes);
             let frame = pick(r, &set);
             args(c, &[LIST, frame]);
         });
@@ -1224,12 +1263,20 @@ mod tests {
     fn replay_find_next_snapshot_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e468__generated);
         store_v0!(t, a_find_next_snapshot);
-        run(o, t, 0x0026_e468, SEEDS, fakes::kernel_map, &|c, r, _| {
-            arm(c);
-            found(c, r);
-            let frame = r.next_u32();
-            args(c, &[SELF, frame]);
-        });
+        run(
+            o,
+            t,
+            0x0026_e468,
+            SEEDS,
+            fakes::kernel_map,
+            &|c, r, seed| {
+                arm(c);
+                found(c, r);
+                adopt_list(c, seed, &[SNAPS]);
+                let frame = r.next_u32();
+                args(c, &[SELF, frame]);
+            },
+        );
     }
 
     /// The found snapshot with and without a predecessor.
@@ -1237,12 +1284,20 @@ mod tests {
     fn replay_find_prev_snapshot_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e490__generated);
         store_v0!(t, a_find_prev_snapshot);
-        run(o, t, 0x0026_e490, SEEDS, fakes::kernel_map, &|c, r, _| {
-            arm(c);
-            found(c, r);
-            let frame = r.next_u32();
-            args(c, &[SELF, frame]);
-        });
+        run(
+            o,
+            t,
+            0x0026_e490,
+            SEEDS,
+            fakes::kernel_map,
+            &|c, r, seed| {
+                arm(c);
+                found(c, r);
+                adopt_list(c, seed, &[SNAPS]);
+                let frame = r.next_u32();
+                args(c, &[SELF, frame]);
+            },
+        );
     }
 
     /// Both run lists, one of them or neither set.
@@ -1254,15 +1309,16 @@ mod tests {
             0x0026_e4b8,
             SEEDS,
             fakes::kernel_map,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 found(c, r);
                 let index = r.next_u32();
-                put32(c, SELF + R_SNAPSHOT_INDEX, index);
+                put32(c, SELF + PLAYBACK_TICK, index);
                 let a = pick(r, &[0, DATA + 0x5000]);
                 let b = pick(r, &[0, DATA + 0x5100]);
-                put32(c, SELF + R_RUN_LISTS, a);
-                put32(c, SELF + R_RUN_LISTS + 4, b);
+                put32(c, SELF + INPUT_CACHE, a);
+                put32(c, SELF + INPUT_CACHE + 4, b);
+                adopt_replay_side(c, seed);
                 args(c, &[SELF]);
             },
         );
@@ -1276,11 +1332,12 @@ mod tests {
             0x0026_e528,
             SEEDS,
             map_snap,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 found(c, r);
                 let index = r.next_u32();
-                put32(c, SELF + R_SNAPSHOT_INDEX, index);
+                put32(c, SELF + PLAYBACK_TICK, index);
+                adopt_replay_side(c, seed);
                 args(c, &[SELF]);
             },
         );
@@ -1294,11 +1351,12 @@ mod tests {
             0x0026_e568,
             SEEDS,
             map_snap,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 found(c, r);
                 let index = r.next_u32();
-                put32(c, SELF + R_SNAPSHOT_INDEX, index);
+                put32(c, SELF + PLAYBACK_TICK, index);
+                adopt_replay_side(c, seed);
                 args(c, &[SELF]);
             },
         );
@@ -1313,13 +1371,14 @@ mod tests {
             0x0026_e800,
             SEEDS,
             fakes::kernel_map,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let rider = pick(r, &[0, RIDER]);
-                put32(c, SELF + H_RIDER, rider);
+                put32(c, SELF + HL_FRAME, rider);
                 let index = pick(r, &[0, 1, 3, 7, 8, 31, 32, 33, 0xffff_ffff]);
-                put32(c, SELF + H_INDEX, index);
+                put32(c, SELF + PLAYER_ID, index);
                 let word = r.next_u32();
                 put32(c, RIDER + 0x1c, word);
+                adopt_slot(c, seed, SELF, RIDER);
                 args(c, &[SELF]);
             },
         );
@@ -1333,9 +1392,10 @@ mod tests {
             0x0026_e7f8,
             40,
             fakes::kernel_map,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let rider = r.next_u32();
-                put32(c, SELF + H_RIDER, rider);
+                put32(c, SELF + HL_FRAME, rider);
+                adopt_slot(c, seed, SELF, RIDER);
                 args(c, &[SELF]);
             },
         );
@@ -1345,9 +1405,12 @@ mod tests {
     fn replay_stream_ctor_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e8e0__generated);
         store_v0!(t, a_replay_stream_ctor);
-        run(o, t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, _| {
+        run(o, t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..6 {
                 put32(c, STREAM + 4 * w, r.next_u32());
+            }
+            if seed % 2 == 1 {
+                adopt_replay_frame(c, STREAM);
             }
             args(c, &[STREAM]);
         });
@@ -1364,7 +1427,7 @@ mod tests {
             0x0026_e6e0,
             SEEDS,
             fakes::kernel_map,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 for w in 0..0x60 {
                     put32(c, SELF + 4 * w, r.next_u32());
@@ -1374,13 +1437,14 @@ mod tests {
                 put32(c, RIDER + 0x1c, flags);
                 let slot_at = SELF + pick(r, &[0, 4]);
                 let index = pick(r, &[0, 1, 5, 7, 8, 20, 31, 32, 0xffff_ffff]);
-                put32(c, slot_at + H_INDEX, index);
+                put32(c, slot_at + PLAYER_ID, index);
                 let src = match r.next_u32() % 4 {
                     0 => SRC,
                     1 => SRC + 4,
-                    2 => slot_at + H_DATA + 4 * (1 + r.next_u32() % 12),
+                    2 => slot_at + STATS + 4 * (1 + r.next_u32() % 12),
                     _ => SRC + 8,
                 };
+                adopt_slot(c, seed, slot_at, RIDER);
                 args(c, &[slot_at, RIDER, src]);
             },
         );
@@ -1392,15 +1456,15 @@ mod tests {
     fn replay_highlight_slot_score_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026e838__generated);
         store_v0!(t, a_highlight_slot_score);
-        run(o, t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, _| {
+        run(o, t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, seed| {
             arm(c);
             let base = r.next_u32() % 5000;
             let off = pick(r, &[0, 1, 999, 1000, 5000, 0xffff_ffff, 0xffff_f830]);
-            put32(c, SELF + H_DISTANCE, base);
+            put32(c, SELF + STATS_TOTAL_POINTS, base);
             put32(c, OTHER + D_DISTANCE, base.wrapping_add(off));
             let tbase = r.next_u32() % 5000;
             let toff = pick(r, &[0, 1, 77, 0xffff_ffff, 0xffff_f830]);
-            put32(c, SELF + H_TIME, tbase);
+            put32(c, SELF + STATS_WIPEOUT_LOSS, tbase);
             put32(c, OTHER + D_TIME, tbase.wrapping_add(toff));
             let x = r.edge_f32();
             let speed = pick(
@@ -1418,8 +1482,11 @@ mod tests {
             );
             put32(c, OTHER + D_SPEED, speed);
             let (rider, index) = (r.next_u32(), r.next_u32());
-            put32(c, SELF + H_RIDER, rider);
-            put32(c, SELF + H_INDEX, index);
+            put32(c, SELF + HL_FRAME, rider);
+            put32(c, SELF + PLAYER_ID, index);
+            if seed % 2 == 1 {
+                c.object::<ReplayHighlight>(SELF);
+            }
             let mode = pick(r, &[0, 1, 1, 5]);
             args(c, &[SELF, OTHER, mode]);
         });
@@ -1464,9 +1531,9 @@ mod tests {
             0x0026_ddc0,
             SEEDS,
             map_read_objects,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
-                stream(c, r);
+                stream(c, r, seed);
                 let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
                 script(c, &[count]);
                 let (this, bucket) = (r.next_u32(), r.next_u32());
@@ -1520,7 +1587,7 @@ mod tests {
             map_read_dead,
             &|c, r, seed| {
                 arm(c);
-                stream(c, r);
+                stream(c, r, seed);
                 put32(c, THE_WORLD, WORLD);
                 sections::install(c, r, seed, WORLD, |r, _, _| {
                     let x = r.next_u32() | 4;
@@ -1548,9 +1615,9 @@ mod tests {
             0x0026_dbf0,
             60,
             map_read,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
-                stream(c, r);
+                stream(c, r, seed);
                 put32(c, SSX_APP, APP);
                 put32(c, APP + APP_GAME, GAME);
                 put32(c, GAME, GAME_VT);

@@ -35,6 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, CROWD_SYS, SsxAudio, read_audio, read_audio_base, with_audio,
+};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -93,34 +96,59 @@ const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 // --- Guest state and offsets. ------------------------------------------------------------------
 
 /// `SSXAudioSystem` speech-request flags (`FlushPendingSpeech`).
+#[cfg(test)]
 const SPEECH_20E5: u32 = 0x5768;
+#[cfg(test)]
 const SPEECH_212B: u32 = 0x5784;
+#[cfg(test)]
 const SPEECH_20BA: u32 = 0x576c;
+#[cfg(test)]
 const SPEECH_212C: u32 = 0x577c;
+#[cfg(test)]
 const SPEECH_212D: u32 = 0x5770;
+#[cfg(test)]
 const SPEECH_RIDER_20D3: u32 = 0x5788;
+#[cfg(test)]
 const SPEECH_20CF: u32 = 0x5774;
+#[cfg(test)]
 const SPEECH_20CF_ARG: u32 = 0x5778;
+#[cfg(test)]
 const SPEECH_CHATTER_A: u32 = 0x574c;
+#[cfg(test)]
 const SPEECH_CHATTER_B: u32 = 0x5750;
+#[cfg(test)]
 const SPEECH_CHATTER_C: u32 = 0x5754;
+#[cfg(test)]
 const SPEECH_20CC: u32 = 0x5758;
+#[cfg(test)]
 const SPEECH_20CC_ARG: u32 = 0x575c;
+#[cfg(test)]
 const SPEECH_20E6: u32 = 0x5740;
+#[cfg(test)]
 const SPEECH_RIDER_20B9: u32 = 0x5744;
+#[cfg(test)]
 const SPEECH_RIDER_20B9_INDEX: u32 = 0x5748;
 
 /// `SSXAudioSystem` fields used by these functions.
 const SYS_AUDIO: u32 = 0x118;
+#[cfg(test)]
 const SYS_UBER_RIDER_ID: u32 = 0x5820;
+#[cfg(test)]
 const SYS_UBER_LAST_STATE: u32 = 0x581c;
+#[cfg(test)]
 const SYS_AIR_FLAGS: u32 = 0x59e8;
+#[cfg(test)]
 const SYS_LOOP_ACTIVE: u32 = 0x5fc4;
+#[cfg(test)]
 const SYS_LOOP_HANDLE: u32 = 0x5fc8;
 const SYS_LEVELS: u32 = 0x59b8;
+#[cfg(test)]
 const SYS_RING_SIZE: u32 = 0x597c;
+#[cfg(test)]
 const SYS_RING_WORDS: u32 = 0x5980;
+#[cfg(test)]
 const SYS_RING_WRITE: u32 = 0x5984;
+#[cfg(test)]
 const SYS_RING_READ: u32 = 0x5988;
 
 /// `RaceMan`: rider count and rider pointer array.
@@ -143,7 +171,9 @@ const F_TWO: FpuF32 = FpuF32(0x4000_0000);
 const UBER_GAME_MODE: u32 = 0x214;
 
 /// `CrowdAudio` and its 0x190-byte instances (reaction at +0x18c).
+#[cfg(test)]
 const CROWD_COUNT: u32 = 0x14;
+#[cfg(test)]
 const CROWD_INSTANCES: u32 = 0x18;
 const CROWD_INSTANCE_SIZE: u32 = 0x190;
 #[cfg(test)]
@@ -152,6 +182,7 @@ const CROWD_INSTANCE_REACTION: u32 = 0x18c;
 /// Wall-hit call: event sound table pointer, rider body, trigger manager and player clock.
 const EVENT_SOUNDS_TABLE: u32 = 0x8c;
 const TRIGGER_MANAGER_GP: u32 = 0x21e4;
+#[cfg(test)]
 const PLAYER_CLOCK: u32 = 0x260;
 const WALLHIT_RADIUS: u32 = 0x42c8_0000; // 100.0f
 const WALLHIT_TRACK_MS: u32 = 0x3e8;
@@ -251,7 +282,7 @@ fn ring_get(c: &mut Cpu, this: u32, idx: i64, write_snap: u32, read_snap: u32) -
     if write_snap == read_snap {
         return u64::MAX;
     }
-    let size = c.lw(this.wrapping_add(SYS_RING_SIZE)) as u32;
+    let size = read_audio(c, this, |a| a.play_history.array_size as u32);
     let total = write_snap.wrapping_sub(read_snap).wrapping_add(size);
     let (_, rem) = sdiv_rem(total, size);
     let queued = rem as i32 as i64;
@@ -260,16 +291,45 @@ fn ring_get(c: &mut Cpu, this: u32, idx: i64, write_snap: u32, read_snap: u32) -
         return u64::MAX;
     }
     let (_, slot_rem) = sdiv_rem(v1, size);
-    let words = c.lw(this.wrapping_add(SYS_RING_WORDS)) as u32;
+    let words = read_audio(c, this, |a| a.play_history.array);
     let addr = slot_rem.wrapping_shl(2).wrapping_add(words);
     c.lw(addr)
 }
 
+/// The smoothed surface-loop level of surface `surface` (`mLastGlide[10]`, raw float bits; a
+/// surface past the ten words reads the bytes after them).
+fn last_glide(c: &mut Cpu, this: u32, surface: u32) -> u32 {
+    if (surface as usize) < 10 {
+        read_audio(c, this, |a| a.last_glide[surface as usize].to_bits())
+    } else {
+        let at = this
+            .wrapping_add(SYS_LEVELS)
+            .wrapping_add(surface.wrapping_shl(2));
+        c.bus.read32(at)
+    }
+}
+
+fn set_last_glide(c: &mut Cpu, this: u32, surface: u32, bits: u32) {
+    if (surface as usize) < 10 {
+        with_audio(c, this, |a| {
+            a.last_glide[surface as usize] = f32::from_bits(bits)
+        });
+    } else {
+        let at = this
+            .wrapping_add(SYS_LEVELS)
+            .wrapping_add(surface.wrapping_shl(2));
+        wr32(c, at, bits);
+    }
+}
+
 // --- SSXAudioSystem_FlushPendingSpeech (0x2a43b8). -------------------------------------------
 
-fn say_and_clear(c: &mut Cpu, this: u32, target: u32, args: &[u64], flag: u32) -> R<()> {
+/// A pending-speech request word of the audio system.
+type Pending = fn(&mut SsxAudio) -> &mut i32;
+
+fn say_and_clear(c: &mut Cpu, this: u32, target: u32, args: &[u64], flag: Pending) -> R<()> {
     call_words(c, target, args)?;
-    wr32(c, this.wrapping_add(flag), 0);
+    with_audio(c, this, |a| *flag(a) = 0);
     Ok(())
 }
 
@@ -278,41 +338,76 @@ fn say_and_clear(c: &mut Cpu, this: u32, target: u32, args: &[u64], flag: u32) -
 /// independent rider line 0x20b9 when requested and the race rider is present.
 pub fn ssx_audio_system_flush_pending_speech(c: &mut Cpu, this64: u64) -> R<()> {
     let this = this64 as u32;
-    if rd32(c, this.wrapping_add(SPEECH_20E5)) != 0 {
-        say_and_clear(c, this, DJ_SAY_20E5, &[this64, 0, 0], SPEECH_20E5)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_212B)) != 0 {
-        say_and_clear(c, this, DJ_SAY_212B, &[this64], SPEECH_212B)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_20BA)) != 0 {
-        say_and_clear(c, this, DJ_SAY_20BA, &[this64], SPEECH_20BA)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_212C)) != 0 {
-        say_and_clear(c, this, DJ_SAY_212C, &[this64], SPEECH_212C)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_212D)) != 0 {
-        say_and_clear(c, this, DJ_SAY_212D, &[this64], SPEECH_212D)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_RIDER_20D3)) != 0 {
-        say_and_clear(c, this, RIDER_SAY_20D3, &[this64, 0, 0], SPEECH_RIDER_20D3)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_20CF)) != 0 {
-        let arg = c.lw(this.wrapping_add(SPEECH_20CF_ARG));
-        say_and_clear(c, this, DJ_SAY_20CF, &[this64, arg], SPEECH_20CF)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_CHATTER_A)) != 0 {
-        say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 0], SPEECH_CHATTER_A)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_CHATTER_B)) != 0 {
-        say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 0], SPEECH_CHATTER_B)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_CHATTER_C)) != 0 {
-        say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 1], SPEECH_CHATTER_C)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_20CC)) != 0 {
-        let arg = c.lw(this.wrapping_add(SPEECH_20CC_ARG));
-        say_and_clear(c, this, DJ_SAY_20CC, &[this64, arg], SPEECH_20CC)?;
-    } else if rd32(c, this.wrapping_add(SPEECH_20E6)) != 0 {
-        say_and_clear(c, this, DJ_SAY_20E6, &[this64], SPEECH_20E6)?;
+    // The requests in priority order (no guest call runs between the checks).
+    let requests = read_audio(c, this, |a| {
+        [
+            a.pending_choice_line,
+            a.pending_peak_line_8491,
+            a.pending_peak_line_8378,
+            a.pending_line_8492,
+            a.pending_location_line,
+            a.rider_remark_pending,
+            a.song_announce_pending,
+            a.pending_between_events_line,
+            a.pending_between_events_line2,
+            a.pending_bonus_between_events_line,
+            a.pending_location_part_line,
+            a.pending_line_8422,
+        ]
+    });
+    match requests.iter().position(|&r| r != 0) {
+        Some(0) => say_and_clear(c, this, DJ_SAY_20E5, &[this64, 0, 0], |a| {
+            &mut a.pending_choice_line
+        })?,
+        Some(1) => say_and_clear(c, this, DJ_SAY_212B, &[this64], |a| {
+            &mut a.pending_peak_line_8491
+        })?,
+        Some(2) => say_and_clear(c, this, DJ_SAY_20BA, &[this64], |a| {
+            &mut a.pending_peak_line_8378
+        })?,
+        Some(3) => say_and_clear(c, this, DJ_SAY_212C, &[this64], |a| {
+            &mut a.pending_line_8492
+        })?,
+        Some(4) => say_and_clear(c, this, DJ_SAY_212D, &[this64], |a| {
+            &mut a.pending_location_line
+        })?,
+        Some(5) => say_and_clear(c, this, RIDER_SAY_20D3, &[this64, 0, 0], |a| {
+            &mut a.rider_remark_pending
+        })?,
+        Some(6) => {
+            let arg = sx(read_audio(c, this, |a| a.song_announce_num) as u32);
+            say_and_clear(c, this, DJ_SAY_20CF, &[this64, arg], |a| {
+                &mut a.song_announce_pending
+            })?
+        }
+        Some(7) => say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 0], |a| {
+            &mut a.pending_between_events_line
+        })?,
+        Some(8) => say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 0], |a| {
+            &mut a.pending_between_events_line2
+        })?,
+        Some(9) => say_and_clear(c, this, PLAY_DJ_CHATTER, &[this64, 1], |a| {
+            &mut a.pending_bonus_between_events_line
+        })?,
+        Some(10) => {
+            let arg = sx(read_audio(c, this, |a| a.pending_location_part) as u32);
+            say_and_clear(c, this, DJ_SAY_20CC, &[this64, arg], |a| {
+                &mut a.pending_location_part_line
+            })?
+        }
+        Some(_) => say_and_clear(c, this, DJ_SAY_20E6, &[this64], |a| {
+            &mut a.pending_line_8422
+        })?,
+        None => {}
     }
-    if rd32(c, this.wrapping_add(SPEECH_RIDER_20B9)) != 0 {
+    if read_audio(c, this, |a| a.pending_place_line) != 0 {
         let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-        let idx = rd32(c, this.wrapping_add(SPEECH_RIDER_20B9_INDEX));
+        let idx = read_audio(c, this, |a| a.place_line_rider as u32);
         let rider = ai_rider(c, race, idx, 0x002a_43b8)?;
         if rider != 0 {
             call_words(c, RIDER_SAY_20B9, &[this64, rider])?;
         }
-        wr32(c, this.wrapping_add(SPEECH_RIDER_20B9), 0);
+        with_audio(c, this, |a| a.pending_place_line = 0);
     }
     Ok(())
 }
@@ -336,10 +431,7 @@ fn ai_rider(c: &mut Cpu, race: u32, index: u32, pc: u32) -> R<u64> {
 pub fn ssx_audio_system_update_airborne_riders(c: &mut Cpu, this64: u64) -> R<()> {
     let this = this64 as u32;
     for i in 0..6u32 {
-        let flag_at = this
-            .wrapping_add(SYS_AIR_FLAGS)
-            .wrapping_add(i.wrapping_mul(4));
-        let flag = rd32(c, flag_at);
+        let flag = read_audio(c, this, |a| a.need_lift[i as usize]);
         if flag != 0 {
             let race = call_words(c, GET_RACE_MAN, &[])? as u32;
             let count = c.read_object::<Ai, _>(race, |a| a.riders_allocated) as i64;
@@ -358,10 +450,10 @@ pub fn ssx_audio_system_update_airborne_riders(c: &mut Cpu, this64: u64) -> R<()
                 }
             }
             if !updated {
-                wr32(c, flag_at, 0);
+                with_audio(c, this, |a| a.need_lift[i as usize] = 0);
             }
         } else {
-            wr32(c, flag_at, 0);
+            with_audio(c, this, |a| a.need_lift[i as usize] = 0);
         }
         if i + 1 < 6 && event_due(c) {
             deliver_event_here(c, 0x0029_47d8);
@@ -382,14 +474,14 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
     }
     let rider64 = call_words(c, FIND_RIDER, &[this64, u64::MAX])?;
     let rider = rider64 as u32;
-    let tracked = c.lw(this.wrapping_add(SYS_UBER_RIDER_ID)) as u32;
+    let tracked = read_audio(c, this, |a| a.uber_view_index as u32);
     let id = read_rider(c, rider, |r| r.view_index) as u32;
     if id != tracked {
-        wr32(c, this.wrapping_add(SYS_UBER_RIDER_ID), id);
+        with_audio(c, this, |a| a.uber_view_index = id as i32);
     } else {
         let state = read_rider(c, rider, |r| r.uber_level);
         if state == 10 {
-            let last = c.lw(this.wrapping_add(SYS_UBER_LAST_STATE));
+            let last = read_audio(c, this, |a| a.last_uber_level);
             if last as u32 != state as u32 {
                 let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
                 let mode = c.read_object::<GameModule, _>(module, |g| g.current_state_id);
@@ -400,11 +492,7 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
         }
     }
     let final_state = read_rider(c, rider, |r| r.uber_level);
-    wr32(
-        c,
-        this.wrapping_add(SYS_UBER_LAST_STATE),
-        final_state as u32,
-    );
+    with_audio(c, this, |a| a.last_uber_level = final_state as i32);
     Ok(())
 }
 
@@ -414,11 +502,11 @@ pub fn ssx_audio_update_uber_speech(c: &mut Cpu, this64: u64) -> R<()> {
 /// playing, check under the SND lock whether its handle is done; if so stop and restart it.
 pub fn ssx_audio_system_update_loop_sfx(c: &mut Cpu, this64: u64) -> R<()> {
     let this = this64 as u32;
-    if rd32(c, this.wrapping_add(SYS_LOOP_ACTIVE)) == 0 {
+    if read_audio(c, this, |a| a.playing_tone) == 0 {
         return Ok(());
     }
     call_words(c, SND_LOCK, &[])?;
-    let handle = c.lw(this.wrapping_add(SYS_LOOP_HANDLE));
+    let handle = sx(read_audio(c, this, |a| a.tone_handle) as u32);
     let answer = call_words(c, SND_IS_HANDLE_DONE, &[handle])?;
     let done = 0u64 < answer;
     call_words(c, SND_UNLOCK, &[])?;
@@ -525,7 +613,7 @@ pub fn ssx_audio_system_play_wall_hit_sound(
     }
     let player = c.lw(this.wrapping_add(SYS_AUDIO)) as u32;
     let clock_obj = c.lw(player) as u32;
-    let clock = c.lw(clock_obj.wrapping_add(PLAYER_CLOCK)) as u32;
+    let clock = read_audio_base(c, clock_obj, BANK_MANAGER, |a| a.monitor_counter as u32);
     let until = sx(clock.wrapping_add(WALLHIT_TRACK_MS));
     call_words(
         c,
@@ -540,16 +628,16 @@ pub fn ssx_audio_system_play_wall_hit_sound(
 /// `void CrowdAudio_Update(CrowdAudio* self)` (0x2a6d18): update each of the crowd instances
 /// (`CrowdAudio_UpdateInstance`), re-reading the count and array pointer after every call.
 pub fn crowd_audio_update(c: &mut Cpu, this: u32) -> R<()> {
-    let count = c.lw(this.wrapping_add(CROWD_COUNT)) as i64;
+    let count = read_audio_base(c, this, CROWD_SYS, |a| a.crowd_num_instances) as i64;
     if count > 0 {
         let mut i: u32 = 0;
         let mut off: u32 = 0;
         loop {
-            let array = rd32(c, this.wrapping_add(CROWD_INSTANCES));
+            let array = read_audio_base(c, this, CROWD_SYS, |a| a.crowd_instances);
             i = i.wrapping_add(1);
             let instance = array.wrapping_add(off);
             call_words(c, 0x002a_4e88, &[sx(instance)])?;
-            let count_now = c.lw(this.wrapping_add(CROWD_COUNT)) as i64;
+            let count_now = read_audio_base(c, this, CROWD_SYS, |a| a.crowd_num_instances) as i64;
             let more = (sx(i) as i64) < count_now;
             off = off.wrapping_add(CROWD_INSTANCE_SIZE);
             if !more {
@@ -618,11 +706,11 @@ pub fn ssx_audio_system_update_rider_air_state(c: &mut Cpu, this64: u64, rider64
 /// instance `i` (`+0x18c` of its 0x190-byte record) when whole signed `i` is below the instance
 /// count, else 0.
 pub fn crowd_audio_get_instance_reaction(c: &mut Cpu, this: u32, i: u64) -> R<u64> {
-    let count = c.lw(this.wrapping_add(CROWD_COUNT));
+    let count = read_audio_base(c, this, CROWD_SYS, |a| a.crowd_num_instances);
     if !((i as i64) < (count as i64)) {
         return Ok(0);
     }
-    let base = c.lw(this.wrapping_add(CROWD_INSTANCES)) as u32;
+    let base = read_audio_base(c, this, CROWD_SYS, |a| a.crowd_instances);
     let off = (i as u32).wrapping_mul(CROWD_INSTANCE_SIZE);
     let inst = base.wrapping_add(off);
     Ok(sx(c.read_object::<crate::sound_state::CrowdInstance, _>(
@@ -688,9 +776,7 @@ pub(crate) fn surface_loop_group1(
             &[sx(adj), sx(base), volume_out, pitch_out, 0, 0, 0, 0],
         )?;
         let surface = slot as u32;
-        let levels = this.wrapping_add(SYS_LEVELS);
-        let prev_at = levels.wrapping_add(surface.wrapping_shl(2));
-        let prev = FpuF32(c.bus.read32(prev_at));
+        let prev = FpuF32(last_glide(c, this, surface));
         let diff = prev - level;
         let abs_diff = diff.abs();
         if threshold.lt(abs_diff) {
@@ -702,7 +788,6 @@ pub(crate) fn surface_loop_group1(
                 level = prev + q;
             }
         }
-        let level_at = levels.wrapping_add(surface.wrapping_shl(2));
         for (i, reg) in [4usize, 6, 7, 4, 6].into_iter().enumerate() {
             let o = 8 * i as u32;
             copy_dword(
@@ -712,7 +797,7 @@ pub(crate) fn surface_loop_group1(
                 frame.wrapping_add(o),
             );
         }
-        wr32(c, level_at, level.0);
+        set_last_glide(c, this, surface, level.0);
         for (i, reg) in [2usize, 3, 6, 2, 3].into_iter().enumerate() {
             let o = 8 * i as u32;
             copy_dword(
@@ -746,17 +831,21 @@ pub fn ssx_audio_system_is_tracked_sound_playing(
     key: u64,
     subkey: u64,
 ) -> R<u64> {
-    let write = rd32(c, this.wrapping_add(SYS_RING_WRITE));
-    let read = rd32(c, this.wrapping_add(SYS_RING_READ));
-    let size = rd32(c, this.wrapping_add(SYS_RING_SIZE));
+    let (write, read, size) = read_audio(c, this, |a| {
+        (
+            a.play_history.head as u32,
+            a.play_history.tail as u32,
+            a.play_history.array_size as u32,
+        )
+    });
     let total = write.wrapping_sub(read).wrapping_add(size);
     let (_, rem) = sdiv_rem(total, size);
     let queued = rem as i32 as i64;
     if queued > 0 {
-        let mut write_snap = rd32(c, this.wrapping_add(SYS_RING_WRITE));
+        let mut write_snap = read_audio(c, this, |a| a.play_history.head as u32);
         let mut index: u32 = 0;
         loop {
-            let read_snap = rd32(c, this.wrapping_add(SYS_RING_READ));
+            let read_snap = read_audio(c, this, |a| a.play_history.tail as u32);
             let key_word = ring_get(c, this, sx(index) as i64, write_snap, read_snap);
             let sub_index: u32 = index.wrapping_add(4);
             let sub_word = ring_get(c, this, sx(sub_index) as i64, write_snap, read_snap);
@@ -781,7 +870,7 @@ pub fn ssx_audio_system_is_tracked_sound_playing(
             if !((sx(index) as i64) < queued) {
                 break;
             }
-            write_snap = rd32(c, this.wrapping_add(SYS_RING_WRITE));
+            write_snap = read_audio(c, this, |a| a.play_history.head as u32);
             if event_due(c) {
                 deliver_event_here(c, 0x0029_5088);
             }

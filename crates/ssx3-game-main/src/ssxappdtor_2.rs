@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::world::world_cache;
 
@@ -770,11 +771,11 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
         return update_ui_finish(c, low, mask_loaded);
     }
     let replay = sx(c.read_object::<GameModule, _>(low, |g| g.replay));
-    let replay_count = c.lw(replay as u32);
+    let replay_count = replay_state(c, replay as u32) as i32 as i64;
     let small = if replay_count == 0 {
         0u64
     } else {
-        ((replay_count as i64) < 10) as u64
+        (replay_count < 10) as u64
     };
     mask_loaded = c.lw(gp_off(c, GP_PAUSE_MASK));
     if small != 0 {
@@ -2497,6 +2498,9 @@ mod tests {
                     _ => {
                         // k == 16 or 19..=23 are covered above; this is unreachable.
                     }
+                }
+                if seed % 2 == 0 {
+                    ssx3_game_base::replay::adopt_replay(c, REPLAY);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = full64(&mut r);

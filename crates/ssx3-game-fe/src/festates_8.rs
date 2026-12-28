@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
 use ssx3_game_util::locale::host_text;
@@ -51,6 +52,11 @@ fn addu(a: u64, b: u64) -> u64 {
 /// `lw base+field`, sign-extended.
 fn rd(c: &mut Cpu, base: u64, field: u32) -> u64 {
     c.lw(at(base, field))
+}
+
+/// A word field of the audio system at `audio`, sign-extended like the `lw` it replaces.
+fn audio_word(c: &mut Cpu, audio: u64, f: impl FnOnce(&SsxAudio) -> i32) -> u64 {
+    sx(read_audio(c, audio as u32, f) as u32)
 }
 
 /// `sw base+field` of the low word.
@@ -3186,11 +3192,11 @@ pub fn options_sound_set_speaker_mode(c: &mut Cpu, mode: u64) -> R<u64> {
     let speech = call_keep(c, AUDIO_GET_SPEECH_VOLUME_LEVEL, &[audio])?;
     let speech = FpuF32::from_i32(speech as i32);
     let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
-    let music_channel = rd(c, audio, 0x62b8);
+    let music_channel = audio_word(c, audio, |a| a.dj_speech);
     let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
-    let sub_channels = rd(c, audio, 0x62b4);
+    let sub_channels = audio_word(c, audio, |a| a.arcade_sfx);
     let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
-    let flag = rd(c, audio, 0x534);
+    let flag = audio_word(c, audio, |a| a.music_state);
     let audio = call_keep(c, AUDIO_GET_INSTANCE, &[])?;
     call_keep(c, AUDIO_UNLOAD_FRONT_END, &[audio])?;
     call_keep(c, AUDIO_DESTROY, &[])?;

@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
@@ -2257,20 +2258,20 @@ value_adapter!(fe_format_min_sec_a, fe_format_min_sec, seconds = 0);
 /// (`+0x5828`) also resumes the sound group and its manager. Returns what the last call left (or
 /// the flag read).
 pub fn audio_system_resume_game_audio(c: &mut Cpu, this: u64) -> R<u64> {
-    let paused = rd(c, this, 0x5fb4);
+    let paused = read_audio(c, this as u32, |a| sx(a.audio_paused as u32));
     if paused == 0 {
         return Ok(paused);
     }
     call(c, 0x002b_3a98, &[addi(this, 0x118)])?;
     call(c, 0x0029_ce70, &[this])?;
-    let second = rd(c, this, 0x5828);
-    wr(c, this, 0x5fb4, 0);
+    let second = read_audio(c, this as u32, |a| sx(a.stop_speech_on_resume as u32));
+    with_audio(c, this as u32, |a| a.audio_paused = 0);
     if second == 0 {
         return Ok(second);
     }
     call(c, 0x002b_11b0, &[addi(this, 0x5560), 0])?;
     let result = call(c, 0x002a_4550, &[this])?;
-    wr(c, this, 0x5828, 0);
+    with_audio(c, this as u32, |a| a.stop_speech_on_resume = 0);
     Ok(result)
 }
 value_adapter!(

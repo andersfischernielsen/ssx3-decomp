@@ -14,6 +14,7 @@ extern crate ssx3_ee_threads as ssx3_ee;
 pub mod abi;
 pub mod anim;
 pub mod anim_model;
+pub mod audio;
 pub mod call;
 #[cfg(feature = "difftest")]
 pub mod difftest;
@@ -34,19 +35,29 @@ macro_rules! test_ports {
         }
     };
 }
+pub mod emitter;
 pub mod events;
+pub mod fog;
 pub mod font;
 pub mod guest;
 pub mod hud;
 pub mod input;
+pub mod lens;
+pub mod lighting;
 pub mod mmi;
+pub mod nash;
+pub mod obj_node;
 pub mod object_calls;
+pub mod pathfinder;
 pub mod ps2f;
 pub mod qsort;
 pub mod race;
+pub mod replay;
 pub mod section_cache;
+pub mod splash;
 pub mod tick;
 pub mod ui;
 pub mod waits;
 pub mod world;
 pub mod world_painter;
+pub mod world_tables;

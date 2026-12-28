@@ -14,10 +14,11 @@
 //! The VU0 scratch registers the old bodies leave behind (`VF1`..`VF23` and `ACC`) are published
 //! through `ps2f::vu0_scratch`.
 //!
-//! `Irradiance_AddDynamicLight` (0x0038_a6a8): the light-vector outputs are owned values
-//! (`particle_6::irradiance_{spot,point}_light_vector_value`); the direction and the scaled colour are
-//! written into a `0x60`-byte buffer lent from the stack to the one `Irradiance_AddDirectional` call
-//! (accepted bridge: typed-filled, one call, not read back).
+//! `Irradiance_AddDynamicLight` (0x0038_a6a8): the value core [`irradiance_add_dynamic_light_at`]
+//! takes the surface point by value, gets the light vector from
+//! `particle_6::irradiance_{spot,point}_light_vector_at` and hands the direction and the scaled
+//! colour by value to `particle_9::irradiance_add_directional_scaled_at` (what
+//! `Irradiance_AddDirectional` does with unit intensity); no stack buffer, no guest call.
 //!
 //! `Irradiance_AddCameraRelativeLight` (0x0038_9cb8): the sun term is an owned value
 //! (`irradiance_add_camera_relative_light_value`: the lobe after `Irradiance_Rotate`, whose
@@ -74,9 +75,6 @@ fn call_guest(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
 }
-
-/// `Irradiance_AddDirectional(ctx, const Vec4* dir, const Vec3* colour)` (0x0038_9520).
-const IRRADIANCE_ADD_DIRECTIONAL: u32 = 0x0038_9520;
 
 // `DynamicLight` fields.
 const LIGHT_TYPE: u32 = 0x10;
@@ -172,12 +170,18 @@ fn inverse_shape(c: &mut Cpu, light: u32, inv: FpuF32) -> FpuF32 {
 /// `surf`: direction from the light-vector value, colour scaled by the intensity, the distance
 /// falloff, the shaping terms (and for the spot the cone terms), clamped to `[0, 5]`. Other
 /// types do nothing.
-pub fn irradiance_add_dynamic_light(c: &mut Cpu, ctx_full: u64, surf: u32, light: u32) -> R<()> {
+///
+/// The value core: the adapter reads `surf` once.
+pub fn irradiance_add_dynamic_light_at(
+    c: &mut Cpu,
+    ctx: u64,
+    surf: [FpuF32; 3],
+    light: u32,
+) -> R<()> {
     let ty = c.lw(light.wrapping_add(LIGHT_TYPE)) as u32 as i32;
     let (vector, scale) = match ty {
         1 => {
-            let Some(v) = crate::particle_6::irradiance_spot_light_vector_value(c, surf, light)
-            else {
+            let Some(v) = crate::particle_6::irradiance_spot_light_vector_at(c, surf, light) else {
                 return Ok(());
             };
             let plane = v.plane;
@@ -211,7 +215,7 @@ pub fn irradiance_add_dynamic_light(c: &mut Cpu, ctx_full: u64, surf: u32, light
             (v, f5)
         }
         2 => {
-            let Some(v) = crate::particle_6::irradiance_point_light_vector_value(c, surf, light)
+            let Some(v) = crate::particle_6::irradiance_point_light_vector_at(c, surf, light)
             else {
                 return Ok(());
             };
@@ -233,21 +237,17 @@ pub fn irradiance_add_dynamic_light(c: &mut Cpu, ctx_full: u64, surf: u32, light
         rd_float(c, light.wrapping_add(LIGHT_COLOUR + 4)) * scale,
         rd_float(c, light.wrapping_add(LIGHT_COLOUR + 8)) * scale,
     ];
-    with_stack(c, 0x60, |c, buf| {
-        for (i, d) in vector.dir.iter().enumerate() {
-            c.bus.write32(buf.wrapping_add(4 * i as u32), d.0);
-        }
-        c.bus.write32(buf.wrapping_add(0xc), FpuF32::ONE.0);
-        for (i, v) in colour.iter().enumerate() {
-            c.bus.write32(buf.wrapping_add(0x10 + 4 * i as u32), v.0);
-        }
-        call_guest(
-            c,
-            IRRADIANCE_ADD_DIRECTIONAL,
-            [ctx_full, sx(buf), sx(buf.wrapping_add(0x10)), 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+    let [x, y, z] = vector.dir;
+    crate::particle_9::irradiance_add_directional_scaled_at(
+        c,
+        ctx as u32,
+        colour,
+        FpuF32::ONE,
+        x,
+        y,
+        z,
+    );
+    Ok(())
 }
 
 /// Lend `bytes` of stack to one call (restored only on success).
@@ -899,7 +899,9 @@ fn a_irradiance_get_entry_by_name(c: &mut Cpu) {
 
 fn a_irradiance_add_dynamic_light(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = irradiance_add_dynamic_light(c, arg64(c, 0), arg(c, 1), arg(c, 2));
+    let (ctx, surf, light) = (arg64(c, 0), arg(c, 1), arg(c, 2));
+    let point = [0, 4, 8].map(|k| rd_float(c, surf.wrapping_add(k)));
+    let r = irradiance_add_dynamic_light_at(c, ctx, point, light);
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -1215,9 +1217,9 @@ mod tests {
     }
 
     // --- Irradiance_AddDynamicLight. ----------------------------------------------------------
-    // `Irradiance_AddDirectional` is a gated fake that journals the direction quad and the colour
-    // quad it is lent, so the vector values, the falloff, shaping and cone terms and the clamp are
-    // all compared through those 32 bytes. Branches: light types 0/1/2/3/-1; the spot out of range;
+    // `Irradiance_AddDirectional` and `Irradiance_AddDirectionalScaled` run as the real ports on
+    // the old side (the slot table), so the vector values, the falloff, shaping and cone terms and
+    // the clamp are all compared through the irradiance set at `OUT`. Branches: light types 0/1/2/3/-1; the spot out of range;
     // the cone test `outer <= plane` failing; the distance falloff (start-of-range, inside, past
     // the slope) for both lights; the shaping exponent bytes -1/0/1/2/3/4 with the scaled inverse
     // above and below 1; the cone exponent table (0..4), the zero-base, the negative and the
@@ -1226,41 +1228,10 @@ mod tests {
 
     const DYN_LIGHT: u32 = F + 0x2_0000;
     const DYN_SURF: u32 = F + 0x2_0100;
-    const DYN_JOURNAL: u32 = F + 0x2_0300;
-
-    fn fake_add_directional(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_directional),
-                ssx3_ee::s12::f_00389520__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        let (dir, colour) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
-        for i in 0..4u32 {
-            let d = c.bus.read32(dir.wrapping_add(4 * i));
-            let v = c.bus.read32(colour.wrapping_add(4 * i));
-            c.bus.write32(DYN_JOURNAL + 4 * i, d);
-            c.bus.write32(DYN_JOURNAL + 0x10 + 4 * i, v);
-        }
-        c.bus.write64(DYN_JOURNAL + 0x20, c.g[A0][0]);
-        fakes::fake(c, IRRADIANCE_ADD_DIRECTIONAL, ra);
-    }
-
-    fn arm_dyn(c: &mut Cpu) {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00389520),
-                fake_add_directional,
-                prev_cell(fake_add_directional),
-            );
-        });
-        c.bus.write32(GATE, MAGIC);
-    }
 
     fn old_add_dynamic_light(c: &mut Cpu) {
+        // Seeds that adopted the set hand its bytes back before the old body reads them.
+        c.release_object(OUT);
         ssx3_ee::s12::f_0038a6a8__generated(c);
     }
 
@@ -1270,10 +1241,11 @@ mod tests {
 
     /// The typed body folds `Irradiance_SpotLightVector` / `Irradiance_PointLightVector` into
     /// value cores: the old body's calls to them run for real (their stack outputs stay in the
-    /// RAM comparison, the vectors reach `AddDirectional`'s journal) and are not compared.
+    /// RAM comparison, the vectors reach the irradiance set) and are not compared.
     fn dyn_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
-            0x0038_a530 | 0x0038_a618 => fakes::Map::Drop(0),
+            // The old body's light-vector and AddDirectional calls; the typed side calls the cores.
+            0x0038_a530 | 0x0038_a618 | 0x0038_9520 | 0x0038_9308 => fakes::Map::Drop(0),
             _ => fakes::kernel_map(c, r),
         }
     }
@@ -1290,7 +1262,6 @@ mod tests {
                 crate::difftest::elf_image(c);
                 c.pc = 0x0038_a6a8;
                 c.g[RA][0] = ssx3_ee_rt::cpu::sx(0x0040_0000u32.wrapping_add(8 * seed));
-                arm_dyn(c);
                 let f = |v: f32| v.to_bits();
                 for (i, v) in [0.5f32, 1.0, 0.1, 0.5, 1.0, 0.1].into_iter().enumerate() {
                     let off = [0x26e4u32, 0x26e0, 0x26dc, 0x26d8, 0x26d4, 0x26d0][i];
@@ -1340,6 +1311,14 @@ mod tests {
                 c.g[A0][0] = high_word(&mut r, seed) | OUT as u64;
                 c.g[A1][0] = high_word(&mut r, seed / 2) | DYN_SURF as u64;
                 c.g[A2][0] = high_word(&mut r, seed / 3) | DYN_LIGHT as u64;
+                // The set the light is added into: finite values, so the sum is checked.
+                for k in 0..40u32 {
+                    put32(c, OUT + 4 * k, sv(&mut r, 2.0));
+                }
+                // About half the seeds hold the set as a typed object.
+                if seed % 2 == 1 {
+                    c.object::<ssx3_game_base::lighting::Irradiance>(OUT);
+                }
             },
             dyn_map,
             &[],

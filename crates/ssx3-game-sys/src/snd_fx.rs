@@ -21,6 +21,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd_state::{read_set, route_main_fx_to_iop};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -70,7 +71,8 @@ const MIXER: u32 = 0x0051_5b40;
 const LAYOUTS: u32 = 0x0050_ab20;
 /// The kind-8 effect bus record's pan pair (`0x50ab08 + 0xc`), 0x14 bytes a bus.
 const FX_BUS_PAN: u32 = 0x0050_ab14;
-/// The scratchpad address the sound DMA saves to / restores from (a word at `0x50a94c`).
+#[cfg(test)]
+/// The scratchpad address the sound DMA saves to / restores from (the settings' `fastramaddr`).
 const SPR_BUF_PTR: u32 = 0x0050_a94c;
 /// The IOP command packet `SND_SifDmaStartNext` fills (`0x510000 + 0x5780`).
 const SIF_PACKET: u32 = 0x0051_5780;
@@ -78,6 +80,7 @@ const SIF_PACKET: u32 = 0x0051_5780;
 const IOP_PARAM_PTR: u32 = 0x0050_aaf8;
 
 // State block fields.
+#[cfg(test)]
 /// `u8`: non-zero when the IOP link is the active renderer (`STATE + 0x42`).
 const ST_IOP_MODE: u32 = 0x42;
 /// `s16`: the number of channels.
@@ -484,17 +487,17 @@ pub fn set_lowpass(c: &mut Cpu, handle: u32, cutoff: u32) -> R<u32> {
 /// at the pointer in `0x50aaf8`) in a second RPC, any other effect sends the fixed request
 /// (`0x44dd70`, 4 bytes) and clears the mode byte again.
 pub fn iop_set_effect(c: &mut Cpu, effect: u32) -> R<()> {
-    if rd8(c, STATE + ST_IOP_MODE) != 0 {
+    if route_main_fx_to_iop(c) != 0 {
         wr32(c, MIXER + 0x10, 0x003c_c878);
         wr8(c, MIXER + 0xf, 1);
     }
     if effect != 1 {
         gcall(c, IOP_CALL_RPC, [2, 0x0044_dd70, 4])?;
-        if rd8(c, STATE + ST_IOP_MODE) != 0 {
+        if route_main_fx_to_iop(c) != 0 {
             wr8(c, MIXER + 0xf, 0);
         }
     } else {
-        let iop = rd8(c, STATE + ST_IOP_MODE) != 0;
+        let iop = route_main_fx_to_iop(c) != 0;
         let param = rd32(c, IOP_PARAM_PTR);
         if iop {
             wr8(c, MIXER + 0xf, 1);
@@ -557,7 +560,7 @@ pub fn save_spr_dma(c: &mut Cpu) -> R<()> {
         let v = rd32(c, reg);
         wr32(c, SYNC + SY_SAVED_REGS + 4 * i as u32, v);
     }
-    let spr = rd32(c, SPR_BUF_PTR);
+    let spr = read_set(c, |s| s.fast_ram_addr);
     let mem = rd32(c, SYNC + SY_SPR_MEM);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
     gcall(c, DMA_FROM_SPR, [spr, mem, qwc, WAIT])?;
@@ -567,7 +570,7 @@ pub fn save_spr_dma(c: &mut Cpu) -> R<()> {
 /// `void SND_RestoreSprDma(void)` (0x3c0a60): copy the sound scratchpad block back in (and
 /// wait), then put the saved DMA channel registers back.
 pub fn restore_spr_dma(c: &mut Cpu) -> R<()> {
-    let spr = rd32(c, SPR_BUF_PTR);
+    let spr = read_set(c, |s| s.fast_ram_addr);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
     let mem = rd32(c, SYNC + SY_SPR_MEM);
     gcall(c, DMA_TO_SPR, [mem, spr, qwc, WAIT])?;

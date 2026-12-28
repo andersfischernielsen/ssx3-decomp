@@ -31,6 +31,7 @@ use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::{
     Resource, current_world, world_painter_man, world_resource, world_script_cache,
 };
+use ssx3_game_base::world_tables::read_resolver;
 use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
@@ -46,7 +47,8 @@ const CW_SCRIPT_CACHE_ALLOC: u32 = 0x003a_c800;
 
 // The resolver: the world at `+0`.
 const RESOLVER_VTABLE: u32 = 0x08;
-const RESOLVER_KIND_PTR: u32 = 0x04;
+/// The bytes of a `cPS2ChunkResolve`.
+const RESOLVER_BYTES: u32 = 0x14;
 const SECTION_RESOLVED_FC: u32 = 0x0c;
 const KIND_WORD: u32 = 0x04;
 const KIND_MARK: u32 = 0x02;
@@ -129,7 +131,7 @@ pub fn cps2chunkresolve_v05(c: &mut Cpu, this: u64, chunk: u64) -> R<u32> {
         let mut entry = table_lo.wrapping_add(4);
         loop {
             let rid = rd32(c, entry);
-            let world = rd32(c, this_lo);
+            let world = read_resolver(c, this_lo, |r| r.world);
             let resolved = world_resource(c, world, Resource::Material, rid);
             wr32(c, entry, resolved);
             idx = idx.wrapping_add(1);
@@ -147,7 +149,9 @@ pub fn cps2chunkresolve_v05(c: &mut Cpu, this: u64, chunk: u64) -> R<u32> {
     let vt = rd32(c, this_lo.wrapping_add(RESOLVER_VTABLE));
     let slot = VSlot::read(c, vt as u64, 0x30);
     let a0 = slot.this(this);
-    let _ = call_full(c, slot.func as u32, [a0, chunk, 0, 0, 0, 0, 0, 0])?;
+    let _ = c.lend_span(this_lo, RESOLVER_BYTES, |c| {
+        call_full(c, slot.func as u32, [a0, chunk, 0, 0, 0, 0, 0, 0])
+    })?;
     let _ = call_full(
         c,
         CPS2_CHUNK_RESOLVE_RELOCATE_MESH_DMA,
@@ -166,16 +170,16 @@ pub fn cps2chunkresolve_v05(c: &mut Cpu, this: u64, chunk: u64) -> R<u32> {
 pub fn cps2_chunk_resolve_v13(c: &mut Cpu, this: u64, node: u64) -> R<u32> {
     let this_lo = this as u32;
     let node_lo = node as u32;
-    let world = rd32(c, this_lo);
+    let world = read_resolver(c, this_lo, |r| r.world);
     let rid = rd32(c, node_lo.wrapping_add(CHUNK_RESOLVED_ID));
     let resolved = world_resource(c, world, Resource::Model, rid);
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_ID), resolved);
     let value = rd32(c, resolved.wrapping_add(SECTION_RESOLVED_FC));
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_8C), 0);
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_94), value);
-    let self_f4 = rd32(c, this_lo.wrapping_add(RESOLVER_KIND_PTR));
+    let self_f4 = read_resolver(c, this_lo, |r| r.state);
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_F8), self_f4);
-    let kind_ptr = rd32(c, this_lo.wrapping_add(RESOLVER_KIND_PTR));
+    let kind_ptr = read_resolver(c, this_lo, |r| r.state);
     let word = rd32(c, kind_ptr.wrapping_add(KIND_WORD));
     let masked = word & KIND_HIGH_MASK;
     let folded = ((masked as i32) >> 16) as u32;
@@ -388,8 +392,6 @@ const STREAM_TEX_NAME: u32 = 0x0049_4f88;
 const STREAM_LPG_NAME: u32 = 0x0049_4f98;
 
 // Resolver fields and vtable slots (`{ i16 delta; i16; u32 fn }`).
-const RESOLVER_HASHES: u32 = 0x0c;
-const RESOLVER_BASE_INDEX: u32 = 0x10;
 const VT_REGISTER_B: u32 = 0x28;
 const VT_REGISTER_A: u32 = 0x48;
 const VT_INSTANCE: u32 = 0x68;
@@ -426,18 +428,20 @@ const VIEW_STREAM_SLOT: u32 = 0x170;
 fn resolver_virtual(c: &mut Cpu, this: u64, data: u64, rid: u64, slot: u32) -> R<u64> {
     let vt = rd32(c, (this as u32).wrapping_add(RESOLVER_VTABLE));
     let slot = VSlot::read(c, vt as u64, slot);
-    call_full(
-        c,
-        slot.func as u32,
-        [slot.this(this), data, rid, data, 0, 0, 0, 0],
-    )
+    c.lend_span(this as u32, RESOLVER_BYTES, |c| {
+        call_full(
+            c,
+            slot.func as u32,
+            [slot.this(this), data, rid, data, 0, 0, 0, 0],
+        )
+    })
 }
 
 /// Put `item` in the spatial hash, with its box at `item + off`.
 fn insert_item(c: &mut Cpu, this: u32, item: u64, off: u32, list: List) -> R<()> {
     let at = (item as u32).wrapping_add(off);
     let [x0, y0, z0, x1, y1, z1] = std::array::from_fn(|i| rd32(c, at.wrapping_add(4 * i as u32)));
-    let hash = rd32(c, this.wrapping_add(RESOLVER_HASHES));
+    let hash = read_resolver(c, this, |r| r.count);
     nash::insert(c, hash, list, item, [x0, y0, z0], [x1, y1, z1])
 }
 
@@ -479,7 +483,7 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
             resolver_virtual(c, this, data, rid, VT_REGISTER_C)?;
         }
         1 => {
-            let base = c.lhu(this_lo.wrapping_add(RESOLVER_BASE_INDEX));
+            let base = u64::from(read_resolver(c, this_lo, |r| r.section_count) & 0xffff);
             let counter = data_lo.wrapping_add(MODEL_COUNTER);
             let value = c.lhu(counter);
             c.sh(counter, value.wrapping_add(base));
@@ -532,12 +536,9 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
             let view = c.lw(gp.wrapping_add(GP_WORLD_VIEW));
             let view_lo = view as u32;
             let (name, index) = if ty == 10 {
-                let base = c.lw(this_lo.wrapping_add(RESOLVER_BASE_INDEX));
+                let base = read_resolver(c, this_lo, |r| r.section_count);
                 let texture = sx((rid as u32) >> 8);
-                (
-                    STREAM_LPG_NAME,
-                    sx((texture as u32).wrapping_add(base as u32)),
-                )
+                (STREAM_LPG_NAME, sx((texture as u32).wrapping_add(base)))
             } else {
                 (STREAM_TEX_NAME, sx((rid as u32) >> 8))
             };
@@ -554,11 +555,13 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
         12 => {
             let vt = rd32(c, this_lo.wrapping_add(RESOLVER_VTABLE));
             let slot = VSlot::read(c, vt as u64, VT_GENERIC);
-            call_full(
-                c,
-                slot.func as u32,
-                [slot.this(this), rid, data, data, 0, 0, 0, 0],
-            )?;
+            c.lend_span(this_lo, RESOLVER_BYTES, |c| {
+                call_full(
+                    c,
+                    slot.func as u32,
+                    [slot.this(this), rid, data, data, 0, 0, 0, 0],
+                )
+            })?;
         }
         13 => {
             let module = call_full(c, AUDIO_GAME_MODULE, [0; 8])?;

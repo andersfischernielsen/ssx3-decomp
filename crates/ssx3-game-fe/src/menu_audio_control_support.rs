@@ -6,29 +6,44 @@
 //! menu_audio_control_support/audit-proofs.tsv.
 
 use crate::abi;
+use crate::audio_update_support::{
+    player_sequence, player_song, set_player_sequence, set_player_song,
+};
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, read_audio, read_audio_base, with_audio,
+    with_audio_base,
+};
 
-const BANKS: u32 = 0xacc;
 const BANK_SIZE: u32 = 0x60;
 const AUDIO_PLAYER: u32 = 0x118;
+#[cfg(test)]
+const BANKS: u32 = 0xacc;
+#[cfg(test)]
 const AUDIO_SFX_PAUSED: u32 = 0x5fb0;
+#[cfg(test)]
 const SOUND_PAUSED: u32 = 0x26c;
-const SOUND_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const MONITOR_PENDING: u32 = 0x8e8;
+#[cfg(test)]
 const MONITOR_INSTANCES: u32 = 0x8ec;
+#[cfg(test)]
+const SPEECH_STREAM: u32 = 4;
+#[cfg(test)]
+const PLAYER_SONG: u32 = 0x408;
+#[cfg(test)]
+const PLAYER_SEQUENCE: u32 = 0x418;
+const SOUND_MONITOR: u32 = 0x1d8;
 const INSTANCE_COUNT: u32 = 64;
 const INSTANCE_SIZE: u32 = 0xc0;
 const INSTANCE_DISTANCE: u32 = 0x5c;
 const SET_MODE_SLOT: u32 = 0x10;
-const SPEECH_STREAM: u32 = 4;
 const STREAM_OWNER_GP: u32 = 0x6c4;
-const PLAYER_SONG: u32 = 0x408;
-const PLAYER_SEQUENCE: u32 = 0x418;
 const SONG_BANK: u32 = 0x34;
 const TIMER_CALLBACKS: [u32; 3] = [0x004a_3838, 0x004a_3840, 0x004a_3848];
 
@@ -64,7 +79,9 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwou
 
 pub fn unload_bank(c: &mut Cpu, manager: u64, bank: u32) -> Flow {
     let offset = bank.wrapping_mul(BANK_SIZE);
-    let banks = c.lw(field(manager, BANKS));
+    let banks = sx(read_audio_base(c, manager as u32, BANK_MANAGER, |a| {
+        a.bank_manager_bank
+    }));
     legacy_call(
         c,
         BANK_UNLOAD,
@@ -74,11 +91,11 @@ pub fn unload_bank(c: &mut Cpu, manager: u64, bank: u32) -> Flow {
 }
 
 pub fn pause_sfx(c: &mut Cpu, audio: u64) -> Flow {
-    if c.lw(field(audio, AUDIO_SFX_PAUSED)) == 0 {
+    if read_audio(c, audio as u32, |a| a.sfx_paused) == 0 {
         let player = c.lw(field(audio, AUDIO_PLAYER));
-        c.sw(field(audio, AUDIO_SFX_PAUSED), 1);
+        with_audio(c, audio as u32, |a| a.sfx_paused = 1);
         let sound = c.lw(player as u32);
-        c.sw(field(sound, SOUND_PAUSED), 1);
+        with_audio_base(c, sound as u32, BANK_MANAGER, |a| a.monitor_paused = 1);
         let player = c.lw(field(audio, AUDIO_PLAYER));
         let sound = c.lw(player as u32);
         legacy_call(
@@ -90,19 +107,28 @@ pub fn pause_sfx(c: &mut Cpu, audio: u64) -> Flow {
     Ok(())
 }
 
+/// `mBankMonitorInstance` of the bank monitor at `monitor`, sign-extended.
+fn monitor_instances(c: &mut Cpu, monitor: u64) -> u64 {
+    read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+        sx(a.bank_monitor_instance)
+    })
+}
+
 pub fn resume_all(c: &mut Cpu, monitor: u64) -> Flow {
     for index in 0..INSTANCE_COUNT {
-        let instances = c.lw(field(monitor, MONITOR_INSTANCES));
+        let instances = monitor_instances(c, monitor);
         let instance = (instances as u32).wrapping_add(index * INSTANCE_SIZE);
         legacy_call(c, INSTANCE_RESUME, &[sx(instance)])?;
     }
-    c.sw(field(monitor, MONITOR_PENDING), 0);
+    with_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+        a.bank_monitor_paused = 0
+    });
     Ok(())
 }
 
 pub fn reset_distances(c: &mut Cpu, monitor: u64) {
     for index in 0..INSTANCE_COUNT {
-        let instances = c.lw(field(monitor, MONITOR_INSTANCES));
+        let instances = monitor_instances(c, monitor);
         let word = (instances as u32)
             .wrapping_add(index * INSTANCE_SIZE)
             .wrapping_add(INSTANCE_DISTANCE);
@@ -117,7 +143,9 @@ pub fn reset_distances(c: &mut Cpu, monitor: u64) {
 pub fn sound_manager_ref_stop_all(c: &mut Cpu, reference: u64, mode: u64) -> Result<u64, Unwound> {
     // Despite the inventory name, this is cSoundSys_SetMode: the real
     // PS2SoundManager table's slot 2 consumes the forwarded output mode.
-    let object = c.lw(reference as u32);
+    let object = sx(read_audio_base(c, reference as u32, SOUND_SYS, |a| {
+        a.sound_sys_manager
+    }));
     let table = c.lw(object as u32);
     let delta = c.lh(field(table, SET_MODE_SLOT)) as u32;
     let target = c.lw(field(table, SET_MODE_SLOT + 4)) as u32;
@@ -127,7 +155,9 @@ pub fn sound_manager_ref_stop_all(c: &mut Cpu, reference: u64, mode: u64) -> Res
 
 pub fn stop_stream(c: &mut Cpu, speech: u64, owner_slot: u32) -> Flow {
     let owner = c.lw(owner_slot);
-    let stream = c.lw(field(speech, SPEECH_STREAM));
+    let stream = sx(read_audio_base(c, speech as u32, SPEECH_SYS, |a| {
+        a.speech_instance
+    }));
     let streams = c.lw(owner as u32);
     legacy_call(c, STREAM_STOP, &[streams, stream])?;
     Ok(())
@@ -165,7 +195,7 @@ pub fn stop_song(c: &mut Cpu, player: u64) -> Flow {
         )?;
     }
 
-    let song = c.lw(field(player, PLAYER_SONG));
+    let song = player_song(c, player);
     if song != 0 {
         let root = c.lw(player as u32);
         let bank = c.lw(field(song, SONG_BANK));
@@ -173,25 +203,25 @@ pub fn stop_song(c: &mut Cpu, player: u64) -> Flow {
         legacy_call(c, CANCEL_BANK, &[sound, bank])?;
 
         let root = c.lw(player as u32);
-        let song = c.lw(field(player, PLAYER_SONG));
+        let song = player_song(c, player);
         let sound = c.lw(root as u32);
         let bank = c.lw(field(song, SONG_BANK));
         legacy_call(c, MANAGER_UNLOAD_BANK, &[sound, bank])?;
     }
 
     legacy_call(c, MUSIC_RESUME, &[player])?;
-    let song = c.lw(field(player, PLAYER_SONG));
-    c.sw(field(player, PLAYER_SEQUENCE), 0);
+    let song = player_song(c, player);
+    set_player_sequence(c, player, 0);
     if song != 0 {
         legacy_call(c, SONG_DESTROY, &[song, 3])?;
     }
-    c.sw(field(player, PLAYER_SONG), 0);
+    set_player_song(c, player, 0);
     Ok(())
 }
 
 pub fn fade_out(c: &mut Cpu, player: u64, duration: FpuF32) -> Flow {
-    if c.lw(field(player, PLAYER_SEQUENCE)) != 0 {
-        let song = c.lw(field(player, PLAYER_SONG));
+    if player_sequence(c, player) != 0 {
+        let song = player_song(c, player);
         if song != 0 {
             c.f[12] = duration.0;
             legacy_call(c, SONG_FADE_OUT, &[song])?;

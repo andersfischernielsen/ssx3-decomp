@@ -2,8 +2,10 @@
 //! list `list-n27-visualfx-attachedemitterfx-1`): the attached-emitter type data, constructors
 //! and init, model/emitter state updates, rendering, bone lookup and reset.
 //!
-//! The effect, its model/rider pointers, the ten emitter slots and the global type-data pointers
-//! stay in guest RAM at their real layouts, reached through the named offsets below. Calls into
+//! The effect's fields (bone indices, emitter slots, model, rider, FE rider, spray flag) are the
+//! typed `AttachedEmitterFx` (the constructors adopt it; the other functions go through
+//! `read_attached_fx`/`with_attached_fx`); the vtable word `+0xa4` and the global type-data
+//! pointers stay raw. A bone index or emitter slot past its array halts. Calls into
 //! code that is still register-level stay whole-64-bit `call_full` calls by address (same-unit
 //! calls included), so the call logs match the generated bodies'.
 //!
@@ -21,14 +23,13 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
-use ssx3_game_base::race::read_rider;
+use ssx3_game_base::race::{AttachedEmitterFx, read_attached_fx, read_rider, with_attached_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,14 +52,7 @@ const RIDER_MODEL_FIND_BONE: u32 = 0x0031_0c48;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-/// `AttachedEmitterFX` fields.
-const FX_BONES_FOUND: u32 = 0x00;
-const FX_BONES: u32 = 0x04;
-const FX_EMITTERS: u32 = 0x6c;
-const FX_MODEL: u32 = 0x94;
-const FX_RIDER: u32 = 0x98;
-const FX_INFO: u32 = 0x9c;
-const FX_DISABLE_SNOW_TRAIL_SPRAY: u32 = 0xa0;
+/// The vtable word of `AttachedEmitterFX` (the other fields are typed: [`AttachedEmitterFx`]).
 const FX_VTABLE: u32 = 0xa4;
 const FX_VTABLE_VALUE: u32 = 0x0048_81d0;
 
@@ -79,6 +73,7 @@ const EM_DTOR_SLOT: u32 = 0x20;
 /// `DynamicEmitter`/`Rider` fields used by the rider queries.
 const RIDER_INTERFACE: u32 = 0x6c0;
 const UPDATE_ENTRY: u32 = 0x002f_1a08;
+const DESTROY_EMITTER_ENTRY: u32 = 0x002f_2218;
 
 /// `AttachedEmitterTypeData` descriptor fields.
 const DESC_MIN_SPEED: u32 = 0xfc;
@@ -114,12 +109,6 @@ const FLOAT_ONE_BITS: u32 = 0x3f80_0000;
 
 /// The zero vector with `w = 1` (`0x500000 - 0xee0`).
 const ORIGIN: u32 = 0x004f_f120;
-
-/// Loop back-edge heads (resume points of the event checks).
-const UPDATE_LOOP_HEAD: u32 = 0x002f_1b30;
-const RENDER_LOOP_HEAD: u32 = 0x002f_20a8;
-const INIT_LOOP_HEAD: u32 = 0x002f_1910;
-const FIND_BONES_LOOP_HEAD: u32 = 0x002f_2550;
 
 /// The 26 bone names `AttachedEmitterFX_FindBones` looks up: `(skeleton, name)`.
 const BONE_NAMES: [(u64, u32); 26] = [
@@ -233,13 +222,24 @@ fn bone_matrix(c: &mut Cpu, model: u32, index: u32) -> BoneMatrix {
     }
 }
 
-/// The bone matrix rows of `emitter->point` (`model->bones[indices[point]]`), with row 3 replaced
+/// `fx->mBoneIndices[point]` (`-1` kept as `0xffff_ffff`); a point past the 26 entries halts.
+fn bone_index(c: &mut Cpu, fx: u32, point: u32) -> Option<u32> {
+    let index = read_attached_fx(c, fx, |f| {
+        f.bone_indices.get(point as usize).map(|&i| i as u32)
+    });
+    if index.is_none() {
+        (c.hooks.fatal)(
+            c,
+            UPDATE_ENTRY,
+            "AttachedEmitterFX: emitter attachment point past the 26 bone indices",
+        );
+    }
+    index
+}
+
+/// The bone matrix rows of bone `index` (`model->bones[indices[emitter->point]]`), with row 3 replaced
 /// by the quad read from [`ORIGIN`] (the old `CopyMat` + origin-row store).
-fn bone_matrix_rows(c: &mut Cpu, fx: u32, model: u32, point: u32) -> [Vec4; 4] {
-    let index_at = fx
-        .wrapping_add(FX_BONES)
-        .wrapping_add(point.wrapping_shl(2));
-    let index = c.lw(index_at) as u32;
+fn bone_matrix_rows(c: &mut Cpu, model: u32, index: u32) -> [Vec4; 4] {
     let m = bone_matrix(c, model, index);
     let origin_row = Vec4::from_bits(c.bus.read128(ORIGIN));
     [
@@ -302,10 +302,11 @@ pub fn attached_emitter_fx_free_type_data(c: &mut Cpu) -> R<()> {
 /// run `AttachedEmitterFX_Init` with the whole incoming `this`, and return the whole `this`.
 pub fn attached_emitter_fx_ctor(c: &mut Cpu, this_full: u64, type_full: u64) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(FX_MODEL), 0);
-    c.sw(this.wrapping_add(FX_INFO), 0);
+    let fx = c.object::<AttachedEmitterFx>(this);
+    fx.model = 0;
+    fx.fe_rider = 0;
+    fx.rider = type_full as u32;
     c.sw(this.wrapping_add(FX_VTABLE), FX_VTABLE_VALUE as u64);
-    c.sw(this.wrapping_add(FX_RIDER), type_full as u32 as u64);
     let _ = call_full(
         c,
         ATTACHED_EMITTER_FX_INIT,
@@ -322,9 +323,10 @@ pub fn attached_emitter_fx_ctor(c: &mut Cpu, this_full: u64, type_full: u64) -> 
 /// return the whole `this`.
 pub fn attached_emitter_fx_ctor_2(c: &mut Cpu, this_full: u64, index_full: u64) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(FX_MODEL), 0);
-    c.sw(this.wrapping_add(FX_RIDER), 0);
-    c.sw(this.wrapping_add(FX_INFO), index_full as u32 as u64);
+    let fx = c.object::<AttachedEmitterFx>(this);
+    fx.model = 0;
+    fx.rider = 0;
+    fx.fe_rider = index_full as u32;
     c.sw(this.wrapping_add(FX_VTABLE), FX_VTABLE_VALUE as u64);
     let _ = call_full(
         c,
@@ -358,16 +360,7 @@ pub fn attached_emitter_fx_init(c: &mut Cpu, this_full: u64) -> R<()> {
     let count = c.lw(gp.wrapping_add(GP_TYPE_DATA_COUNT));
     let next = sx((count as u32).wrapping_add(1));
     c.sw(gp.wrapping_add(GP_TYPE_DATA_COUNT), next);
-    let mut at = this.wrapping_add(0x90);
-    for i in 0..10 {
-        c.sw(at, 0);
-        if i < 9 {
-            at = at.wrapping_sub(4);
-            if event_due(c) {
-                deliver_event_here(c, INIT_LOOP_HEAD);
-            }
-        }
-    }
+    with_attached_fx(c, this, |f| f.emitters = [0; 10]);
     Ok(())
 }
 
@@ -376,8 +369,10 @@ pub fn attached_emitter_fx_init(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `void AttachedEmitterFX_SetModel(AttachedEmitterFX* this, void* model)` (0x2f19f0): store the
 /// low 32 bits of `model` at `+0x94` and clear the bones-found flag at `+0`.
 pub fn attached_emitter_fx_set_model(c: &mut Cpu, this: u32, model: u32) {
-    c.sw(this.wrapping_add(FX_MODEL), model as u64);
-    c.sw(this, 0);
+    with_attached_fx(c, this, |f| {
+        f.model = model;
+        f.bones_looked_up = 0;
+    });
 }
 
 // --- AttachedEmitterFX_Update (0x2f1a08). ------------------------------------------------------
@@ -387,7 +382,7 @@ pub fn attached_emitter_fx_set_model(c: &mut Cpu, this: u32, model: u32) {
 fn attached_emitter_fx_update_one(
     c: &mut Cpu,
     fx: u32,
-    slot: u32,
+    slot: usize,
     mut em: u32,
     vel: Vec4,
     nrm: Vec4,
@@ -444,17 +439,14 @@ fn attached_emitter_fx_update_one(
         if pulse_after.lt(threshold) {
             emit = false;
         }
-        em = c.lw(slot) as u32;
-    } else {
-        em = c.lw(slot) as u32;
     }
+    em = read_attached_fx(c, fx, |f| f.emitters[slot]);
 
-    let mut model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
+    let model = read_attached_fx(c, fx, |f| f.model);
     let point = c.lw(em.wrapping_add(EM_POINT)) as u32;
-    let index_at = fx
-        .wrapping_add(FX_BONES)
-        .wrapping_add(point.wrapping_shl(2));
-    let index = c.lw(index_at) as u32;
+    let Some(index) = bone_index(c, fx, point) else {
+        return Ok(());
+    };
     let matrix = bone_matrix(c, model, index);
     let mut pos = matrix_row(&matrix, 3);
 
@@ -466,7 +458,7 @@ fn attached_emitter_fx_update_one(
     if point == 0x19 {
         let gp = gp32(c);
         let old_seed = c.lw(gp.wrapping_add(GP_RAND_SEED)) as u32;
-        c.sw(fx.wrapping_add(FX_DISABLE_SNOW_TRAIL_SPRAY), 1);
+        with_attached_fx(c, fx, |f| f.disable_snow_trail_spray = 1);
         let first = rand_next(old_seed);
         let second = rand_next(first);
         c.sw(gp.wrapping_add(GP_RAND_SEED), first as u64);
@@ -477,15 +469,10 @@ fn attached_emitter_fx_update_one(
         let rz = (rand2 * FpuF32(0x41e0_0000)) + FpuF32(0xc160_0000);
         off_x = off_x + rx;
         off_z = off_z + rz;
-        model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
     } else if point == 0x17 {
         off_x = off_x + FpuF32(0x4296_0000);
-        model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
     } else if point == 0x18 {
         off_x = off_x - FpuF32(0x4296_0000);
-        model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
-    } else {
-        model = c.lw(fx.wrapping_add(FX_MODEL)) as u32;
     }
 
     let scale = read_model(c, model, |m| m.scale);
@@ -503,7 +490,7 @@ fn attached_emitter_fx_update_one(
         transform = !off_z.eq_s(zero);
     }
     if transform {
-        let rows = bone_matrix_rows(c, fx, model, point);
+        let rows = bone_matrix_rows(c, model, index);
         let off = Vec4 {
             x: VuF32(off_x.0),
             y: VuF32(off_y.0),
@@ -534,7 +521,7 @@ fn attached_emitter_fx_update_one(
         let dir_z = FpuF32(c.bus.read32(desc.wrapping_add(DESC_DIR_Z)));
         let turn = !(dir_x.eq_s(zero) && dir_y.eq_s(zero) && dir_z.eq_s(zero));
         if turn {
-            let rows = bone_matrix_rows(c, fx, model, point);
+            let rows = bone_matrix_rows(c, model, index);
             let dir = Vec4 {
                 x: VuF32(dir_x.0),
                 y: VuF32(dir_y.0),
@@ -561,7 +548,7 @@ fn attached_emitter_fx_update_one(
 /// bone plus the descriptor offset, and spawn it with or without velocity.
 pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let fx = this_full as u32;
-    if c.lw(fx.wrapping_add(FX_BONES_FOUND)) == 0 {
+    if read_attached_fx(c, fx, |f| f.bones_looked_up) == 0 {
         let _ = call_full(
             c,
             ATTACHED_EMITTER_FX_FIND_BONES,
@@ -570,14 +557,16 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     let mut vel = Vec4::from_bits(c.bus.read128(ORIGIN));
-    c.sw(fx.wrapping_add(FX_DISABLE_SNOW_TRAIL_SPRAY), 0);
+    let rider = with_attached_fx(c, fx, |f| {
+        f.disable_snow_trail_spray = 0;
+        f.rider
+    });
     let mut nrm = Vec4 {
         x: VuF32::ZERO,
         y: VuF32::ZERO,
         z: VuF32::ONE,
         w: VuF32::ONE,
     };
-    let rider = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
     if rider != 0 {
         let interface = rider.wrapping_add(RIDER_INTERFACE);
         let vt = c.lw(interface) as u32;
@@ -587,8 +576,7 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let pointer = call_full(c, target, [sx(this_arg), sx(interface), 0, 0, 0, 0, 0, 0])?;
         let at = pointer as u32;
         vel = c.peek_at(&[at], |c| Vec4::from_bits(c.bus.read128(at)));
-        let rider_now = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
-        nrm = Vec4::from_f32s(read_rider(c, rider_now, |r| r.ground_normal));
+        nrm = Vec4::from_f32s(read_rider(c, rider, |r| r.ground_normal));
     }
 
     let sq = Vec4 {
@@ -603,17 +591,10 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let speed = FpuF32(VuF32::sqrt(len_sq).0);
     let chance_limit = FpuF32(c.bus.read32(gp32(c).wrapping_sub(GP_CHANCE_LIMIT)));
 
-    let mut em = c.lw(fx.wrapping_add(FX_EMITTERS)) as u32;
-    for i in 0..10u32 {
-        let slot = fx.wrapping_add(FX_EMITTERS).wrapping_add(i.wrapping_shl(2));
+    for i in 0..10usize {
+        let em = read_attached_fx(c, fx, |f| f.emitters[i]);
         if em != 0 {
-            attached_emitter_fx_update_one(c, fx, slot, em, vel, nrm, speed, chance_limit)?;
-        }
-        if i < 9 {
-            em = c.lw(slot.wrapping_add(4)) as u32;
-            if event_due(c) {
-                deliver_event_here(c, UPDATE_LOOP_HEAD);
-            }
+            attached_emitter_fx_update_one(c, fx, i, em, vel, nrm, speed, chance_limit)?;
         }
     }
     Ok(())
@@ -625,10 +606,14 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `this->emitters[index]` and, when set, call the emitter's virtual release slot `+0x20` with
 /// `this = emitter + delta` and flag `3`.
 pub fn attached_emitter_fx_destroy_emitter(c: &mut Cpu, this: u32, index: u32) -> R<()> {
-    let slot = this
-        .wrapping_add(FX_EMITTERS)
-        .wrapping_add(index.wrapping_shl(2));
-    let obj = c.lw(slot) as u32;
+    let Some(obj) = read_attached_fx(c, this, |f| f.emitters.get(index as usize).copied()) else {
+        (c.hooks.fatal)(
+            c,
+            DESTROY_EMITTER_ENTRY,
+            "AttachedEmitterFX_DestroyEmitter: emitter index past the ten slots",
+        );
+        return Ok(());
+    };
     if obj != 0 {
         let vt = c.lw(obj.wrapping_add(EM_VTABLE)) as u32;
         let delta = c.lh(vt.wrapping_add(EM_DTOR_SLOT)) as u32;
@@ -636,7 +621,7 @@ pub fn attached_emitter_fx_destroy_emitter(c: &mut Cpu, this: u32, index: u32) -
         let this_arg = sx(obj.wrapping_add(delta)) as u32;
         let _ = gcall(c, target, [this_arg, 3])?;
     }
-    c.sw(slot, 0);
+    with_attached_fx(c, this, |f| f.emitters[index as usize] = 0);
     Ok(())
 }
 
@@ -646,11 +631,9 @@ pub fn attached_emitter_fx_destroy_emitter(c: &mut Cpu, this: u32, index: u32) -
 /// (`DynamicEmitter_Render(emitter, level)`) when the rider or the owner's render info is visible;
 /// level is `info->level + 1`, `0x16` when negative, `7` without info.
 pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
-    for i in 0..10u32 {
-        let slot = fx.wrapping_add(FX_EMITTERS).wrapping_add(i.wrapping_shl(2));
-        let first = c.lw(slot) as u32;
-        if first != 0 {
-            let info = c.lw(fx.wrapping_add(FX_INFO)) as u32;
+    let (emitters, info, rider) = read_attached_fx(c, fx, |f| (f.emitters, f.fe_rider, f.rider));
+    for emitter in emitters {
+        if emitter != 0 {
             let mut level: u64 = RENDER_LEVEL_NO_INFO;
             if info != 0 {
                 let raw = c.lw(info.wrapping_add(INFO_LEVEL)) as i32;
@@ -660,7 +643,6 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
                     sx((raw as u32).wrapping_add(1))
                 };
             }
-            let rider = c.lw(fx.wrapping_add(FX_RIDER)) as u32;
             let mut visible = false;
             if rider != 0 {
                 visible = read_rider(c, rider, |r| r.is_on_screen) != 0;
@@ -669,12 +651,8 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
                 visible = c.lw(info.wrapping_add(INFO_VISIBLE)) != 0;
             }
             if visible {
-                let emitter = c.lw(slot) as u32;
                 let _ = gcall(c, DYNAMIC_EMITTER_RENDER, [emitter, level as u32])?;
             }
-        }
-        if i < 9 && event_due(c) {
-            deliver_event_here(c, RENDER_LOOP_HEAD);
         }
     }
     Ok(())
@@ -697,7 +675,7 @@ pub fn attached_emitter_fx_load_type_data(c: &mut Cpu) -> R<()> {
 
 /// `void AttachedEmitterFX_Reset(void* fx)` (0x2f1a00): clear the sparkle/disable flag at `+0xa0`.
 pub fn attached_emitter_fx_reset(c: &mut Cpu, fx: u32) {
-    c.sw(fx.wrapping_add(FX_DISABLE_SNOW_TRAIL_SPRAY), 0);
+    with_attached_fx(c, fx, |f| f.disable_snow_trail_spray = 0);
 }
 
 // --- AttachedEmitterFX_FindBones (0x2f22c8). ---------------------------------------------------
@@ -706,36 +684,16 @@ pub fn attached_emitter_fx_reset(c: &mut Cpu, fx: u32) {
 /// handles through `RiderModel_FindBone(model, skeleton, name)`, store them at `+4..+0x68`, mark
 /// the object ready (`+0 = 1`), and return `1`.
 pub fn attached_emitter_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
-    let mut previous: Option<u64> = None;
     for (i, &(skeleton, name)) in BONE_NAMES.iter().enumerate() {
-        let model = c.lw(this.wrapping_add(FX_MODEL)) as u32;
-        if let Some(handle) = previous {
-            c.sw(this.wrapping_add(4 * i as u32), handle);
-        }
+        let model = read_attached_fx(c, this, |f| f.model);
         let handle = call_full(
             c,
             RIDER_MODEL_FIND_BONE,
             [sx(model), skeleton, sx(name), 0, 0, 0, 0, 0],
         )?;
-        previous = Some(handle);
+        with_attached_fx(c, this, |f| f.bone_indices[i] = handle as u32 as i32);
     }
-    if let Some(handle) = previous {
-        c.sw(this.wrapping_add(0x68), handle);
-    }
-
-    let mut counter: i64 = 0x18;
-    loop {
-        let more = counter >= 0;
-        counter -= 1;
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, FIND_BONES_LOOP_HEAD);
-            }
-            continue;
-        }
-        break;
-    }
-    c.sw(this, 1);
+    with_attached_fx(c, this, |f| f.bones_looked_up = 1);
     Ok(1)
 }
 
@@ -896,6 +854,14 @@ mod tests {
     use ssx3_game_base::race::Rider;
 
     const MODEL_SCALE: u32 = 0x140;
+
+    // The offsets of the effect's typed fields, to fill the block.
+    const FX_BONES_FOUND: u32 = 0x00;
+    const FX_BONES: u32 = 0x04;
+    const FX_EMITTERS: u32 = 0x6c;
+    const FX_MODEL: u32 = 0x94;
+    const FX_RIDER: u32 = 0x98;
+    const FX_INFO: u32 = 0x9c;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_VISIBLE: u32 = 0xb18;
@@ -1555,7 +1521,7 @@ mod tests {
             put32(c, obj_addr + EM_VTABLE, vt);
             put16(c, vt + EM_DTOR_SLOT, delta_for(seed, &mut r) as u16);
             put32(c, vt + EM_DTOR_SLOT + 4, fakes::FAKE);
-            c.g[A0][0] = high_bits(&mut r, seed) | (THIS + 4 * (seed % 5)) as u64;
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
             c.g[A1][0] = index as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);

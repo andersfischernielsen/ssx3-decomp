@@ -25,6 +25,10 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
+use crate::speech_bank::{
+    adopt, adopt_slots, bank, byte as tbyte, first_not, set_byte as tset, set_slot, slot,
+    word as tword,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -354,29 +358,19 @@ pub fn random_no_repeat(c: &mut Cpu, range: u32, key: Option<u16>) -> R<u32> {
 /// the table keeps none (byte +6). The ring follows the row area (and the subset bit map of a
 /// random-subset table): a write position byte, then the entries.
 pub fn history_find(c: &mut Cpu, table: u32, key: u32) -> u32 {
-    let count = rb(c, table + 6) as i32;
+    let head = bank(c, table);
+    let count = head.history as i32;
     if count <= 0 {
         return 0;
     }
-    let flags = rb(c, table + 4);
-    let w = rb(c, table + 5);
-    let cols = flags & 0xf;
-    let rows_end = table
-        .wrapping_add((w.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
-        .wrapping_add(cols * 4);
-    let off = if flags & 0x80 != 0 {
-        w.div_ceil(8) + 1
-    } else {
-        0
-    };
-    let ring = rows_end.wrapping_add(off);
-    let mut j = rb(c, ring) as i32 - 1;
+    let ring = head.ring();
+    let mut j = tbyte(c, table, ring) as i32 - 1;
     let entries = ring.wrapping_add(1);
     for i in 0..count {
         if j <= -1 {
             j = count - 1;
         }
-        if rb(c, entries.wrapping_add(j as u32)) == key {
+        if tbyte(c, table, entries.wrapping_add(j as u32)) == key {
             return i as u32 + 1;
         }
         j -= 1;
@@ -391,34 +385,27 @@ pub fn history_find(c: &mut Cpu, table: u32, key: u32) -> u32 {
 /// be set; a random-subset table (flags bit 7) also needs `row`'s bit in its current subset. The
 /// result is the masked byte (nonzero when allowed), as the old body left it.
 pub fn is_sample_allowed(c: &mut Cpu, state: u32, table: u32, row: i32) -> u32 {
-    let w = rb(c, table + 5) as i32;
+    let head = bank(c, table);
+    let w = head.rows as i32;
     if w < row {
         return 0;
     }
-    let flags = rb(c, table + 4);
-    let cols = flags & 0xf;
-    let rows_end = table
-        .wrapping_add(((w as u32).wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
-        .wrapping_add(cols * 4);
+    let flags = head.flags;
+    let rows_end = head.area_end();
     let mut result = 1u32;
     let previous = rhs(c, state + 2);
     if previous != -1 {
         result = 0;
-        if previous < rh(c, table + 0xa) as i32 {
-            let off = if flags & 0x80 != 0 {
-                ((w + 7) / 8 + 1) as u32
-            } else {
-                0
-            };
-            let mut matrix = rows_end.wrapping_add(off);
-            let history = rb(c, table + 6);
+        if previous < head.entries as i32 {
+            let mut matrix = head.ring();
+            let history = head.history;
             if history != 0 {
                 matrix = matrix.wrapping_add(history + 1);
             }
             let bit = w.wrapping_mul(previous).wrapping_add(row);
             let k = bit / 8;
             let mask = (1u32 << ((bit - k * 8) as u32 & 31)) & 0xff;
-            result = rb(c, matrix.wrapping_add(k as u32)) & mask;
+            result = tbyte(c, table, matrix.wrapping_add(k as u32)) & mask;
         }
         if result == 0 {
             return 0;
@@ -427,7 +414,7 @@ pub fn is_sample_allowed(c: &mut Cpu, state: u32, table: u32, row: i32) -> u32 {
     if flags & 0x80 != 0 {
         let k = row / 8;
         let mask = (1u32 << ((row - k * 8) as u32 & 31)) & 0xff;
-        result = rb(c, rows_end.wrapping_add(k as u32).wrapping_add(1)) & mask;
+        result = tbyte(c, table, rows_end.wrapping_add(k as u32).wrapping_add(1)) & mask;
     }
     result
 }
@@ -447,42 +434,43 @@ pub fn decode_sample_entry(c: &mut Cpu, table: u32, row: i32, out: u32) -> bool 
     for i in 0..3 {
         wb(c, out + 0xc + i, 0xff);
     }
-    let count = rb(c, table + 5) as i32;
+    let head = bank(c, table);
+    let count = head.rows as i32;
     if row >= count {
         return false;
     }
-    let n = rb(c, table + 4) & 0xf;
+    let n = head.cols();
     let stride = n + 2;
-    let base = table.wrapping_add(0xc);
+    let base = crate::speech_bank::Bank::ROWS;
     ww(c, out + 8, n);
     let mut entry = base.wrapping_add((row as u32).wrapping_mul(stride));
     for i in 0..n {
-        let b = rb(c, entry.wrapping_add(2 + i));
+        let b = tbyte(c, table, entry.wrapping_add(2 + i));
         wb(c, out + 0xc + i, b);
     }
     let mut index = row;
-    if rb(c, entry) & 0x80 != 0 {
-        index = rb(c, entry + 1) as i32;
+    if tbyte(c, table, entry) & 0x80 != 0 {
+        index = tbyte(c, table, entry + 1) as i32;
         entry = base.wrapping_add((index as u32).wrapping_mul(stride));
     }
-    let hi = rb(c, entry);
-    let lo = rb(c, entry + 1);
+    let hi = tbyte(c, table, entry);
+    let lo = tbyte(c, table, entry + 1);
     let mut next = entry.wrapping_add(stride);
-    let scale = (rb(c, table + 7) + 1) << 8;
+    let scale = (head.scale + 1) << 8;
     let start = ((hi << 8) + lo).wrapping_mul(scale);
     index += 1;
     ww(c, out + 4, start);
     let end;
     loop {
         if index >= count {
-            end = rh(c, table + 8).wrapping_mul(scale);
+            end = head.total.wrapping_mul(scale);
             break;
         }
-        if rb(c, next) & 0x80 != 0 {
+        if tbyte(c, table, next) & 0x80 != 0 {
             next = next.wrapping_add(stride);
             index += 1;
         } else {
-            end = ((rb(c, next) << 8) + rb(c, next + 1)).wrapping_mul(scale);
+            end = ((tbyte(c, table, next) << 8) + tbyte(c, table, next + 1)).wrapping_mul(scale);
             break;
         }
     }
@@ -958,7 +946,7 @@ pub fn resolve_event_parts(
                 let table = rhs(c, e) as u32;
                 let tables_at = gp(c).wrapping_add(GP_TABLES);
                 let tables = rw(c, tables_at);
-                let bank = rw(c, tables.wrapping_add(table << 2));
+                let bank = slot(c, tables, table);
                 let cur = rb(c, e + SEL_ENT_CUR);
                 let row = rb(c, sel.wrapping_add(SEL_ROWS).wrapping_add(cur));
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp])? != 0 {
@@ -1055,23 +1043,19 @@ pub fn notify_play_callback(c: &mut Cpu, phrase: u32, key: u32, first: u32) -> R
             let table = rhs(c, entry) as u32;
             let tables_at = gp(c).wrapping_add(GP_TABLES);
             let tables = rw(c, tables_at);
-            let bank = rw(c, tables.wrapping_add(table << 2));
-            let flags = rb(c, bank + 4);
+            let bank = slot(c, tables, table);
+            let head = crate::speech_bank::bank(c, bank);
+            let flags = head.flags;
             let row = rh(c, entry + 4);
             let drop_at = gp(c).wrapping_add(GP_DROP_PLAYED);
             if flags & 0x80 != 0 && rw(c, drop_at) != 0 {
-                let words = flags & 0xf;
-                let count = rb(c, bank + 5);
                 let k = row / 8;
-                let at = bank
-                    .wrapping_add((count.wrapping_mul(words + 2).wrapping_add(0xf)) & 0x3ffc)
-                    .wrapping_add(words * 4)
-                    .wrapping_add(k + 1);
-                let byte = rb(c, at) & !(1u32 << (row - k * 8));
-                wb(c, at, byte);
+                let at = head.area_end().wrapping_add(k + 1);
+                let byte = tbyte(c, bank, at) & !(1u32 << (row - k * 8));
+                tset(c, bank, at, byte);
             }
             if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, decoded])? != 0 {
-                let block = rh(c, bank + 8).wrapping_mul((rb(c, bank + 7) + 1) << 8);
+                let block = head.total.wrapping_mul((head.scale + 1) << 8);
                 let variation = rhs(c, entry + 2);
                 let mut start = rw(c, decoded + 4);
                 if variation != -1 {
@@ -1088,7 +1072,7 @@ pub fn notify_play_callback(c: &mut Cpu, phrase: u32, key: u32, first: u32) -> R
                 }
                 let user = rw(c, user_at);
                 ww(c, msg + 0x10, user);
-                let id = rh(c, bank + 2);
+                let id = head.sub_id;
                 ww(c, msg + 0x14, id);
                 let kind = rw(c, kind_at);
                 ww(c, msg + 0x18, kind);
@@ -1289,13 +1273,11 @@ pub fn find_bank_by_id(c: &mut Cpu, id: u32) -> i32 {
     }
     let id = id & 0xffff;
     let mut i: i16 = 0;
-    let mut at = slots;
     loop {
-        let data = rw(c, at);
-        if data != 0 && rh(c, data) == id {
+        let data = slot(c, slots, i as u16 as u32);
+        if data != 0 && bank(c, data).id == id {
             return i as i32;
         }
-        at = at.wrapping_add(4);
         i = i.wrapping_add(1);
         if (i as i32) >= count {
             return -1;
@@ -1308,32 +1290,21 @@ pub fn find_bank_by_id(c: &mut Cpu, id: u32) -> i32 {
 /// the entry at the write position (when it is inside the ring), then the position moves on and
 /// wraps.
 pub fn history_push(c: &mut Cpu, table: u32, key: u32) {
-    let len = rb(c, table + 6);
+    let head = bank(c, table);
+    let len = head.history;
     if len == 0 {
         return;
     }
-    let flags = rb(c, table + 4);
-    let w = rb(c, table + 5);
-    let cols = flags & 0xf;
-    let rows_end = table
-        .wrapping_add((w.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
-        .wrapping_add(cols * 4);
-    let extra = if flags & 0x80 != 0 {
-        w.div_ceil(8) + 1
-    } else {
-        0
-    };
-    let ring = rows_end.wrapping_add(extra);
-    let pos = rb(c, ring);
+    let ring = head.ring();
+    let pos = tbyte(c, table, ring);
     if pos < len {
-        wb(c, ring.wrapping_add(pos).wrapping_add(1), key);
+        tset(c, table, ring.wrapping_add(pos).wrapping_add(1), key);
     }
     let mut next = (pos + 1) & 0xff;
-    let len = rb(c, table + 6);
     if next >= len {
         next = 0;
     }
-    wb(c, ring, next);
+    tset(c, table, ring, next);
 }
 
 /// `int SPCH_GetTime(void)` (0x3db9a0): the clock hook's answer (`HOOKS + 0x20`), 0 without one.
@@ -1766,30 +1737,25 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
     if slots == 0 {
         return -1;
     }
-    let flags = rb(c, table + 4);
-    let w = rb(c, table + 5);
-    let history = rb(c, table + 6);
-    let cols = flags & 0xf;
-    let rows_end = table
-        .wrapping_add((w.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc)
-        .wrapping_add(cols * 4);
-    let subset = flags & 0x80 != 0;
+    adopt(c, table);
+    let head = bank(c, table);
+    let w = head.rows;
+    let history = head.history;
+    let rows_end = head.area_end();
+    let subset = head.subset();
     if history != 0 {
-        let extra = if subset { w.div_ceil(8) + 1 } else { 0 };
-        let ring = rows_end.wrapping_add(extra);
-        if rb(c, ring) != 0 {
+        let ring = head.ring();
+        if tbyte(c, table, ring) != 0 {
             return -1;
         }
-        for i in 0..history {
-            if rb(c, ring.wrapping_add(1 + i)) != 0xff {
-                return -1;
-            }
+        if first_not(c, table, ring.wrapping_add(1), history, 0xff).is_some() {
+            return -1;
         }
     }
     let count = rw(c, base.wrapping_add(GP_TABLE_COUNT)) as i32;
     let mut free = -1;
     for i in 0..count.max(0) {
-        if rw(c, slots.wrapping_add(4 * i as u32)) == 0 {
+        if slot(c, slots, i as u32) == 0 {
             free = i;
             break;
         }
@@ -1798,7 +1764,7 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
         return -1;
     }
     if subset {
-        let n = rb(c, rows_end);
+        let n = tbyte(c, table, rows_end);
         if n > 0 {
             let seed = rw(c, base.wrapping_add(GP_SEED));
             let index = seed % n;
@@ -1809,8 +1775,8 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
             let mut at = rows_end.wrapping_add((start >> 3) + 1);
             let mut left = end.wrapping_sub(start) as i32;
             while left > 0 {
-                let byte = rb(c, at) | (1 << bit);
-                wb(c, at, byte);
+                let byte = tbyte(c, table, at) | (1 << bit);
+                tset(c, table, at, byte);
                 bit += 1;
                 if bit == 8 {
                     bit = 0;
@@ -1820,7 +1786,7 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
             }
         }
     }
-    ww(c, slots.wrapping_add(4 * free as u32), table);
+    set_slot(c, slots, free as u32, table);
     free
 }
 
@@ -2019,16 +1985,16 @@ pub fn choose_sample(c: &mut Cpu, set: u32, sel: u32, event: u32, cond: u32, tbl
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
     let which = rhs(c, event) as u32;
-    let speech = rw(c, tables.wrapping_add(which << 2));
-    let rows = rb(c, speech + 5);
-    let flags = rb(c, speech + 4);
-    let cols = flags & 0xf;
-    let masks = speech.wrapping_add((rows.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc);
+    let speech = slot(c, tables, which);
+    let head = bank(c, speech);
+    let rows = head.rows;
+    let cols = head.cols();
+    let masks = (rows.wrapping_mul(cols + 2).wrapping_add(0xf)) & 0x3ffc;
     let mut holds = true;
     for i in 0..cols {
         let id = rb(c, cond + COND_KIND + i);
         if id != 0 && id != 0xff && id != 0xfe {
-            let mask = rw(c, masks.wrapping_add(4 * i));
+            let mask = tword(c, speech, masks.wrapping_add(4 * i));
             let value = rw(c, tbl.wrapping_add(id << 2));
             if mask & value == 0 {
                 holds = false;
@@ -2266,7 +2232,7 @@ fn play_part(c: &mut Cpu, sp: u32, channel: u32, i: u32, played: &mut u32) -> R<
                 let base = gp(c);
                 let tables = rw(c, base.wrapping_add(GP_TABLES));
                 let which = rhs(c, line) as u32;
-                let bank = rw(c, tables.wrapping_add(which << 2));
+                let bank = slot(c, tables, which);
                 let row = rh(c, line + 4);
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp + 0x10])? != 0 {
                     let tag = rb(c, sp + 0x1c + k);
@@ -2361,8 +2327,9 @@ pub fn set_bank_table(c: &mut Cpu, count: u32, table: u32) {
     if table == 0 || (count as i32) <= 0 {
         return;
     }
+    adopt_slots(c, table);
     for i in 0..count {
-        ww(c, table.wrapping_add(i << 2), 0);
+        set_slot(c, table, i, 0);
     }
 }
 
@@ -2510,8 +2477,8 @@ pub fn set_variation(c: &mut Cpu, seed: u32) -> R<()> {
     }
     loop {
         let tables = rw(c, base.wrapping_add(GP_TABLES));
-        let table = rw(c, tables.wrapping_add(i << 2));
-        if table != 0 && rb(c, table + 4) & 0x80 != 0 {
+        let table = slot(c, tables, i);
+        if table != 0 && bank(c, table).subset() {
             gcall(c, BANK_CLEAR_USAGE_BITS, [table])?;
             gcall(c, BANK_MARK_VARIATION_BITS, [table])?;
         }
@@ -2524,24 +2491,24 @@ pub fn set_variation(c: &mut Cpu, seed: u32) -> R<()> {
 
 /// `void SPCH_RemoveBank(slot)` (0x3d6ca0): empty slot `slot` of the table array (no range
 /// check); nothing without an array.
-pub fn remove_bank(c: &mut Cpu, slot: u32) {
+pub fn remove_bank(c: &mut Cpu, slot_index: u32) {
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
     if tables != 0 {
-        ww(c, tables.wrapping_add(slot << 2), 0);
+        set_slot(c, tables, slot_index, 0);
     }
 }
 
 /// `bool SPCH_BankHasSample(slot, entry)` (0x3d6cf8): `entry` is below the entry count (half-word
 /// +0xa) of the table in `slot`; false for a negative slot, no array or a count of 0xffff.
-pub fn bank_has_sample(c: &mut Cpu, slot: i32, entry: u32) -> bool {
+pub fn bank_has_sample(c: &mut Cpu, slot_index: i32, entry: u32) -> bool {
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
-    if tables == 0 || slot < 0 {
+    if tables == 0 || slot_index < 0 {
         return false;
     }
-    let table = rw(c, tables.wrapping_add((slot as u32) << 2));
-    let count = rh(c, table.wrapping_add(0xa));
+    let table = slot(c, tables, slot_index as u32);
+    let count = bank(c, table).entries;
     count != 0xffff && entry < count
 }
 
@@ -2560,13 +2527,14 @@ pub fn find_bank(c: &mut Cpu, id: u32, sub: u32) -> i32 {
         return -1;
     }
     let mut i: i16 = 0;
-    let mut at = tables;
     loop {
-        let table = rw(c, at);
-        if table != 0 && rh(c, table) == id && rh(c, table + 2) == sub {
+        let table = slot(c, tables, i as u16 as u32);
+        if table != 0 && {
+            let head = bank(c, table);
+            head.id == id && head.sub_id == sub
+        } {
             return i as i32;
         }
-        at = at.wrapping_add(4);
         i = i.wrapping_add(1);
         if (i as i32) >= count {
             return -1;
@@ -2574,15 +2542,11 @@ pub fn find_bank(c: &mut Cpu, id: u32, sub: u32) -> i32 {
     }
 }
 
-/// Where a random-subset table's subset map starts (the byte after its rows and column words;
+/// The offset where a random-subset table's subset map starts (the byte after its rows and column words;
 /// its first byte is the subset count), and the table's row count.
 fn subset_map(c: &mut Cpu, table: u32) -> (u32, u32) {
-    let cols = rb(c, table + 4) & 0xf;
-    let rows = rb(c, table + 5);
-    let end = table
-        .wrapping_add(rows.wrapping_mul(cols + 2).wrapping_add(0xf) & 0x3ffc)
-        .wrapping_add(cols * 4);
-    (end, rows)
+    let head = bank(c, table);
+    (head.area_end(), head.rows)
 }
 
 /// `void SPCH_BankMarkVariationBits(table)` (0x3d6f80): set the bits of the rows the seed's
@@ -2590,7 +2554,7 @@ fn subset_map(c: &mut Cpu, table: u32) -> (u32, u32) {
 /// subset `seed % n` is rows `r*w/n` up to `(r+1)*w/n`. Nothing when `n` is 0.
 pub fn bank_mark_variation_bits(c: &mut Cpu, table: u32) {
     let (map, rows) = subset_map(c, table);
-    let n = rb(c, map);
+    let n = tbyte(c, table, map);
     if n == 0 {
         return;
     }
@@ -2603,8 +2567,8 @@ pub fn bank_mark_variation_bits(c: &mut Cpu, table: u32) {
     let mut bit = start & 7;
     let mut at = map.wrapping_add((start >> 3) + 1);
     while left > 0 {
-        let byte = rb(c, at) | (1 << bit);
-        wb(c, at, byte);
+        let byte = tbyte(c, table, at) | (1 << bit);
+        tset(c, table, at, byte);
         bit += 1;
         if bit == 8 {
             bit = 0;
@@ -2618,11 +2582,11 @@ pub fn bank_mark_variation_bits(c: &mut Cpu, table: u32) {
 /// set, zero the `(rows + 7) / 8` bytes after it.
 pub fn bank_clear_usage_bits(c: &mut Cpu, table: u32) {
     let (map, rows) = subset_map(c, table);
-    if rb(c, map) == 0 {
+    if tbyte(c, table, map) == 0 {
         return;
     }
     for k in 1..=(rows + 7) >> 3 {
-        wb(c, map.wrapping_add(k), 0);
+        tset(c, table, map.wrapping_add(k), 0);
     }
 }
 
@@ -3009,7 +2973,7 @@ fn decode_slot(c: &mut Cpu, sel: u32, i: u32, out: u32) -> R<bool> {
     let cur = rb(c, ent + SEL_ENT_CUR);
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
-    let bank = rw(c, tables.wrapping_add(which << 2));
+    let bank = slot(c, tables, which);
     let row = rb(c, sel.wrapping_add(cur).wrapping_add(SEL_ROWS));
     Ok(gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, out])? != 0)
 }
@@ -3417,7 +3381,7 @@ pub fn notify_event_callback(c: &mut Cpu, key: u32, event: u32, phrase: u32, fir
                 let base = gp(c);
                 let tables = rw(c, base.wrapping_add(GP_TABLES));
                 let which = rhs(c, line) as u32;
-                let bank = rw(c, tables.wrapping_add(which << 2));
+                let bank = slot(c, tables, which);
                 let row = rh(c, line + 4);
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp])? != 0 {
                     let tag = rb(c, sp + 0xc + k);
@@ -5770,7 +5734,7 @@ mod tests {
                     table(c, r, t, cols, rows, 0, subset);
                     let n = pick(r, &[0, 1, 3, 5]);
                     let (map, _) = subset_map(c, t);
-                    w8(c, map, n);
+                    w8(c, t + map, n);
                     let ptr = if rnd(r, 5) == 0 { 0 } else { t };
                     w32(c, AREA + 4 * k, ptr);
                 }
@@ -5860,7 +5824,7 @@ mod tests {
         table(c, r, t, cols, rows, 0, true);
         let (map, _) = subset_map(c, t);
         let n = pick(r, counts);
-        w8(c, map, n);
+        w8(c, t + map, n);
         args(c, &[t]);
     }
 

@@ -17,6 +17,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::replay::{is_playback, replay_state};
 
 /// A call into register-level code that can unwind.
 pub type Res<T> = Result<T, Unwound>;
@@ -442,9 +443,8 @@ pub fn be_interface(c: &mut Cpu, kind: u64) -> Res<u64> {
 pub fn replay_active(c: &mut Cpu) -> bool {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
-    let block = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
-    let mode = rd(c, block, 0);
-    mode != 0 && (mode as i64) < 10
+    let replay = c.read_object::<GameModule, _>(game as u32, |g| g.replay);
+    is_playback(replay_state(c, replay))
 }
 
 /// `MessageCenter_InitGroupTable()`: the per-group message counts, then each group's first message
@@ -2384,6 +2384,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::replay::adopt_replay;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = 0x012c_f000;
@@ -2400,7 +2401,7 @@ mod tests {
     const LISTS: u32 = AREA + 0x6400; // eight list buffers of 0x100 bytes
     const APP: u32 = AREA + 0x7000;
     const GAME: u32 = AREA + 0x7100;
-    const REPLAY: u32 = AREA + 0x7200;
+    const REPLAY: u32 = AREA + 0xa000;
     const UI: u32 = AREA + 0x7300;
     const HUD: u32 = AREA + 0x7400;
     const HUD_VTABLE: u32 = AREA + 0x7500;
@@ -3037,6 +3038,10 @@ mod tests {
         c.bus.write32(GAME + GAME_REPLAY, REPLAY);
         c.bus
             .write32(REPLAY, sel(seed, 41, &[0, 0, 1, 5, 9, 10, 12, 0, u32::MAX]));
+        // Half of the seeds hold the replay as a live typed object (its state is read).
+        if seed % 2 == 0 {
+            adopt_replay(c, REPLAY);
+        }
         c.bus
             .write32(GAME + GAME_UI, if digit(seed, 42, 4) == 0 { 0 } else { UI });
         c.bus.write32(HUD + 8, HUD_VTABLE);

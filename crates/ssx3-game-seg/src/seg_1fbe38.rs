@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_instance, node_type};
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -83,7 +84,9 @@ const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const INSTANCE_FLAGS: u32 = 0x08;
 
 const NODE_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const NODE_TYPE: u32 = 0x10;
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 const NODE_VT_DELETE: u32 = 0x08;
 const NODE_VT_IS_TYPE: u32 = 0x50;
@@ -222,7 +225,7 @@ pub fn world_obj_factory_attach_modifier(
         vcall(c, node, NODE_VT_REFRESH, 0, 0, 0)?;
         return Ok(1);
     }
-    let object_full = c.lw(node.wrapping_add(NODE_INSTANCE));
+    let object_full = node_instance(c, node) as i32 as i64 as u64;
     let object = object_full as u32;
     let kind: Option<u8> = if type_full == TYPE_MESH_ANIM {
         Some(11)
@@ -296,7 +299,7 @@ pub fn world_obj_factory_dead_node(c: &mut Cpu, node_full: u64, ev_full: u64) ->
         1 => {
             let obj = c.lw(node.wrapping_add(INSTANCE_ACTIVE_NODE));
             if obj != 0 {
-                let ty = c.lh((obj as u32).wrapping_add(NODE_TYPE));
+                let ty = node_type(c, obj as u32) as i64 as u64;
                 if ty == TYPE_DEAD {
                     return Ok(TYPE_DEAD);
                 }
@@ -312,7 +315,7 @@ pub fn world_obj_factory_dead_node(c: &mut Cpu, node_full: u64, ev_full: u64) ->
         0 => {
             let obj = c.lw(node.wrapping_add(INSTANCE_ACTIVE_NODE));
             if obj != 0 {
-                let ty = c.lh((obj as u32).wrapping_add(NODE_TYPE));
+                let ty = node_type(c, obj as u32) as i64 as u64;
                 if ty == TYPE_DEAD {
                     return Ok(TYPE_DEAD);
                 }
@@ -328,7 +331,7 @@ pub fn world_obj_factory_dead_node(c: &mut Cpu, node_full: u64, ev_full: u64) ->
         3 => {
             let obj = c.lw(node.wrapping_add(INSTANCE_ACTIVE_NODE));
             if obj != 0 {
-                let ty = c.lh((obj as u32).wrapping_add(NODE_TYPE));
+                let ty = node_type(c, obj as u32) as i64 as u64;
                 if ty == TYPE_DEAD || ty == TYPE_RESTORE {
                     return Ok(TYPE_RESTORE);
                 }

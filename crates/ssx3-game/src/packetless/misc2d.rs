@@ -9,6 +9,7 @@ use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
 use crate::ps2f::FpuF32;
+use ssx3_game_base::fog::{FogSprite, read_fog_man};
 
 /// A word as a register holds it after `lw` / `mfc1` (sign-extended).
 fn sx64(v: u32) -> u64 {
@@ -30,16 +31,35 @@ fn qw(lo: u64, hi: u64) -> u128 {
     lo as u128 | (hi as u128) << 64
 }
 
-fn f(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(r32(c, a))
-}
-
 /// The fog particles' order: 8-byte entries, the particle index first.
 const FOG_ORDER: u32 = 0x0053_7ac0;
 
+/// The 5 qwords of GIF data one fog particle makes (generated order: ST {0, 0} times w; colour;
+/// first corner with z * w; ST {1, 1} times w; second corner).
+fn fog_sprite_words(s: &FogSprite) -> [u64; 5] {
+    let w = FpuF32(s.top_left[3].to_bits());
+    let at = |v: f32| FpuF32(v.to_bits());
+    let [a, r, g, b] = s.colour.map(|v| at(v).to_i32() as u32);
+    [
+        pair(FpuF32::ZERO * w, FpuF32::ZERO * w),
+        sx64(r) | sx64(g) << 8 | sx64(b) << 16 | sx64(a) << 24 | (w.0 as u64) << 32,
+        xyz(
+            at(s.top_left[0]).to_i32(),
+            at(s.top_left[1]).to_i32(),
+            (at(s.top_left[2]) * w).to_i32(),
+        ),
+        pair(FpuF32::ONE * w, FpuF32::ONE * w),
+        xyz(
+            at(s.bottom_right[0]).to_i32(),
+            at(s.bottom_right[1]).to_i32(),
+            (at(s.bottom_right[2]) * w).to_i32(),
+        ),
+    ]
+}
+
 /// `cPS2FogParticleMan_DrawParticles(this)` (0x2dc7b0, a virtual method of
 /// the fog particle manager; the graphics manager is `gp+0x2a90`):
-/// `*this` particles (0x30 bytes each from `this+0x10`, in the order of
+/// `*this` particles (the manager's sprites, in the order of
 /// the table at 0x537ac0) as sprites, in batches of what fits a SprStream
 /// block (`(block qwords - 4) * 2 / 5 - 1`); per batch one record of GIF
 /// data {PRIM 0x56; per particle ST, RGBAQ, XYZ2, ST, XYZ2 (REGLIST)}.
@@ -48,12 +68,17 @@ pub fn fog_particles(c: &mut Cpu) {
     let this = c.g[A0][0] as u32;
     let gp = c.g[GP][0] as u32;
     let spr = r32(c, gp + 0x1384);
-    let mut left = r32(c, this) as i32;
     let gm = r32(c, gp + 0x2a90);
     let size = ((r32(c, spr + 0x10) << 4) as i32) >> 4;
     let per = (size.wrapping_sub(4).wrapping_shl(1) / 5).wrapping_sub(1);
+    // One read of the manager: the count, and the sprites when there is something to draw.
+    let (mut left, sprites) = read_fog_man(c, this, |m| {
+        (
+            m.num_sphere,
+            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
+        )
+    });
     let mut first = 0i32;
-    let mut cycles = 30u64;
     // (A batch size below 1 would never finish in the generated body
     // either; not drawn.)
     while left > 0 && per > 0 {
@@ -63,21 +88,11 @@ pub fn fog_particles(c: &mut Cpu) {
         let mut d: Vec<u64> = Vec::with_capacity(5 * n as usize + 1);
         for k in first..end {
             let idx = r32(c, FOG_ORDER + 8 * k as u32);
-            let p = idx.wrapping_mul(0x30).wrapping_add(0x10).wrapping_add(this);
-            let w = f(c, p + 0xc);
-            // (Generated order: ST {0, 0} times w; colour; first corner
-            // with z * w; ST {1, 1} times w; second corner.)
-            d.push(pair(FpuF32::ZERO * w, FpuF32::ZERO * w));
-            let a = f(c, p + 0x20).to_i32() as u32;
-            let r = f(c, p + 0x24).to_i32() as u32;
-            let g = f(c, p + 0x28).to_i32() as u32;
-            let b = f(c, p + 0x2c).to_i32() as u32;
-            d.push(sx64(r) | sx64(g) << 8 | sx64(b) << 16 | sx64(a) << 24 | (w.0 as u64) << 32);
-            let z = (f(c, p + 8) * w).to_i32();
-            d.push(xyz(f(c, p).to_i32(), f(c, p + 4).to_i32(), z));
-            d.push(pair(FpuF32::ONE * w, FpuF32::ONE * w));
-            let z = (f(c, p + 0x18) * w).to_i32();
-            d.push(xyz(f(c, p + 0x10).to_i32(), f(c, p + 0x14).to_i32(), z));
+            let Some(s) = sprites.as_ref().and_then(|s| s.get(idx as usize)) else {
+                (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
+                return;
+            };
+            d.extend(fog_sprite_words(s));
         }
         if d.len() % 2 == 1 {
             d.push(0);
@@ -92,9 +107,8 @@ pub fn fog_particles(c: &mut Cpu) {
         record(start, Cmd::Vu(vec![Step::Gif(gif)]));
         add_record(c, gm, start, start, false);
         first = end;
-        cycles += 60 + 82 * n as u64;
     }
-    ret(c, cycles);
+    c.pc = c.g[RA][0] as u32;
 }
 
 /// `PS2GraphicsMan_DrawTransition(gm, tex)` (slot 61, 0x37cc98): in a
@@ -162,4 +176,37 @@ pub fn draw_transition(c: &mut Cpu) {
     w32(c, gm + 0xf44, 1);
     pop_state(c, gm);
     ret(c, 260);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use ssx3_game_base::fog::MAX_SPRITES;
+    use ssx3_game_seg::seg_1dcd10::packet_sprite_words;
+
+    /// The packetless sprite words are the packet words of the SprStream port, for sprites with
+    /// edge, random and sign-bit floats in every lane.
+    #[test]
+    fn fog_sprite_words_match_the_packet_port() {
+        const MAN: u32 = 0x0010_0000;
+        let mut c = Cpu::detached();
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        for round in 0..8 {
+            for i in 0..MAX_SPRITES as u32 {
+                for lane in 0..12u32 {
+                    let v = if (i + lane + round) % 3 == 0 {
+                        r.edge_f32()
+                    } else {
+                        r.next_u32()
+                    };
+                    c.bus.write32(MAN + 0x10 + i * 0x30 + lane * 4, v);
+                }
+            }
+            let sprites = read_fog_man(&mut c, MAN, |m| Box::new(m.sprites));
+            for s in sprites.iter() {
+                assert_eq!(fog_sprite_words(s), packet_sprite_words(s));
+            }
+        }
+    }
 }

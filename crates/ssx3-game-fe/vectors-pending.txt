@@ -163,7 +163,6 @@ keyboard_support::tests::keyboard_screen_type_key_boundary
 menu_asset_support::tests::snapshot_texture_table_boundary
 menu_asset_support::tests::wait_for_render_idle_boundary
 menu_preview_fx_support::tests::anim_controller_update_boundary
-menu_preview_fx_support::tests::attached_emitter_fx_dtor_boundary
 menu_ui_dispatch_support::tests::cut_scene_transition_man_find_tv_parameters_boundary
 menu_ui_support::tests::ui_engine_update_boundary
 menu_ui_support::tests::ui_list_dtor_boundary

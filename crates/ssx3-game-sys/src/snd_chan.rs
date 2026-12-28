@@ -31,6 +31,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd_state::{voices_iop, voices_spu};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -96,8 +97,10 @@ const PAN_TABLE_PTR: u32 = 0x0050_ac30;
 const CHAN_ROWS: u32 = 0x0050_abc8;
 
 // State block fields.
+#[cfg(test)]
 /// The EE voice base (subtracted after `ST_COUNT_A`).
 const ST_COUNT_B: u32 = 0x2f;
+#[cfg(test)]
 /// The first voice number of the IOP block.
 const ST_COUNT_A: u32 = 0x30;
 const ST_INSTALLED: u32 = 0x174;
@@ -319,13 +322,13 @@ pub fn channel_get_position(c: &mut Cpu, ch: u32) -> R<u32> {
         return Ok(now.wrapping_sub(start).wrapping_mul(0x1c) >> 4);
     }
     if flags & F_IOP != 0 {
-        let first = rd8(c, STATE + ST_COUNT_A);
+        let first = voices_spu(c);
         let at = GAINS
             .wrapping_add(ch.wrapping_sub(first) << 3)
             .wrapping_sub(0x4d8);
         return Ok(rd32(c, at));
     }
-    let skip = rd8(c, STATE + ST_COUNT_A).wrapping_add(rd8(c, STATE + ST_COUNT_B));
+    let skip = voices_spu(c).wrapping_add(voices_iop(c));
     gcall(c, EE_VOICE_GET_POSITION, [ch.wrapping_sub(skip)])
 }
 
@@ -340,10 +343,10 @@ pub fn channel_add_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
         return Ok(-7i32 as u32);
     }
     if rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) != 0 {
-        let mut skip_b = rd8(c, STATE + ST_COUNT_B);
+        let mut skip_b = voices_iop(c);
         let mut i: u32 = 0;
         loop {
-            let skip_a = rd8(c, STATE + ST_COUNT_A);
+            let skip_a = voices_spu(c);
             let voice = rds16(c, rec.wrapping_add(CH_VOICES).wrapping_add(i << 1)) as u32;
             let local = voice.wrapping_sub(skip_a.wrapping_add(skip_b));
             gcall(c, EE_VOICE_ADD_DSP, [local, i, dsp])?;
@@ -351,7 +354,7 @@ pub fn channel_add_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
             if (i as i32) >= rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) as i32 {
                 break;
             }
-            skip_b = rd8(c, STATE + ST_COUNT_B);
+            skip_b = voices_iop(c);
         }
     }
     Ok(0)
@@ -364,10 +367,10 @@ pub fn channel_remove_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
     if rd16(c, rec.wrapping_add(CH_FLAGS)) & F_DSP != 0
         && rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) != 0
     {
-        let mut skip_b = rd8(c, STATE + ST_COUNT_B);
+        let mut skip_b = voices_iop(c);
         let mut i: u32 = 0;
         loop {
-            let skip_a = rd8(c, STATE + ST_COUNT_A);
+            let skip_a = voices_spu(c);
             let voice = rds16(c, rec.wrapping_add(CH_VOICES).wrapping_add(i << 1)) as u32;
             let local = voice.wrapping_sub(skip_a.wrapping_add(skip_b));
             i = i.wrapping_add(1);
@@ -375,7 +378,7 @@ pub fn channel_remove_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
             if (i as i32) >= rd8(c, rec.wrapping_add(CH_VOICE_COUNT)) as i32 {
                 break;
             }
-            skip_b = rd8(c, STATE + ST_COUNT_B);
+            skip_b = voices_iop(c);
         }
     }
     Ok(0)

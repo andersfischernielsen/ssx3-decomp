@@ -22,6 +22,10 @@ use ssx3_render::direct::{self, Cmd, Recorded, STRIP_BATCH, Step};
 
 use crate::ps2f::FpuF32;
 
+use ssx3_game_base::emitter::{
+    PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, read_particle_emitter,
+};
+
 use crate::call::{call_ptr, guest};
 
 mod bezier;
@@ -397,6 +401,11 @@ fn vu_draw(c: &mut Cpu, gm: u32, writes: Vec<(u16, Vec<u128>)>, entry: u32) {
     add_record(c, gm, start, start, false);
 }
 
+/// The 21 qwords of a `tParticleEmitter` at `desc`, as the packet carries them.
+fn emitter_words(c: &mut Cpu, desc: u32) -> Vec<u128> {
+    read_particle_emitter(c, desc, |p| p.qwords().to_vec())
+}
+
 /// Slot 82 `DrawEmitter(gm, desc)` (0x380518): one emitter, its 21-qword
 /// descriptor to VU1 0, program 0; in a pushed state (type 4, sort mode
 /// 2, layer 7). Off while `gp+0x1408` is set.
@@ -412,7 +421,7 @@ pub fn draw_emitter(c: &mut Cpu) {
     state_word(c, st, 1, !3, 2);
     state_word(c, st, 2, 0xe000_03ff, 0);
     state_word(c, st, 2, !0x3e0, 0xe0);
-    let d = qwords(c, desc, 21);
+    let d = emitter_words(c, desc);
     ensure_view_matrices(c, gm, 0x0038_06d0);
     vu_draw(c, gm, vec![(0, d)], 0);
     pop_state(c, gm);
@@ -432,15 +441,15 @@ struct RingBatch {
     end: i32,
 }
 
-/// The batches of a ring emitter of `per` particles per batch: batch
-/// count, the per-batch ring indices (the generated code's arithmetic).
-fn ring_batches(c: &mut Cpu, e: u32, per: i32, batches: i32) -> Vec<RingBatch> {
-    let size = r32(c, e + 0x178) as i32;
+/// The batches of a ring emitter of `size` entries (head `head`) with `per`
+/// particles per batch: batch count, the per-batch ring indices (the
+/// generated code's arithmetic).
+fn ring_batches(size: i32, head: i32, per: i32, batches: i32) -> Vec<RingBatch> {
     let mut done = 0i32;
     let mut out = Vec::new();
     for _ in 0..batches {
         let count = (size - done).min(per);
-        let base = (r32(c, e + 0x17c) as i32).wrapping_add(1);
+        let base = head.wrapping_add(1);
         let i1 = (done + base) % size;
         done += count;
         let wrap = (i1 + count - size).max(0);
@@ -470,13 +479,97 @@ fn ring_part(c: &mut Cpu, ring: u32, b: &RingBatch) -> Vec<u128> {
     v
 }
 
-/// The emitter's header qword for batch `k` of `per`.
-fn ring_header(c: &mut Cpu, e: u32, count: i32, per_batch: i32, k: i32) -> u128 {
-    let size = r32(c, e + 0x178) as i32;
-    let bc = (r32(c, e + 0x20) as i32).wrapping_div(size);
+/// A colour ring's words for a batch, one lane per byte (V4-8).
+fn colour_part(c: &mut Cpu, ring: u32, b: &RingBatch) -> Vec<u128> {
+    let mut cols: Vec<u32> = (0..b.first.max(0) as u32)
+        .map(|i| r32(c, ring + 4 * (b.i1 as u32 + i)))
+        .collect();
+    cols.extend((0..b.wrap.max(0) as u32).map(|i| r32(c, ring + 4 * i)));
+    cols.push(r32(c, ring + 4 * b.end as u32));
+    cols.iter()
+        .map(|&w| q4(std::array::from_fn(|l| (w >> (8 * l)) & 0xff)))
+        .collect()
+}
+
+/// The header qword for batch `k` of `per_batch`: the emitter's particle
+/// count and time step.
+fn ring_header(
+    size: i32,
+    num_particles: i32,
+    time_step: f32,
+    count: i32,
+    per_batch: i32,
+    k: i32,
+) -> u128 {
+    let bc = num_particles.wrapping_div(size);
     let f0 = FpuF32::from_i32(bc);
-    let f1 = f0 * FpuF32::from_i32(k * per_batch) * FpuF32(r32(c, e + 0x2c));
+    let f1 = f0 * FpuF32::from_i32(k * per_batch) * FpuF32(time_step.to_bits());
     q4([count as u32, bc as u32, f0.0, f1.0])
+}
+
+/// One batch of a ring emitter: the VU1 input at 0 (descriptor, header,
+/// positions A), the positions B and the colours (slot 84 only).
+struct EmitterBatch {
+    a: Vec<u128>,
+    b: Vec<u128>,
+    colours: Vec<u128>,
+}
+
+/// A ring emitter's batches (`per` particles each, `batch_count(size)` of
+/// them) and whether it is an avalanche; `None` for an empty ring.
+fn ring_emitter_batches(
+    c: &mut Cpu,
+    e: u32,
+    per: i32,
+    batch_count: fn(i32) -> i32,
+    colours: bool,
+) -> Option<(bool, Vec<EmitterBatch>)> {
+    let (size, head, ra, rb) = read_dyn_emitter(c, e, |d| {
+        (
+            d.num_sub_emitters,
+            d.sub_emitter_id,
+            d.positions,
+            d.velocities,
+        )
+    });
+    if size == 0 {
+        return None;
+    }
+    let (avalanche, rc) = if colours {
+        read_colour_emitter(c, e, |k| (k.is_avalanche != 0, k.colours))
+    } else {
+        (false, 0)
+    };
+    let (desc, num_particles, time_step) = read_particle_emitter(c, e + PARTICLE_IN_DYNAMIC, |p| {
+        (p.qwords(), p.num_particles, p.time_step)
+    });
+    let batches = ring_batches(size, head, per, batch_count(size));
+    let out = batches
+        .iter()
+        .enumerate()
+        .map(|(k, b)| {
+            let mut a = desc.to_vec();
+            a.push(ring_header(
+                size,
+                num_particles,
+                time_step,
+                b.count,
+                per,
+                k as i32,
+            ));
+            a.extend(ring_part(c, ra, b));
+            EmitterBatch {
+                a,
+                b: ring_part(c, rb, b),
+                colours: if colours {
+                    colour_part(c, rc, b)
+                } else {
+                    Vec::new()
+                },
+            }
+        })
+        .collect();
+    Some((avalanche, out))
 }
 
 /// Slot 83 `DrawDynamicEmitter(gm, e)` (0x3807a0): batches of 64 ring
@@ -491,21 +584,12 @@ pub fn draw_dynamic_emitter(c: &mut Cpu) {
     state_word(c, st, 0, !0x3c0, 0x100);
     state_word(c, st, 3, 0xc000_0000, 0);
     ensure_view_matrices(c, gm, 0x0038_081c);
-    let size = r32(c, e + 0x178) as i32;
-    if size == 0 {
+    let Some((_, batches)) = ring_emitter_batches(c, e, 64, |size| (size >> 6) + 1, false) else {
         return ret(c, 20);
-    }
-    let batches = (size >> 6) + 1;
-    let desc = qwords(c, e + 0x20, 21);
-    let (ra, rb) = (r32(c, e + 0x1a0), r32(c, e + 0x1a4));
-    let mut n = 0;
-    for (k, b) in ring_batches(c, e, 64, batches).into_iter().enumerate() {
-        let mut a = desc.clone();
-        a.push(ring_header(c, e, b.count, 64, k as i32));
-        a.extend(ring_part(c, ra, &b));
-        let bq = ring_part(c, rb, &b);
-        vu_draw(c, gm, vec![(0, a), (22 + 65, bq)], 0x510);
-        n += 1;
+    };
+    let n = batches.len() as u64;
+    for batch in batches {
+        vu_draw(c, gm, vec![(0, batch.a), (22 + 65, batch.b)], 0x510);
     }
     clear_type(c, gm);
     ret(c, 60 + 400 * n);
@@ -524,32 +608,19 @@ pub fn draw_m_emitter(c: &mut Cpu) {
     state_word(c, st, 0, !0x3c0, 0x100);
     state_word(c, st, 3, 0xc000_0000, 0);
     ensure_view_matrices(c, gm, 0x0038_0d5c);
-    let size = r32(c, e + 0x178) as i32;
-    if size == 0 {
+    let Some((avalanche, batches)) = ring_emitter_batches(c, e, 43, |size| size / 43 + 1, true)
+    else {
         return ret(c, 20);
-    }
-    let batches = size / 43 + 1;
-    let entry = if r32(c, e + 0x200) == 0 { 0xa00 } else { 0xf10 };
-    let desc = qwords(c, e + 0x20, 21);
-    let (ra, rb, rc) = (r32(c, e + 0x1a0), r32(c, e + 0x1a4), r32(c, e + 0x204));
-    let mut n = 0;
-    for (k, b) in ring_batches(c, e, 43, batches).into_iter().enumerate() {
-        let mut a = desc.clone();
-        a.push(ring_header(c, e, b.count, 43, k as i32));
-        a.extend(ring_part(c, ra, &b));
-        let bq = ring_part(c, rb, &b);
-        // Colours, one word each (V4-8: a byte per lane).
-        let mut cols: Vec<u32> = (0..b.first.max(0) as u32)
-            .map(|i| r32(c, rc + 4 * (b.i1 as u32 + i)))
-            .collect();
-        cols.extend((0..b.wrap.max(0) as u32).map(|i| r32(c, rc + 4 * i)));
-        cols.push(r32(c, rc + 4 * b.end as u32));
-        let cq = cols
-            .iter()
-            .map(|&w| q4(std::array::from_fn(|l| (w >> (8 * l)) & 0xff)))
-            .collect();
-        vu_draw(c, gm, vec![(0, a), (22 + 44, bq), (0x6e, cq)], entry);
-        n += 1;
+    };
+    let entry = if avalanche { 0xf10 } else { 0xa00 };
+    let n = batches.len() as u64;
+    for batch in batches {
+        vu_draw(
+            c,
+            gm,
+            vec![(0, batch.a), (22 + 44, batch.b), (0x6e, batch.colours)],
+            entry,
+        );
     }
     clear_type(c, gm);
     ret(c, 60 + 400 * n);
@@ -1221,4 +1292,161 @@ fn short(r: &[Recorded]) -> Vec<String> {
             c => format!("{:#x} {:.100}", x.start, format!("{c:?}")),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod emitter_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use ssx3_game_base::emitter::ParticleEmitter;
+
+    const E: u32 = 0x0010_0000;
+    const RA: u32 = 0x0020_0000;
+    const RB: u32 = 0x0030_0000;
+    const RC: u32 = 0x0040_0000;
+
+    fn fill(c: &mut Cpu, at: u32, words: u32, r: &mut Rng) {
+        for i in 0..words {
+            c.bus.write32(at + 4 * i, r.next_u32());
+        }
+    }
+
+    /// A ring emitter with random words, a ring of `size` and head `head`.
+    fn emitter(c: &mut Cpu, r: &mut Rng, size: i32, head: i32, avalanche: u32) {
+        fill(c, E, 0x84, r);
+        c.bus.write32(E + 0x20, (r.next_u32() % 5000) + 1);
+        c.bus.write32(E + 0x2c, 0.0125f32.to_bits());
+        c.bus.write32(E + 0x178, size as u32);
+        c.bus.write32(E + 0x17c, head as u32);
+        c.bus.write32(E + 0x1a0, RA);
+        c.bus.write32(E + 0x1a4, RB);
+        c.bus.write32(E + 0x200, avalanche);
+        c.bus.write32(E + 0x204, RC);
+        fill(c, RA, 4 * 400, r);
+        fill(c, RB, 4 * 400, r);
+        fill(c, RC, 400, r);
+    }
+
+    /// The ring entries of a batch from the typed source, index by index.
+    fn expect_ring(
+        c: &mut Cpu,
+        ring: u32,
+        size: i32,
+        head: i32,
+        done: i32,
+        count: i32,
+    ) -> Vec<u128> {
+        let base = head + 1;
+        let mut v: Vec<u128> = (0..count)
+            .map(|j| c.bus.read128(ring + 16 * ((done + j + base) % size) as u32))
+            .collect();
+        let end = if done + count < size {
+            (done + count + base) % size
+        } else {
+            (done + count - 1 + base) % size
+        };
+        v.push(c.bus.read128(ring + 16 * end as u32));
+        v
+    }
+
+    #[test]
+    fn draw_emitter_words_match_the_typed_descriptor() {
+        let mut c = Cpu::detached();
+        let mut r = Rng(0x1234_5678_9abc_def1);
+        for _ in 0..8 {
+            fill(&mut c, E, 0x54, &mut r);
+            let raw = qwords(&mut c, E, 21);
+            assert_eq!(emitter_words(&mut c, E), raw);
+        }
+        // A live typed object: its words, not the stale guest bytes.
+        let mut c = Cpu::detached();
+        fill(&mut c, E, 0x54, &mut r);
+        let p = c.object::<ParticleEmitter>(E);
+        p.end_time = 1.5;
+        p.lower_uv = [1.0, 2.0, 3.0, 4.0];
+        let typed = p.qwords().to_vec();
+        assert_eq!(emitter_words(&mut c, E), typed);
+    }
+
+    #[test]
+    fn dynamic_emitter_words_match_the_typed_source() {
+        let mut c = Cpu::detached();
+        let mut r = Rng(0x0dd_ba11_f00d_cafe);
+        for (size, head) in [(1, 0), (5, 2), (64, 10), (100, 99), (130, 7), (200, 199)] {
+            emitter(&mut c, &mut r, size, head, 0);
+            let (_, got) =
+                ring_emitter_batches(&mut c, E, 64, |s| (s >> 6) + 1, false).expect("ring");
+            let (desc, np, ts) = read_particle_emitter(&mut c, E + 0x20, |p| {
+                (p.qwords(), p.num_particles, p.time_step)
+            });
+            let sub = read_dyn_emitter(&mut c, E, |d| d.num_sub_emitters);
+            assert_eq!(sub, size);
+            let mut done = 0;
+            for (k, b) in got.iter().enumerate() {
+                let count = (size - done).min(64);
+                assert_eq!(b.a[..21], desc);
+                // PS2 float arithmetic, as the header is built.
+                let bc = np / size;
+                let f0 = FpuF32::from_i32(bc);
+                let f1 = f0 * FpuF32::from_i32(k as i32 * 64) * FpuF32(ts.to_bits());
+                assert_eq!(b.a[21], q4([count as u32, bc as u32, f0.0, f1.0]));
+                assert_eq!(b.a[22..], expect_ring(&mut c, RA, size, head, done, count));
+                assert_eq!(b.b, expect_ring(&mut c, RB, size, head, done, count));
+                assert!(b.colours.is_empty());
+                done += count;
+            }
+        }
+    }
+
+    #[test]
+    fn m_emitter_words_match_the_typed_source() {
+        let mut c = Cpu::detached();
+        let mut r = Rng(0xfeed_face_0bad_beef);
+        for (size, head, av) in [
+            (1, 0, 0),
+            (43, 5, 1),
+            (44, 43, 0),
+            (100, 99, 1),
+            (130, 60, 0),
+        ] {
+            emitter(&mut c, &mut r, size, head, av);
+            let (avalanche, got) =
+                ring_emitter_batches(&mut c, E, 43, |s| s / 43 + 1, true).expect("ring");
+            assert_eq!(avalanche, av != 0);
+            assert_eq!(read_colour_emitter(&mut c, E, |k| k.is_avalanche), av);
+            let desc = read_particle_emitter(&mut c, E + 0x20, |p| p.qwords());
+            let mut done = 0;
+            for b in got.iter() {
+                let count = (size - done).min(43);
+                assert_eq!(b.a[..21], desc);
+                assert_eq!(b.a[22..], expect_ring(&mut c, RA, size, head, done, count));
+                assert_eq!(b.b, expect_ring(&mut c, RB, size, head, done, count));
+                let base = head + 1;
+                let end = if done + count < size {
+                    (done + count + base) % size
+                } else {
+                    (done + count - 1 + base) % size
+                };
+                let mut idx: Vec<i32> = (0..count).map(|j| (done + j + base) % size).collect();
+                idx.push(end);
+                let cols: Vec<u128> = idx
+                    .iter()
+                    .map(|&i| {
+                        let w = c.bus.read32(RC + 4 * i as u32);
+                        q4(std::array::from_fn(|l| (w >> (8 * l)) & 0xff))
+                    })
+                    .collect();
+                assert_eq!(b.colours, cols);
+                done += count;
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_ring_has_no_batches() {
+        let mut c = Cpu::detached();
+        let mut r = Rng(7);
+        emitter(&mut c, &mut r, 0, 0, 0);
+        assert!(ring_emitter_batches(&mut c, E, 64, |s| (s >> 6) + 1, false).is_none());
+    }
 }

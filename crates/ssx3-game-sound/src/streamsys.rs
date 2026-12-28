@@ -46,6 +46,7 @@ use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SOUND_SYS, STREAM_SYS, read_audio_base, with_audio_base};
 use ssx3_game_sys::sndstrm::{
     RequestStatus, StreamStatus, get_request_status_value, get_status_value,
 };
@@ -137,7 +138,9 @@ const FEMODULE_ALLOC_TAG_08: u32 = 0x0046_12a8;
 const FEMODULE_GRAPH_VALUE: u32 = 0x0046_d1d0;
 const FEMODULE_IRRADIANCE_ID: u32 = 0x0050_47f8;
 
-/// `SoundManagerRef` fields and the global current reference.
+/// `SoundManagerRef` is the audio system's `cSoundSys`: `+0` `pManager` (typed, through the audio
+/// system), `+4` the vptr, and the global current reference.
+#[cfg(test)]
 const REF_MANAGER: u32 = 0x0;
 const REF_VTABLE: u32 = 0x4;
 const REF_VTABLE_VALUE: u32 = 0x0048_3c00;
@@ -154,9 +157,13 @@ const SB_HEADER: u32 = 0x74;
 const SB_HEAP: u32 = 0x7c;
 const SB_STARVED: u32 = 0x80;
 
-/// `StreamArray` fields.
+/// `StreamArray` is the audio system's `cStreamSys`: `+0` the parent (the g++ virtual-base
+/// pointer to `cBankManager`, a guest word), `+4` `mNumStreams` and `+8` `mStreamInstance`
+/// (typed, through the audio system).
 const SA_PARENT: u32 = 0x0;
+#[cfg(test)]
 const SA_COUNT: u32 = 0x4;
+#[cfg(test)]
 const SA_BUFFERS: u32 = 0x8;
 
 /// `BankMonitorInstance` fields.
@@ -247,9 +254,24 @@ fn finish_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
     }
 }
 
+/// `cStreamSys::mNumStreams` of the stream array.
+fn stream_count(c: &mut Cpu, array: u32) -> i32 {
+    read_audio_base(c, array, STREAM_SYS, |a| a.stream_num_streams)
+}
+
+/// `cStreamSys::mStreamInstance`: the stream array's buffer table.
+fn stream_table(c: &mut Cpu, array: u32) -> u32 {
+    read_audio_base(c, array, STREAM_SYS, |a| a.stream_instance)
+}
+
+/// `cSoundSys::pManager` of the sound system at `sound_sys`.
+fn sound_manager(c: &mut Cpu, sound_sys: u32) -> u32 {
+    read_audio_base(c, sound_sys, SOUND_SYS, |a| a.sound_sys_manager)
+}
+
 /// A 32-bit-indexed slot of a `StreamArray`'s buffer table.
 fn stream_array_slot(c: &mut Cpu, array: u32, index: u32) -> u32 {
-    let base = rd32(c, array.wrapping_add(SA_BUFFERS));
+    let base = stream_table(c, array);
     base.wrapping_add(index.wrapping_shl(2))
 }
 
@@ -487,13 +509,13 @@ pub fn stream_array_set_stream_file(c: &mut Cpu, array: u32, index: u32, file: u
 /// buffer of slot `i` with flags 3 and clears the slot.
 pub fn stream_array_destroy_stream(c: &mut Cpu, array: u32, index: u32) -> R<()> {
     let off = index.wrapping_shl(2);
-    let before = rd32(c, array.wrapping_add(SA_BUFFERS));
+    let before = stream_table(c, array);
     let stream = rd32(c, before.wrapping_add(off));
     if stream != 0 {
         gcall(c, STREAM_BUFFER_DTOR, [stream, 3])?;
     }
     // The old body reloads the table pointer after the destructor.
-    let after = rd32(c, array.wrapping_add(SA_BUFFERS));
+    let after = stream_table(c, array);
     wr32(c, after.wrapping_add(off), 0);
     Ok(())
 }
@@ -524,11 +546,11 @@ pub fn stream_array_create_stream(
 /// non-null stream buffer, re-reading the count and the buffer table after each call (the old
 /// loop reloads them) and without event delivery.
 pub fn stream_array_update_all(c: &mut Cpu, array: u32) -> R<()> {
-    let mut count = rd32(c, array.wrapping_add(SA_COUNT)) as i32;
+    let mut count = stream_count(c, array);
     if count <= 0 {
         return Ok(());
     }
-    let mut base = rd32(c, array.wrapping_add(SA_BUFFERS));
+    let mut base = stream_table(c, array);
     let mut i: i32 = 0;
     loop {
         let slot = base.wrapping_add((i as u32).wrapping_shl(2));
@@ -536,12 +558,12 @@ pub fn stream_array_update_all(c: &mut Cpu, array: u32) -> R<()> {
         if buffer != 0 {
             gcall(c, STREAM_BUFFER_UPDATE_VOLUME, [buffer])?;
         }
-        count = rd32(c, array.wrapping_add(SA_COUNT)) as i32;
+        count = stream_count(c, array);
         i = i.wrapping_add(1);
         if i >= count {
             break;
         }
-        base = rd32(c, array.wrapping_add(SA_BUFFERS));
+        base = stream_table(c, array);
     }
     Ok(())
 }
@@ -708,7 +730,8 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
         return Ok(());
     }
     let volume = c.lb(sb.wrapping_add(SB_VOLUME)) as i32;
-    let scale = FpuF32(rd32(c, scale_ptr));
+    // A volume control of the audio system, handed out by address.
+    let scale = FpuF32(c.peek_at(&[scale_ptr], |c| rd32(c, scale_ptr)));
     let product = FpuF32::from_i32(volume) * scale;
     let mut clamped: i64 = product.to_i32() as i64;
     if !(clamped < 128) {
@@ -870,7 +893,7 @@ pub fn sound_manager_ref_ctor(c: &mut Cpu, this: u32, arg1: u32, gp: u32) -> R<u
     wr32(c, this.wrapping_add(REF_VTABLE), REF_VTABLE_VALUE);
     wr32(c, gp.wrapping_add(GP_SOUND_MANAGER_REF), this);
     let manager = gcall(c, PS2_SOUND_MANAGER_CREATE, [])?;
-    wr32(c, this.wrapping_add(REF_MANAGER), manager);
+    with_audio_base(c, this, SOUND_SYS, |a| a.sound_sys_manager = manager);
     let methods = rd32(c, manager);
     let delta = c.lh(methods.wrapping_add(8)) as u32;
     let method = rd32(c, methods.wrapping_add(0xc));
@@ -884,7 +907,7 @@ pub fn sound_manager_ref_ctor(c: &mut Cpu, this: u32, arg1: u32, gp: u32) -> R<u
 /// deletes the manager, clears the global reference and deletes the reference when `flags & 1`.
 pub fn sound_manager_ref_dtor(c: &mut Cpu, this: u32, flags: u64, gp: u32) -> R<()> {
     wr32(c, this.wrapping_add(REF_VTABLE), REF_VTABLE_VALUE);
-    let manager = rd32(c, this);
+    let manager = sound_manager(c, this);
     let methods = rd32(c, manager);
     let delta = c.lh(methods.wrapping_add(0x18)) as u32;
     let method = rd32(c, methods.wrapping_add(0x1c));
@@ -903,10 +926,9 @@ pub fn sound_manager_ref_dtor(c: &mut Cpu, this: u32, flags: u64, gp: u32) -> R<
 /// `void SoundRequest_SetBankSample(SoundRequest *r, int bank, int sample)` (0x002abce8):
 /// stores `sample` at `+0x10` and `bank` at `+0xc` (in the old order).
 pub fn sound_request_set_bank_sample(c: &mut Cpu, request: u32, bank: u32, sample: u32) {
-    // The word at +0x10 (a voice's patch, a stream's name) is lent by address and stays
-    // on the bus; the bank word is typed.
-    c.bus.write32(request.wrapping_add(0x10), sample);
-    c.object::<BankMonitorInstance>(request).bank = bank;
+    let inst = c.object::<BankMonitorInstance>(request);
+    inst.sample = sample;
+    inst.bank = bank;
 }
 
 // --- Register adapters (the override table). ----------------------------------------------------

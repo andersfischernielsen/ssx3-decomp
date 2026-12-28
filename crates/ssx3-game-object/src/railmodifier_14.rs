@@ -25,6 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_instance, node_sort_index, read_anim_object};
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
 };
@@ -52,13 +53,12 @@ const OWNER_LEVEL: u32 = 0x00;
 const OWNER_COST: u32 = 0x04;
 const OWNER_STRIDE: u32 = 0x08;
 /// `WorldObj_v11` reads the object pointer at `+0x18` and its byte flag at `+0x78`.
+#[cfg(test)]
 const WORLD_OBJ_TARGET: u32 = 0x18;
 const WORLD_OBJ_TARGET_FLAG: u32 = 0x78;
 const WORLD_OBJ_TARGET_OFFSET: u32 = 0x10;
 /// Named field offsets of the modifier getters/setters and list nodes.
-const SYNC_PROCESS_ID: u32 = 0x14;
 const BOOST_MODIFIER_KIND: u32 = 0x00;
-const ANIM_OBJECT_KIND: u32 = 0x08;
 const SPLINE_MODIFIER_FINISHED: u32 = 0x50;
 const SPLINE_MODIFIER_CHANGED: u32 = 0x58;
 const SPLINE_MODIFIER_TRANSFORM_RADIUS: u32 = 0x4c;
@@ -436,7 +436,7 @@ pub fn typed_process_v14_00360798() -> u64 {
 
 /// `int SyncProcess_GetId(void* this)` (0x00360880): the sign-extended word at `this+0x14`.
 pub fn sync_process_get_id_00360880(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(SYNC_PROCESS_ID))
+    node_sort_index(c, this_full as u32) as i32 as i64 as u64
 }
 
 // --- WorldObj_v15 (0x00360910). -------------------------------------------------
@@ -457,7 +457,7 @@ pub fn world_obj_v16_00360918() -> u64 {
 
 /// `unsigned char WorldObj_v11(void* this)` (0x00360920): the byte at `*(this+0x18)+0x78`.
 pub fn world_obj_v11_00360920(c: &mut Cpu, this_full: u64) -> u64 {
-    let target = rd32(c, (this_full as u32).wrapping_add(WORLD_OBJ_TARGET));
+    let target = node_instance(c, this_full as u32);
     c.lbu(target.wrapping_add(WORLD_OBJ_TARGET_FLAG))
 }
 
@@ -512,7 +512,7 @@ pub fn world_obj_v23_00360960() -> u64 {
 
 /// `void* WorldObj_v25(void* this)` (0x00360980): the sign-extended low word of `*(this+0x18) + 0x10`.
 pub fn world_obj_v25_00360980(c: &mut Cpu, this_full: u64) -> u64 {
-    let word = c.lw((this_full as u32).wrapping_add(WORLD_OBJ_TARGET)) as u32;
+    let word = node_instance(c, this_full as u32);
     sx(word.wrapping_add(WORLD_OBJ_TARGET_OFFSET))
 }
 
@@ -898,9 +898,9 @@ pub fn anim_object_v19_00361150(this: u64) -> u64 {
 
 // --- AnimObject_v17 (0x00361198). -----------------------------------------------
 
-/// `int AnimObject_v17(void* this)` (0x00361198): the sign-extended word at `this+0x8`.
+/// `int AnimObject_v17(void* this)` (0x00361198): the sign-extended `complete` word (`this+0x8`).
 pub fn anim_object_v17_00361198(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(ANIM_OBJECT_KIND))
+    read_anim_object(c, this_full as u32, |o| o.complete as i32 as i64 as u64)
 }
 
 // --- AnimTeeter_v19 (0x00361458). -----------------------------------------------

@@ -721,7 +721,8 @@ mod tests {
 
     const ENTRY: u32 = BASE + 0x1000;
     const WORLD_CELL: u32 = BASE + 0x1100;
-    const WORLD: u32 = BASE + 0x1200;
+    // The cache (`*WORLD_CELL`) owns its 0x1c00 bytes: nothing else may lie inside.
+    const WORLD: u32 = BASE + 0x3_0000;
     const APP: u32 = BASE + 0x1300;
     const SETS: u32 = BASE + 0x1400;
     const SET: u32 = BASE + 0x1500;

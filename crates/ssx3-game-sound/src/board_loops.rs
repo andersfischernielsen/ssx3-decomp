@@ -20,6 +20,7 @@ use crate::{soundsys_9, soundsys_14, soundsys_20, soundsys_21};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -73,8 +74,57 @@ const STATE_RAILSLIDE: u64 = 4;
 const STATE_HANDPLANT: u64 = 5;
 
 /// `SSXAudioSystem`: the eased edge and surface levels, one float per rider index.
+#[cfg(test)]
 const SYS_EDGE_LEVELS: u32 = 0x5990;
+#[cfg(test)]
 const SYS_SURFACE_LEVELS: u32 = 0x59b8;
+/// Riders with a level of their own (`last_carve_edging`, `last_glide`).
+const LEVEL_RIDERS: u32 = 10;
+
+/// Which of the two eased levels.
+#[derive(Clone, Copy)]
+enum Level {
+    Edge,
+    Surface,
+}
+
+/// The rider `index`'s eased level (an index past the ten riders reads the next words, as the
+/// original did).
+fn level_get(c: &mut Cpu, this: u32, which: Level, index: u32) -> FpuF32 {
+    if index < LEVEL_RIDERS {
+        let i = index as usize;
+        let bits = read_audio(c, this, |a| match which {
+            Level::Edge => a.last_carve_edging[i],
+            Level::Surface => a.last_glide[i],
+        });
+        return FpuF32::from_f32(bits);
+    }
+    rdf(c, level_slot(this, which, index))
+}
+
+fn level_set(c: &mut Cpu, this: u32, which: Level, index: u32, level: FpuF32) {
+    if index < LEVEL_RIDERS {
+        let i = index as usize;
+        let value = level.to_f32();
+        with_audio(c, this, |a| match which {
+            Level::Edge => a.last_carve_edging[i] = value,
+            Level::Surface => a.last_glide[i] = value,
+        });
+    } else {
+        wr32(c, level_slot(this, which, index), level.0);
+    }
+}
+
+/// The guest address of the level (past the ten riders only).
+fn level_slot(this: u32, which: Level, index: u32) -> u32 {
+    const EDGE: u32 = 0x5990;
+    const SURFACE: u32 = 0x59b8;
+    let base = match which {
+        Level::Edge => EDGE,
+        Level::Surface => SURFACE,
+    };
+    this.wrapping_add(base).wrapping_add(index << 2)
+}
 
 /// The game module's replay object.
 #[cfg(test)]
@@ -511,13 +561,10 @@ fn surface_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<
         }
         c.f[12] = speed.0;
         let index = rider_index(c, rider, out)?;
-        let slot = this
-            .wrapping_add(SYS_SURFACE_LEVELS)
-            .wrapping_add(index << 2);
-        let previous = rdf(c, slot);
+        let previous = level_get(c, this, Level::Surface, index);
         let level = ease(previous, level, limit, F_QUARTER, F_QUARTER);
         copy_curve(c, SURFACE_VOLUME_CURVE, frame);
-        wr32(c, slot, level.0);
+        level_set(c, this, Level::Surface, index, level);
         copy_pitch_curve(c, SURFACE_PITCH_CURVE, frame);
         let volume = eval_curve(c, frame, level)?;
         out.set_volume(c, volume.to_i32() as u32);
@@ -549,11 +596,10 @@ fn edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>
         });
         let index = rider_index(c, rider, out)?;
         let limit = gp_float(c, GP_EDGE_LIMIT);
-        let slot = this.wrapping_add(SYS_EDGE_LEVELS).wrapping_add(index << 2);
-        let previous = rdf(c, slot);
+        let previous = level_get(c, this, Level::Edge, index);
         let level = ease(previous, edging + braking, limit, F_HALF, F_EIGHTH);
         copy_curve(c, EDGE_VOLUME_CURVE, frame);
-        wr32(c, slot, level.0);
+        level_set(c, this, Level::Edge, index, level);
         copy_pitch_curve(c, EDGE_PITCH_CURVE, frame);
         let volume = eval_curve(c, frame, level)?;
         out.set_volume(c, volume.to_i32() as u32);

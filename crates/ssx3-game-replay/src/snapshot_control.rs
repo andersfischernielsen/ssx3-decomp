@@ -15,6 +15,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::{
+    FRAME_LIST_AT, FREE_FRAME_LIST_AT, read_frame, read_frame_list, read_replay, replay_state,
+    with_replay,
+};
 
 /// `void RunList_Seek(RunList* list, void* position)`.
 const RUN_LIST_SEEK: u32 = 0x0026_d4d8;
@@ -30,25 +34,6 @@ const LIST_FIND_BY_FRAME: u32 = 0x0026_e6a0;
 const SET_STATE: u32 = 0x0026_f4a0;
 /// `void Replay_EndPlayback(Replay* replay)`.
 const END_PLAYBACK: u32 = 0x0026_f980;
-
-// A `Replay`.
-const R_STATE: u32 = 0x0;
-/// The recorded snapshots, the first one's address in front.
-const R_LIVE_LIST: u32 = 0x3b0;
-const R_FREE_LIST: u32 = 0x3bc;
-/// An instant replay is waiting to start.
-const R_INSTANT_PENDING: u32 = 0x3d4;
-const R_PLAYBACK_TICK: u32 = 0x484;
-/// The snapshot playback is in.
-const R_PLAYBACK_FRAME: u32 = 0x488;
-/// The two run lists that follow playback.
-const R_CACHES: [u32; 2] = [0x48c, 0x490];
-const R_NEXT_FRAME: u32 = 0x604;
-const R_END_REPLAY: u32 = 0x60c;
-const R_AUTO_REPLAY: u32 = 0x61c;
-
-/// The tick a snapshot begins at.
-const SNAPSHOT_TICK: u32 = 0x30;
 
 /// The two states of playback, in which nothing is being recorded, and the state of a replay that
 /// has finished.
@@ -84,24 +69,23 @@ fn field(replay: u64, offset: u32) -> u64 {
 /// `void Replay_AddSnapshot(Replay* replay, Snapshot* snapshot)` (0x26d740). `a1` must still
 /// hold the snapshot, which goes on in it.
 fn add_snapshot(c: &mut Cpu, replay: u64) -> Flow {
-    c.g[A0][0] = field(replay, R_LIVE_LIST);
+    c.g[A0][0] = field(replay, FRAME_LIST_AT);
     with_stack(c, ADD_FRAME, |c| call_ptr(c, LIST_PUSH_BACK, JOB_RA))
 }
 
 /// `Snapshot* Replay_FindSnapshot(Replay* replay, int frame)` (0x26e448). `a1` must still
 /// hold the frame, which goes on in it. The snapshot comes back as a whole register.
 fn find_snapshot(c: &mut Cpu, replay: u64) -> Result<u64, Unwound> {
-    c.g[A0][0] = field(replay, R_LIVE_LIST);
+    c.g[A0][0] = field(replay, FRAME_LIST_AT);
     with_stack(c, FIND_FRAME, |c| call_ptr(c, LIST_FIND_BY_FRAME, JOB_RA))?;
     Ok(c.g[V0][0])
 }
 
 /// `bool Replay_StopRecording(Replay* replay)` (0x26fa50): ask for the end of the recording,
 /// unless a replay is playing. Returns true either way.
-fn stop_recording(c: &mut Cpu, replay: Addr) -> bool {
-    let state = replay.off(R_STATE).read_u32(c);
-    if !PLAYBACK_STATES.contains(&state) {
-        replay.off(R_END_REPLAY).write_u32(c, 1);
+fn stop_recording(c: &mut Cpu, replay: u32) -> bool {
+    if !PLAYBACK_STATES.contains(&replay_state(c, replay)) {
+        with_replay(c, replay, |r| r.end_replay = 1);
     }
     true
 }
@@ -110,12 +94,12 @@ fn stop_recording(c: &mut Cpu, replay: Addr) -> bool {
 /// the free list and empty its stream.
 fn free_snapshot(c: &mut Cpu, replay: u64, snapshot: u64) -> Flow {
     with_stack(c, FREE_FRAME, |c| {
-        c.g[A0][0] = field(replay, R_LIVE_LIST);
+        c.g[A0][0] = field(replay, FRAME_LIST_AT);
         c.g[A1][0] = snapshot;
         call_ptr(c, LIST_REMOVE, JOB_RA)?;
         c.g[A0][0] = snapshot;
         call_ptr(c, STREAM_RESET, JOB_RA)?;
-        c.g[A0][0] = field(replay, R_FREE_LIST);
+        c.g[A0][0] = field(replay, FREE_FRAME_LIST_AT);
         c.g[A1][0] = snapshot;
         call_ptr(c, LIST_PUSH_BACK, JOB_RA)
     })
@@ -124,23 +108,24 @@ fn free_snapshot(c: &mut Cpu, replay: u64, snapshot: u64) -> Flow {
 /// `void Replay_SeekToSnapshot(Replay* replay, Snapshot* snapshot)` (0x2702f8): playback goes on
 /// from the start of `snapshot`, or of the first one when it is null. Both run lists follow. The
 /// second list is read after the first one has moved.
-fn seek_to_snapshot(c: &mut Cpu, replay: Addr, snapshot: u64) -> Flow {
+fn seek_to_snapshot(c: &mut Cpu, replay: u32, snapshot: u64) -> Flow {
     with_stack(c, SEEK_FRAME, |c| {
-        replay.off(R_NEXT_FRAME).write_u32(c, 0);
+        with_replay(c, replay, |r| r.next_frame = 0);
         let current = if snapshot != 0 {
             snapshot as u32
         } else {
-            replay.off(R_LIVE_LIST).read_u32(c)
+            read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.tail)
         };
-        replay.off(R_PLAYBACK_FRAME).write_u32(c, current);
-        let start = Addr(current).off(SNAPSHOT_TICK).read_u32(c);
-        replay.off(R_PLAYBACK_TICK).write_u32(c, start);
-        for list in R_CACHES {
-            let list = sx(replay.off(list).read_u32(c));
+        with_replay(c, replay, |r| r.playback_frame = current);
+        let start = read_frame(c, current, |f| f.frame_start_tick);
+        with_replay(c, replay, |r| r.playback_tick = start);
+        for i in 0..2 {
+            let list = sx(read_replay(c, replay, |r| r.input_cache[i]));
             c.g[V0][0] = list;
             if list != 0 {
                 c.g[A0][0] = list;
-                c.g[A1][0] = sx(replay.off(R_PLAYBACK_TICK).read_u32(c));
+                let tick = read_replay(c, replay, |r| r.playback_tick);
+                c.g[A1][0] = sx(tick as u32);
                 call_ptr(c, RUN_LIST_SEEK, JOB_RA)?;
             }
         }
@@ -151,8 +136,8 @@ fn seek_to_snapshot(c: &mut Cpu, replay: Addr, snapshot: u64) -> Flow {
 /// `void Replay_CancelInstantReplay(Replay* replay)` (0x270628): a waiting instant replay is
 /// called off when the race does not allow one. With one waiting, `v0` is left holding the
 /// module's world.
-fn cancel_instant_replay(c: &mut Cpu, replay: Addr) {
-    if replay.off(R_INSTANT_PENDING).read_u32(c) == 0 {
+fn cancel_instant_replay(c: &mut Cpu, replay: u32) {
+    if read_replay(c, replay, |r| r.instant_replay_frame) == 0 {
         return;
     }
     let module = Addr((c.g[GP][0] as u32).wrapping_sub(GAME_MODULE_BELOW_GP)).read_u32(c);
@@ -160,14 +145,14 @@ fn cancel_instant_replay(c: &mut Cpu, replay: Addr) {
     c.g[V0][0] = sx(world);
     let race = c.read_object::<GameModule, _>(world, |g| g.ai);
     if c.read_object::<Ai, _>(race, |a| a.players_allocated) == 1 {
-        replay.off(R_INSTANT_PENDING).write_u32(c, 0);
+        with_replay(c, replay, |r| r.instant_replay_frame = 0);
     }
 }
 
 /// `void Replay_Finish(Replay* replay)` (0x2706f0).
 fn finish(c: &mut Cpu, replay: u64) -> Flow {
     with_stack(c, FINISH_FRAME, |c| {
-        let playing = Addr(replay as u32).off(R_AUTO_REPLAY).read_u32(c);
+        let playing = read_replay(c, replay as u32, |r| r.auto_replay);
         c.g[V0][0] = sx(playing);
         if playing != 0 {
             call_ptr(c, END_PLAYBACK, JOB_RA)?;
@@ -200,7 +185,7 @@ fn a_find_snapshot(c: &mut Cpu) {
 
 fn a_stop_recording(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    c.g[V0][0] = stop_recording(c, Addr(arg(c, 0))) as u64;
+    c.g[V0][0] = stop_recording(c, arg(c, 0)) as u64;
     done(c, ra, Ok(()));
 }
 
@@ -212,13 +197,13 @@ fn a_free_snapshot(c: &mut Cpu) {
 
 fn a_seek_to_snapshot(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let flow = seek_to_snapshot(c, Addr(arg(c, 0)), arg64(c, 1));
+    let flow = seek_to_snapshot(c, arg(c, 0), arg64(c, 1));
     done(c, ra, flow);
 }
 
 fn a_cancel_instant_replay(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    cancel_instant_replay(c, Addr(arg(c, 0)));
+    cancel_instant_replay(c, arg(c, 0));
     done(c, ra, Ok(()));
 }
 
@@ -247,9 +232,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, store32};
+    use ssx3_game_base::replay::{adopt_replay, adopt_replay_frame};
 
     const RACE_NO_REPLAY: u32 = 0x7c;
+    // The replay's words the fixtures and fakes touch.
+    const R_STATE: u32 = 0x0;
+    const R_LIVE_LIST: u32 = 0x3b0;
+    const R_INSTANT_PENDING: u32 = 0x3d4;
+    const R_PLAYBACK_TICK: u32 = 0x484;
+    const R_PLAYBACK_FRAME: u32 = 0x488;
+    const R_CACHES: [u32; 2] = [0x48c, 0x490];
+    const R_NEXT_FRAME: u32 = 0x604;
+    const R_AUTO_REPLAY: u32 = 0x61c;
 
     const WORLD_RACE: u32 = 0xc;
 
@@ -279,12 +274,15 @@ mod tests {
     /// Where playback stands. The first seek also moves the tick and replaces the second list, so
     /// that a value read too early shows.
     fn probe(c: &mut Cpu, target: u32) -> [u32; 3] {
+        // The typed side may hold the replay's words in its objects: the raw reads and writes
+        // below see them only after a flush, and the writes go into the live object.
+        c.flush_objects();
         let words =
             [R_NEXT_FRAME, R_PLAYBACK_FRAME, R_PLAYBACK_TICK].map(|f| c.bus.read32(REPLAY + f));
         if target == RUN_LIST_SEEK && c.bus.read32(COUNTER) == 1 {
             let list = c.bus.read32(SECOND_LIST);
-            c.bus.write32(REPLAY + R_CACHES[1], list);
-            c.bus.write32(REPLAY + R_PLAYBACK_TICK, !words[2]);
+            store32(c, REPLAY + R_CACHES[1], list);
+            store32(c, REPLAY + R_PLAYBACK_TICK, !words[2]);
         }
         words
     }
@@ -398,6 +396,17 @@ mod tests {
         c.g[A1][0] = junk_above(r, SNAPSHOT);
     }
 
+    /// On every other seed the typed side adopts the replay and the frames the fixture uses; the
+    /// harness releases them for the old body. Called last, after the fixture's raw writes.
+    fn adopt_on_even(c: &mut Cpu, seed: u32, frames: &[u32]) {
+        if seed % 2 == 0 {
+            adopt_replay(c, REPLAY);
+            for &frame in frames {
+                adopt_replay_frame(c, frame);
+            }
+        }
+    }
+
     fn compare(
         original: GuestFn,
         typed: GuestFn,
@@ -413,7 +422,10 @@ mod tests {
             |c| keep(c, ssx3_ee::s07::f_0026d740__generated),
             |c| keep(c, a_add_snapshot),
             0x0026_d740,
-            &replay_and_snapshot,
+            &|c, r, seed| {
+                replay_and_snapshot(c, r, seed);
+                adopt_on_even(c, seed, &[SNAPSHOT]);
+            },
         );
     }
 
@@ -423,7 +435,10 @@ mod tests {
             |c| keep(c, ssx3_ee::s07::f_0026e448__generated),
             |c| keep(c, a_find_snapshot),
             0x0026_e448,
-            &replay_and_snapshot,
+            &|c, r, seed| {
+                replay_and_snapshot(c, r, seed);
+                adopt_on_even(c, seed, &[SNAPSHOT]);
+            },
         );
     }
 
@@ -433,7 +448,10 @@ mod tests {
             |c| keep(c, ssx3_ee::s07::f_00270238__generated),
             |c| keep(c, a_free_snapshot),
             0x0027_0238,
-            &replay_and_snapshot,
+            &|c, r, seed| {
+                replay_and_snapshot(c, r, seed);
+                adopt_on_even(c, seed, &[SNAPSHOT]);
+            },
         );
     }
 
@@ -452,6 +470,7 @@ mod tests {
                     n => n,
                 };
                 c.bus.write32(REPLAY + R_STATE, state);
+                adopt_on_even(c, seed, &[]);
             }),
             fakes::kernel_map,
             &[],
@@ -481,6 +500,7 @@ mod tests {
                 }
                 let given = c.g[A1][0];
                 c.g[A1][0] = pick(r, &[0, SNAPSHOT as u64, given, 1 << 32]);
+                adopt_on_even(c, seed, &[SNAPSHOT, FIRST_SNAPSHOT]);
             },
         );
     }
@@ -518,6 +538,7 @@ mod tests {
                 c.bus.write32(RACE + RACE_NO_REPLAY, forbids);
                 c.bus.write32(REPLAY + R_SAVED_FRAME, saved);
                 c.bus.write32(REPLAY + R_INSTANT_PENDING, pending);
+                adopt_on_even(c, seed, &[]);
             }),
             fakes::kernel_map,
             &[],
@@ -534,6 +555,7 @@ mod tests {
                 replay_and_snapshot(c, r, seed);
                 let playing = pick(r, &[0, 1, 0x8000_0000]);
                 c.bus.write32(REPLAY + R_AUTO_REPLAY, playing);
+                adopt_on_even(c, seed, &[]);
             },
         );
     }

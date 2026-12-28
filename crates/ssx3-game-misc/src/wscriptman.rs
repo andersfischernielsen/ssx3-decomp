@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_instance, node_type};
 
 type R<T> = Result<T, Unwound>;
 
@@ -40,7 +41,9 @@ const OBJ_CONTROLLER: u32 = 0x0c;
 
 /// The controller's vtable, script kind (6: no focus scripts), owner object.
 const CTL_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const CTL_KIND: u32 = 0x10;
+#[cfg(test)]
 const CTL_OWNER: u32 = 0x18;
 const CTL_KIND_PASSIVE: u64 = 6;
 
@@ -113,12 +116,12 @@ pub fn wscript_man_focus_leave(c: &mut Cpu, man: u64, obj: u64) -> R<u64> {
 
     let ctl2_full = c.lw(obj_low.wrapping_add(OBJ_CONTROLLER));
     let ctl2 = ctl2_full as u32;
-    let kind = c.lh(ctl2.wrapping_add(CTL_KIND));
+    let kind = node_type(c, ctl2) as i64 as u64;
     if kind == CTL_KIND_PASSIVE {
         return Ok(kind);
     }
 
-    let owner_full = c.lw(ctl2.wrapping_add(CTL_OWNER));
+    let owner_full = node_instance(c, ctl2) as i32 as i64 as u64;
     let owner = owner_full as u32;
     let has = call_full(
         c,

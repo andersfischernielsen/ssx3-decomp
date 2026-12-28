@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -175,6 +176,7 @@ const CAM_ENTITY: u32 = 0x14;
 /// The transition object's in-use count.
 const TR_IN_USE: u32 = 0x8;
 /// The audio system: the song-playing word and the music timer (the beat clock).
+#[cfg(test)]
 const AUDIO_SONG_PLAYING: u32 = 0x530;
 const AUDIO_TIMER: u32 = 0x118;
 /// The frame the view lists: the count of active cameras and the first camera node.
@@ -303,7 +305,7 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
         if c.lb(params) != 0 {
             wr32(c, this.wrapping_add(V_BEAT), 0);
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            if rd32(c, audio.wrapping_add(AUDIO_SONG_PLAYING)) != 0 {
+            if read_audio(c, audio, |a| a.music_song_playing) != 0 {
                 gcall(c, TIME_TO_NEXT_BEAT, [audio.wrapping_add(AUDIO_TIMER)])?;
                 let now = FpuF32(c.f[0]);
                 let last = FpuF32(rd32(c, this.wrapping_add(V_LAST_BEAT)));

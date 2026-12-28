@@ -229,6 +229,8 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
             // The job stacks are scheduler state: the boot job's (InitMainThread's, the top
             // of RAM) and those `start_job` was given.
             let c = engine.cpu_mut();
+            // Typed objects' views first, so a typed build logs the RAM a raw one would.
+            c.flush_objects();
             let mut skip: Vec<(usize, usize)> = vec![(0x01fe_0000, 0x0200_0000)];
             for &(top, size) in &ssx3_ps2::m!(c).kernel.job_stacks {
                 skip.push(((top - size) as usize, top as usize));

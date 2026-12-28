@@ -31,6 +31,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
+};
 use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
@@ -82,6 +85,11 @@ const WTI_BANK: u32 = 0x60;
 #[cfg(test)]
 const WTI_SAMPLE: u32 = 0x64;
 
+/// The play options (`cSndPlayOpts`, the bank monitor) in the bank manager, and its inline
+/// `mPosition[]`.
+const OPTS: u32 = 0x1d8;
+const OPTS_POSITION: u32 = 0x24;
+
 const HANDLE_IDLE: i32 = -1;
 const HANDLE_NONE: i32 = -9999;
 const BANKED_TYPE: u32 = 3;
@@ -120,11 +128,49 @@ fn scaled_volume(c: &mut Cpu, this: u32) -> i32 {
     (FpuF32(volume) * FpuF32(FADE_127)).to_i32()
 }
 
-/// `table[cur] = value` for the queue's per-slot tables: the current slot is re-read from
-/// `mgr+0x1f4` and the table base from `mgr+0x1d8+off` on every store.
-fn queue_store(c: &mut Cpu, mgr: u32, q: u32, off: u32, shift: u32, field: u32, value: u32) {
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let base = rd32(c, q.wrapping_add(off));
+/// One member of the play options `q` (`cSndPlayOpts`: the bank monitor at the bank manager +
+/// `0x1d8`), typed through the audio system.
+fn opts<R>(c: &mut Cpu, q: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, q, SND_PLAY_OPTS, f)
+}
+
+/// Change the play options `q`.
+fn opts_mut(c: &mut Cpu, q: u32, f: impl FnOnce(&mut SsxAudio)) {
+    with_audio_base(c, q, SND_PLAY_OPTS, f)
+}
+
+/// `mInst`, the queue's current slot, as the word the old body loaded.
+fn opts_inst(c: &mut Cpu, q: u32) -> u32 {
+    opts(c, q, |a| a.opts_inst as u32)
+}
+
+/// `mPosition[index] = value`: the array is inline in the options (four entries); an index past
+/// them writes the guest bytes after it, as the old body did.
+fn set_position(c: &mut Cpu, q: u32, index: u32, value: u32) {
+    if (index as usize) < 4 {
+        opts_mut(c, q, |a| a.opts_position[index as usize] = value);
+    } else {
+        wr32(
+            c,
+            q.wrapping_add(OPTS_POSITION)
+                .wrapping_add(index.wrapping_shl(2)),
+            value,
+        );
+    }
+}
+
+/// `table[cur] = value` for the queue's per-slot tables: the current slot is re-read and the
+/// table pointer taken from the options (`table`) on every store.
+fn queue_store(
+    c: &mut Cpu,
+    q: u32,
+    table: fn(&SsxAudio) -> u32,
+    shift: u32,
+    field: u32,
+    value: u32,
+) {
+    let cur = opts_inst(c, q);
+    let base = opts(c, q, table);
     let addr = cur
         .wrapping_shl(shift)
         .wrapping_add(base)
@@ -147,11 +193,11 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
         Some((_, sample)) => sample,
         None => c.read_object::<WorldTriggerInstance, _>(this, |i| i.patch_ref),
     };
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let q = mgr.wrapping_add(0x1d8);
-    wr32(c, mgr.wrapping_add(0x1f4), cur.wrapping_add(1));
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let entries_base = rd32(c, q.wrapping_add(0x20));
+    let q = mgr.wrapping_add(OPTS);
+    let cur = opts_inst(c, q);
+    opts_mut(c, q, |a| a.opts_inst = cur.wrapping_add(1) as i32);
+    let cur = opts_inst(c, q);
+    let entries_base = opts(c, q, |a| a.opts_current);
     let entry = cur.wrapping_mul(24).wrapping_add(entries_base);
     let d0 = Addr(mgr.wrapping_add(0x1dc)).read_u64_unaligned(c);
     let d1 = Addr(mgr.wrapping_add(0x1e4)).read_u64_unaligned(c);
@@ -159,49 +205,44 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
     Addr(entry).write_u64_unaligned(c, d0);
     Addr(entry.wrapping_add(8)).write_u64_unaligned(c, d1);
     Addr(entry.wrapping_add(0x10)).write_u64_unaligned(c, d2);
-    let v0 = rd32(c, mgr.wrapping_add(0x1f4))
-        .wrapping_shl(2)
-        .wrapping_add(mgr);
-    wr32(c, v0.wrapping_add(0x1fc), 0);
-    queue_store(c, mgr, q, 0x34, 2, 0, 0);
-    let values = rd32(c, q.wrapping_add(0x38))
-        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_shl(2));
-    let entry_read = rd32(c, q.wrapping_add(0x20))
-        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_mul(24));
+    let slot = opts_inst(c, q);
+    set_position(c, q, slot, 0);
+    queue_store(c, q, |a| a.opts_pos_static, 2, 0, 0);
+    let values = opts(c, q, |a| a.opts_base_vol).wrapping_add(opts_inst(c, q).wrapping_shl(2));
+    let entry_read = opts(c, q, |a| a.opts_current).wrapping_add(opts_inst(c, q).wrapping_mul(24));
     let entry_volume = c.lb(entry_read);
     c.sw(values, entry_volume);
-    queue_store(c, mgr, q, 0x3c, 2, 0, 0);
-    let ptr = rd32(c, mgr.wrapping_add(0x1f4))
+    queue_store(c, q, |a| a.opts_vol_control, 2, 0, 0);
+    let ptr = opts_inst(c, q)
         .wrapping_shl(3)
         .wrapping_add(q)
         .wrapping_add(0x40);
-    gcall(c, MEMSET, [ptr, 0, 8])?;
-    let v1 = rd32(c, q.wrapping_add(0x60))
-        .wrapping_add(rd32(c, mgr.wrapping_add(0x1f4)).wrapping_shl(2));
+    c.lend_at(&[ptr], |c| gcall(c, MEMSET, [ptr, 0, 8]))?;
+    let v1 = opts(c, q, |a| a.opts_ptr).wrapping_add(opts_inst(c, q).wrapping_shl(2));
     wr32(c, v1, 0);
-    queue_store(c, mgr, q, 0x64, 2, 0, 0);
-    queue_store(c, mgr, q, 0x68, 2, 0, 0);
-    queue_store(c, mgr, q, 0x6c, 2, 0, 0);
-    queue_store(c, mgr, q, 0x70, 4, 0x4, 0);
-    queue_store(c, mgr, q, 0x70, 4, 0x0, 0x64);
-    queue_store(c, mgr, q, 0x70, 4, 0x8, 0x5a);
-    queue_store(c, mgr, q, 0x70, 4, 0xc, 0x32);
-    queue_store(c, mgr, q, 0x74, 2, 0, 0);
-    queue_store(c, mgr, q, 0x80, 2, 0, 0);
-    queue_store(c, mgr, q, 0x84, 2, 0, 0);
-    queue_store(c, mgr, q, 0x78, 2, 0, 0x7f);
-    queue_store(c, mgr, q, 0x7c, 2, 0, 1);
+    queue_store(c, q, |a| a.opts_viewport, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_vanish, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_radius, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_delay, 4, 0x4, 0);
+    queue_store(c, q, |a| a.opts_delay, 4, 0x0, 0x64);
+    queue_store(c, q, |a| a.opts_delay, 4, 0x8, 0x5a);
+    queue_store(c, q, |a| a.opts_delay, 4, 0xc, 0x32);
+    queue_store(c, q, |a| a.opts_external_vol, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_two_player_pan, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_two_player_side, 2, 0, 0);
+    queue_store(c, q, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
+    queue_store(c, q, |a| a.opts_close_on_end, 2, 0, 1);
+    let banks = read_audio(c, audio, |a| a.bank_sys_bank);
     let a0 = rd32(c, audio);
-    let v1 = rd32(c, audio.wrapping_add(4));
-    let v0 = rd32(c, a0.wrapping_add(0x1f4))
+    let v0 = opts_inst(c, a0.wrapping_add(OPTS))
         .wrapping_shl(2)
-        .wrapping_add(v1);
+        .wrapping_add(banks);
     wr32(c, v0, bank);
+    let patches = read_audio(c, audio, |a| a.bank_sys_patch);
     let v1 = rd32(c, audio);
-    let a0 = rd32(c, audio.wrapping_add(8));
-    let v0 = rd32(c, v1.wrapping_add(0x1f4))
+    let v0 = opts_inst(c, v1.wrapping_add(OPTS))
         .wrapping_shl(2)
-        .wrapping_add(a0);
+        .wrapping_add(patches);
     wr32(c, v0, sample);
     gcall(c, GET_AUDIO, [])
 }
@@ -213,15 +254,15 @@ fn volume_and_entry(c: &mut Cpu, audio: u32, this: u32) -> (u32, u32) {
     let volume = c.read_object::<WorldTriggerInstance, _>(this, |i| i.volume);
     let scaled = (FpuF32(volume) * FpuF32(FADE_127)).to_i32();
     let mgr = rd32(c, p);
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let q = mgr.wrapping_add(0x1d8);
-    let values = rd32(c, q.wrapping_add(0x38));
+    let q = mgr.wrapping_add(OPTS);
+    let cur = opts_inst(c, q);
+    let values = opts(c, q, |a| a.opts_base_vol);
     let slot = cur.wrapping_shl(2).wrapping_add(values);
     c.sw(slot, scaled as u32 as u64);
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let idx = rd32(c, q.wrapping_add(0x1c));
-    let values = rd32(c, q.wrapping_add(0x38));
-    let entries_base = rd32(c, q.wrapping_add(0x20));
+    let cur = opts_inst(c, q);
+    let idx = opts_inst(c, q);
+    let values = opts(c, q, |a| a.opts_base_vol);
+    let entries_base = opts(c, q, |a| a.opts_current);
     let entry = cur.wrapping_mul(24).wrapping_add(entries_base);
     let slot = idx.wrapping_shl(2).wrapping_add(values);
     let val = rd32(c, slot) as i32;
@@ -244,38 +285,40 @@ fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
     let audio = gcall(c, GET_AUDIO, [])?;
     let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [audio, 5, 0])?;
     let mgr = rd32(c, p);
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let gains = rd32(c, mgr.wrapping_add(0x214));
+    let q = mgr.wrapping_add(OPTS);
+    let cur = opts_inst(c, q);
+    let gains = opts(c, q, |a| a.opts_vol_control);
     c.sw(cur.wrapping_shl(2).wrapping_add(gains), gain as u64);
     if c.read_object::<WorldTriggerInstance, _>(this, |i| i.positional) != 0 {
         let audio = gcall(c, GET_AUDIO, [])?;
         let p = rd32(c, audio.wrapping_add(0x118));
         let target = this.wrapping_add(WTI_TARGET);
         let mgr = rd32(c, p);
-        let cur = rd32(c, mgr.wrapping_add(0x1f4));
-        c.sw(
-            mgr.wrapping_add(cur.wrapping_shl(2)).wrapping_add(0x1fc),
-            target as u64,
-        );
+        let q = mgr.wrapping_add(OPTS);
+        let cur = opts_inst(c, q);
+        set_position(c, q, cur, target);
         let audio = gcall(c, GET_AUDIO, [])?;
         let p = rd32(c, audio.wrapping_add(0x118));
         let mgr = rd32(c, p);
-        let cur = rd32(c, mgr.wrapping_add(0x1f4));
-        let tracked = rd32(c, mgr.wrapping_add(0x24c));
+        let q = mgr.wrapping_add(OPTS);
+        let cur = opts_inst(c, q);
+        let tracked = opts(c, q, |a| a.opts_external_vol);
         c.sw(cur.wrapping_shl(2).wrapping_add(tracked), 1);
         let audio = gcall(c, GET_AUDIO, [])?;
         let p = rd32(c, audio.wrapping_add(0x118));
         let mgr = rd32(c, p);
-        let cur = rd32(c, mgr.wrapping_add(0x1f4));
-        let table = rd32(c, mgr.wrapping_add(0x254));
+        let q = mgr.wrapping_add(OPTS);
+        let cur = opts_inst(c, q);
+        let table = opts(c, q, |a| a.opts_close_on_end);
         c.sw(cur.wrapping_shl(2).wrapping_add(table), 0);
     }
     let audio = gcall(c, GET_AUDIO, [])?;
     let p = rd32(c, audio.wrapping_add(0x118));
     let owner = c.read_object::<WorldTriggerInstance, _>(this, |i| i.viewport);
     let mgr = rd32(c, p);
-    let cur = rd32(c, mgr.wrapping_add(0x1f4));
-    let owners = rd32(c, mgr.wrapping_add(0x23c));
+    let q = mgr.wrapping_add(OPTS);
+    let cur = opts_inst(c, q);
+    let owners = opts(c, q, |a| a.opts_viewport);
     c.sw(cur.wrapping_shl(2).wrapping_add(owners), owner as u64);
     gcall(c, GET_AUDIO, [])
 }
@@ -297,7 +340,7 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
             let audio = gcall(c, GET_AUDIO, [])?;
             let p = rd32(c, audio.wrapping_add(0x118));
             let mgr = rd32(c, p);
-            let a0 = mgr.wrapping_add(0x1d8);
+            let a0 = mgr.wrapping_add(OPTS);
             c.f[12] = fade_word(c);
             gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
         }
@@ -323,7 +366,7 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         let p = rd32(c, audio.wrapping_add(0x118));
         let mgr = rd32(c, p);
         let handle_word = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle);
-        let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(0x1d8), handle_word, 1])?;
+        let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(OPTS), handle_word, 1])?;
         if instance != 0 {
             let scaled = scaled_volume(c, this);
             c.object::<BankMonitorInstance>(instance).volume = scaled as u32;

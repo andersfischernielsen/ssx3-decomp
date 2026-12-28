@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::replay::replay_state;
 
 type R<T> = Result<T, Unwound>;
 
@@ -307,8 +308,8 @@ pub fn game_mode_man_on_rider_finished(
     let world = read_gp32(c, GP_WORLD);
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-    let state = c.lw(replay);
-    let normal = state != 0 && (state as i64) < 10;
+    let state = replay_state(c, replay) as i32 as i64;
+    let normal = state != 0 && state < 10;
     if normal {
         return Ok(());
     }
@@ -585,6 +586,7 @@ mod tests {
     const STREAM: u32 = F + 0x5000;
     const STREAM_VT: u32 = F + 0x5100;
     const PROBE: u32 = F + 0x6000;
+    const REPLAY: u32 = F + 0x8000;
     const CTRL: u32 = F + 0x7000;
     const CTRL_ID: u32 = 0x00;
     const CTRL_CH: u32 = 0x08;
@@ -917,9 +919,12 @@ mod tests {
                 put32(c, SELF + GM_F9C, f9c);
                 put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
                 put32(c, WORLD + WORLD_GAME, GAME);
-                put32(c, GAME + GAME_F28, PROBE + 0x10);
+                put32(c, GAME + GAME_F28, REPLAY);
                 put32(c, PROBE, level);
-                put32(c, PROBE + 0x10, n);
+                put32(c, REPLAY, n);
+                if seed % 2 == 0 {
+                    ssx3_game_base::replay::adopt_replay(c, REPLAY);
+                }
                 for i in 0..5u32 {
                     put32(c, STANDINGS_TABLE + 4 * i, r.next_u32());
                     put32(c, RANKING_TABLE + 4 * i, r.next_u32());

@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,6 +75,8 @@ const MATRIX_SIZE: u32 = 0x40;
 
 /// `cInstanceNode`: the v-table pointer and the instance record.
 const NODE_VTABLE: u32 = 0x0c;
+/// The instance word (now `NodePart::instance`), for the fixtures.
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 
 /// Instance record flags (`m_iFlags`).
@@ -114,6 +117,11 @@ fn call_virtual(c: &mut Cpu, vtable: u64, slot: u32, object: u64, extra: &[u64])
         regs[1 + i] = *v;
     }
     call_full(c, method, regs)
+}
+
+/// The node's instance record, widened like the old sign-extending `lw`.
+fn inst_of(c: &mut Cpu, node: u32) -> u64 {
+    node_instance(c, node) as i32 as i64 as u64
 }
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -244,7 +252,7 @@ fn publish_copy(c: &mut Cpu, rows: [[VuF32; 4]; 4]) {
 /// constructor's whole `v0`.
 pub fn world_obj_replace_with_dead_node(c: &mut Cpu, this: u64) -> R<u64> {
     let this_lo = this as u32;
-    let instance = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    let instance = inst_of(c, this_lo);
     if this != 0 {
         let vtable = c.lw(this_lo.wrapping_add(NODE_VTABLE));
         call_virtual(c, vtable, VT_DELETE, this, &[3])?;
@@ -392,16 +400,16 @@ pub fn instance_node_matrix_value(c: &mut Cpu, inst: u64, mesh: u64) -> R<[[VuF3
 /// path, the destructor's whole result otherwise).
 pub fn world_obj_kill(c: &mut Cpu, this: u64) -> R<u64> {
     let this_lo = this as u32;
-    let mut node = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    let mut node = inst_of(c, this_lo);
     let flags = c.lw((node as u32).wrapping_add(RECORD_FLAGS)) & 0xffff_ffff_ffff_0000u64;
     c.sw((node as u32).wrapping_add(RECORD_FLAGS), flags);
 
-    node = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    node = inst_of(c, this_lo);
     let flags = c.lw((node as u32).wrapping_add(RECORD_FLAGS));
     let high = sx(((flags as u32) as i32 >> 16) as u32);
     c.sw((node as u32).wrapping_add(RECORD_FLAGS), flags | high);
 
-    node = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    node = inst_of(c, this_lo);
     let flags = c.lw((node as u32).wrapping_add(RECORD_FLAGS)) | 2;
     c.sw((node as u32).wrapping_add(RECORD_FLAGS), flags);
     if this == 0 {
@@ -423,7 +431,7 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
     let box_lo = bounds as u32;
     let radius_lo = radius as u32;
 
-    let node = c.lw(this_lo.wrapping_add(NODE_INSTANCE)) as u32;
+    let node = inst_of(c, this_lo) as u32;
     let corner0 = [
         VuF32(rd32(c, node.wrapping_add(RECORD_MIN))),
         VuF32(rd32(c, node.wrapping_add(RECORD_MIN + 4))),
@@ -432,7 +440,7 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
     ];
     wrq(c, box_lo, corner0);
 
-    let node = c.lw(this_lo.wrapping_add(NODE_INSTANCE)) as u32;
+    let node = inst_of(c, this_lo) as u32;
     let corner1 = [
         VuF32(rd32(c, node.wrapping_add(RECORD_MAX))),
         VuF32(rd32(c, node.wrapping_add(RECORD_MAX + 4))),
@@ -441,7 +449,7 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
     ];
     wrq(c, box_lo.wrapping_add(0x10), corner1);
 
-    let node = c.lw(this_lo.wrapping_add(NODE_INSTANCE)) as u32;
+    let node = inst_of(c, this_lo) as u32;
     let centre = rdq(c, node.wrapping_add(RECORD_CENTRE));
 
     let mut best = FpuF32(0);
@@ -505,7 +513,7 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
 /// is -1, and store to `out[i]`. Returns the old final `v0` (the mesh count when the loop is not
 /// entered, else zero). The VU0 scratch state is published after every bone.
 pub fn world_obj_build_matrices_2(c: &mut Cpu, this: u64, root: u64, out: u64) -> R<u64> {
-    let inst = c.lw((this as u32).wrapping_add(NODE_INSTANCE)) as u32;
+    let inst = inst_of(c, this as u32) as u32;
     let model = c.lw(inst.wrapping_add(RECORD_MODEL)) as u32;
     let scale = FpuF32(c.lw(inst.wrapping_add(RECORD_SCALE)) as u32);
     let mut bones = c.lw(model.wrapping_add(MODEL_MESH_HEIRARCHY)) as u32;
@@ -563,7 +571,7 @@ pub fn mod_obj_run_script_event_19b8(c: &mut Cpu, a1: u64, a2: u64, a3: u64) -> 
 /// `void* cInstanceNode::runInitScript()` (0x34fca0): call
 /// `WScriptMan_RunObjScript0Hook(*(this + 0x18))`; returns the hook's whole `v0`.
 pub fn world_obj_run_instance_script_1a78(c: &mut Cpu, this: u64) -> R<u64> {
-    let instance = c.lw((this as u32).wrapping_add(NODE_INSTANCE));
+    let instance = inst_of(c, this as u32);
     call_full(
         c,
         WSCRIPT_RUN_OBJ_SCRIPT0_HOOK,
@@ -574,7 +582,7 @@ pub fn world_obj_run_instance_script_1a78(c: &mut Cpu, this: u64) -> R<u64> {
 /// `void* cInstanceNode::runOnLoseFocusScript()` (0x34fce0): call
 /// `WScriptMan_TryRunObjScript3(*(this + 0x18))`; returns the hook's whole `v0`.
 pub fn world_obj_run_update_script(c: &mut Cpu, this: u64) -> R<u64> {
-    let instance = c.lw((this as u32).wrapping_add(NODE_INSTANCE));
+    let instance = inst_of(c, this as u32);
     call_full(
         c,
         WSCRIPT_RUN_OBJ_SCRIPT3_HOOK,

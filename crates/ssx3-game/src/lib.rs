@@ -123,7 +123,6 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend_from_slice(game::native_audit_extra_1::TYPED);
     v.extend_from_slice(game::native_audit_extra_3::TYPED);
     v.extend_from_slice(game::native_audit_extra_4::TYPED);
-    v.extend_from_slice(game::native_audit_fx::TYPED);
     // Keep host menu-layout lifetime around the area's native renderer.
     let render = v[n_before_areas..]
         .iter_mut()

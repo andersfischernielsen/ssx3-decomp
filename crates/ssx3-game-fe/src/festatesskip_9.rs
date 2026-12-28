@@ -31,6 +31,10 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::splash::{
+    MAX_ELEMENTS, SplashManager, read_crystal, read_drop, read_splash, with_crystal, with_drop,
+    with_splash,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,22 +131,6 @@ fn store64(c: &mut Cpu, address: u32, value: u64) {
     }
 }
 
-/// Copy `len` bytes through the unaligned doubleword helpers (equivalent to the old body's
-/// `ldl`/`ldr` + `sdl`/`sdr` copies).
-fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
-    let mut offset = 0u32;
-    while offset + 8 <= len {
-        let word = load64(c, src.wrapping_add(offset));
-        store64(c, dst.wrapping_add(offset), word);
-        offset += 8;
-    }
-    while offset < len {
-        let byte = c.lbu(src.wrapping_add(offset));
-        c.sb(dst.wrapping_add(offset), byte);
-        offset += 1;
-    }
-}
-
 /// Copy a 20-byte render-state record (two unaligned doublewords and a word).
 fn copy_record(c: &mut Cpu, src: u32, dst: u32) {
     let first = load64(c, src);
@@ -220,19 +208,9 @@ fn push_state_mp(c: &mut Cpu) {
 // ---------------------------------------------------------------------------------------------
 // cSplashManager_Update (0x002f39e0, seg_1F1548).
 
-/// `cSplashManager` fields.
+/// `cSplashManager`'s vtable word (the cObjNode words stay guest).
 mod sp {
     pub const VTABLE: u32 = 0x0c;
-    pub const VIEW: u32 = 0x10;
-    pub const DROP_COUNT: u32 = 0x14;
-    pub const CRYSTAL_COUNT: u32 = 0x18;
-    pub const DROPS: u32 = 0x1c;
-    pub const DROP_BYTES: u32 = 0x3c;
-    pub const CRYSTALS: u32 = 0x724;
-    pub const CRYSTAL_BYTES: u32 = 0x4c;
-    pub const HAVE_CAMERA: u32 = 0x100c;
-    pub const LAST_CAMERA: u32 = 0x1010;
-    pub const SPEED: u32 = 0x1020;
 }
 
 const SPLASH_UPDATE_DROP: u32 = 0x002f_2810;
@@ -242,6 +220,25 @@ const SPLASH_EMIT_PENDING: u32 = 0x002f_3810;
 const SPLASH_RAND_NEXT_MAIN: u32 = 0x0031_77f0;
 const SPLASH_RENDER_DROP: u32 = 0x002f_2c30;
 const SPLASH_RENDER_CRYSTAL: u32 = 0x002f_3418;
+const SPLASH_UPDATE: u32 = 0x002f_39e0;
+const SPLASH_RENDER: u32 = 0x002f_3e28;
+
+/// Whether element index `i` is inside the 30-element lists; past them the machine halts (the
+/// debug menu's NumDrops and NumIceCrystals could raise the original past the arrays).
+fn element_ok(c: &mut Cpu, entry: u32, what: &str, i: u32) -> bool {
+    if i < MAX_ELEMENTS {
+        return true;
+    }
+    (c.hooks.fatal)(c, entry, &format!("{what}: element {i} of {MAX_ELEMENTS}"));
+    false
+}
+
+/// A four-lane vector with the bits of four typed floats.
+fn vec4_of(lanes: [f32; 4]) -> Vec4 {
+    Vec4::from_bits(lanes.iter().enumerate().fold(0u128, |bits, (i, v)| {
+        bits | u128::from(v.to_bits()) << (32 * i)
+    }))
+}
 
 /// `cSplashManager_Update` (0x2f39e0): the lens splash effect of one view. Measures the camera
 /// speed from its displacement since the last tick (a jump of more than 1000 resets the effect
@@ -252,35 +249,33 @@ const SPLASH_RENDER_CRYSTAL: u32 = 0x002f_3418;
 /// Tick rate: the speed is scaled by `rate/60` above 60 Hz and the drip chance is rolled once per
 /// 60 Hz frame of this manager; both are unchanged at 60. Returns the `v0` the old body leaves
 /// (0 on the early exits and the normal end, the crystal count on the no-crystal exit).
+///
+/// The manager's head and its elements are typed (`ssx3_game_base::splash`); the swap-removes are
+/// record copies. A count past the 30-element lists halts.
 pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
+    let base = this as u32;
     if gpw(c, 0x115c) == 0 {
         return Ok(0);
     }
     let app = gpw(c, -0x848);
-    let view = rd(c, this, sp::VIEW);
+    let (view, have_camera) = read_splash(c, base, |m| (sx(m.view), m.camera_valid));
     let manager = rd(c, app, 0x84);
     let list = game_module_word(c, manager, |g| g.view_man);
     let count = rd(c, list, 0x10);
-    let valid = view < count;
-    let offset = sx((view as u32) << 2);
-    if !valid {
+    if view >= count {
         return Ok(0);
     }
-    let entry = sx((list as u32).wrapping_add(offset as u32));
-    let have_camera = rd(c, this, sp::HAVE_CAMERA);
+    let entry = sx((list as u32).wrapping_add((view as u32) << 2));
     let camera = rd(c, entry, 4);
     let eye = c.read_object::<GameCamera, _>(camera as u32, |g| g.eye);
-    let camera_pos = Vec4::from_bits(
-        u128::from(eye[0])
-            | u128::from(eye[1]) << 32
-            | u128::from(eye[2]) << 64
-            | u128::from(eye[3]) << 96,
-    );
+    let camera_pos = vec4_of(eye.map(f32::from_bits));
     if have_camera == 0 {
-        wr(c, this, sp::SPEED, 0);
-        wr(c, this, sp::HAVE_CAMERA, 1);
+        with_splash(c, base, |m| {
+            m.camera_speed = 0.0;
+            m.camera_valid = 1;
+        });
     } else {
-        let last = Vec4::from_bits(c.bus.read128(at(this, sp::LAST_CAMERA)));
+        let last = vec4_of(read_splash(c, base, |m| m.last_camera));
         let difference = Vec4 {
             x: camera_pos.x - last.x,
             y: camera_pos.y - last.y,
@@ -297,6 +292,7 @@ pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
         let partial = VuF32::madd(partial, VuF32::ONE, squares.z);
         let sum = VuF32::madd(partial, VuF32::ONE, squares.w);
         let length = VuF32::sqrt(sum);
+        // The VU0 registers the old body leaves behind (a later spill would show them in RAM).
         vu0_scratch::set_vf(c, 3, 0b1111, difference);
         vu0_scratch::set_vf(c, 4, 0b1111, Vec4 { x: sum, ..squares });
         vu0_scratch::set_vf(c, 5, 0b1111, difference);
@@ -325,124 +321,130 @@ pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
         }
         let factor = gpf(c, -0x3900);
         let speed = (FpuF32(length.0) * rate) * factor;
-        fw(c, this, sp::SPEED, speed);
+        with_splash(c, base, |m| m.camera_speed = f32::from_bits(speed.0));
     }
 
     // A jump (teleport, camera cut): reset the effect.
-    let speed = fl(c, this, sp::SPEED);
+    let speed = read_splash(c, base, |m| FpuF32(m.camera_speed.to_bits()));
     if FpuF32(0x447a_0000).lt(speed) {
         let table = rd(c, this, sp::VTABLE);
         let delta = c.lh(at(table, 0x70));
         let target = rd(c, table, 0x74) as u32;
-        let receiver = sx((this as u32).wrapping_add(delta as u32));
+        let receiver = sx(base.wrapping_add(delta as u32));
         call(c, target, &[receiver])?;
-        wr(c, this, sp::SPEED, 0);
+        with_splash(c, base, |m| m.camera_speed = 0.0);
     }
-    c.bus
-        .write128(at(this, sp::LAST_CAMERA), camera_pos.to_bits());
+    with_splash(c, base, |m| m.last_camera = eye.map(f32::from_bits));
 
     call(c, SPLASH_EMIT_PENDING, &[this])?;
 
     // Update the drops (swap-remove dead ones).
-    let drop_count = rd(c, this, sp::DROP_COUNT);
-    if (drop_count as i64) > 0 {
-        let mut processed = 0u64;
-        let mut offset = 0u32;
-        c.f[12] = fl(c, this, sp::SPEED).0;
+    let drop_count = read_splash(c, base, |m| m.drop_count);
+    if drop_count > 0 {
+        let mut processed = 0i32;
         loop {
-            let drop = sx((this as u32).wrapping_add(sp::DROPS).wrapping_add(offset));
-            call(c, SPLASH_UPDATE_DROP, &[drop])?;
-            if c.lw(drop as u32) == 0 {
-                let count_now = rd(c, this, sp::DROP_COUNT) as u32;
-                let product = (count_now as i32).wrapping_mul(sp::DROP_BYTES as i32) as u32;
-                let source_end = (this as u32).wrapping_add(product);
-                let dest = (this as u32).wrapping_add(offset).wrapping_add(sp::DROPS);
-                let source = source_end.wrapping_sub(0x20);
-                copy_bytes(c, source, dest, sp::DROP_BYTES);
-                let count_now = rd(c, this, sp::DROP_COUNT);
-                wr(
-                    c,
-                    this,
-                    sp::DROP_COUNT,
-                    sx((count_now as u32).wrapping_sub(1)),
-                );
-            } else {
-                offset = offset.wrapping_add(sp::DROP_BYTES);
-                processed = sx((processed as u32).wrapping_add(1));
+            if !element_ok(
+                c,
+                SPLASH_UPDATE,
+                "SplashManager_Update drop",
+                processed as u32,
+            ) {
+                return Ok(0);
             }
-            let count_now = rd(c, this, sp::DROP_COUNT);
-            if !((processed as i64) < (count_now as i64)) {
+            let drop = SplashManager::drop_at(base, processed as u32);
+            c.f[12] = read_splash(c, base, |m| m.camera_speed.to_bits());
+            call(c, SPLASH_UPDATE_DROP, &[sx(drop)])?;
+            if read_drop(c, drop, |d| d.d.active) == 0 {
+                let count_now = read_splash(c, base, |m| m.drop_count);
+                let last = count_now.wrapping_sub(1) as u32;
+                if !element_ok(c, SPLASH_UPDATE, "SplashManager_Update drop", last) {
+                    return Ok(0);
+                }
+                let record = read_drop(c, SplashManager::drop_at(base, last), |d| d.d);
+                with_drop(c, drop, |d| d.d = record);
+                with_splash(c, base, |m| m.drop_count = count_now.wrapping_sub(1));
+            } else {
+                processed += 1;
+            }
+            if processed >= read_splash(c, base, |m| m.drop_count) {
                 break;
             }
-            c.f[12] = fl(c, this, sp::SPEED).0;
         }
     }
 
     // Does a crystal drip this tick?
     let mut drip_index = u64::MAX;
-    let key = (this as u32).wrapping_add(sp::CRYSTALS);
+    let key = base.wrapping_add(SplashManager::CRYSTALS);
     if ssx3_game_base::tick::frame60_due(c, key, 0) {
         let first = call(c, SPLASH_RAND_NEXT_MAIN, &[])?;
-        let rand_bits = ((first as u32 & 0x007f_ffff) | 0x3f80_0000) as u32;
-        let crystal_count = rd(c, this, sp::CRYSTAL_COUNT);
-        let chance = ((FpuF32(rand_bits) - FpuF32::ONE)
-            * FpuF32::from_i32(crystal_count as u32 as i32))
-        .div(FpuF32::from_i32(gpw(c, 0x1168) as u32 as i32));
+        let rand_bits = (first as u32 & 0x007f_ffff) | 0x3f80_0000;
+        let crystal_count = read_splash(c, base, |m| m.crystal_count);
+        let chance = ((FpuF32(rand_bits) - FpuF32::ONE) * FpuF32::from_i32(crystal_count))
+            .div(FpuF32::from_i32(gpw(c, 0x1168) as u32 as i32));
         let threshold = gpf(c, 0x1170);
-        if abi::c_lt_s(c, chance, threshold) && (crystal_count as i64) > 0 {
-            let second = call(c, SPLASH_RAND_NEXT_MAIN, &[])?;
-            let divisor = rd(c, this, sp::CRYSTAL_COUNT) as u32;
-            let _ = abi::divu(c, second as u32, divisor);
-            drip_index = c.hi[0];
+        if abi::c_lt_s(c, chance, threshold) && crystal_count > 0 {
+            let second = call(c, SPLASH_RAND_NEXT_MAIN, &[])? as u32;
+            let divisor = read_splash(c, base, |m| m.crystal_count) as u32;
+            drip_index = match second.checked_rem(divisor) {
+                Some(rest) => u64::from(rest),
+                None => {
+                    let _ = abi::divu(c, second, divisor);
+                    c.hi[0]
+                }
+            };
         }
     }
-    let crystal_count = rd(c, this, sp::CRYSTAL_COUNT);
-    if (crystal_count as i64) <= 0 {
-        return Ok(crystal_count);
+    let crystal_count = read_splash(c, base, |m| m.crystal_count);
+    if crystal_count <= 0 {
+        return Ok(sx(crystal_count as u32));
     }
 
     // Update the crystals (swap-remove dead ones).
     let scale20 = gpf(c, -0x38fc);
-    let mut position = sx((this as u32).wrapping_add(sp::CRYSTALS).wrapping_add(8));
-    let mut crystal = sx((this as u32).wrapping_add(sp::CRYSTALS));
-    let mut offset = 0u32;
-    let mut processed = 0u64;
-    c.f[12] = fl(c, this, sp::SPEED).0;
+    let mut processed = 0i32;
     loop {
-        call(c, SPLASH_UPDATE_CRYSTAL, &[crystal])?;
-        if rd(c, crystal, 4) == 0 {
-            let count = rd(c, this, sp::CRYSTAL_COUNT);
-            remove_crystal(c, this, offset, count as u32);
-        } else {
-            if drip_index == processed {
-                crystal_drip(c, this, crystal, position, scale20)?;
-            }
-            position = sx((position as u32).wrapping_add(sp::CRYSTAL_BYTES));
-            crystal = sx((crystal as u32).wrapping_add(sp::CRYSTAL_BYTES));
-            offset = offset.wrapping_add(sp::CRYSTAL_BYTES);
-            processed = sx((processed as u32).wrapping_add(1));
+        if !element_ok(
+            c,
+            SPLASH_UPDATE,
+            "SplashManager_Update crystal",
+            processed as u32,
+        ) {
+            return Ok(0);
         }
-        let count_now = rd(c, this, sp::CRYSTAL_COUNT);
-        if !((processed as i64) < (count_now as i64)) {
+        let crystal = SplashManager::crystal_at(base, processed as u32);
+        c.f[12] = read_splash(c, base, |m| m.camera_speed.to_bits());
+        call(c, SPLASH_UPDATE_CRYSTAL, &[sx(crystal)])?;
+        if read_crystal(c, crystal, |k| k.c.active) == 0 {
+            let count = read_splash(c, base, |m| m.crystal_count);
+            if !remove_crystal(c, base, processed as u32, count) {
+                return Ok(0);
+            }
+        } else {
+            if drip_index == processed as u64 {
+                crystal_drip(c, this, crystal, scale20)?;
+            }
+            processed += 1;
+        }
+        if processed >= read_splash(c, base, |m| m.crystal_count) {
             break;
         }
-        c.f[12] = fl(c, this, sp::SPEED).0;
     }
     Ok(0)
 }
 
 /// The chosen crystal drips: while under the cap (`gp+0x117c`), count the drip and, when both
-/// scaled sizes (`crystal+0x10`, `+0x14` times `gp-0x38fc`) exceed `gp+0x11a4`, add a drop at its
-/// position (`crystal + 8`) with the two scaled sizes as the range block.
-fn crystal_drip(c: &mut Cpu, this: u64, crystal: u64, position: u64, scale: FpuF32) -> R<()> {
-    let drips = rd(c, crystal, 0);
+/// scaled sizes (`size`, times `gp-0x38fc`) exceed `gp+0x11a4`, add a drop at its position
+/// (`crystal + 8`) with the two scaled sizes as the range block.
+fn crystal_drip(c: &mut Cpu, this: u64, crystal: u32, scale: FpuF32) -> R<()> {
+    let drips = read_crystal(c, crystal, |k| k.c.num_spawned);
     let limit = gpw(c, 0x117c);
-    if !((drips as i64) < (limit as i64)) {
+    if !(i64::from(drips) < limit as i64) {
         return Ok(());
     }
-    wr(c, crystal, 0, sx((drips as u32).wrapping_add(1)));
-    let width = fl(c, crystal, 0x10) * scale;
-    let height = fl(c, crystal, 0x14) * scale;
+    with_crystal(c, crystal, |k| k.c.num_spawned = drips.wrapping_add(1));
+    let size = read_crystal(c, crystal, |k| k.c.size);
+    let width = FpuF32(size[0].to_bits()) * scale;
+    let height = FpuF32(size[1].to_bits()) * scale;
     let threshold = gpf(c, 0x11a4);
     if !abi::c_lt_s(c, threshold, width) {
         return Ok(());
@@ -450,6 +452,7 @@ fn crystal_drip(c: &mut Cpu, this: u64, crystal: u64, position: u64, scale: FpuF
     if !abi::c_lt_s(c, threshold, height) {
         return Ok(());
     }
+    let position = sx(crystal.wrapping_add(8));
     with_stack(c, 0x10, |c, buffer| {
         c.sw(buffer, width.0 as u64);
         c.sw(buffer.wrapping_add(4), height.0 as u64);
@@ -458,60 +461,18 @@ fn crystal_drip(c: &mut Cpu, this: u64, crystal: u64, position: u64, scale: FpuF
     Ok(())
 }
 
-/// Moves the last crystal into the dead one's slot at `offset` (`this + 0x724 + offset`): the
-/// 0x40 bytes in 0x20-byte chunks (`ld`/`sd` when source and destination are both 8-aligned,
-/// unaligned pairs otherwise), then the last 12 bytes; decrements the crystal count.
-fn remove_crystal(c: &mut Cpu, this: u64, offset: u32, count: u32) {
-    let v0 = offset.wrapping_add(this as u32);
-    let dest = v0.wrapping_add(sp::CRYSTALS);
-    let product = (count as i32).wrapping_mul(sp::CRYSTAL_BYTES as i32) as u32;
-    let a1 = product.wrapping_add(this as u32);
-    let mut src = a1.wrapping_add(0x6d8);
-    let end = a1.wrapping_add(0x718);
-    let mut dst = dest;
-    let aligned = ((src | dest) & 7) == 0;
-    if aligned {
-        loop {
-            let q0 = c.ld(src);
-            let q1 = c.ld(src.wrapping_add(8));
-            let q2 = c.ld(src.wrapping_add(0x10));
-            let q3 = c.ld(src.wrapping_add(0x18));
-            c.sd(dst, q0);
-            c.sd(dst.wrapping_add(8), q1);
-            c.sd(dst.wrapping_add(0x10), q2);
-            c.sd(dst.wrapping_add(0x18), q3);
-            src = src.wrapping_add(0x20);
-            dst = dst.wrapping_add(0x20);
-            if src == end {
-                break;
-            }
-        }
-    } else {
-        loop {
-            for chunk in 0..4u32 {
-                let s = src.wrapping_add(8 * chunk);
-                let d = dst.wrapping_add(8 * chunk);
-                let value = load64(c, s);
-                store64(c, d, value);
-            }
-            src = src.wrapping_add(0x20);
-            dst = dst.wrapping_add(0x20);
-            if src == end {
-                break;
-            }
-        }
+/// Moves the last crystal (`count - 1`) into the dead one's slot `index`, a record copy (the
+/// source may be the slot itself), and decrements the crystal count. False when the machine
+/// halted on an index past the list.
+fn remove_crystal(c: &mut Cpu, base: u32, index: u32, count: i32) -> bool {
+    let last = count.wrapping_sub(1) as u32;
+    if !element_ok(c, SPLASH_UPDATE, "SplashManager_Update crystal", last) {
+        return false;
     }
-    let tail = load64(c, src);
-    let word = c.lw(src.wrapping_add(8));
-    store64(c, dst, tail);
-    c.sw(dst.wrapping_add(8), word);
-    let count_now = rd(c, this, sp::CRYSTAL_COUNT);
-    wr(
-        c,
-        this,
-        sp::CRYSTAL_COUNT,
-        sx((count_now as u32).wrapping_sub(1)),
-    );
+    let record = read_crystal(c, SplashManager::crystal_at(base, last), |k| k.c);
+    with_crystal(c, SplashManager::crystal_at(base, index), |k| k.c = record);
+    with_splash(c, base, |m| m.crystal_count = count.wrapping_sub(1));
+    true
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -529,8 +490,10 @@ fn remove_crystal(c: &mut Cpu, this: u64, offset: u32, count: u32) {
 /// Typed state (n43): the viewport origin comes from the owned-result core
 /// `ssx3_game_render::particle_3::ps2_graphics_man_get_viewport_value` (virtual slot `0xe0` is
 /// always that getter, see the comment at the call). The camera pair lent to
-/// `splash_render_drop`/`_crystal` stays a lent buffer (their cores take the pointer).
+/// `splash_render_drop`/`_crystal` stays a lent buffer (their cores take the pointer). The
+/// manager's counts are typed; a count past the 30-element lists halts.
 pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
+    let base = this as u32;
     if gpw(c, 0x115c) == 0 {
         return Ok(0);
     }
@@ -538,7 +501,7 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         return Ok(0);
     }
     let app = gpw(c, -0x848);
-    let view = rd(c, this, sp::VIEW);
+    let view = read_splash(c, base, |m| sx(m.view));
     let manager = rd(c, app, 0x84);
     let list = game_module_word(c, manager, |g| g.view_man);
     let current = rd(c, list, 0x14);
@@ -550,7 +513,7 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         let table = rd(c, this, sp::VTABLE);
         let delta = c.lh(at(table, 0x70));
         let target = rd(c, table, 0x74) as u32;
-        let receiver = sx((this as u32).wrapping_add(delta as u32));
+        let receiver = sx(base.wrapping_add(delta as u32));
         return call(c, target, &[receiver]);
     }
     with_stack(c, 0x20, |c, buffer| {
@@ -574,30 +537,37 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         renderer_call(c, renderer, 0x110, &[0x004f_f1a0])?;
         push_state_render(c, renderer);
         let camera = sx(buffer.wrapping_add(0x10));
-        let drop_count = rd(c, this, sp::DROP_COUNT);
-        if (drop_count as i64) > 0 {
-            let mut index = 0u32;
-            let mut drop = sx((this as u32).wrapping_add(sp::DROPS));
+        let drop_count = read_splash(c, base, |m| m.drop_count);
+        if drop_count > 0 {
+            let mut index = 0i32;
             loop {
-                call(c, SPLASH_RENDER_DROP, &[drop, camera])?;
-                index = index.wrapping_add(1);
-                let count = rd(c, this, sp::DROP_COUNT);
-                drop = sx((drop as u32).wrapping_add(sp::DROP_BYTES));
-                if !((sx(index) as i64) < (count as i64)) {
+                if !element_ok(c, SPLASH_RENDER, "SplashManager_Render drop", index as u32) {
+                    return Ok(0);
+                }
+                let drop = SplashManager::drop_at(base, index as u32);
+                call(c, SPLASH_RENDER_DROP, &[sx(drop), camera])?;
+                index += 1;
+                if index >= read_splash(c, base, |m| m.drop_count) {
                     break;
                 }
             }
         }
-        let crystal_count = rd(c, this, sp::CRYSTAL_COUNT);
-        if (crystal_count as i64) > 0 {
-            let mut index = 0u32;
-            let mut crystal = sx((this as u32).wrapping_add(sp::CRYSTALS));
+        let crystal_count = read_splash(c, base, |m| m.crystal_count);
+        if crystal_count > 0 {
+            let mut index = 0i32;
             loop {
-                call(c, SPLASH_RENDER_CRYSTAL, &[crystal, camera])?;
-                index = index.wrapping_add(1);
-                let count = rd(c, this, sp::CRYSTAL_COUNT);
-                crystal = sx((crystal as u32).wrapping_add(sp::CRYSTAL_BYTES));
-                if !((sx(index) as i64) < (count as i64)) {
+                if !element_ok(
+                    c,
+                    SPLASH_RENDER,
+                    "SplashManager_Render crystal",
+                    index as u32,
+                ) {
+                    return Ok(0);
+                }
+                let crystal = SplashManager::crystal_at(base, index as u32);
+                call(c, SPLASH_RENDER_CRYSTAL, &[sx(crystal), camera])?;
+                index += 1;
+                if index >= read_splash(c, base, |m| m.crystal_count) {
                     break;
                 }
             }
@@ -1028,9 +998,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{self, Rng, fakes};
+    use crate::difftest::{self, Rng, fakes, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_game_base::hud::Hud1P;
+    use ssx3_game_base::splash::{SplashCrystal, SplashDrop};
     use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
@@ -1633,6 +1604,18 @@ mod tests {
 
     // ----- cSplashManager_Update fixture ----------------------------------------------------
 
+    /// Half the seeds hold the manager head and its live elements typed (their blocks stale), so
+    /// a raw access of the typed words in the update or render shows.
+    fn stale_splash(c: &mut Cpu, r: &mut Rng, drops: u32, crystals: u32) {
+        maybe_stale::<SplashManager>(c, r, SPLASH);
+        for i in 0..drops {
+            maybe_stale::<SplashDrop>(c, r, SplashManager::drop_at(SPLASH, i));
+        }
+        for j in 0..crystals {
+            maybe_stale::<SplashCrystal>(c, r, SplashManager::crystal_at(SPLASH, j));
+        }
+    }
+
     fn splash_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let gp = c.g[GP][0] as u32;
         let view = if seed % 17 == 16 {
@@ -1713,7 +1696,7 @@ mod tests {
         );
         c.bus.write32(gp.wrapping_add((0x117c) as u32), 5);
         put_f(c, gp.wrapping_add((0x11a4) as u32), 4.0);
-        let _ = r;
+        stale_splash(c, r, drops, crystals);
     }
 
     fn setup_splash_update(c: &mut Cpu, seed: u32) {
@@ -1775,6 +1758,7 @@ mod tests {
             fill_random(c, &mut r, SPLASH + 0x1c + 0x3c * i, 0x3c);
             fill_random(c, &mut r, SPLASH + 0x724 + 0x4c * i, 0x4c);
         }
+        stale_splash(c, &mut r, drops, crystals);
         c.bus.write32(RENDERER2 + 0xe84, STATE2 + 4);
         fill_random(c, &mut r, STATE2, 0x80);
         c.bus.write32(RENDERER2 + 0x10d8, RVT2);

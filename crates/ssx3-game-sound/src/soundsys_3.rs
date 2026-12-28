@@ -19,6 +19,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -42,7 +43,9 @@ const SPEECH_STOP_INSTANCE: u32 = 0x002b_11b0;
 
 /// `SSXAudioSystem`: the speech system base, `mLine8492Played` and `mChoiceLineFirstTime`.
 const SYS_SPEECH: u32 = 0x5560;
+#[cfg(test)]
 const SYS_LINE_8492_PLAYED: u32 = 0x5780;
+#[cfg(test)]
 const SYS_CHOICE_LINE_FIRST_TIME: u32 = 0x5794;
 /// The speech post-hook function pointer (`gp + 0x173c`, `SPCH_QueueEvent`).
 const GP_SPEECH_POST: u32 = 0x173c;
@@ -51,10 +54,6 @@ const GP_SPEECH_POST: u32 = 0x173c;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn gp(c: &Cpu, off: u32) -> u32 {
@@ -201,12 +200,12 @@ pub fn ssx_audio_system_dj_say_212c(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = 0;
     if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x212c, 0, 0xa, 0, 0])? != 0 {
         let language = gcall(c, GET_LANGUAGE_MASK, [this])?;
-        let played = rd32(c, this.wrapping_add(SYS_LINE_8492_PLAYED));
+        let played = read_audio(c, this, |a| a.line_8492_played) as u32;
         let id = gcall(c, SPCH_MAKE_ID, [1, 0, 0x212c])?;
         let post = post_hook(c);
         gcall(c, post, [id, 2, language, played])?;
     }
-    wr32(c, this.wrapping_add(SYS_LINE_8492_PLAYED), 1);
+    with_audio(c, this, |a| a.line_8492_played = 1);
     Ok(())
 }
 
@@ -276,10 +275,10 @@ pub fn ssx_audio_system_dj_say20e5(c: &mut Cpu, this: u32, choice: u64, language
         return Ok(());
     }
     let language_mask = gcall(c, GET_LANGUAGE_MASK, [this])?;
-    let pending = rd32(c, this.wrapping_add(SYS_CHOICE_LINE_FIRST_TIME));
+    let pending = read_audio(c, this, |a| a.choice_line_first_time) as u32;
     let voice_index = if choice != 0 { 1 } else { 2 };
     if pending != 0 {
-        wr32(c, this.wrapping_add(SYS_CHOICE_LINE_FIRST_TIME), 0);
+        with_audio(c, this, |a| a.choice_line_first_time = 0);
     }
     let language_index = if language != 0 { 2 } else { 1 };
     let id = gcall(c, SPCH_MAKE_ID, [1, 0, 0x20e5])?;

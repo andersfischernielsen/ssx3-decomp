@@ -15,10 +15,14 @@ use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, BANK_MONITOR, MemberFn, read_audio_base, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,17 +45,22 @@ const SYS_SOUND: u32 = 0x118;
 /// The sound object: its bank monitor, the monitor's stop flag and timers, the pause flag and
 /// the instance array.
 const SOUND_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const SOUND_TIMERS_STOPPED: u32 = 0x26c;
 const SOUND_TIMERS: u32 = 0x270;
+#[cfg(test)]
 const SOUND_PAUSED: u32 = 0xac0;
+#[cfg(test)]
 const SOUND_INSTANCES: u32 = 0xac4;
 
-/// `BankMonitorInstance`: record size, count and the per-frame callback.
+/// `BankMonitorInstance`: record size, count and (for the fixtures) the per-frame callback.
 const INSTANCE_SIZE: u32 = 0xc0;
 const INSTANCE_COUNT: u32 = 64;
+#[cfg(test)]
 const INSTANCE_CALLBACK: u32 = 0xa8;
 
 /// `BankMonitor`: the number of timers being added, the timers and the vtable pointer.
+#[cfg(test)]
 const MONITOR_ADDING: u32 = 0x90;
 const MONITOR_TIMERS: u32 = 0x98;
 const MONITOR_VTABLE: u32 = 0x8d8;
@@ -98,6 +107,41 @@ fn sound_object(c: &mut Cpu, sys: u32) -> u32 {
     rd32(c, holder)
 }
 
+/// A pointer to a member function as the game stores it: the `this` delta, the index half and
+/// the function word (its low half is the vptr offset of a virtual one).
+struct Member {
+    /// The delta, sign-extended.
+    delta: u32,
+    /// The index half, sign-extended.
+    index: u64,
+    /// The function word, sign-extended as the game holds it.
+    func: u64,
+    /// The low half of the function word, sign-extended.
+    vptr_offset: u32,
+}
+
+impl Member {
+    /// The record at `member` in guest memory.
+    fn raw(c: &mut Cpu, member: u32) -> Member {
+        let func_at = member.wrapping_add(MEMBER_FUNC);
+        Member {
+            delta: c.lh(member) as u32,
+            index: c.lh(member.wrapping_add(MEMBER_INDEX)),
+            func: c.lw(func_at),
+            vptr_offset: c.lh(func_at) as u32,
+        }
+    }
+
+    fn typed(m: &MemberFn) -> Member {
+        Member {
+            delta: m.delta as i32 as u32,
+            index: m.index as i64 as u64,
+            func: sx(m.pfn),
+            vptr_offset: m.pfn as u16 as i16 as i32 as u32,
+        }
+    }
+}
+
 /// A resolved pointer to a member function.
 struct MemberTarget {
     /// The adjusted `this`.
@@ -110,26 +154,87 @@ struct MemberTarget {
     delta: u64,
 }
 
-/// Resolve the pointer to member at `member` for `owner`. `index` is its index half: negative
+/// Resolve the pointer to member `member` for `owner`. Its `index` is the index half: negative
 /// for a plain function, otherwise the one-based slot of the vtable at `owner + vptr_offset`.
 /// The slot's own delta is added to the pointer's.
-fn member_target(c: &mut Cpu, member: u32, index: u64, owner: u32) -> MemberTarget {
-    let func_at = member.wrapping_add(MEMBER_FUNC);
+fn member_target(c: &mut Cpu, member: &Member, owner: u32) -> MemberTarget {
+    let index = member.index;
     let (func, slot) = if (index as i64) < 0 {
-        (c.lw(func_at), None)
+        (member.func, None)
     } else {
-        let vptr_offset = c.lh(func_at) as u32;
-        let table = rd32(c, owner.wrapping_add(vptr_offset));
+        // The owner may be the typed audio system: peek the word.
+        let at = owner.wrapping_add(member.vptr_offset);
+        let table = c.peek_at(&[at], |c| rd32(c, at));
         let slot = c.ld(table.wrapping_add((index as u32) << 3).wrapping_sub(8));
         (((slot as i64) >> 32) as u64, Some(slot))
     };
     let slot_delta = slot.map_or(0, |slot| slot as i16 as u32);
-    let delta = (c.lh(member) as u32).wrapping_add(slot_delta);
+    let delta = member.delta.wrapping_add(slot_delta);
     MemberTarget {
         this: sx(owner.wrapping_add(delta)),
         func,
         slot,
         delta: sx(delta),
+    }
+}
+
+// --- Timers in the audio system. ---------------------------------------------------------------
+
+/// The first timer of the audio system `sys`.
+const SYS_TIMERS: u32 = BANK_MONITOR + MONITOR_TIMERS;
+
+/// The array index of the timer at `timer` when it is one of `sys`'s 48 (any other address is a
+/// timer outside the audio system: a fixture's, read as guest bytes).
+fn timer_slot(sys: u32, timer: u32) -> Option<usize> {
+    let off = timer.wrapping_sub(sys.wrapping_add(SYS_TIMERS));
+    (off.is_multiple_of(TIMER_SIZE) && off / TIMER_SIZE < TIMER_COUNT)
+        .then_some((off / TIMER_SIZE) as usize)
+}
+
+/// One word of a timer.
+#[derive(Clone, Copy)]
+enum TimerWord {
+    Active,
+    Period,
+    Left,
+}
+
+fn timer_word(c: &mut Cpu, sys: u32, timer: u32, word: TimerWord) -> u32 {
+    match timer_slot(sys, timer) {
+        Some(i) => read_audio_base(c, sys, 0, |a| {
+            let t = &a.monitor_instance[i];
+            match word {
+                TimerWord::Active => t.enabled,
+                TimerWord::Period => t.count_reset,
+                TimerWord::Left => t.countdown,
+            }
+        }) as u32,
+        None => {
+            let at = match word {
+                TimerWord::Active => TIMER_ACTIVE,
+                TimerWord::Period => TIMER_PERIOD,
+                TimerWord::Left => TIMER_LEFT,
+            };
+            rd32(c, timer.wrapping_add(at))
+        }
+    }
+}
+
+fn set_timer_left(c: &mut Cpu, sys: u32, timer: u32, left: u32) {
+    match timer_slot(sys, timer) {
+        Some(i) => with_audio_base(c, sys, 0, |a| a.monitor_instance[i].countdown = left as i32),
+        None => c.sw(timer.wrapping_add(TIMER_LEFT), sx(left)),
+    }
+}
+
+/// The callback of a timer.
+fn timer_member(c: &mut Cpu, sys: u32, timer: u32) -> Member {
+    match timer_slot(sys, timer) {
+        Some(i) => {
+            let m = read_audio_base(c, sys, 0, |a| a.monitor_instance[i].callback);
+            Member::typed(&m)
+        }
+        None => Member::raw(c, timer.wrapping_add(TIMER_CALLBACK)),
     }
 }
 
@@ -154,13 +259,10 @@ pub fn ssx_audio_system_update_bank_monitor_instance(
         if free != 0 || !FpuF32::ZERO.lt(dt) {
             return Ok(free);
         }
-        // The callback record is resolved from guest bytes below: write the typed view back
-        // first (the instance stays typed).
-        c.sync_object(inst as u32);
-        let callback = (inst as u32).wrapping_add(INSTANCE_CALLBACK);
-        let index = c.lh(callback.wrapping_add(MEMBER_INDEX));
-        if index != 0 {
-            let m = member_target(c, callback, index, sys as u32);
+        let callback = c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.callback);
+        let member = Member::typed(&callback);
+        if member.index != 0 {
+            let m = member_target(c, &member, sys as u32);
             c.f[12] = dt.0;
             // As in the game, a2 holds the function's address during the call, and v0 the delta.
             c.g[V0][0] = m.delta;
@@ -188,12 +290,12 @@ pub fn ssx_audio_system_update_bank_monitor_instance(
 pub fn ssx_audio_system_update_bank_monitor(c: &mut Cpu, sys: u64, dt: FpuF32) -> R<u64> {
     with_stack(c, 0x50, |c| {
         let sound = sound_object(c, sys as u32);
-        let paused = rd32(c, sound.wrapping_add(SOUND_PAUSED)) != 0;
+        let paused = read_audio_base(c, sound, BANK_MANAGER, |a| a.bank_monitor_paused) != 0;
         let dt = if paused { FpuF32::ZERO } else { dt };
         let mut last = 0;
         for i in 0..INSTANCE_COUNT {
             let sound = sound_object(c, sys as u32);
-            let instances = rd32(c, sound.wrapping_add(SOUND_INSTANCES));
+            let instances = read_audio_base(c, sound, BANK_MANAGER, |a| a.bank_monitor_instance);
             let inst = instances.wrapping_add(i * INSTANCE_SIZE);
             c.f[12] = dt.0;
             last = call_words(c, UPDATE_BANK_MONITOR_INSTANCE, &[sx(inst), sys])?;
@@ -214,17 +316,17 @@ pub fn ssx_audio_system_update_bank_monitor(c: &mut Cpu, sys: u64, dt: FpuF32) -
 pub fn bank_monitor_timer_update(c: &mut Cpu, timer: u64, sys: u32) -> R<u64> {
     let t = timer as u32;
     with_stack(c, 0x20, |c| {
-        if rd32(c, t.wrapping_add(TIMER_ACTIVE)) == 0 {
+        if timer_word(c, sys, t, TimerWord::Active) == 0 {
             return Ok(0);
         }
-        let left = rd32(c, t.wrapping_add(TIMER_LEFT)).wrapping_sub(TICK_MS);
-        c.sw(t.wrapping_add(TIMER_LEFT), sx(left));
+        let left = timer_word(c, sys, t, TimerWord::Left).wrapping_sub(TICK_MS);
+        set_timer_left(c, sys, t, left);
         if left as i32 >= FIRE_BELOW_MS {
             return Ok(sx(left));
         }
-        let callback = t.wrapping_add(TIMER_CALLBACK);
-        let index = c.lh(callback.wrapping_add(MEMBER_INDEX));
-        let m = member_target(c, callback, index, sys);
+        let member = timer_member(c, sys, t);
+        let index = member.index;
+        let m = member_target(c, &member, sys);
         // As in the game, a2 and a3 hold the index and the function, t0 the vtable slot of a
         // virtual callback (a plain one gets it as it came), and v0 the delta: a callback that
         // sets no result answers with it.
@@ -237,9 +339,9 @@ pub fn bank_monitor_timer_update(c: &mut Cpu, timer: u64, sys: u32) -> R<u64> {
             // The kill leaves v0, so the callback's answer is still there after it.
             return call_words(c, TIMER_KILL, &[timer]);
         }
-        let left = rd32(c, t.wrapping_add(TIMER_LEFT));
-        let left = left.wrapping_add(rd32(c, t.wrapping_add(TIMER_PERIOD)));
-        c.sw(t.wrapping_add(TIMER_LEFT), sx(left));
+        let left = timer_word(c, sys, t, TimerWord::Left);
+        let left = left.wrapping_add(timer_word(c, sys, t, TimerWord::Period));
+        set_timer_left(c, sys, t, left);
         Ok(sx(left))
     })
 }
@@ -253,7 +355,7 @@ pub fn bank_monitor_timer_update(c: &mut Cpu, timer: u64, sys: u32) -> R<u64> {
 pub fn ssx_audio_system_update_timers(c: &mut Cpu, sys: u64) -> R<u64> {
     with_stack(c, 0x40, |c| {
         let sound = sound_object(c, sys as u32);
-        let stopped = rd32(c, sound.wrapping_add(SOUND_TIMERS_STOPPED));
+        let stopped = read_audio_base(c, sound, BANK_MANAGER, |a| a.monitor_paused) as u32;
         if stopped != 0 {
             return Ok(sx(stopped));
         }
@@ -304,10 +406,13 @@ pub fn bank_monitor_add_timer(
     arg3: u64,
     arg4: u64,
 ) -> R<u64> {
-    let adding = (this as u32).wrapping_add(MONITOR_ADDING);
+    let monitor = this as u32;
     with_stack(c, 0xa0, |c| {
-        let count = sx(rd32(c, adding).wrapping_add(1));
-        c.sw(adding, count);
+        let adding = read_audio_base(c, monitor, BANK_MONITOR, |a| a.monitor_re_entry_check);
+        let count = sx((adding as u32).wrapping_add(1));
+        with_audio_base(c, monitor, BANK_MONITOR, |a| {
+            a.monitor_re_entry_check = count as i32
+        });
         let slot = call_words(c, FIND_FREE_TIMER, &[this, count])?;
         if slot as i64 >= 0 {
             let timer = (this as u32)
@@ -316,8 +421,11 @@ pub fn bank_monitor_add_timer(
             let args = [sx(timer), period, callback, arg0, arg1, arg2, arg3, arg4];
             call_words(c, TIMER_SET, &args)?;
         }
-        let count = rd32(c, adding).wrapping_sub(1);
-        c.sw(adding, sx(count));
+        let adding = read_audio_base(c, monitor, BANK_MONITOR, |a| a.monitor_re_entry_check);
+        let count = (adding as u32).wrapping_sub(1);
+        with_audio_base(c, monitor, BANK_MONITOR, |a| {
+            a.monitor_re_entry_check = count as i32
+        });
         Ok(slot)
     })
 }

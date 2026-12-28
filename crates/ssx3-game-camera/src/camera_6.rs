@@ -33,6 +33,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
+use ssx3_game_base::replay::read_replay;
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,6 +87,7 @@ const APP_GAME: u32 = 0x84;
 const APP_PADS: u32 = 0xb0;
 #[cfg(test)]
 const GAME_PLAYERS: u32 = 0x28;
+#[cfg(test)]
 const PLAYERS_PAD_INDEX: u32 = 0x28;
 #[cfg(test)]
 const GAME_CAMERAS: u32 = 0x84;
@@ -581,8 +583,8 @@ pub fn manual_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, GATHER_RIDER_STATE, [this, buf])?;
         let app = rd32(c, SSX_APP);
         let game = rd32(c, app + APP_GAME);
-        let players = c.read_object::<GameModule, _>(game, |g| g.replay);
-        let index = rd32(c, players + PLAYERS_PAD_INDEX);
+        let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
+        let index = read_replay(c, replay, |r| r.pad_num);
         let input = rd32(c, app.wrapping_add(index << 2).wrapping_add(APP_PADS));
         let turn_x = input_value(c, input, 0xbe)?;
         let tilt = input_value(c, input, 0xbf)?;
@@ -1424,6 +1426,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// Chase algorithm offsets: the look-at target, the owner rig and the eye.
@@ -1470,7 +1473,9 @@ mod tests {
     const CAM0: u32 = DATA + 0x2300;
     const CTL: u32 = DATA + 0x2400;
     const INPUT: u32 = DATA + 0x2500;
-    const P1: u32 = DATA + 0x2600;
+    /// The replay (the player table's `+0x28` is its pad index): its 0x688 bytes lie clear of
+    /// the rig and the vtables.
+    const P1: u32 = DATA + 0x5800;
     /// The output pose, the rider camera target, its rider and the rider's state.
     const OUT: u32 = DATA + 0x3000;
     const TARGET: u32 = DATA + 0x3400;
@@ -1996,7 +2001,7 @@ mod tests {
             a_manual_chase_camera_algorithm_update,
             0x0016_04b8,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 tables(c, r);
                 put32(c, GAME_GP - 0x848, APP);
                 put32(c, APP + APP_GAME, GAME);
@@ -2019,6 +2024,10 @@ mod tests {
                     put32(c, g, v);
                 }
                 args(c, &[OBJ]);
+                // Half the seeds adopt the replay after its last raw write.
+                if seed % 2 == 1 {
+                    adopt_replay(c, P1);
+                }
             },
         );
     }

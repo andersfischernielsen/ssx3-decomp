@@ -8,9 +8,9 @@
 //! six positive per-axis turning times `(Force / (v - Force) - B) * 1/(2*A)`, clamping the
 //! drag time to the drag maximum.
 //!
-//! The descriptor stays at the real `tParticleEmitter` layout (`+0x00`..`+0xe0`) and the bounds
-//! stay at `bb` (`min` at `+0`, `max` at `+0x10`); only the bounding box x/y/z lanes are ever
-//! updated after the initial quad stores. The `gp`-relative drag constants are read from guest
+//! The descriptor is read through the typed `ParticleEmitter`; the box is built as a Rust value
+//! (`compute_desc_bounds_value`, `[min, max]`) and the adapter stores the two quads at `bb`
+//! (`min` at `+0`, `max` at `+0x10`); only the box's x/y/z lanes are ever widened after `boxInit`. The `gp`-relative drag constants are read from guest
 //! memory at the exact addresses the old body loads (the unrolled copies at `gp-0x2868`..
 //! `gp-0x2814`); the fixtures seed them with independent values so every read stays checked.
 //!
@@ -29,21 +29,34 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::read_particle_emitter;
 
 // --- Guest constants and field offsets. --------------------------------------------------------
 
-/// `tParticleEmitter` layout (`include/render/particle.h`).
+/// `tParticleEmitter` offsets, used by the fixtures (the typed struct names the fields).
+#[cfg(test)]
 const EMITTER_NUM_PARTICLES: u32 = 0x00;
+#[cfg(test)]
 const EMITTER_LIFE_R: u32 = 0x14;
+#[cfg(test)]
 const EMITTER_LIFE_0: u32 = 0x1c;
+#[cfg(test)]
 const EMITTER_FORCE: u32 = 0x60;
+#[cfg(test)]
 const EMITTER_V0: u32 = 0x70;
+#[cfg(test)]
 const EMITTER_VR0: u32 = 0x80;
+#[cfg(test)]
 const EMITTER_VR1: u32 = 0x90;
+#[cfg(test)]
 const EMITTER_VR2: u32 = 0xa0;
+#[cfg(test)]
 const EMITTER_X0: u32 = 0xb0;
+#[cfg(test)]
 const EMITTER_XR0: u32 = 0xc0;
+#[cfg(test)]
 const EMITTER_XR1: u32 = 0xd0;
+#[cfg(test)]
 const EMITTER_XI: u32 = 0xe0;
 
 /// `tBoundBox` layout: min at `+0`, max at `+0x10`; each is a `t4Vector` (x, y, z, w).
@@ -87,14 +100,6 @@ fn rd_fpu(c: &mut Cpu, at: u32) -> FpuF32 {
     FpuF32(c.bus.read32(at))
 }
 
-fn wr_fpu(c: &mut Cpu, at: u32, v: FpuF32) {
-    c.bus.write32(at, v.0);
-}
-
-fn rd_vec(c: &mut Cpu, at: u32) -> Vec4 {
-    Vec4::from_bits(c.bus.read128(at))
-}
-
 fn wr_vec(c: &mut Cpu, at: u32, v: Vec4) {
     c.bus.write128(at, v.to_bits());
 }
@@ -128,36 +133,8 @@ fn vscale(v: Vec4, s: FpuF32) -> Vec4 {
     }
 }
 
-/// One conditional minimum update (`c.lt.s new, old` then `swc1`).
-fn lane_min(c: &mut Cpu, base: u32, off: u32, new: VuF32) {
-    let at = base.wrapping_add(off);
-    let old = rd_fpu(c, at);
-    if FpuF32(new.0).lt(old) {
-        wr_fpu(c, at, FpuF32(new.0));
-    }
-}
-
-/// One conditional maximum update (`c.lt.s old, new` then `swc1`).
-fn lane_max(c: &mut Cpu, base: u32, off: u32, new: VuF32) {
-    let at = base.wrapping_add(off);
-    let old = rd_fpu(c, at);
-    if old.lt(FpuF32(new.0)) {
-        wr_fpu(c, at, FpuF32(new.0));
-    }
-}
-
-/// `boxAdd_D500(bb, p)`: widen the guest box's x/y/z lanes; its w lanes stay from `boxInit`.
-fn box_add_guest(c: &mut Cpu, bb: u32, p: Vec4) {
-    lane_min(c, bb.wrapping_add(BOX_MIN), 0, p.x);
-    lane_min(c, bb.wrapping_add(BOX_MIN), 4, p.y);
-    lane_min(c, bb.wrapping_add(BOX_MIN), 8, p.z);
-    lane_max(c, bb, BOX_MAX, p.x);
-    lane_max(c, bb, BOX_MAX + 4, p.y);
-    lane_max(c, bb, BOX_MAX + 8, p.z);
-}
-
-/// `boxAdd_D500` on the Rust-owned velocity box (the old body kept it on its stack).
-fn box_add_local(min: &mut Vec4, max: &mut Vec4, p: Vec4) {
+/// `boxAdd_D500`: widen a box's x/y/z lanes; its w lanes stay from `boxInit`.
+fn box_add(min: &mut Vec4, max: &mut Vec4, p: Vec4) {
     if FpuF32(p.x.0).lt(FpuF32(min.x.0)) {
         min.x = p.x;
     }
@@ -185,20 +162,19 @@ fn set_last(last: &mut VuLast, a: Vec4, b: Vec4) -> Vec4 {
     p
 }
 
-fn add_guest_point(c: &mut Cpu, bb: u32, a: Vec4, b: Vec4, last: &mut VuLast) {
+fn add_point(min: &mut Vec4, max: &mut Vec4, a: Vec4, b: Vec4, last: &mut VuLast) {
     let p = set_last(last, a, b);
-    box_add_guest(c, bb, p);
+    box_add(min, max, p);
 }
 
-fn add_local_point(min: &mut Vec4, max: &mut Vec4, a: Vec4, b: Vec4, last: &mut VuLast) {
-    let p = set_last(last, a, b);
-    box_add_local(min, max, p);
+fn add_box(bx: &mut [Vec4; 2], a: Vec4, b: Vec4, last: &mut VuLast) {
+    let [min, max] = bx;
+    add_point(min, max, a, b, last);
 }
 
 /// One `ADD_TRAJECTORY_D500` corner: `(base + Force*t) + delta*drag`.
 fn add_corner(
-    c: &mut Cpu,
-    bb: u32,
+    bx: &mut [Vec4; 2],
     base: Vec4,
     force: Vec4,
     t: FpuF32,
@@ -209,13 +185,12 @@ fn add_corner(
     let ft = vscale(force, t);
     let a = vadd(base, ft);
     let b = vscale(delta, drag);
-    add_guest_point(c, bb, a, b, last);
+    add_box(bx, a, b, last);
 }
 
 /// `ADD_TRAJECTORY_D500`: the four corners over `start.Min`/`start.Max` and `deltaMax`/`deltaMin`.
 fn add_trajectory(
-    c: &mut Cpu,
-    bb: u32,
+    bx: &mut [Vec4; 2],
     start_min: Vec4,
     start_max: Vec4,
     force: Vec4,
@@ -225,10 +200,10 @@ fn add_trajectory(
     drag: FpuF32,
     last: &mut VuLast,
 ) {
-    add_corner(c, bb, start_min, force, t, delta_max, drag, last);
-    add_corner(c, bb, start_min, force, t, delta_min, drag, last);
-    add_corner(c, bb, start_max, force, t, delta_max, drag, last);
-    add_corner(c, bb, start_max, force, t, delta_min, drag, last);
+    add_corner(bx, start_min, force, t, delta_max, drag, last);
+    add_corner(bx, start_min, force, t, delta_min, drag, last);
+    add_corner(bx, start_max, force, t, delta_max, drag, last);
+    add_corner(bx, start_max, force, t, delta_min, drag, last);
 }
 
 /// Clamp one turning time to its drag maximum and evaluate `drag = td * (td*A + B)`.
@@ -254,63 +229,91 @@ fn turn_drag(
 
 // --- Emitter_ComputeDescBounds (0x36d500). -----------------------------------------------------
 
+/// The descriptor fields the bounds read, as the old body loaded them.
+struct DescIn {
+    num_particles: i32,
+    life_r: f32,
+    life0: f32,
+    quads: [[f32; 4]; 9],
+}
+
+fn vec4_of(v: [f32; 4]) -> Vec4 {
+    let b = |x: f32| VuF32(x.to_bits());
+    Vec4 {
+        x: b(v[0]),
+        y: b(v[1]),
+        z: b(v[2]),
+        w: b(v[3]),
+    }
+}
+
+fn quad_of(v: Vec4) -> [f32; 4] {
+    [v.x, v.y, v.z, v.w].map(|x| f32::from_bits(x.0))
+}
+
 /// `void tParticleEmitter::calcBoundBox(tBoundBox* bb)` (0x36d500): compute the emitter's
-/// world-space spawn, velocity and drag-trajectory bounding box into `bb`.
+/// world-space spawn, velocity and drag-trajectory bounding box into `bb`. The box writes stay
+/// raw: the value core returns `[min, max]`, this writes the two quads.
 pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
+    let [min, max] = compute_desc_bounds_value(c, desc);
+    wr_vec(c, bb.wrapping_add(BOX_MAX), vec4_of(max));
+    wr_vec(c, bb.wrapping_add(BOX_MIN), vec4_of(min));
+}
+
+/// The bounds of the descriptor at `d` as `[min, max]` (x/y/z lanes widened over the spawn,
+/// velocity and trajectory corners; w lanes from the spawn corner). Reads the typed emitter and
+/// the `gp` drag constants; leaves the old VF3/VF4/VF5 leftovers in the VU0 scratch.
+pub fn compute_desc_bounds_value(c: &mut Cpu, d: u32) -> [[f32; 4]; 2] {
+    let e = read_particle_emitter(c, d, |e| DescIn {
+        num_particles: e.num_particles,
+        life_r: e.life_r,
+        life0: e.life0,
+        quads: [e.force, e.v0, e.vr0, e.vr1, e.vr2, e.x0, e.xr0, e.xr1, e.xi],
+    });
     // Life0 + LifeR against Life0 + 2*LifeR, with the tie taking the second.
-    let life_r = rd_fpu(c, desc.wrapping_add(EMITTER_LIFE_R));
-    let life_0 = rd_fpu(c, desc.wrapping_add(EMITTER_LIFE_0));
+    let life_r = FpuF32(e.life_r.to_bits());
+    let life_0 = FpuF32(e.life0.to_bits());
     let twice_life_r = life_r + life_r;
     let life_a = life_0 + life_r;
     let life_b = life_0 + twice_life_r;
     let life = if life_b.lt(life_a) { life_a } else { life_b };
 
-    let force = rd_vec(c, desc.wrapping_add(EMITTER_FORCE));
-    let v0 = rd_vec(c, desc.wrapping_add(EMITTER_V0));
-    let vr0 = rd_vec(c, desc.wrapping_add(EMITTER_VR0));
-    let vr1 = rd_vec(c, desc.wrapping_add(EMITTER_VR1));
-    let vr2 = rd_vec(c, desc.wrapping_add(EMITTER_VR2));
-    let x0 = rd_vec(c, desc.wrapping_add(EMITTER_X0));
-    let xr0 = rd_vec(c, desc.wrapping_add(EMITTER_XR0));
-    let xr1 = rd_vec(c, desc.wrapping_add(EMITTER_XR1));
-    let xi = rd_vec(c, desc.wrapping_add(EMITTER_XI));
+    let [force, v0, vr0, vr1, vr2, x0, xr0, xr1, xi] = e.quads.map(vec4_of);
 
     let two = FpuF32(0x4000_0000);
     let mut last: VuLast = [Vec4::default(); 3];
 
     // Spawn box: boxInit(X0 + Xr0 + Xr1), then the remaining seven corners.
     let spawn0 = vadd(vadd(x0, xr0), xr1);
-    wr_vec(c, bb.wrapping_add(BOX_MAX), spawn0);
-    wr_vec(c, bb.wrapping_add(BOX_MIN), spawn0);
+    let mut bx = [spawn0, spawn0];
 
     let a = vadd(x0, vscale(xr0, two));
-    add_guest_point(c, bb, a, xr1, &mut last);
+    add_box(&mut bx, a, xr1, &mut last);
 
     let a = vadd(x0, xr0);
     let b = vscale(xr1, two);
-    add_guest_point(c, bb, a, b, &mut last);
+    add_box(&mut bx, a, b, &mut last);
 
     let a = vadd(x0, vscale(xr0, two));
     let b = vscale(xr1, two);
-    add_guest_point(c, bb, a, b, &mut last);
+    add_box(&mut bx, a, b, &mut last);
 
-    let count = FpuF32::from_i32(c.bus.read32(desc.wrapping_add(EMITTER_NUM_PARTICLES)) as i32);
+    let count = FpuF32::from_i32(e.num_particles);
 
     let base = vadd(vadd(x0, vscale(xr0, two)), xr1);
     let b = vscale(xi, count);
-    add_guest_point(c, bb, base, b, &mut last);
+    add_box(&mut bx, base, b, &mut last);
 
     let base = vadd(vadd(x0, xr0), vscale(xr1, two));
     let b = vscale(xi, count);
-    add_guest_point(c, bb, base, b, &mut last);
+    add_box(&mut bx, base, b, &mut last);
 
     let base = vadd(vadd(x0, vscale(xr0, two)), vscale(xr1, two));
     let b = vscale(xi, count);
-    add_guest_point(c, bb, base, b, &mut last);
+    add_box(&mut bx, base, b, &mut last);
 
     // The spawn box is the trajectory start box (`start` on the old stack).
-    let start_min = rd_vec(c, bb.wrapping_add(BOX_MIN));
-    let start_max = rd_vec(c, bb.wrapping_add(BOX_MAX));
+    let [start_min, start_max] = bx;
 
     // Velocity box: V0 + Vr0*r1 + Vr1*r2 + Vr2*r3, eight corners in the old order.
     let vel0 = vadd(vadd(vadd(v0, vr0), vr1), vr2);
@@ -318,29 +321,29 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
     let mut vel_max = vel0;
 
     let a = vadd(vadd(v0, vscale(vr0, two)), vr1);
-    add_local_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
 
     let a = vadd(vadd(v0, vr0), vscale(vr1, two));
-    add_local_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
 
     let a = vadd(vadd(v0, vr0), vr1);
     let b = vscale(vr2, two);
-    add_local_point(&mut vel_min, &mut vel_max, a, b, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, b, &mut last);
 
     let a = vadd(vadd(v0, vscale(vr0, two)), vscale(vr1, two));
-    add_local_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, vr2, &mut last);
 
     let a = vadd(vadd(v0, vscale(vr0, two)), vr1);
     let b = vscale(vr2, two);
-    add_local_point(&mut vel_min, &mut vel_max, a, b, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, b, &mut last);
 
     let a = vadd(vadd(v0, vr0), vscale(vr1, two));
     let b = vscale(vr2, two);
-    add_local_point(&mut vel_min, &mut vel_max, a, b, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, b, &mut last);
 
     let a = vadd(vadd(v0, vscale(vr0, two)), vscale(vr1, two));
     let b = vscale(vr2, two);
-    add_local_point(&mut vel_min, &mut vel_max, a, b, &mut last);
+    add_point(&mut vel_min, &mut vel_max, a, b, &mut last);
 
     // Trajectory extents from the velocity box.
     let delta_max = vsub(force, vel_max);
@@ -354,7 +357,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
     let life_td = life.min(life_tmax);
     let life_drag = life_td * (life_td * life_drag_a + life_drag_b);
     add_trajectory(
-        c, bb, start_min, start_max, force, delta_max, delta_min, life, life_drag, &mut last,
+        &mut bx, start_min, start_max, force, delta_max, delta_min, life, life_drag, &mut last,
     );
 
     // The six per-axis turning times: (Force / (v - Force) - B) * 1/(2*A).
@@ -379,7 +382,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
     if FpuF32::ZERO.lt(tx0) {
         let (td, drag) = turn_drag(c, gp, tx0, GP_TX0_TMAX, GP_TX0_A, None, turn_b);
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
     if FpuF32::ZERO.lt(tx1) {
@@ -393,7 +396,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
             FpuF32::ZERO,
         );
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
     if FpuF32::ZERO.lt(ty0) {
@@ -407,7 +410,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
             FpuF32::ZERO,
         );
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
     if FpuF32::ZERO.lt(ty1) {
@@ -421,7 +424,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
             FpuF32::ZERO,
         );
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
     if FpuF32::ZERO.lt(tz0) {
@@ -435,7 +438,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
             FpuF32::ZERO,
         );
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
     if FpuF32::ZERO.lt(tz1) {
@@ -449,7 +452,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
             FpuF32::ZERO,
         );
         add_trajectory(
-            c, bb, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
+            &mut bx, start_min, start_max, force, delta_max, delta_min, td, drag, &mut last,
         );
     }
 
@@ -457,6 +460,7 @@ pub fn emitter_compute_desc_bounds(c: &mut Cpu, desc: u32, bb: u32) {
     vu0_scratch::set_vf(c, VF_OP_A, 0b1111, last[0]);
     vu0_scratch::set_vf(c, VF_OP_B, 0b1111, last[1]);
     vu0_scratch::set_vf(c, VF_RESULT, 0b1111, last[2]);
+    bx.map(quad_of)
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

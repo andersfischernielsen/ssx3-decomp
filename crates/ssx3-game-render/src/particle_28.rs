@@ -3,7 +3,7 @@
 //! (`PS2GraphicsMan_DrawEmitter`, `PS2GraphicsMan_DrawDynamicEmitter`).
 //!
 //! The graphics manager, its draw-state stack, packet cursor, sprite stream and deferred draw
-//! ring, the emitter records, and the particle position/velocity rings stay in guest RAM at their
+//! ring, and the particle position/velocity rings stay in guest RAM at their
 //! original layouts, reached through the named offsets below. Calls into code that is still
 //! register-level (`PS2GraphicsMan_UpdateViewMatrices`, `SprStream_BeginBlock`,
 //! `SprStream_EndBlockAligned`) stay `gcall` calls by address so the call logs match the
@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,13 +78,18 @@ const RING_ENTRY_KEY: u32 = 0x1c;
 const RING_ENTRY_FLAG: u32 = 0x1e;
 const UNCACHED_ACCEL: u32 = 0x3000_0000;
 
-/// `Emitter` fields read by the dynamic emitter draw.
+/// `Emitter` fields read by the dynamic emitter draw (the fixtures place them by address).
+#[cfg(test)]
 const EMITTER_PARTICLE_COUNT: u32 = 0x20;
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x2c;
-const EMITTER_DESCRIPTOR: u32 = 0x20;
+#[cfg(test)]
 const EMITTER_CAPACITY: u32 = 0x178;
+#[cfg(test)]
 const EMITTER_CURSOR: u32 = 0x17c;
+#[cfg(test)]
 const EMITTER_POSITIONS: u32 = 0x1a0;
+#[cfg(test)]
 const EMITTER_VELOCITIES: u32 = 0x1a4;
 
 /// Quad counts: one batch fills 64 particle quads.
@@ -160,6 +166,21 @@ fn copy_quads(c: &mut Cpu, src: &mut u32, dst: &mut u32, end: u32, head: u32) {
             break;
         }
         if event_due(c) {
+            deliver_event_here(c, head);
+        }
+    }
+}
+
+/// A `CopyQuads` loop over the 21 descriptor quadwords of a typed emitter: write each into the
+/// packet at `dst` (up to `end`), checking the event at each back edge under `head`.
+fn copy_descriptor(c: &mut Cpu, quads: &[u128; 21], dst: &mut u32, end: u32, head: u32) {
+    for q in quads {
+        if *dst == end {
+            return;
+        }
+        c.bus.write128(*dst, *q);
+        *dst = dst.wrapping_add(QUAD_BYTES);
+        if *dst != end && event_due(c) {
             deliver_event_here(c, head);
         }
     }
@@ -245,10 +266,10 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     c.sd(block.wrapping_add(8), 0);
     c.sd(block.wrapping_add(0x10), 0);
     c.sd(block.wrapping_add(0x18), EMITTER_BLOCK_TAG);
-    let mut src = emitter;
+    let quads = read_particle_emitter(c, emitter, |p| p.qwords());
     let mut dst = block.wrapping_add(0x20);
     let desc_end = block.wrapping_add(0x170);
-    copy_quads(c, &mut src, &mut dst, desc_end, EMITTER_COPY_HEAD);
+    copy_descriptor(c, &quads, &mut dst, desc_end, EMITTER_COPY_HEAD);
 
     // The fixed two-qword data header at the end of the descriptor.
     let data_end = dst;
@@ -312,9 +333,11 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
     }
 
     // 'b_380844: step and batch count.
-    let size_init = rd32(c, emitter.wrapping_add(EMITTER_CAPACITY));
-    let num_particles = c.lw(emitter.wrapping_add(EMITTER_PARTICLE_COUNT));
-    let (q, _rem) = sdiv(num_particles as u32 as i32, size_init as i32);
+    let size_init = read_dyn_emitter(c, emitter, |d| d.num_sub_emitters) as u32;
+    let num_particles = read_particle_emitter(c, emitter.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+        p.num_particles
+    });
+    let (q, _rem) = sdiv(num_particles, size_init as i32);
     let v0_base = if (size_init as i32) >= 0 {
         size_init
     } else {
@@ -349,8 +372,19 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             c.sd(block.wrapping_add(0x18), DYNAMIC_BLOCK_TAG);
 
             // Header quad values: remaining count, step quotient, step and batch time.
-            let rate = FpuF32(c.bus.read32(emitter.wrapping_add(EMITTER_RATE)));
-            let size_now = rd32(c, emitter.wrapping_add(EMITTER_CAPACITY));
+            let (quads, rate) =
+                read_particle_emitter(c, emitter.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+                    (p.qwords(), FpuF32(p.time_step.to_bits()))
+                });
+            let (size_now, ring_cursor, positions, velocities) =
+                read_dyn_emitter(c, emitter, |d| {
+                    (
+                        d.num_sub_emitters as u32,
+                        d.sub_emitter_id as u32,
+                        d.positions,
+                        d.velocities,
+                    )
+                });
             let remaining = size_now.wrapping_sub(done);
             let time = (step * batch_float) * rate;
             let count1 = if (remaining as i32) < 65 {
@@ -360,10 +394,9 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             };
 
             // Descriptor: 21 quads from emitter + 0x20 into block + 0x20..+0x170.
-            let mut src = emitter.wrapping_add(EMITTER_DESCRIPTOR);
             let mut dst = block.wrapping_add(0x20);
             let desc_end = block.wrapping_add(0x170);
-            copy_quads(c, &mut src, &mut dst, desc_end, DYNAMIC_DESCRIPTOR_HEAD);
+            copy_descriptor(c, &quads, &mut dst, desc_end, DYNAMIC_DESCRIPTOR_HEAD);
 
             // Header quad at block + 0x170 (was copied from the old guest stack scratch).
             let header_lo = (count1 as u64) | ((quotient_word as u64) << 32);
@@ -373,8 +406,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             let mut p = dst.wrapping_add(0x10);
 
             // Ring bookkeeping.
-            let ring_cursor = rd32(c, emitter.wrapping_add(EMITTER_CURSOR));
-            let size = rd32(c, emitter.wrapping_add(EMITTER_CAPACITY));
+            let size = size_now;
             let cursor_plus1 = ring_cursor.wrapping_add(1);
             let div1_n = done.wrapping_add(cursor_plus1);
             let (_q1, r1) = sdiv(div1_n as i32, size as i32);
@@ -401,14 +433,13 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
                 let div2_n = done_after.wrapping_add(cursor_plus1);
                 let (_q2, r2) = sdiv(div2_n as i32, size as i32);
                 let rem2_off = (r2 as u32).wrapping_shl(4);
-                let pos = rd32(c, emitter.wrapping_add(EMITTER_POSITIONS));
-                let vel = rd32(c, emitter.wrapping_add(EMITTER_VELOCITIES));
+                let (pos, vel) = (positions, velocities);
                 (pos, vel.wrapping_add(rem2_off), pos.wrapping_add(rem2_off))
             } else {
                 let div2_n = done_after.wrapping_sub(1).wrapping_add(cursor_plus1);
-                let vel = rd32(c, emitter.wrapping_add(EMITTER_VELOCITIES));
+                let vel = velocities;
                 let (_q2, r2) = sdiv(div2_n as i32, size as i32);
-                let pos = rd32(c, emitter.wrapping_add(EMITTER_POSITIONS));
+                let pos = positions;
                 let rem2_off = (r2 as u32).wrapping_shl(4);
                 (pos, vel.wrapping_add(rem2_off), pos.wrapping_add(rem2_off))
             };
@@ -426,7 +457,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
 
             // positions[0 .. over]
             if (over as i32) > 0 {
-                let wrap_base = rd32(c, emitter.wrapping_add(EMITTER_POSITIONS));
+                let wrap_base = positions;
                 let wrap_end = p.wrapping_add(over.wrapping_shl(4));
                 let mut src = wrap_base;
                 let mut dst = p;
@@ -442,7 +473,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             p = dst;
 
             // velocities[rem1 .. rem1 + first], after the padding
-            let vel_base = rd32(c, emitter.wrapping_add(EMITTER_VELOCITIES));
+            let vel_base = velocities;
             let vel_start = vel_base.wrapping_add(start_off);
             let vel_dest = p.wrapping_add(pad_bytes);
             let vel_end = vel_dest.wrapping_add(first_bytes);
@@ -453,7 +484,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
 
             // velocities[0 .. over]
             if (over as i32) > 0 {
-                let wrap_base = rd32(c, emitter.wrapping_add(EMITTER_VELOCITIES));
+                let wrap_base = velocities;
                 let wrap_end = p.wrapping_add(over.wrapping_shl(4));
                 let mut src = wrap_base;
                 let mut dst = p;

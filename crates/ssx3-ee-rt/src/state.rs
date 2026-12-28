@@ -825,6 +825,12 @@ impl Cpu {
         self.state.blocks.insert(start, len);
     }
 
+    /// The start of the live block that holds `addr`.
+    pub fn block_start(&self, addr: u32) -> Option<u32> {
+        let (&start, &len) = self.state.blocks.range(..=addr).next_back()?;
+        (addr < start.wrapping_add(len)).then_some(start)
+    }
+
     /// The bytes from `addr` to the end of the live block that holds it.
     pub fn block_len(&self, addr: u32) -> Option<u32> {
         let (&start, &len) = self.state.blocks.range(..=addr).next_back()?;

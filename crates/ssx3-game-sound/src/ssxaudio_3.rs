@@ -28,6 +28,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 use ssx3_game_base::race::{GameCamera, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -48,10 +51,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     Addr(a).read_fpu(c)
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// Call `target` with whole 64-bit words in `a0`..`a3`, `t0`..`t3` (unlisted registers zeroed),
@@ -119,26 +118,39 @@ const MEMSET: u32 = 0x0041_6210;
 // --- SSXAudioSystem fields (include/sound/ssxaudio.h). -----------------------------------------
 
 const AUD_STREAM_BASE: u32 = 0x118;
+#[cfg(test)]
 const AUD_TICK: u32 = 0x6864;
 const AUD_SPEECH_LEVELS: u32 = 0x6868;
+#[cfg(test)]
 const AUD_LEVEL_COUNT: u32 = 0x6c50;
+#[cfg(test)]
 const AUD_LEVEL_RATE: u32 = 0x6c54;
+#[cfg(test)]
 const AUD_PLAYING: u32 = 0x6c58;
+#[cfg(test)]
 const AUD_STEP_STATE: u32 = 0x6c60;
+#[cfg(test)]
 const AUD_GAIN_STEP: u32 = 0x6c64;
+#[cfg(test)]
 const AUD_GAIN: u32 = 0x6c68;
+#[cfg(test)]
 const AUD_TARGET: u32 = 0x6c6c;
 /// `gp + 0x2a74`: the speech stream (its stream rate at `+0x2c`).
 const GP_SPEECH_STREAM: u32 = 0x2a74;
 
 // Mix ramp fields (`cSSXAudio` mix state).
+#[cfg(test)]
 const MIX_DIRTY: u32 = 0x6410;
+#[cfg(test)]
 const MIX_DELTA: u32 = 0x6414;
+#[cfg(test)]
 const MIX_CUR: u32 = 0x63e4;
+#[cfg(test)]
 const MIX_TARGET_FROM_CUR: u32 = 0x5c;
+#[cfg(test)]
 const MIX_CHAN_SCALED: u32 = 0x62c8;
+#[cfg(test)]
 const MIX_MASTER: u32 = 0x6308;
-const MIX_OUT: u32 = 0x636c;
 const GP_MIX_WEIGHTS: u32 = 0x43c;
 const MIX_CHANNELS: u32 = 11;
 const MIX_OUTPUTS: u32 = 10;
@@ -176,7 +188,6 @@ const SND_OPTS_M_TWO_PLAYER_PAN: u32 = 0x80;
 const SND_OPTS_M_TWO_PLAYER_SIDE: u32 = 0x84;
 const SND_OPTS_OFFSET_IN_BANK: u32 = 0x1d8;
 const SND_OPTS_SIZE: u32 = 0x18;
-const PLAY_STREAM_TOP: u32 = 0x1f4;
 const GP_DEFAULT_RADIUS: i32 = -0x465c;
 const GP_TWO_PLAYER_FLAG: u32 = 0x0053_5c11;
 
@@ -189,18 +200,24 @@ const GP_TWO_PLAYER_FLAG: u32 = 0x0053_5c11;
 /// gain is applied with `SetDuckGain` on the tick the target is set and while ramping.
 pub fn ssx_audio_system_update_speech_ducking(c: &mut Cpu, this: u64) -> R<()> {
     let t = this as u32;
-    if c.lw(t.wrapping_add(AUD_PLAYING)) != 0 {
-        let tick = rd32(c, t.wrapping_add(AUD_TICK));
+    if read_audio(c, t, |a| a.valid_rms_data) != 0 {
+        let tick = read_audio(c, t, |a| a.rms_frame_tick) as u32;
         let sign = tick >> 31;
         let even = (((tick.wrapping_add(sign) as i32) >> 1) as u32) << 1;
         if tick == even {
-            let level_rate = rd32(c, t.wrapping_add(AUD_LEVEL_RATE));
-            let target_in = rdf(c, t.wrapping_add(AUD_TARGET));
-            wr32(c, t.wrapping_add(AUD_STEP_STATE), 0);
-            wrf(c, t.wrapping_add(AUD_GAIN), target_in);
+            let (level_rate, target_in) = read_audio(c, t, |a| {
+                (
+                    a.rms_data_frame_rate as u32,
+                    FpuF32::from_f32(a.rms_final_value),
+                )
+            });
+            with_audio(c, t, |a| {
+                a.rms_step_frame = 0;
+                a.rms_cur_value = target_in.to_f32();
+            });
             let g = gp(c);
             let stream = rd32(c, g.wrapping_add(GP_SPEECH_STREAM));
-            let level_count = c.lw(t.wrapping_add(AUD_LEVEL_COUNT)) as i64;
+            let level_count = read_audio(c, t, |a| a.rms_size) as i64;
             let product = tick.wrapping_mul(level_rate);
             let scaled = FpuF32::from_i32(product as i32);
             let stream_rate = rdf(c, stream.wrapping_add(0x2c));
@@ -209,13 +226,15 @@ pub fn ssx_audio_system_update_speech_ducking(c: &mut Cpu, this: u64) -> R<()> {
             let idx_bits = idx_i32 as u32;
             let idx_wide = sx(idx_bits) as i64;
             if idx_wide >= level_count {
-                wr32(c, t.wrapping_add(AUD_PLAYING), 0);
-                wrf(c, t.wrapping_add(AUD_TARGET), FpuF32::ONE);
+                with_audio(c, t, |a| {
+                    a.valid_rms_data = 0;
+                    a.rms_final_value = FpuF32::ONE.to_f32();
+                });
             } else {
                 let level_addr = t.wrapping_add(idx_bits).wrapping_add(AUD_SPEECH_LEVELS);
                 let level = c.lb(level_addr) as i64;
                 if level <= 0 {
-                    wrf(c, t.wrapping_add(AUD_TARGET), FpuF32::ONE);
+                    with_audio(c, t, |a| a.rms_final_value = FpuF32::ONE.to_f32());
                 } else {
                     let mode = call_args(c, AUDIO_GET_SPEECH_MODE, &[this, 0])?;
                     let (gain_last, gain_high, th0, th1, th2) = if mode == 2 {
@@ -232,35 +251,40 @@ pub fn ssx_audio_system_update_speech_ducking(c: &mut Cpu, this: u64) -> R<()> {
                     } else {
                         gain_last
                     };
-                    wrf(c, t.wrapping_add(AUD_TARGET), target);
+                    with_audio(c, t, |a| a.rms_final_value = target.to_f32());
                 }
             }
-            let cur_tick = rd32(c, t.wrapping_add(AUD_TICK));
-            wr32(c, t.wrapping_add(AUD_TICK), cur_tick.wrapping_add(1));
-            let target = rdf(c, t.wrapping_add(AUD_TARGET));
-            let gain = rdf(c, t.wrapping_add(AUD_GAIN));
-            wrf(c, t.wrapping_add(AUD_GAIN_STEP), target - gain);
+            with_audio(c, t, |a| {
+                a.rms_frame_tick = a.rms_frame_tick.wrapping_add(1);
+                let target = FpuF32::from_f32(a.rms_final_value);
+                let gain = FpuF32::from_f32(a.rms_cur_value);
+                a.rms_step_value = (target - gain).to_f32();
+            });
         } else {
-            wr32(c, t.wrapping_add(AUD_TICK), tick.wrapping_add(1));
+            with_audio(c, t, |a| a.rms_frame_tick = tick.wrapping_add(1) as i32);
         }
     }
-    let step = c.lw(t.wrapping_add(AUD_STEP_STATE));
-    if (step as i64) > 0 {
+    let step = read_audio(c, t, |a| a.rms_step_frame);
+    if i64::from(step) > 0 {
         return Ok(());
     }
     if step != 0 {
-        let gain = rdf(c, t.wrapping_add(AUD_GAIN));
-        let gain_step = rdf(c, t.wrapping_add(AUD_GAIN_STEP));
-        let next = gain + gain_step;
-        wrf(c, t.wrapping_add(AUD_GAIN), next);
+        let next = with_audio(c, t, |a| {
+            let gain = FpuF32::from_f32(a.rms_cur_value);
+            let gain_step = FpuF32::from_f32(a.rms_step_value);
+            let next = gain + gain_step;
+            a.rms_cur_value = next.to_f32();
+            next
+        });
         c.f[12] = next.0;
     } else {
-        let target_bits = rdf(c, t.wrapping_add(AUD_TARGET)).0;
+        let target_bits = read_audio(c, t, |a| FpuF32::from_f32(a.rms_final_value)).0;
         c.f[12] = target_bits;
     }
     call_args(c, AUDIO_SET_DUCK_GAIN, &[this])?;
-    let cur = rd32(c, t.wrapping_add(AUD_STEP_STATE));
-    wr32(c, t.wrapping_add(AUD_STEP_STATE), cur.wrapping_add(1));
+    with_audio(c, t, |a| {
+        a.rms_step_frame = a.rms_step_frame.wrapping_add(1)
+    });
     Ok(())
 }
 
@@ -278,38 +302,14 @@ fn a_ssx_audio_system_update_speech_ducking(c: &mut Cpu) {
 /// arrival, keeping the ramp running otherwise), rescale each stepping channel by its level and
 /// recompute the ten master outputs from the gp gain table.
 pub fn ssx_audio_system_update_mix_ramp(c: &mut Cpu, this: u32) {
-    if rd32(c, this.wrapping_add(MIX_DIRTY)) == 0 {
+    if read_audio(c, this, |a| a.mixing) == 0 {
         return;
     }
-    wr32(c, this.wrapping_add(MIX_DIRTY), 0);
+    with_audio(c, this, |a| a.mixing = 0);
     let zero = FpuF32::ZERO;
-    for ch in 0..MIX_CHANNELS {
-        let delta_addr = this.wrapping_add(MIX_DELTA).wrapping_add(4 * ch);
-        let cur_addr = this.wrapping_add(MIX_CUR).wrapping_add(4 * ch);
-        let chan_addr = this.wrapping_add(MIX_CHAN_SCALED).wrapping_add(0x10 * ch);
-        let delta = rdf(c, delta_addr);
-        if !delta.eq_s(zero) {
-            let new_cur = rdf(c, cur_addr) + delta;
-            wrf(c, cur_addr, new_cur);
-            let delta_reload = rdf(c, delta_addr);
-            let falling = delta_reload.lt(zero);
-            let target = rdf(c, cur_addr.wrapping_add(MIX_TARGET_FROM_CUR));
-            let arrived = if falling {
-                new_cur.le(target)
-            } else {
-                target.le(new_cur)
-            };
-            if arrived {
-                wrf(c, cur_addr, target);
-                wr32(c, delta_addr, 0);
-            } else {
-                wr32(c, this.wrapping_add(MIX_DIRTY), 1);
-            }
-            let base = rdf(c, chan_addr.wrapping_sub(4));
-            let cur = rdf(c, cur_addr);
-            wrf(c, chan_addr, base * cur);
-        }
-        if ch + 1 < MIX_CHANNELS && event_due(c) {
+    for ch in 0..MIX_CHANNELS as usize {
+        with_audio(c, this, |a| mix_channel(a, ch, zero));
+        if ch as u32 + 1 < MIX_CHANNELS && event_due(c) {
             deliver_event_here(c, 0x0028_8820);
         }
     }
@@ -318,18 +318,44 @@ pub fn ssx_audio_system_update_mix_ramp(c: &mut Cpu, this: u32) {
     for k in 0..MIX_OUTPUTS {
         coeff[k as usize] = rdf(c, g.wrapping_add(GP_MIX_WEIGHTS + 4 * k));
     }
-    let master = rdf(c, this.wrapping_add(MIX_MASTER));
-    let mut out = [FpuF32::ZERO; MIX_OUTPUTS as usize];
-    for k in 0..MIX_OUTPUTS {
-        out[k as usize] = master * coeff[k as usize];
+    with_audio(c, this, |a| {
+        // The master level is the applied volume of control 4.
+        let master = FpuF32::from_f32(a.sound_volume[4].applied_volume);
+        let mut out = [FpuF32::ZERO; MIX_OUTPUTS as usize];
+        for k in 0..MIX_OUTPUTS as usize {
+            out[k] = master * coeff[k];
+        }
+        for k in 0..MIX_OUTPUTS as usize {
+            a.character_volume[k] = out[k].to_f32();
+        }
+    });
+}
+
+/// One control of the ramp: step its mix level toward the target (stopping the step on arrival,
+/// keeping the ramp running otherwise) and rescale its applied volume.
+fn mix_channel(a: &mut SsxAudio, ch: usize, zero: FpuF32) {
+    let delta = FpuF32::from_f32(a.mix_step[ch]);
+    if delta.eq_s(zero) {
+        return;
     }
-    for k in 0..MIX_OUTPUTS {
-        wrf(
-            c,
-            this.wrapping_add(MIX_OUT).wrapping_add(4 * k),
-            out[k as usize],
-        );
+    let new_cur = FpuF32::from_f32(a.mix_level[ch]) + delta;
+    a.mix_level[ch] = new_cur.to_f32();
+    let falling = delta.lt(zero);
+    let target = FpuF32::from_f32(a.mix_final_value[ch]);
+    let arrived = if falling {
+        new_cur.le(target)
+    } else {
+        target.le(new_cur)
+    };
+    if arrived {
+        a.mix_level[ch] = target.to_f32();
+        a.mix_step[ch] = 0.0;
+    } else {
+        a.mixing = 1;
     }
+    let base = FpuF32::from_f32(a.sound_volume[ch].ducked_volume);
+    let cur = FpuF32::from_f32(a.mix_level[ch]);
+    a.sound_volume[ch].applied_volume = (base * cur).to_f32();
 }
 
 fn a_ssx_audio_system_update_mix_ramp(c: &mut Cpu) {
@@ -553,10 +579,57 @@ fn a_ssx_audio_system_stop_by_callback(c: &mut Cpu) {
 
 // --- SSXAudioSystem_PlayStream (0x2854f8). ----------------------------------------------------
 
-/// A per-level array slot: `lw(*(opts + field)) + (lw(bank + mInst) << shift)`.
+/// `mInst` of the play options of the `cBankManager` at `bank`.
+fn opts_inst(c: &mut Cpu, bank: u32) -> u32 {
+    read_audio_base(c, bank, BANK_MANAGER, |a| a.opts_inst as u32)
+}
+
+/// Set `mInst`.
+fn set_opts_inst(c: &mut Cpu, bank: u32, v: u32) {
+    with_audio_base(c, bank, BANK_MANAGER, |a| a.opts_inst = v as i32);
+}
+
+/// The pointer to a per-level array of the play options at `opts` (`cSndPlayOpts`), by its old
+/// byte offset `field`.
+fn opts_array(c: &mut Cpu, opts: u32, field: u32) -> u32 {
+    read_audio_base(c, opts, SND_PLAY_OPTS, |a| match field {
+        SND_OPTS_M_CURRENT => a.opts_current,
+        SND_OPTS_M_POS_STATIC => a.opts_pos_static,
+        SND_OPTS_M_BASE_VOL => a.opts_base_vol,
+        SND_OPTS_M_VOL_CONTROL => a.opts_vol_control,
+        SND_OPTS_M_PTR => a.opts_ptr,
+        SND_OPTS_M_VIEWPORT => a.opts_viewport,
+        SND_OPTS_M_VANISH => a.opts_vanish,
+        SND_OPTS_M_RADIUS => a.opts_radius,
+        SND_OPTS_M_DELAY => a.opts_delay,
+        SND_OPTS_M_EXTERNAL_VOL => a.opts_external_vol,
+        SND_OPTS_M_MAP_TO_MAX_VOL => a.opts_map_to_max_vol,
+        SND_OPTS_M_CLOSE_ON_END => a.opts_close_on_end,
+        SND_OPTS_M_TWO_PLAYER_PAN => a.opts_two_player_pan,
+        SND_OPTS_M_TWO_PLAYER_SIDE => a.opts_two_player_side,
+        _ => unreachable!("no play-option array at {field:#x}"),
+    })
+}
+
+/// `mPosition[top] = pos`; a level past the four is written as the old body did, into the bytes
+/// that follow.
+fn set_position(c: &mut Cpu, opts: u32, top: u32, pos: u32) {
+    if top < 4 {
+        with_audio_base(c, opts, SND_PLAY_OPTS, |a| {
+            a.opts_position[top as usize] = pos
+        });
+    } else {
+        let slot = opts
+            .wrapping_add(SND_OPTS_M_POSITION)
+            .wrapping_add(top.wrapping_shl(2));
+        wr32(c, slot, pos);
+    }
+}
+
+/// A per-level array slot: `lw(*(opts + field)) + (mInst << shift)`.
 fn play_slot(c: &mut Cpu, bank: u32, opts: u32, field: u32, shift: u32) -> u32 {
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-    let base = rd32(c, opts.wrapping_add(field));
+    let top = opts_inst(c, bank);
+    let base = opts_array(c, opts, field);
     base.wrapping_add(top.wrapping_shl(shift))
 }
 
@@ -592,10 +665,10 @@ pub fn ssx_audio_system_play_stream(
     let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
     let bank = rd32(c, vb);
     let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
-    let new_top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP)).wrapping_add(1);
-    wr32(c, bank.wrapping_add(PLAY_STREAM_TOP), new_top);
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-    let descs = rd32(c, opts.wrapping_add(SND_OPTS_M_CURRENT));
+    let new_top = opts_inst(c, bank).wrapping_add(1);
+    set_opts_inst(c, bank, new_top);
+    let top = opts_inst(c, bank);
+    let descs = opts_array(c, opts, SND_OPTS_M_CURRENT);
     let entry = descs.wrapping_add(top.wrapping_mul(SND_OPTS_SIZE));
     let src = opts.wrapping_add(SND_OPTS_M_DEFAULT);
     let mut bytes = [0u8; SND_OPTS_SIZE as usize];
@@ -605,26 +678,24 @@ pub fn ssx_audio_system_play_stream(
     for (i, b) in bytes.into_iter().enumerate() {
         c.bus.write8(entry.wrapping_add(i as u32), b);
     }
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-    let pos_slot = opts
-        .wrapping_add(SND_OPTS_M_POSITION)
-        .wrapping_add(top.wrapping_shl(2));
-    wr32(c, pos_slot, 0);
+    let top = opts_inst(c, bank);
+    set_position(c, opts, top, 0);
     let slot = play_slot(c, bank, opts, SND_OPTS_M_POS_STATIC, 2);
     wr32(c, slot, 0);
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-    let descs = rd32(c, opts.wrapping_add(SND_OPTS_M_CURRENT));
+    let top = opts_inst(c, bank);
+    let descs = opts_array(c, opts, SND_OPTS_M_CURRENT);
     let cur_entry = descs.wrapping_add(top.wrapping_mul(SND_OPTS_SIZE));
     let vol = c.lb(cur_entry);
     let slot = play_slot(c, bank, opts, SND_OPTS_M_BASE_VOL, 2);
     c.sw(slot, vol);
     let slot = play_slot(c, bank, opts, SND_OPTS_M_VOL_CONTROL, 2);
     wr32(c, slot, 0);
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-    let cb_dst = sx(opts
+    let top = opts_inst(c, bank);
+    let cb_dst = opts
         .wrapping_add(SND_OPTS_M_CALLBACK)
-        .wrapping_add(top.wrapping_shl(3)));
-    call_args(c, MEMSET, &[cb_dst, 0, 8])?;
+        .wrapping_add(top.wrapping_shl(3));
+    // The callback record is a named field of the play options: `memset` clears its bytes.
+    c.lend_at(&[cb_dst], |c| call_args(c, MEMSET, &[sx(cb_dst), 0, 8]))?;
     let slot = play_slot(c, bank, opts, SND_OPTS_M_PTR, 2);
     wr32(c, slot, 0);
     let radius_le_zero = radius.le(FpuF32::ZERO);
@@ -684,11 +755,8 @@ pub fn ssx_audio_system_play_stream(
         let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
         let bank = rd32(c, vb);
         let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
-        let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
-        let pos_slot = opts
-            .wrapping_add(SND_OPTS_M_POSITION)
-            .wrapping_add(top.wrapping_shl(2));
-        wr32(c, pos_slot, target as u32);
+        let top = opts_inst(c, bank);
+        set_position(c, opts, top, target as u32);
         let closer_vb = c.lw(this_low.wrapping_add(AUD_STREAM_BASE));
         let closer = call_args(
             c,
@@ -744,9 +812,9 @@ pub fn ssx_audio_system_play_stream(
 
     // Pop the level; return the handle.
     let bank = rd32(c, vb as u32);
-    let top = rd32(c, bank.wrapping_add(PLAY_STREAM_TOP));
+    let top = opts_inst(c, bank);
     let pop = sx(top.wrapping_sub(1));
-    wr32(c, bank.wrapping_add(PLAY_STREAM_TOP), pop as u32);
+    set_opts_inst(c, bank, pop as u32);
     Ok(handle)
 }
 

@@ -113,10 +113,10 @@ const SET_COLOR_SCALE: u32 = 0x0030_dba0;
 const SHADOW_SET_PARAMS: u32 = 0x0037_4ce0;
 /// `Math_SinCos(&sin, &cos)` (`f12` = angle).
 const SIN_COS: u32 = 0x0031_be50;
-/// The bounds update `(rider, 0)`, `OverlapList_GatherObjects(list, bounds)`,
+/// The bounds update `(rider, 0)`, `OverlapList_GatherAll(list, bounds)`,
 /// `Rider_FindNearbyLights(rider)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-const GATHER_OBJECTS: u32 = 0x0033_2db8;
+const GATHER_ALL: u32 = 0x0033_2db8;
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 /// The physics object: its constructor and `RiderSphereTree_Init(obj, bones, n, indices, weights,
 /// first, scale /*f12*/)`.
@@ -127,7 +127,7 @@ const RIDER_RESET: u32 = 0x0011_d390;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider's bounds (`bounds_min`), a pointer handed to `OverlapList_GatherObjects`.
+/// The rider's bounds (`bounds_min`), a pointer handed to `OverlapList_GatherAll`.
 const R_BOUNDS: u32 = 0x400;
 /// Rider words the typed rider does not name: the node indices (`+0x8ac`, `+0x8b4`, `+0x8bc`), the
 /// conjugate quaternions and the part flags.
@@ -813,7 +813,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         // Bounds, the overlap list, the nearby lights.
         gcall(c, UPDATE_BOUNDS, [rider, 0])?;
         let overlaps = read_rider(c, rider, |x| x.overlap_list);
-        gcall(c, GATHER_OBJECTS, [overlaps, rider.wrapping_add(R_BOUNDS)])?;
+        gcall(c, GATHER_ALL, [overlaps, rider.wrapping_add(R_BOUNDS)])?;
         gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
 
         // The physics object's nodes and weights.

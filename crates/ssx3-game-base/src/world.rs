@@ -9,13 +9,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 
 use crate::section_cache::{SectionCache, hull_resident, section_active};
+use crate::world_tables;
 
 /// `gp + 0x16c8`: the world.
 const WORLD_GP: u32 = 0x16c8;
-
-/// A section table's first row: the references of a kind, then their count.
-pub(crate) const TABLE_ROWS: u32 = 0x04;
-pub(crate) const TABLE_ROW_SIZE: u32 = 8;
 
 /// The section of the instances that belong to none: they are always there.
 const NO_SECTION: u32 = 0xff;
@@ -87,15 +84,11 @@ pub fn current_cache(c: &mut Cpu) -> u32 {
 /// the row's count reads what follows it.
 pub fn section_resource(c: &mut Cpu, cache: u32, kind: Resource, section: u32, index: u32) -> u32 {
     let tables = c.read_object::<SectionCache, _>(cache, |s| s.section_tables);
-    let table = c.bus.read32(tables.wrapping_add(section << 2));
+    let table = world_tables::table_word(c, tables.wrapping_add(section << 2));
     if table == 0 {
         return 0;
     }
-    let row = TABLE_ROWS + kind as u32 * TABLE_ROW_SIZE;
-    let references = c.bus.read32(table.wrapping_add(row));
-    // A reference: a count of its users in the low byte, the address in words above it.
-    let reference = c.bus.read32(references.wrapping_add(index << 2));
-    (reference >> 8) << 2
+    world_tables::reference_address(world_tables::reference(c, table, kind as u32, index))
 }
 
 /// The address of the resource `handle` names (the section in the low byte, the index above it), as

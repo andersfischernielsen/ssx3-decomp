@@ -85,6 +85,9 @@ use ssx3_ee_rt::bus::RAM_SIZE;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    AnimFrame, FrameMatrix, node_instance, read_anim_node, with_anim_node,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -108,11 +111,17 @@ const RAIL_MODIFIER_LIST_PUSH_BACK: u32 = 0x0035_b690;
 /// flag, the move-node base's instance pointer (`this + 0x14 + 0x18`), the number of mesh
 /// instances, the mesh table (`new IntersectInfo[n]`: a count word, then the instances) and the
 /// reference table (32 bytes per node).
+/// The move node inside the anim node (its `instance` word is `NodePart.instance`).
+const ANIM_NODE: u32 = 0x14;
+#[cfg(test)]
 const ANIM_TIME: u32 = 0x4;
-const ANIM_DIRTY: u32 = 0x10;
+#[cfg(test)]
 const ANIM_INSTANCE: u32 = 0x2c;
+#[cfg(test)]
 const ANIM_MESH_COUNT: u32 = 0x40;
+#[cfg(test)]
 const ANIM_MESHES: u32 = 0x48;
+#[cfg(test)]
 const ANIM_REFS: u32 = 0x4c;
 /// The instance's node definition (`+ 0x80`), its node count and node table, and a node's
 /// source (the entries are 16 bytes).
@@ -299,29 +308,29 @@ fn halt(c: &mut Cpu, msg: &str) -> Unwound {
 /// evaluated without a mesh table. The count, the table, the time and each instance's v-table
 /// are read again after every call.
 pub fn anim_object_v52(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, at(this, ANIM_MESHES)) != 0 {
-        let mut count = rd32(c, at(this, ANIM_MESH_COUNT)) as i32;
+    if read_anim_node(c, this, |a| a.anim_frames) != 0 {
+        let mut count = read_anim_node(c, this, |a| a.num_anim_meshes);
         if count > 0 {
-            let mut items = rd32(c, at(this, ANIM_MESHES));
+            let mut items = read_anim_node(c, this, |a| a.anim_frames);
             let (mut done, mut offset) = (0i32, 0u32);
             loop {
                 done = done.wrapping_add(1);
-                c.f[12] = rd32(c, at(this, ANIM_TIME));
+                c.f[12] = read_anim_node(c, this, |a| a.cache_time.to_bits());
                 let item = at(items, offset);
                 let vtable = rd32(c, at(item, MESH_VTABLE));
                 let adjust = c.lh(at(vtable, MESH_EVALUATE)) as u32;
                 let method = rd32(c, at(vtable, MESH_EVALUATE + 4));
                 offset = offset.wrapping_add(MESH_SIZE);
                 call64(c, method, [sx(at(item, adjust)), sx(item), 0, 0])?;
-                count = rd32(c, at(this, ANIM_MESH_COUNT)) as i32;
+                count = read_anim_node(c, this, |a| a.num_anim_meshes);
                 if done >= count {
                     break;
                 }
-                items = rd32(c, at(this, ANIM_MESHES));
+                items = read_anim_node(c, this, |a| a.anim_frames);
             }
         }
     }
-    wr32(c, at(this, ANIM_DIRTY), 1);
+    with_anim_node(c, this, |a| a.mesh_velocity_dirty = 1);
     Ok(())
 }
 
@@ -330,17 +339,19 @@ pub fn anim_object_v52(c: &mut Cpu, this: u32) -> R<()> {
 /// v-table cleared and with the animated v-table given its identity matrix) and one 32-byte
 /// reference per node, then give each instance its node's source.
 pub fn anim_object_alloc_node_info(c: &mut Cpu, this: u32) -> R<()> {
-    let instance = rd32(c, at(this, ANIM_INSTANCE));
+    let instance = node_instance(c, at(this, ANIM_NODE));
     let def = rd32(c, at(instance, INSTANCE_DEF));
     let mut entry = rd32(c, at(def, DEF_ENTRIES));
-    wr32(c, at(this, ANIM_MESH_COUNT), 0);
+    with_anim_node(c, this, |a| a.num_anim_meshes = 0);
     let mut nodes = rd32(c, at(def, DEF_COUNT)) as i32;
     if nodes > 0 {
         let mut done = 0i32;
         loop {
             if rd32(c, at(entry, ENTRY_SRC)) != 0 {
-                let meshes = rd32(c, at(this, ANIM_MESH_COUNT));
-                wr32(c, at(this, ANIM_MESH_COUNT), meshes.wrapping_add(1));
+                let meshes = read_anim_node(c, this, |a| a.num_anim_meshes as u32);
+                with_anim_node(c, this, |a| {
+                    a.num_anim_meshes = meshes.wrapping_add(1) as i32
+                });
             }
             nodes = rd32(c, at(def, DEF_COUNT)) as i32;
             done = done.wrapping_add(1);
@@ -351,9 +362,9 @@ pub fn anim_object_alloc_node_info(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
 
-    let meshes = rd32(c, at(this, ANIM_MESH_COUNT));
+    let meshes = read_anim_node(c, this, |a| a.num_anim_meshes as u32);
     if meshes == 0 {
-        wr32(c, at(this, ANIM_MESHES), 0);
+        with_anim_node(c, this, |a| a.anim_frames = 0);
     } else {
         if u64::from(meshes) * u64::from(MESH_SIZE) + u64::from(ARRAY_HEADER) > RAM_SIZE as u64 {
             return Err(halt(
@@ -367,19 +378,23 @@ pub fn anim_object_alloc_node_info(c: &mut Cpu, this: u32) -> R<()> {
         let first = at(table, ARRAY_HEADER);
         let mut mesh = first;
         for _ in 0..meshes {
+            // The element's frame and matrix words are typed from here on (the vtable word at
+            // +0x84 stays guest); `Clear`, `ResetMatrix` and `SetSource` write them typed.
+            c.object::<AnimFrame>(mesh);
+            c.object::<FrameMatrix>(mesh);
             wr32(c, at(mesh, MESH_VTABLE), MESH_VTABLE_BASE);
             call64(c, INTERSECT_INFO_CLEAR, [sx(mesh), 0, 0, 0])?;
             wr32(c, at(mesh, MESH_VTABLE), MESH_VTABLE_ANIMATED);
             call64(c, INTERSECT_INFO_RESET_MATRIX, [sx(mesh), 0, 0, 0])?;
             mesh = at(mesh, MESH_SIZE);
         }
-        wr32(c, at(this, ANIM_MESHES), first);
+        with_anim_node(c, this, |a| a.anim_frames = first);
     }
 
     let nodes = rd32(c, at(def, DEF_COUNT));
     let size = sx(nodes << REF_SHIFT);
     let refs = call64(c, OPERATOR_NEW_NAMED, [size, REFS_NAME, ALLOC_FLAGS, 0])? as u32;
-    wr32(c, at(this, ANIM_REFS), refs);
+    with_anim_node(c, this, |a| a.mesh_velocity = refs);
 
     let mut nodes = rd32(c, at(def, DEF_COUNT)) as i32;
     let mut entry = rd32(c, at(def, DEF_ENTRIES));
@@ -388,7 +403,7 @@ pub fn anim_object_alloc_node_info(c: &mut Cpu, this: u32) -> R<()> {
         loop {
             let source = rd32(c, at(entry, ENTRY_SRC));
             if source != 0 {
-                let meshes = rd32(c, at(this, ANIM_MESHES));
+                let meshes = read_anim_node(c, this, |a| a.anim_frames);
                 let mesh = sx(at(meshes, offset));
                 offset = offset.wrapping_add(MESH_SIZE);
                 call64(c, INTERSECT_INFO_SET_SOURCE, [mesh, sx(source), 0, 0])?;

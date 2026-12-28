@@ -3,6 +3,7 @@
 //! (`eaaa404^:docs/investigation/n2-capture/models.md`), the mesh chain by address.
 
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::lighting::{Irradiance, read_irradiance};
 use ssx3_render::direct::{Cmd, Step};
 
 use super::vu0::{self, M, V};
@@ -22,6 +23,12 @@ const APPEND_PACKET: u32 = 0x0036_2978;
 
 fn f(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(r32(c, a))
+}
+
+/// The ten words of the real-time lighting set at `light` (the lit header's
+/// `Irradiance` part), as the guest holds them.
+fn lit_set_words(c: &mut Cpu, light: u32) -> Vec<u128> {
+    read_irradiance(c, light, |i: &Irradiance| i.qwords()).to_vec()
 }
 
 /// `ClipTestBox` (graphics-manager slot 93): the box `min..max` (w = 1)
@@ -438,7 +445,7 @@ pub fn draw_model(c: &mut Cpu) {
                 steps.push(Step::Write {
                     addr: 0xf,
                     rel: true,
-                    data: qwords(c, light, 10),
+                    data: lit_set_words(c, light),
                 });
             }
             steps.push(Step::Chain(chain_base.wrapping_add(r32(c, g + 4))));
@@ -571,4 +578,31 @@ pub fn grid_mesh_draw(c: &mut Cpu) {
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, false);
     ret(c, 150);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::difftest::Rng;
+
+    const LIGHT: u32 = 0x0050_0000;
+
+    /// The lit header's words are the real-time set's qwords, whether the set is
+    /// read as guest words or through an adopted typed object.
+    #[test]
+    fn lit_header_words_match_the_typed_set() {
+        let mut r = Rng(0x2468_ace0_1357_9bdf);
+        for _ in 0..8 {
+            let mut c = Cpu::detached();
+            for i in 0..0xa0 / 4 {
+                c.bus.write32(LIGHT + 4 * i, r.next_u32());
+            }
+            let raw: Vec<u128> = (0..10).map(|k| c.bus.read128(LIGHT + 16 * k)).collect();
+            assert_eq!(lit_set_words(&mut c, LIGHT), raw);
+
+            let typed = c.object::<Irradiance>(LIGHT).qwords().to_vec();
+            assert_eq!(typed, raw);
+            assert_eq!(lit_set_words(&mut c, LIGHT), raw);
+        }
+    }
 }

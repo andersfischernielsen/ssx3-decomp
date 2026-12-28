@@ -33,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
 
@@ -68,6 +69,7 @@ const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const INSTANCE_RID: u32 = 0x78;
 const NODE_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 
 /// Virtual slot byte offsets (`{i16 delta; i16; u32 fn}`): `isType(type)` (+0x50),
@@ -421,7 +423,7 @@ pub fn wscript_fn_add_parent_modifier_rev(
                             c.sw(off_ptr.wrapping_add(4), block[4] as u64);
                             c.sw(off_ptr.wrapping_add(8), block[5] as u64);
                             c.sw(off_ptr.wrapping_add(0x0c), 0);
-                            let parent_record = rd32(c, first_node.wrapping_add(NODE_INSTANCE));
+                            let parent_record = node_instance(c, first_node);
                             call_full(
                                 c,
                                 MOVE_NODE_ADD_PARENT,

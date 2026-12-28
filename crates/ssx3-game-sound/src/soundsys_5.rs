@@ -43,6 +43,12 @@ const SAMPLE_LIST_SLOT_SIZE: u32 = 0x4;
 /// free every non-null sample pointer in the list (through `0x317e98`) and clear its slot,
 /// re-reading the count every round; then clear the list count.
 pub fn crowd_audio_free_sample_list(c: &mut Cpu, list: u32) -> R<()> {
+    // The list is a `tCrowdEventData` of the audio system: raw access through a window.
+    c.lend_at(&[list], |c| free_sample_list(c, list))
+}
+
+/// The body of [`crowd_audio_free_sample_list`], on the list's guest bytes.
+fn free_sample_list(c: &mut Cpu, list: u32) -> R<()> {
     if (c.lw(list) as i64) <= 0 {
         c.sw(list.wrapping_add(SAMPLE_LIST_COUNT), 0);
         return Ok(());

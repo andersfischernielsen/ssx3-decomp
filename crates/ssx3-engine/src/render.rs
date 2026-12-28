@@ -119,8 +119,9 @@ fn lensfx_query_native(c: &mut Cpu) {
         return;
     }
     let (rec, out) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
-    let f: Vec<f32> = (0..10)
-        .map(|i| f32::from_bits(c.bus.read32(rec + 4 * i)))
+    let f: Vec<f32> = ssx3_game_visualfx::lensfx_3::lens_query_record(c, rec)
+        .into_iter()
+        .map(f32::from_bits)
         .collect();
     // Records with a read rectangle beyond the screen (or not a number)
     // are left to the game's own code.

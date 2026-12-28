@@ -30,6 +30,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    AnimNodePart, is_typed_node, node_instance, node_type, read_anim_node, with_anim_node,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,16 +97,12 @@ const GROUP_SAVE_ITEMS_LOOP_HEAD: u32 = 0x0034_c330;
 /// Animation-object layout and constants.
 const ANIM_MOD_OBJ: u32 = 0x14;
 const ANIM_VTABLE_FIELD: u32 = 0x20;
-const ANIM_TIME: u32 = 0x00;
-const ANIM_END: u32 = 0x04;
-const ANIM_WINDOW_START: u32 = 0x08;
-const ANIM_WINDOW_END: u32 = 0x0c;
-const ANIM_ACTIVE: u32 = 0x10;
-const ANIM_SLOTS: u32 = 0x44;
+#[cfg(test)]
 const ANIM_MESHES: u32 = 0x48;
 const ANIM_VTABLE: u32 = 0x0049_0cc8;
 const ANIM_SLOT_NAME: u64 = 0x0048_e758;
 const ANIM_SLOT_FLAGS: u64 = 0x2000_0000;
+#[cfg(test)]
 const MOD_OBJ_NODE: u32 = 0x18;
 const NODE_DEFS: u32 = 0x80;
 const NODE_FLAGS: u32 = 0x08;
@@ -807,8 +806,13 @@ pub fn anim_object_base_ctor(
         ],
     )?;
     c.sw(self_low.wrapping_add(ANIM_VTABLE_FIELD), ANIM_VTABLE as u64);
-    let node = c.lw((mod_obj as u32).wrapping_add(MOD_OBJ_NODE));
-    let defs = c.lw((node as u32).wrapping_add(NODE_DEFS));
+    // The base constructor wrote the node's type: adopt the anim node's own words (every anim
+    // class runs this constructor) when the node is of a typed type.
+    if is_typed_node(node_type(c, mod_obj as u32)) {
+        c.object::<AnimNodePart>(self_low);
+    }
+    let node = node_instance(c, mod_obj as u32);
+    let defs = c.lw(node.wrapping_add(NODE_DEFS));
     let count = c.lw((defs as u32).wrapping_add(DEFS_COUNT));
     let size = sx((count as u32) << 6);
     let slots = call_full(
@@ -816,39 +820,44 @@ pub fn anim_object_base_ctor(
         OPERATOR_NEW_NAMED,
         [size, ANIM_SLOT_NAME, ANIM_SLOT_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    c.sw(self_low.wrapping_add(ANIM_SLOTS), slots);
+    with_anim_node(c, self_low, |a| a.anim_mats = slots as u32);
     call_full(
         c,
         ANIM_OBJECT_ALLOC_NODE_INFO,
         [self_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let mesh = c.lw(self_low.wrapping_add(ANIM_MESHES));
+    let mesh = read_anim_node(c, self_low, |a| a.anim_frames);
     let mut start = FpuF32::ZERO;
     if mesh != 0 {
-        call_full(c, INTERSECT_INFO_GET_DURATION, [mesh, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(
+            c,
+            INTERSECT_INFO_GET_DURATION,
+            [sx(mesh), 0, 0, 0, 0, 0, 0, 0],
+        )?;
         start = FpuF32(c.f[0]);
     }
     let gp = c.g[GP][0] as u32;
     let never = rdf(c, gp.wrapping_sub(NEVER_GP));
-    c.sw(self_low.wrapping_add(ANIM_END), start.0 as u64);
-    c.sw(self_low.wrapping_add(ANIM_ACTIVE), 1);
-    c.sw(self_low.wrapping_add(ANIM_WINDOW_END), never.0 as u64);
-    c.sw(self_low.wrapping_add(ANIM_TIME), start.0 as u64);
-    c.sw(self_low.wrapping_add(ANIM_WINDOW_START), never.0 as u64);
+    with_anim_node(c, self_low, |a| {
+        a.cache_time = f32::from_bits(start.0);
+        a.mesh_velocity_dirty = 1;
+        a.frame_end = f32::from_bits(never.0);
+        a.curr_time = f32::from_bits(start.0);
+        a.frame_start = f32::from_bits(never.0);
+    });
 
+    // `node` is the instance record (guest): its flags stay raw.
     let set_flags = if force_full != 0 {
         true
     } else {
-        let m = sx(self_low.wrapping_add(ANIM_MOD_OBJ));
-        let n = c.lw((m as u32).wrapping_add(MOD_OBJ_NODE));
-        (c.lw((n as u32).wrapping_add(NODE_FLAGS)) & 1) != 0
+        let n = node_instance(c, mod_obj as u32);
+        (c.lw(n.wrapping_add(NODE_FLAGS)) & 1) != 0
     };
     if set_flags {
-        let m = sx(self_low.wrapping_add(ANIM_MOD_OBJ));
-        let n = c.lw((m as u32).wrapping_add(MOD_OBJ_NODE));
-        let flags = c.lw((n as u32).wrapping_add(NODE_FLAGS)) as u32;
+        let n = node_instance(c, mod_obj as u32);
+        let flags = c.lw(n.wrapping_add(NODE_FLAGS)) as u32;
         let flags = (flags & !2) | 4;
-        c.sw((n as u32).wrapping_add(NODE_FLAGS), flags as u64);
+        c.sw(n.wrapping_add(NODE_FLAGS), flags as u64);
     }
     call_full(c, ANIM_OBJECT_V52, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(self_full)

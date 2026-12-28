@@ -29,6 +29,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{is_typed_node, node_flags, node_type, set_node_flags};
 use ssx3_game_intersect::mod_state::ModPart;
 
 type R<T> = Result<T, Unwound>;
@@ -83,7 +84,6 @@ const BUCKET_ALLOC_TAG: u32 = 0x004a_4020;
 /// `ModObj` vtable and fields.
 const MOD_OBJ_VTABLE: u32 = 0x0049_1028;
 const OBJ_VTABLE: u32 = 0x0c;
-const MOD_FLAGS: u32 = 0x12;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -382,10 +382,16 @@ pub fn process_list_delete_section_objects(
 pub fn mod_obj_ctor(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let me = this_full as u32;
     call_full(c, WORLD_OBJ_CTOR, [this_full, a1, a2, a3, 0, 0, 0, 0])?;
-    let flags = (c.lhu(me.wrapping_add(MOD_FLAGS)) as u32) | 1;
+    let flags = node_flags(c, me) | 1;
     c.sw(me.wrapping_add(OBJ_VTABLE), MOD_OBJ_VTABLE as u64);
-    c.sh(me.wrapping_add(MOD_FLAGS), flags as u64);
-    c.with_view(me, ModPart::reset);
+    set_node_flags(c, me, flags);
+    // A move node of a typed class owns its `ModPart` from here on; a failed allocation (null)
+    // and the other classes keep the words in the block.
+    if me != 0 && is_typed_node(node_type(c, me)) {
+        c.object::<ModPart>(me).reset();
+    } else {
+        c.with_view(me, ModPart::reset);
+    }
     Ok(this_full)
 }
 
@@ -816,7 +822,7 @@ mod tests {
         fake_world_obj_ctor s11 OVERRIDE_0034FB00 f_0034fb00__generated |c| {
             let me = c.g[A0][0] as u32;
             let flags = c.bus.read32(CFG + CFG_FLAGS) as u16;
-            c.bus.write16(me.wrapping_add(MOD_FLAGS), flags);
+            c.bus.write16(me.wrapping_add(0x12), flags);
             c.bus.write32(me.wrapping_add(OBJ_VTABLE), 0xdead_0000);
             // The words of a part that a test left live: written behind its back.
             c.bus.set_ram_u32(me.wrapping_add(MOD_SCALE), 0xdead_0001);

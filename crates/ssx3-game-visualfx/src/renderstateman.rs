@@ -11,9 +11,9 @@
 //! `WpLighting`) instead of calling the data's virtual getter. The getters, scripts and
 //! streamer use no kernel services.
 //!
-//! Floats: the air-streamer update runs the original VU0 macro operations for the
-//! ribbon points and the velocity length and the scalar start wrap through [`FpuF32`]
-//! in the original FPU operation order; the scalar vector-scale/scroll constants are read
+//! Floats: the air-streamer update computes the ribbon points and the velocity length as
+//! [`VuF32`] values (the VU0 macro operations' rounding, no register file) and the scalar
+//! start wrap through [`FpuF32`] in the original FPU operation order; the scalar vector-scale/scroll constants are read
 //! from their real gp-relative memory words (and the scroll constant keeps the 60 Hz tick
 //! conversion above 60 Hz). The getters only move the kind's float words.
 //!
@@ -26,12 +26,12 @@
 
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::ps2f::FpuF32;
+use crate::fx_buffers::{AIR_STREAMER_SEGS, with_air_streamer_segs};
+use crate::ps2f::{FpuF32, VuF32, add4, mul4, sub4};
 use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
@@ -111,32 +111,19 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// The row `row` (0..4) of bone `bone`'s matrix in the array the model keeps at `field`, as raw
-/// words.
-fn bone_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: usize) -> [u32; 4] {
+/// The row `row` (0..4) of bone `bone`'s matrix in the array the model keeps at `field`.
+fn bone_row(c: &mut Cpu, model: u32, field: u32, bone: u32, row: usize) -> [VuF32; 4] {
     match skel_matrix(c, model, field, bone) {
-        Some(m) => [m[4 * row], m[4 * row + 1], m[4 * row + 2], m[4 * row + 3]],
+        Some(m) => [0, 1, 2, 3].map(|i| VuF32(m[4 * row + i])),
         None => {
             (c.hooks.fatal)(
                 c,
                 UPDATE_ENTRY,
                 "cAirStreamerFX_Update: skeleton array missing or bone past its block",
             );
-            [0; 4]
+            [VuF32::ZERO; 4]
         }
     }
-}
-
-fn quad_from_bits(v: [u32; 4]) -> u128 {
-    v[0] as u128 | (v[1] as u128) << 32 | (v[2] as u128) << 64 | (v[3] as u128) << 96
-}
-
-fn vu_set(c: &mut Cpu, reg: usize, v: [u32; 4]) {
-    c.vu0().set_vf(reg, v);
-}
-
-fn vu_get(c: &mut Cpu, reg: usize) -> [u32; 4] {
-    c.vu0().vf(reg)
 }
 
 /// The old `rate_step_60`: a per-60-Hz-tick amount as the per-tick amount at the game rate.
@@ -321,6 +308,20 @@ pub fn c_air_streamer_fx_reset(c: &mut Cpu, this: u32) -> bool {
     negative
 }
 
+/// The segment index of ring head `head`; halts (and gives `None`) when it is outside the
+/// array, where the original would have written past the block.
+fn seg_index(c: &mut Cpu, head: i32) -> Option<usize> {
+    if (0..AIR_STREAMER_SEGS as i32).contains(&head) {
+        return Some(head as usize);
+    }
+    (c.hooks.fatal)(
+        c,
+        UPDATE_ENTRY,
+        "cAirStreamerFX_Update: ring head outside the 25 segments",
+    );
+    None
+}
+
 /// Above 60 Hz: whether the air streamer records a point this tick. The original records
 /// on even AI frames (30 per second at 60 Hz); above 60 Hz the AI frame `n` is 60 Hz frame
 /// `n * 60 / rate`, recording on the tick that frame starts when it is even.
@@ -338,16 +339,15 @@ fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
     let gp = c.g[GP][0] as u32;
     let scroll_word = c.bus.read32(gp.wrapping_sub(GP_SCROLL_SCALE));
     let scroll = rate_step_60(c, FpuF32(scroll_word));
-    let velocity = read_rider(c, rider_lw as u32, |x| x.velocity);
-    vu_set(c, 3, velocity.map(f32::to_bits));
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    let length = FpuF32(c.vu0().read_ctrl(22));
+    let v = read_rider(c, rider_lw as u32, |x| x.velocity).map(VuF32::from_f32);
+    // x*x + y*y + z*z + w*w, summed in the VU0 order (ADDA, MADDA, MADD), then SQRT.
+    let sq = mul4(v, v);
+    let sum = VuF32::madd(
+        VuF32::madd(sq[0] + sq[1], VuF32::ONE, sq[2]),
+        VuF32::ONE,
+        sq[3],
+    );
+    let length = FpuF32(VuF32::sqrt(sum).0);
     let start = FpuF32(read_air_streamer_fx(c, this, |s| s.v_offset.to_bits()));
     let product = length * scroll;
     let mut value = start - product;
@@ -382,43 +382,18 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
         let b = bone_row(c, model, MODEL_SKEL, bone_child, 3);
         let cv = bone_row(c, model, MODEL_SKEL_SCALED, bone_child, 0);
 
-        // d = b - a * scale
-        vu_set(c, 4, a);
-        vu_set(c, 3, [scale_bits, 0, 0, 0]);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        let scaled_a = vu_get(c, 5);
-        vu_set(c, 3, b);
-        vu_set(c, 4, scaled_a);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        let d = vu_get(c, 5);
-
-        let (head0, ring0) =
-            read_air_streamer_fx(c, this, |s| (s.stream_buf_head as u32, s.stream_buf));
-        // p0 = d + c * 90
-        vu_set(c, 4, cv);
-        vu_set(c, 3, [AIR_NINETY_BITS, 0, 0, 0]);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        let c90 = vu_get(c, 5);
-        vu_set(c, 3, d);
-        vu_set(c, 4, c90);
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        let p0 = vu_get(c, 5);
-        let slot0 = ring0.wrapping_add(head0.wrapping_shl(5));
-        c.bus.write128(slot0, quad_from_bits(p0));
-
-        let (head1, ring1) =
-            read_air_streamer_fx(c, this, |s| (s.stream_buf_head as u32, s.stream_buf));
-        // p1 = d - c * 90
-        vu_set(c, 4, cv);
-        vu_set(c, 3, [AIR_NINETY_BITS, 0, 0, 0]);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        let c90b = vu_get(c, 5);
-        vu_set(c, 3, d);
-        vu_set(c, 4, c90b);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        let p1 = vu_get(c, 5);
-        let slot1 = ring1.wrapping_add(head1.wrapping_shl(5));
-        c.bus.write128(slot1.wrapping_add(0x10), quad_from_bits(p1));
+        // d = b - a * scale; the points are d +- c * 90.
+        let d = sub4(b, mul4(a, [VuF32(scale_bits); 4]));
+        let c90 = mul4(cv, [VuF32(AIR_NINETY_BITS); 4]);
+        let (p0, p1) = (add4(d, c90), sub4(d, c90));
+        let (head0, ring0) = read_air_streamer_fx(c, this, |s| (s.stream_buf_head, s.stream_buf));
+        let Some(head) = seg_index(c, head0) else {
+            return Ok(rider_arg);
+        };
+        with_air_streamer_segs(c, ring0, |segs| {
+            segs.segs[head].l = p0.map(VuF32::to_f32);
+            segs.segs[head].r = p1.map(VuF32::to_f32);
+        });
 
         let frame = call_full(c, AI_GET_FRAME_COUNTER, [0; 8])?;
         let skip = if ssx3_game_base::tick::rate(c) == 60 {
@@ -434,14 +409,12 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
                 if s.stream_buf_len < s.max_streamer_segments {
                     s.stream_buf_len = s.stream_buf_len.wrapping_add(1);
                 }
-                (s.stream_buf, old_head as u32, remainder as u32)
+                (s.stream_buf, old_head, remainder)
             });
-            let old_slot = ring.wrapping_add(old_head.wrapping_shl(5));
-            let new_slot = ring.wrapping_add(new_head.wrapping_shl(5));
-            let old_p0 = c.bus.read128(old_slot);
-            c.bus.write128(new_slot, old_p0);
-            let old_p1 = c.bus.read128(old_slot.wrapping_add(0x10));
-            c.bus.write128(new_slot.wrapping_add(0x10), old_p1);
+            // A negative remainder (a negative head) is past the array too.
+            if let (Some(old), Some(new)) = (seg_index(c, old_head), seg_index(c, new_head)) {
+                with_air_streamer_segs(c, ring, |segs| segs.segs[new] = segs.segs[old]);
+            }
         }
     } else {
         let count = read_air_streamer_fx(c, this, |s| s.stream_buf_len);
@@ -1074,7 +1047,8 @@ mod tests {
     // both calls. Branches: main state 1 (build: bone reads from two arrays, scaled/sub/added
     // ribbon p0/p1, ring head write before frame check) and other states (approach count >2,
     // in -2..2, <=-3); frame counter odd/fixed-skip and even/advance (head wrap mod 25 from
-    // 0..49 incl. 24,25,49, count<len room true/false, old-slot copy to new slot); texture start
+    // 0..24 incl. 24 -> 0; heads 25 and 49 halt now), count<len room true/false, old-slot copy to
+    // new slot); texture start
     // below 0 (add 1), in range, above 1 (subtract 1); rate-60 branch and the tick conversion
     // branch is typed-only below. No unreached branches.
 
@@ -1133,7 +1107,7 @@ mod tests {
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(SELF.wrapping_add(STREAMER_RIDER), RIDER);
             c.bus.write32(SELF.wrapping_add(STREAMER_RING), RING);
-            let head = [0u32, 1, 2, 23, 24, 25, 49][(seed % 7) as usize];
+            let head = [0u32, 1, 2, 12, 23, 24, 13][(seed % 7) as usize];
             c.bus.write32(SELF.wrapping_add(STREAMER_HEAD), head);
             let count = [
                 0u32,

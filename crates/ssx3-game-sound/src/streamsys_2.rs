@@ -29,6 +29,9 @@ use crate::streamsys::stream_buffer_get_status_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MONITOR, SND_PLAY_OPTS, STREAM_SYS, SsxAudio, audio_of, read_audio_base, with_audio_base,
+};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -82,8 +85,8 @@ const STREAM_M_BIG_HEADER: u32 = 0x74;
 const STREAM_M_BIG_HANDLE: u32 = 0x78;
 const STREAM_M_MEM_ALLOC_TYPE: u32 = 0x7c;
 const STREAM_M_QUEUED_TIMEOUT: u32 = 0x80;
-/// `cStreamSys` fields (`include/sound/streamsys.h`).
-const STREAM_ARRAY_INSTANCES: u32 = 0x08;
+/// `cStreamSys::mStreamInstance` (`include/sound/streamsys.h`) is typed, through the audio
+/// system; the `cStreamSys` base is the stream array.
 /// `cBankMonitorInstance` fields (`include/sound/bankmonitor.h`).
 #[cfg(test)]
 const MON_TYPE: u32 = 0x00;
@@ -101,25 +104,50 @@ const MON_CLOSE_STATE_LOCKED: u32 = 0x58;
 const MON_VOL_CONTROL: u32 = 0x60;
 #[cfg(test)]
 const MON_CLOSE_ON_END: u32 = 0x9c;
-/// `cSndPlayOpts` / `SNDPLAYOPTS` layout (`include/sound/bankmonitor.h`, `ealib/snd.h`).
-const PLAY_INST: u32 = 0x1c;
-const PLAY_CURRENT: u32 = 0x20;
-const PLAY_POS_STATIC: u32 = 0x34;
-const PLAY_BASE_VOL: u32 = 0x38;
-const PLAY_VOL_CONTROL: u32 = 0x3c;
-const PLAY_PTR: u32 = 0x60;
-const PLAY_VIEWPORT: u32 = 0x64;
-const PLAY_VANISH: u32 = 0x68;
-const PLAY_RADIUS: u32 = 0x6c;
-const PLAY_DELAY: u32 = 0x70;
-const PLAY_EXTERNAL_VOL: u32 = 0x74;
-const PLAY_MAP_TO_MAX_VOL: u32 = 0x78;
-const PLAY_CLOSE_ON_END: u32 = 0x7c;
-const PLAY_TWO_PLAYER_PAN: u32 = 0x80;
-const PLAY_TWO_PLAYER_SIDE: u32 = 0x84;
+/// `cSndPlayOpts` / `SNDPLAYOPTS` layout (`include/sound/bankmonitor.h`, `ealib/snd.h`): the
+/// named members are typed, through the audio system (`mDefault` at `+4`, the `SNDPLAYOPTS` the
+/// levels copy, stays guest bytes).
+const PLAY_DEFAULT: u32 = 0x4;
 const PLAY_OPT_SIZE: u32 = 0x18;
+/// The old offsets, for the fixtures that write the members as guest bytes.
+#[cfg(test)]
+const STREAM_ARRAY_INSTANCES: u32 = 0x08;
+#[cfg(test)]
+const PLAY_INST: u32 = 0x1c;
+#[cfg(test)]
+const PLAY_CURRENT: u32 = 0x20;
+#[cfg(test)]
+const PLAY_POS_STATIC: u32 = 0x34;
+#[cfg(test)]
+const PLAY_BASE_VOL: u32 = 0x38;
+#[cfg(test)]
+const PLAY_VOL_CONTROL: u32 = 0x3c;
+#[cfg(test)]
+const PLAY_PTR: u32 = 0x60;
+#[cfg(test)]
+const PLAY_VIEWPORT: u32 = 0x64;
+#[cfg(test)]
+const PLAY_VANISH: u32 = 0x68;
+#[cfg(test)]
+const PLAY_RADIUS: u32 = 0x6c;
+#[cfg(test)]
+const PLAY_DELAY: u32 = 0x70;
+#[cfg(test)]
+const PLAY_EXTERNAL_VOL: u32 = 0x74;
+#[cfg(test)]
+const PLAY_MAP_TO_MAX_VOL: u32 = 0x78;
+#[cfg(test)]
+const PLAY_CLOSE_ON_END: u32 = 0x7c;
+#[cfg(test)]
+const PLAY_TWO_PLAYER_PAN: u32 = 0x80;
+#[cfg(test)]
+const PLAY_TWO_PLAYER_SIDE: u32 = 0x84;
 /// `cMonitorInstance::mData1` (`+0x1c`), the speech stream handle the callback clears.
 const MONITOR_DATA1: u32 = 0x1c;
+/// `cMonitor::mMonitorInstance` (from the bank monitor base), the instances' stride and count.
+const MONITOR_INSTANCES: u32 = 0x98;
+const MONITOR_INSTANCE_SIZE: u32 = 0x2c;
+const MONITOR_INSTANCE_COUNT: u32 = 48;
 /// `cBankMonitorInstance::mRestartInfo.bank.mPatch` / `stream.mOffset` share `+0x50` with the
 /// stream file name at `+0x10`.
 /// The `.sdata` string pointer `operator_new_named` is given (`"Stream"` at `0x4a3770`).
@@ -130,13 +158,40 @@ const F100: u32 = 0x42c8_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+/// One member of the play options `st` (`cSndPlayOpts`, the audio system's bank monitor base).
+pub(crate) fn opts<R>(c: &mut Cpu, st: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, st, SND_PLAY_OPTS, f)
+}
+
+/// Change the play options `st`.
+pub(crate) fn opts_mut(c: &mut Cpu, st: u32, f: impl FnOnce(&mut SsxAudio)) {
+    with_audio_base(c, st, SND_PLAY_OPTS, f)
+}
+
+/// `mInst`: the play options' current level, as the word the old body loaded.
+pub(crate) fn opts_inst(c: &mut Cpu, st: u32) -> u32 {
+    opts(c, st, |a| a.opts_inst as u32)
+}
+
+/// `cStreamSys::mStreamInstance`: the stream table of the stream array `this`.
+pub(crate) fn stream_table(c: &mut Cpu, this: u32) -> u32 {
+    read_audio_base(c, this, STREAM_SYS, |a| a.stream_instance)
+}
+
 // --- BankMonitorInstance_Play (0x2ac220, cBankMonitorInstance_RestartSound). ------------------
 
 /// One per-depth store into a `cSndPlayOpts` array field: `pointer[depth] = val`, reading the
 /// depth and the array pointer in the original order (the fixture aliases them).
-fn play_slot_store(c: &mut Cpu, st: u32, field: u32, shift: u32, extra: u32, val: u32) {
-    let depth = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let ptr = c.lw(st.wrapping_add(field)) as u32;
+fn play_slot_store(
+    c: &mut Cpu,
+    st: u32,
+    field: fn(&SsxAudio) -> u32,
+    shift: u32,
+    extra: u32,
+    val: u32,
+) {
+    let depth = opts_inst(c, st);
+    let ptr = opts(c, st, field);
     let addr = ptr
         .wrapping_add(depth.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -147,73 +202,77 @@ fn play_slot_store(c: &mut Cpu, st: u32, field: u32, shift: u32, extra: u32, val
 /// descriptor into `current[++mInst]`, reset its per-depth fields and defaults, take the
 /// instance's volume control, clear the base volume, and clamp the level's volume byte.
 fn bank_play_push_depth(c: &mut Cpu, st: u32, inst: u32) -> R<()> {
-    let next = (c.lw(st.wrapping_add(PLAY_INST)) as u32).wrapping_add(1);
-    let descs = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
-    c.sw(st.wrapping_add(PLAY_INST), sx(next));
-    let depth = c.lw(st.wrapping_add(PLAY_INST)) as u32;
+    let next = opts_inst(c, st).wrapping_add(1);
+    let descs = opts(c, st, |a| a.opts_current);
+    opts_mut(c, st, |a| a.opts_inst = next as i32);
+    let depth = opts_inst(c, st);
     let dst = descs.wrapping_add(depth.wrapping_mul(PLAY_OPT_SIZE));
     // The old body reads all three 8-byte chunks (ldl/ldr) before writing any (sdl/sdr).
     let mut bytes = [0u8; 0x18];
     for (i, b) in bytes.iter_mut().enumerate() {
-        *b = c.bus.read8(st.wrapping_add(0x4 + i as u32));
+        *b = c.bus.read8(st.wrapping_add(PLAY_DEFAULT + i as u32));
     }
     for (i, b) in bytes.into_iter().enumerate() {
         c.bus.write8(dst.wrapping_add(i as u32), b);
     }
     // Position array (inline at +0x24) and mPosStatic (+0x34).
-    let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    c.sw(st.wrapping_add(d.wrapping_shl(2)).wrapping_add(0x24), 0);
-    play_slot_store(c, st, PLAY_POS_STATIC, 2, 0, 0);
+    let d = opts_inst(c, st);
+    if (d as usize) < 4 {
+        opts_mut(c, st, |a| a.opts_position[d as usize] = 0);
+    } else {
+        c.sw(st.wrapping_add(d.wrapping_shl(2)).wrapping_add(0x24), 0);
+    }
+    play_slot_store(c, st, |a| a.opts_pos_static, 2, 0, 0);
     // mBaseVol[depth] starts as the current descriptor's volume byte.
-    let d1 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let d2 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let cur = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
-    let base = c.lw(st.wrapping_add(PLAY_BASE_VOL)) as u32;
+    let d1 = opts_inst(c, st);
+    let d2 = opts_inst(c, st);
+    let cur = opts(c, st, |a| a.opts_current);
+    let base = opts(c, st, |a| a.opts_base_vol);
     let desc_addr = cur.wrapping_add(d2.wrapping_mul(PLAY_OPT_SIZE));
     let vol_addr = base.wrapping_add(d1.wrapping_shl(2));
     let v = c.lb(desc_addr);
     c.sw(vol_addr, v);
     // mVolControl array slot (the old source kept the name F3C in the hand port).
-    play_slot_store(c, st, PLAY_VOL_CONTROL, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_vol_control, 2, 0, 0);
     // memset(&mCallback[depth], 0, 8) (retail layout: 8 bytes per level at +0x40).
-    let d3 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
+    let d3 = opts_inst(c, st);
     let cb = st.wrapping_add(d3.wrapping_shl(3)).wrapping_add(0x40);
-    gcall(c, MEMSET, [cb, 0, 8])?;
+    c.lend_at(&[cb], |c| gcall(c, MEMSET, [cb, 0, 8]))?;
     // Per-depth defaults: ptr, viewport, vanish, radius 0; delay {time 100, count 0,
     // feedback 90, level 50}; external volume, two-player flags 0; map-to-max 127;
     // close-on-end 1.
-    play_slot_store(c, st, PLAY_PTR, 2, 0, 0);
-    play_slot_store(c, st, PLAY_VIEWPORT, 2, 0, 0);
-    play_slot_store(c, st, PLAY_VANISH, 2, 0, 0);
-    play_slot_store(c, st, PLAY_RADIUS, 2, 0, 0);
-    play_slot_store(c, st, PLAY_DELAY, 4, 4, 0);
-    play_slot_store(c, st, PLAY_DELAY, 4, 0, 100);
-    play_slot_store(c, st, PLAY_DELAY, 4, 8, 90);
-    play_slot_store(c, st, PLAY_DELAY, 4, 12, 50);
-    play_slot_store(c, st, PLAY_EXTERNAL_VOL, 2, 0, 0);
-    play_slot_store(c, st, PLAY_TWO_PLAYER_PAN, 2, 0, 0);
-    play_slot_store(c, st, PLAY_TWO_PLAYER_SIDE, 2, 0, 0);
-    play_slot_store(c, st, PLAY_MAP_TO_MAX_VOL, 2, 0, 127);
-    play_slot_store(c, st, PLAY_CLOSE_ON_END, 2, 0, 1);
+    play_slot_store(c, st, |a| a.opts_ptr, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_viewport, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_vanish, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_radius, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_delay, 4, 4, 0);
+    play_slot_store(c, st, |a| a.opts_delay, 4, 0, 100);
+    play_slot_store(c, st, |a| a.opts_delay, 4, 8, 90);
+    play_slot_store(c, st, |a| a.opts_delay, 4, 12, 50);
+    play_slot_store(c, st, |a| a.opts_external_vol, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_two_player_pan, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_two_player_side, 2, 0, 0);
+    play_slot_store(c, st, |a| a.opts_map_to_max_vol, 2, 0, 127);
+    play_slot_store(c, st, |a| a.opts_close_on_end, 2, 0, 1);
     // mVolControl[depth] = instance->mVolControl. The reads happen before the store.
-    let d4 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let ptr4 = c.lw(st.wrapping_add(PLAY_VOL_CONTROL)) as u32;
+    let d4 = opts_inst(c, st);
+    let ptr4 = opts(c, st, |a| a.opts_vol_control);
     let ctl4 = c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr);
     c.sw(ptr4.wrapping_add(d4.wrapping_shl(2)), ctl4 as u64);
     // mBaseVol[depth] = 0.
-    let d5 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let base5 = c.lw(st.wrapping_add(PLAY_BASE_VOL)) as u32;
+    let d5 = opts_inst(c, st);
+    let base5 = opts(c, st, |a| a.opts_base_vol);
     c.sw(base5.wrapping_add(d5.wrapping_shl(2)), 0);
     // current[depth].vol = clamp(mBaseVol[depth], 0..127), signed word comparisons.
-    let d6 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let d7 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    let base7 = c.lw(st.wrapping_add(PLAY_BASE_VOL)) as u32;
-    let descs7 = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
+    let d6 = opts_inst(c, st);
+    let d7 = opts_inst(c, st);
+    let base7 = opts(c, st, |a| a.opts_base_vol);
+    let descs7 = opts(c, st, |a| a.opts_current);
     let desc_addr7 = descs7.wrapping_add(d6.wrapping_mul(PLAY_OPT_SIZE));
     let vol_addr7 = base7.wrapping_add(d7.wrapping_shl(2));
     let w = c.lw(vol_addr7) as i64;
     let val = if w < 127 {
-        let d8 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
+        let d8 = opts_inst(c, st);
         let addr8 = base7.wrapping_add(d8.wrapping_shl(2));
         if (c.lw(addr8) as i64) < 0 {
             0u8
@@ -221,7 +280,7 @@ fn bank_play_push_depth(c: &mut Cpu, st: u32, inst: u32) -> R<()> {
             c.lbu(addr8) as u8
         }
     } else {
-        let d9 = c.lw(st.wrapping_add(PLAY_INST)) as u32;
+        let d9 = opts_inst(c, st);
         let addr9 = base7.wrapping_add(d9.wrapping_shl(2));
         if (c.lw(addr9) as i64) < 127 {
             c.lbu(addr9) as u8
@@ -237,8 +296,8 @@ fn bank_play_push_depth(c: &mut Cpu, st: u32, inst: u32) -> R<()> {
 fn bank_play_finish(c: &mut Cpu, inst: u32, st: u32, handle: u32) -> R<()> {
     c.object::<BankMonitorInstance>(inst).handle = handle;
     gcall(c, SND_UNLOCK, [])?;
-    let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-    c.sw(st.wrapping_add(PLAY_INST), sx(d.wrapping_sub(1)));
+    let d = opts_inst(c, st);
+    opts_mut(c, st, |a| a.opts_inst = d.wrapping_sub(1) as i32);
     Ok(())
 }
 
@@ -256,10 +315,10 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
         2 => {
             bank_play_push_depth(c, st, inst)?;
             gcall(c, SND_LOCK, [])?;
-            let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-            let descs = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
+            let d = opts_inst(c, st);
+            let descs = opts(c, st, |a| a.opts_current);
             let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
-            let patch = c.bus.read32(inst.wrapping_add(0x10));
+            let patch = c.read_object::<BankMonitorInstance, _>(inst, |i| i.sample);
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_MIDI_PLAY, [desc, bank, patch, 0xffff_ffff])?;
             bank_play_finish(c, inst, st, handle)?;
@@ -267,10 +326,10 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
         1 => {
             bank_play_push_depth(c, st, inst)?;
             gcall(c, SND_LOCK, [])?;
-            let d = c.lw(st.wrapping_add(PLAY_INST)) as u32;
-            let descs = c.lw(st.wrapping_add(PLAY_CURRENT)) as u32;
+            let d = opts_inst(c, st);
+            let descs = opts(c, st, |a| a.opts_current);
             let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
-            let patch = c.bus.read32(inst.wrapping_add(0x10));
+            let patch = c.read_object::<BankMonitorInstance, _>(inst, |i| i.sample);
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_PLAY_PATCH, [bank, patch, desc])?;
             bank_play_finish(c, inst, st, handle)?;
@@ -388,7 +447,7 @@ fn stream_buffer_get_current_request(c: &mut Cpu, this: u32) -> R<i32> {
 /// request of stream `self->mStreamInstance[i]`, or -1 when the slot is empty.
 fn stream_array_get_current_request(c: &mut Cpu, this: u32, i: u32) -> R<i32> {
     let off = i.wrapping_shl(2);
-    let array = c.lw(this.wrapping_add(STREAM_ARRAY_INSTANCES)) as u32;
+    let array = stream_table(c, this);
     let stream = c.lw(array.wrapping_add(off)) as u32;
     if stream == 0 {
         Ok(-1)
@@ -444,7 +503,7 @@ fn stream_buffer_queue(c: &mut Cpu, this: u32, hold: u64, name: u64, off: u64) -
 /// (0x2aad78): queue on stream `self->mStreamInstance[i]`, or -1 when the slot is empty.
 fn stream_array_queue(c: &mut Cpu, this: u32, i: u32, hold: u32, buf: u32, off: u32) -> R<i32> {
     let off_index = i.wrapping_shl(2);
-    let array = c.lw(this.wrapping_add(STREAM_ARRAY_INSTANCES)) as u32;
+    let array = stream_table(c, this);
     let stream = c.lw(array.wrapping_add(off_index)) as u32;
     if stream == 0 {
         Ok(-1)
@@ -471,12 +530,29 @@ fn sound_request_set_stream(c: &mut Cpu, this: u32, stream: u32, name: u32, off:
     Ok(())
 }
 
+/// `mData1` of the monitor timer `timer`: typed when it is one of the 48 timers of the audio
+/// system around the stream system `this` (the callback's `cMonitorInstance`), else guest bytes
+/// (a fixture's).
+fn monitor_data1(c: &mut Cpu, this: u32, timer: u32) -> u32 {
+    let sys = audio_of(this, STREAM_SYS);
+    let first = sys.wrapping_add(BANK_MONITOR + MONITOR_INSTANCES);
+    let off = timer.wrapping_sub(first);
+    if off.is_multiple_of(MONITOR_INSTANCE_SIZE)
+        && off / MONITOR_INSTANCE_SIZE < MONITOR_INSTANCE_COUNT
+    {
+        let i = (off / MONITOR_INSTANCE_SIZE) as usize;
+        read_audio_base(c, sys, 0, |a| a.monitor_instance[i].data1) as u32
+    } else {
+        c.lw(timer.wrapping_add(MONITOR_DATA1)) as u32
+    }
+}
+
 // --- SpeechSystem_ClearPrebufferCallback (0x2ab1a0, cStreamSys_STREAM_ReleaseHoldCallback). ----
 
 /// `int SpeechSystem_ClearPrebufferCallback(void* unused, SpeechStream* s)` (0x2ab1a0): clear
 /// the prebuffer of the stream handle at `s + 0x1c` (`SNDSTRM_SetPrebuffer(handle, 0)`), return 1.
-fn speech_system_clear_prebuffer_callback(c: &mut Cpu, stream: u32) -> R<u32> {
-    let handle = c.lw(stream.wrapping_add(MONITOR_DATA1)) as u32;
+fn speech_system_clear_prebuffer_callback(c: &mut Cpu, this: u32, stream: u32) -> R<u32> {
+    let handle = monitor_data1(c, this, stream);
     gcall(c, SNDSTRM_SET_PREBUFFER, [handle, 0])?;
     Ok(1)
 }
@@ -495,21 +571,22 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
     c.sw(this.wrapping_add(STREAM_M_MEM_ALLOC_TYPE), heap as u64);
     c.sw(this.wrapping_add(STREAM_M_QUEUED_TIMEOUT), 0);
     // mVolControl = p->mVolControl[p->mInst].
-    let idx0 = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-    let ctls = c.lw(p.wrapping_add(PLAY_VOL_CONTROL)) as u32;
+    let idx0 = opts_inst(c, p);
+    let ctls = opts(c, p, |a| a.opts_vol_control);
     let ctl = c.lw(ctls.wrapping_add(idx0.wrapping_shl(2))) as u32;
     c.sw(this.wrapping_add(STREAM_M_VOL_CONTROL), ctl as u64);
     // mBaseVol = (signed char)p->mBaseVol[p->mInst].
-    let idx1 = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-    let base1 = c.lw(p.wrapping_add(PLAY_BASE_VOL)) as u32;
+    let idx1 = opts_inst(c, p);
+    let base1 = opts(c, p, |a| a.opts_base_vol);
     let base_word1 = c.lw(base1.wrapping_add(idx1.wrapping_shl(2)));
     c.sb(this.wrapping_add(STREAM_M_BASE_VOL), base_word1);
     if ctl != 0 {
         // Scale the base volume by *mVolControl in PS2 FPU arithmetic.
-        let idx2 = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-        let base2 = c.lw(p.wrapping_add(PLAY_BASE_VOL)) as u32;
+        let idx2 = opts_inst(c, p);
+        let base2 = opts(c, p, |a| a.opts_base_vol);
         let baddr = base2.wrapping_add(idx2.wrapping_shl(2));
-        let ctl_bits = c.bus.read32(ctl);
+        // The volume control is a word of the audio system handed out by address.
+        let ctl_bits = c.peek_at(&[ctl], |c| c.bus.read32(ctl));
         let base_bits = c.bus.read32(baddr);
         let prod = FpuF32::from_i32(base_bits as i32) * FpuF32(ctl_bits);
         let scaled = if prod.lt(FpuF32(F127)) {
@@ -524,15 +601,15 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
         c.sw(baddr, scaled as i64 as u64);
         // Clamp the current descriptor's volume byte from the stored word.  The old body reads
         // the index twice, the base pointer, the current pointer, then the word.
-        let idx_a = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-        let idx_b = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-        let base_after = c.lw(p.wrapping_add(PLAY_BASE_VOL)) as u32;
-        let cur_ptr = c.lw(p.wrapping_add(PLAY_CURRENT)) as u32;
+        let idx_a = opts_inst(c, p);
+        let idx_b = opts_inst(c, p);
+        let base_after = opts(c, p, |a| a.opts_base_vol);
+        let cur_ptr = opts(c, p, |a| a.opts_current);
         let desc_addr = cur_ptr.wrapping_add(idx_a.wrapping_mul(PLAY_OPT_SIZE));
         let word_addr = base_after.wrapping_add(idx_b.wrapping_shl(2));
         let word = c.lw(word_addr) as i64;
         let vol = if word < 127 {
-            let idx_c = c.lw(p.wrapping_add(PLAY_INST)) as u32;
+            let idx_c = opts_inst(c, p);
             let addr_c = base_after.wrapping_add(idx_c.wrapping_shl(2));
             if (c.lw(addr_c) as i64) < 0 {
                 0u8
@@ -540,7 +617,7 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
                 c.lbu(addr_c) as u8
             }
         } else {
-            let idx_d = c.lw(p.wrapping_add(PLAY_INST)) as u32;
+            let idx_d = opts_inst(c, p);
             let addr_d = base_after.wrapping_add(idx_d.wrapping_shl(2));
             if (c.lw(addr_d) as i64) < 127 {
                 c.lbu(addr_d) as u8
@@ -555,8 +632,8 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
     let buffer = gcall(c, OPERATOR_NEW_NAMED, [n, TAG_STREAM, heap, 0])?;
     c.sw(this.wrapping_add(STREAM_M_EXTERNAL_BUFFER), 0);
     c.sw(this.wrapping_add(STREAM_M_BUFFER), buffer as u64);
-    let idx3 = c.lw(p.wrapping_add(PLAY_INST)) as u32;
-    let cur3 = c.lw(p.wrapping_add(PLAY_CURRENT)) as u32;
+    let idx3 = opts_inst(c, p);
+    let cur3 = opts(c, p, |a| a.opts_current);
     let desc = cur3.wrapping_add(idx3.wrapping_mul(PLAY_OPT_SIZE));
     let handle = gcall(c, SNDSTRM_CREATE, [desc, 8, 300, buffer, n])?;
     c.sw(this.wrapping_add(STREAM_M_HANDLE), handle as u64);
@@ -687,7 +764,7 @@ void_adapter!(
 
 fn a_speech_system_clear_prebuffer_callback(c: &mut Cpu) {
     let ra = c.g[ssx3_ee_rt::cpu::reg::RA][0];
-    let r = speech_system_clear_prebuffer_callback(c, arg(c, 1));
+    let r = speech_system_clear_prebuffer_callback(c, arg(c, 0), arg(c, 1));
     done_u32(c, ra, r);
 }
 

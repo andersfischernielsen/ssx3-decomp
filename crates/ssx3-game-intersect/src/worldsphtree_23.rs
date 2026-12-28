@@ -1,40 +1,22 @@
-//! `worldsphtree` (the world's cell tree and the boost nodes), native
-//! (`docs/plans/single-loop.md`, cluster n10, list `list-n10-intersect-worldsphtree-23`): the
-//! subtree walks that collide the cells (`Cell_CollideVolumeSubtree`,
-//! `Cell_CollideObjectsSubtree`), the static constructor thunk (`Collision_GlobalCtors`) and the boost
-//! node (`cBoostNode` constructor and `applyBoost`, `BoostModifier_v07`).
+//! The boost node (`cBoostNode`'s constructor and `applyBoost`, `BoostModifier_v07`) and the static
+//! constructor thunk `Collision_GlobalCtors`, native.
 //!
-//! The cells (eight child pointers and three list heads), the list items (the `next` link), the
-//! query, the callback context, the boost
-//! node and its definition, the objects and their v-tables stay in guest RAM where the
-//! register-level callers and callees read them, through the named offsets below. Everything
-//! else is typed values: the walks are loops over the list and the children, the boost vectors
-//! are four-lane values (`VuF32`, the VU0 arithmetic of the old bodies in the same order), the
-//! scratch buffers the old bodies kept in their frames are one `framed` buffer of the old size
-//! (only the vector `applyBoost` is handed lives there, at the old offset).
+//! The node, its definition, the objects and their v-tables stay in guest RAM where the
+//! register-level callers and callees read them. The boost vectors are four-lane values in the VU0
+//! arithmetic of the old bodies, in the same order; the vector `applyBoost` is handed lives in a
+//! `framed` buffer of the old frame's size, at the old offset.
 //!
-//! The callees belong to other units and are called by address with the registers they take:
-//! `Cell_CollideInstance`/`Cell_CollideObject`/`Cell_CollideObjectEx` (`a0` the query or
-//! context whole, `a1` the item), the two recursions of this file (`a0` the child, `a1` the
-//! query or context whole), `Collision_StaticInit`
+//! The callees are called by address with the registers they take: `Collision_StaticInit`
 //! (`a0`, `a1`), `WorldObj_ctor` (`a0..a3` and `t0` as they came in, `t1..t3` left as the caller
 //! had them: the old body never touches them), the object's `getVelocity` and `applyBoost`
 //! through its v-table (`a0` the object plus the halfword adjustment; `applyBoost` also `a1` the
-//! vector) and `World_GetSecondsPerTick` (`f0`). Doublewords the old bodies hand on unchanged
-//! (the query, the context, `this`) go on
-//! whole; the pointers loaded from RAM are sign-extended words. A callee's stale `a2`/`a3` (the
-//! old bodies leave their own values there) are not reproduced: the typed side passes zero for
-//! registers the callee does not take. Every call, the recursion included, goes by address so it
-//! is the same call the register-level bodies make.
+//! vector) and `World_GetSecondsPerTick` (`f0`). `this` goes on whole; the pointers loaded from RAM
+//! are sign-extended words.
 //!
-//! The order of reads and stores is the old body's: a list item's `next` link is read after the
-//! callback returned, each child pointer after the call on the child before.
-//!
-//! Not reproduced on purpose: cycle charges, event delivery at the loop back edges, the saved
-//! registers and frames of the old bodies, the VU0 registers (`vf3..vf8`, ACC, Q) and the FPU
-//! condition bit and scratch registers they leave behind, the `v0` of the `void` functions
-//! (the constructor returns `this` whole), and the stale `a1..a3`/`t1..t3` of callees that take
-//! fewer registers. `f12`/`f13` are not touched. No kernel service is used.
+//! Not reproduced on purpose: cycle charges, the saved registers and frames of the old bodies, the
+//! VU0 registers (`vf3..vf8`, ACC, Q) and the FPU condition bit and scratch registers they leave
+//! behind, the `v0` of the `void` functions (the constructor returns `this` whole), and the stale
+//! registers of callees that take fewer.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -51,33 +33,12 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Cell_CollideInstance(query, instance)`.
-const COLLIDE_INSTANCE: u32 = 0x0033_5960;
-/// `Cell_CollideObject(query, object)`.
-const COLLIDE_OBJECT: u32 = 0x0033_5b90;
-/// `Cell_CollideObjectEx(context, object)`.
-const COLLIDE_OBJECT_EX: u32 = 0x0033_6d40;
-/// `Cell_CollideVolumeSubtree(cell, query)`.
-const COLLIDE_VOLUME_SUBTREE: u32 = 0x0034_0fa0;
-/// `Cell_CollideObjectsSubtree(cell, context)`.
-const COLLIDE_OBJECTS_SUBTREE: u32 = 0x0034_10c0;
 /// `Collision_StaticInit(1, 0xffff)`.
 const COLLISION_STATIC_INIT: u32 = 0x0034_00d8;
 /// `WorldObj_ctor(this, bucket, type, instance; definition)`.
 const WORLD_OBJ_CTOR: u32 = 0x0034_fb00;
 /// `World_GetSecondsPerTick()` (`f0`).
 const GET_UPDATE_TIME: u32 = 0x002d_1c70;
-
-// --- Cell and list items. ------------------------------------------------------------------------
-
-/// The eight child pointers (words).
-const CELL_CHILDREN: u32 = 0x00;
-/// The head of the object list.
-const CELL_OBJECTS: u32 = 0x20;
-/// The head of the instance list.
-const CELL_INSTANCES: u32 = 0x24;
-/// An item of any list: the next item.
-const ITEM_NEXT: u32 = 0x00;
 
 // --- The boost node. --------------------------------------------------------------------------------
 
@@ -232,48 +193,6 @@ fn vcall(c: &mut Cpu, obj: u32, slot: u32, a1: u64) -> R<u64> {
     let method = rd32(c, at(vtable, slot + 4));
     call_regs(c, method, [sx(at(obj, adjust)), a1, 0, 0])?;
     Ok(c.g[V0][0])
-}
-
-/// Each non-empty child of `cell` to `callee` with `a1` whole; each child pointer is read after
-/// the call on the child before.
-fn each_child(c: &mut Cpu, cell: u32, callee: u32, a1: u64) -> R<()> {
-    for k in 0..8 {
-        let child = rd32(c, at(cell, CELL_CHILDREN + 4 * k));
-        if child != 0 {
-            call_regs(c, callee, [sx(child), a1, 0, 0])?;
-        }
-    }
-    Ok(())
-}
-
-// --- The subtree walks. ---------------------------------------------------------------------------
-
-/// `Cell_CollideVolumeSubtree(cell, query)`: the cell's instances, then its objects, each to its
-/// callback with the query whole, then the subtree walk of each child. The next item is read after
-/// the callback returned.
-fn cell_collide_volume_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
-    for (head, callee) in [
-        (CELL_INSTANCES, COLLIDE_INSTANCE),
-        (CELL_OBJECTS, COLLIDE_OBJECT),
-    ] {
-        let mut item = rd32(c, at(cell, head));
-        while item != 0 {
-            call_regs(c, callee, [query, sx(item), 0, 0])?;
-            item = rd32(c, at(item, ITEM_NEXT));
-        }
-    }
-    each_child(c, cell, COLLIDE_VOLUME_SUBTREE, query)
-}
-
-/// `Cell_CollideObjectsSubtree(cell, context)`: the cell's objects to the object callback with
-/// the context whole, then each child. There is no instance list.
-fn cell_collide_objects_subtree(c: &mut Cpu, cell: u32, ctx: u64) -> R<()> {
-    let mut item = rd32(c, at(cell, CELL_OBJECTS));
-    while item != 0 {
-        call_regs(c, COLLIDE_OBJECT_EX, [ctx, sx(item), 0, 0])?;
-        item = rd32(c, at(item, ITEM_NEXT));
-    }
-    each_child(c, cell, COLLIDE_OBJECTS_SUBTREE, ctx)
 }
 
 /// `Collision_GlobalCtors()`: `Collision_StaticInit(1, 0xffff)` (its `v0` is left as it is).
@@ -431,18 +350,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn a_cell_collide_volume_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_collide_volume_subtree(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
-}
-
-fn a_cell_collide_objects_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_collide_objects_subtree(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
-}
-
 fn a_collision_global_ctors(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = collision_global_ctors(c);
@@ -477,16 +384,6 @@ fn a_boost_modifier_v07(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
-        0x0034_0fa0,
-        a_cell_collide_volume_subtree,
-        "Cell_CollideVolumeSubtree",
-    ),
-    (
-        0x0034_10c0,
-        a_cell_collide_objects_subtree,
-        "Cell_CollideObjectsSubtree",
-    ),
-    (
         0x0034_1368,
         a_collision_global_ctors,
         "Collision_GlobalCtors",
@@ -515,13 +412,11 @@ mod tests {
     const GATE: u32 = DATA + 0x81f0;
     const MAGIC: u32 = 0x5e0a_001f;
     const STACK: u32 = crate::difftest::SP;
-    /// The head of the cell's third list, which none of the walks here reads.
-    const CELL_TYPED: u32 = 0x28;
 
     // The fakes' state: the call counter, the call index at which a fake unwinds (`u32::MAX`:
     // none), the word the result wrappers store `v0` in, the scripted pokes (six `(call index,
     // address, value)` triples: when the fake of that call returns it stores the word, as a callee
-    // that changes the tree, a list or the object would) and the journal (one slot
+    // that changes the object would) and the journal (one slot
     // per call: a tag, the registers the callee takes whole at `+0x08`, the `applyBoost` quad at
     // `+0x50`).
     const COUNTER: u32 = DATA + 0x10000;
@@ -533,15 +428,6 @@ mod tests {
     const LOG_SLOT: u32 = 0x60;
     const LOG_SLOTS: u32 = 64;
 
-    // The tree: the cell under test, its eight children (identities: the recursion is faked), the
-    // pool of list items (the lists share it, and their `next` links only point forward).
-    const ROOT: u32 = DATA + 0x14000;
-    const CHILD: u32 = DATA + 0x14100;
-    const NODES: u32 = DATA + 0x15000;
-    const NODE_SIZE: u32 = 0x180;
-    const NODE_COUNT: u32 = 32;
-    // The query (or the callback context).
-    const QUERY: u32 = DATA + 0x18400;
     // The boost: the node or modifier, its definition, the instances, the application managers,
     // the object with the two v-tables it switches between, the velocity quads and the pointers
     // `getVelocity` answers, the world.
@@ -567,11 +453,7 @@ mod tests {
     /// Ticks per second: the usual, the extremes and the ones a conversion does not survive.
     const HZ: [u32; 8] = [60, 30, 120, 0, 1, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000];
 
-    // The bits of `SEEN` (what the fakes and the fixtures saw): 0..7 the recursion called with
-    // child k.
-    const B_INSTANCE: u32 = 8;
-    const B_OBJECT: u32 = 9;
-    const B_OBJECT_EX: u32 = 10;
+    // The bits of `SEEN` (what the fakes and the fixtures saw).
     const B_STATIC: u32 = 12;
     /// `applyBoost` reached / `getVelocity` answered and nothing applied, plus 1 for a type 2
     /// boost node.
@@ -732,24 +614,6 @@ mod tests {
         leave(c, n)
     }
 
-    /// One of the two subtree walks called on a child: the child cell (`a0`) and what it is
-    /// given (`a1`), whole.
-    fn recurse(c: &mut Cpu, tag: u64) {
-        let Some(n) = enter(c) else {
-            return;
-        };
-        let child = c.g[A0][0] as u32;
-        if let Some(k) = child
-            .checked_sub(CHILD)
-            .map(|d| d / 0x40)
-            .filter(|&k| k < 8)
-        {
-            see(k);
-        }
-        log(c, n, tag, &[A0, A1]);
-        leave(c, n)
-    }
-
     /// The constructor's cases, after the callee's pokes: the direction (all three components
     /// zero with a type 2 or another type, or which components are non-zero), the type 0 or not,
     /// the type 2.
@@ -838,20 +702,6 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_instance s11 OVERRIDE_00335960 f_00335960__generated |c| {
-            see(B_INSTANCE);
-            leaf(c, 1, &[A0, A1])
-        };
-        fake_object s11 OVERRIDE_00335B90 f_00335b90__generated |c| {
-            see(B_OBJECT);
-            leaf(c, 2, &[A0, A1])
-        };
-        fake_object_ex s11 OVERRIDE_00336D40 f_00336d40__generated |c| {
-            see(B_OBJECT_EX);
-            leaf(c, 3, &[A0, A1])
-        };
-        fake_volume s11 OVERRIDE_00340FA0 f_00340fa0__generated |c| recurse(c, 4);
-        fake_objects s11 OVERRIDE_003410C0 f_003410c0__generated |c| recurse(c, 5);
         fake_static_init s11 OVERRIDE_003400D8 f_003400d8__generated |c| {
             see(B_STATIC);
             leaf(c, 9, &[A0, A1])
@@ -918,100 +768,6 @@ mod tests {
             put32(c, p + 4, addr);
             put32(c, p + 8, v);
         }
-    }
-
-    // --- The tree fixtures. -------------------------------------------------------------------
-
-    fn node_at(i: u32) -> u32 {
-        NODES + NODE_SIZE * i
-    }
-
-    fn child_at(k: u32) -> u32 {
-        CHILD + 0x40 * k
-    }
-
-    /// The item `j`, or none past the pool (items only link forward: no cycles).
-    fn link(j: u32) -> u32 {
-        if j >= NODE_COUNT { 0 } else { node_at(j) }
-    }
-
-    /// The `next` link of item `i`: none, or one of the three items after it.
-    fn chain(r: &mut Rng, i: u32) -> u32 {
-        if r.next_u32() % 3 == 0 {
-            0
-        } else {
-            let step = 1 + r.next_u32() % 3;
-            link(i + step)
-        }
-    }
-
-    /// A list head: none, or an item.
-    fn list_head(r: &mut Rng) -> u32 {
-        if r.next_u32() % 4 == 0 {
-            0
-        } else {
-            node_at(r.next_u32() % NODE_COUNT)
-        }
-    }
-
-    /// The cell: eight child slots (each empty on one draw in four), the object, instance and typed
-    /// lists, over a pool of 32 random items whose chains follow random forward links.
-    fn tree(c: &mut Cpu, r: &mut Rng) {
-        for i in 0..NODE_COUNT {
-            fill(c, r, node_at(i), 0x60);
-            let next = chain(r, i);
-            put32(c, node_at(i) + ITEM_NEXT, next);
-        }
-        for k in 0..8 {
-            fill(c, r, child_at(k), 0x10);
-        }
-        fill(c, r, ROOT, 0x10);
-        for k in 0..8 {
-            let v = if r.next_u32() % 4 == 0 {
-                0
-            } else {
-                child_at(k)
-            };
-            put32(c, ROOT + CELL_CHILDREN + 4 * k, v);
-        }
-        for head in [CELL_OBJECTS, CELL_INSTANCES, CELL_TYPED] {
-            let h = list_head(r);
-            put32(c, ROOT + head, h);
-        }
-    }
-
-    /// A poke a callee of a walk could make: a list item's link (forward only), a child slot of
-    /// the cell, a list head of the cell.
-    fn tree_poke(r: &mut Rng) -> (u32, u32) {
-        match r.next_u32() % 3 {
-            0 => {
-                let i = r.next_u32() % NODE_COUNT;
-                (node_at(i) + ITEM_NEXT, chain(r, i))
-            }
-            1 => {
-                let slot = r.next_u32() % 8;
-                let v = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    child_at(r.next_u32() % 8)
-                };
-                (ROOT + CELL_CHILDREN + 4 * slot, v)
-            }
-            _ => {
-                let head = [CELL_OBJECTS, CELL_INSTANCES, CELL_TYPED][(r.next_u32() % 3) as usize];
-                (ROOT + head, list_head(r))
-            }
-        }
-    }
-
-    /// The fixture of the collide walks: the cell and the query (or context), on random halves of
-    /// doublewords with a non-zero high word.
-    fn walk(c: &mut Cpu, r: &mut Rng, _seed: u32) {
-        tree(c, r);
-        put_pokes(c, r, 12, &tree_poke);
-        let w = r.next_u32();
-        let (cell, query) = (reg(r, ROOT, w & 1 != 0), reg(r, QUERY, w & 2 != 0));
-        set_args(c, &[cell, query]);
     }
 
     // --- The boost fixtures. ------------------------------------------------------------------
@@ -1280,49 +1036,6 @@ mod tests {
     }
 
     // --- The tests. ---------------------------------------------------------------------------
-
-    // Branches: the cell's instance list and object list of none to many items (a head empty on
-    // one draw in four, the chains following random forward links; the instances to the instance
-    // callback, then the objects to the object callback, each with the query whole), the eight
-    // child slots empty or not (each non-empty one to the subtree walk with the query whole,
-    // the children read in order, after the previous call returned). The cell and the query are
-    // on random halves of doublewords with a non-zero high word. Six scripted pokes change what
-    // a callee could: an item's link (the next item is read after the callback returned), a child
-    // slot (a later child is read after the previous call), a list head (the object list is read
-    // after the instance loop). On some seeds a fake unwinds at a chosen call (nothing runs
-    // after it). Not compared: cycle counts, the stale `a2`/`a3` of the callbacks, `v0`.
-    #[test]
-    fn cell_collide_volume_subtree_boundary() {
-        run(
-            0x0034_0fa0,
-            ssx3_ee::s11::f_00340fa0__generated,
-            a_cell_collide_volume_subtree,
-            SEEDS,
-            12,
-            &walk,
-        );
-        covered(&[0, 1, 2, 3, 4, 5, 6, 7, B_INSTANCE, B_OBJECT]);
-    }
-
-    // Branches: as the volume walk without the instance list (the object list to the extended
-    // object callback with the context whole, then the eight children): the instance fake is
-    // never called, the old body does not read that list either.
-    #[test]
-    fn cell_collide_objects_subtree_boundary() {
-        run(
-            0x0034_10c0,
-            ssx3_ee::s11::f_003410c0__generated,
-            a_cell_collide_objects_subtree,
-            SEEDS,
-            12,
-            &walk,
-        );
-        covered(&[0, 1, 2, 3, 4, 5, 6, 7, B_OBJECT_EX]);
-        assert!(
-            SEEN.with(|s| s.get()) & (1u64 << B_INSTANCE | 1u64 << B_OBJECT) == 0,
-            "the object walk called a volume callback"
-        );
-    }
 
     // Branches: the one call, `Collision_StaticInit(1, 0xffff)` (the other registers are not
     // compared: the callee takes two); on some seeds the call unwinds.

@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::read_track;
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,11 +93,15 @@ const PLAYER_NODES: u32 = 0x38;
 const PLAYER_VALUES: u32 = 0x50;
 const DATA_NODE_COUNT: u32 = 0x12;
 
-/// A track record's fields used by `PATH_TrackPrepare`: the hand-off handle (`+0x54`), the
-/// start pointer (`+0x5c`) and the two pending counters (`+0x104`, `+0x108`).
+/// A track record's fields (`ssx3_game_base::pathfinder::PathTrack`, typed) where the fixtures
+/// write them: the hand-off handle (`+0x54`) and the two pending counters (`+0x104`, `+0x108`).
+/// The name at `+0x5c` (the start pointer the finisher gets) stays guest bytes.
+#[cfg(test)]
 const TRACK_HANDLE: u32 = 0x54;
 const TRACK_START: u32 = 0x5c;
+#[cfg(test)]
 const TRACK_COUNTER_F104: u32 = 0x104;
+#[cfg(test)]
 const TRACK_COUNTER_F108: u32 = 0x108;
 
 /// A request table's head (`u16` count at `+0`, `u16` type at `+2`, counters at `+4/+8`) and
@@ -321,10 +326,10 @@ const PATH_DEBUG_FLAGS: u32 = 0x0044_f43c;
 const DEBUG_STATUS: u32 = 0x100;
 const HANDLE_FORMAT: u32 = 0x0049_5b10;
 
-/// A track's fields used here; the history has `TRACK_FLAGS` bits 14 to 18 entries.
-const TRACK_FLAGS: u32 = 0x20;
-const TRACK_NODE: u32 = 0x36;
+/// The track's second name (guest bytes, printed by pointer); the history (`PathTrack::req_table`,
+/// as many entries as bits 14 to 18 of its flags say) is where the fixtures write it.
 const TRACK_NAME: u32 = 0xdc;
+#[cfg(test)]
 const TRACK_HISTORY: u32 = 0xfc;
 /// A history entry: the node, its length, how often it was to be played, and the handle.
 const HISTORY_ENTRY_SIZE: u32 = 0x10;
@@ -438,7 +443,7 @@ fn find_status(c: &mut Cpu, id: u64) -> R<FoundStatus> {
     if guest_call::call_words(c, PATH_FIND_MAP, &[id & 0xffff_ffff_ff00_0000])? == 0 {
         return Ok(found);
     }
-    let platform = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    let platform = read_track(c, track, |t| t.handle);
     let Some(plays) = plat_status(c, platform)? else {
         return Ok(found);
     };
@@ -449,10 +454,10 @@ fn find_status(c: &mut Cpu, id: u64) -> R<FoundStatus> {
     let status = &mut found.status;
     status.remaining_ms = plays.remaining_ms;
     status.length_ms = plays.elapsed_ms.wrapping_add(plays.remaining_ms);
-    status.node = c.lh(track.wrapping_add(TRACK_NODE)) as i32;
+    status.node = read_track(c, track, |t| t.node).into();
 
-    let entries = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_FLAGS)) >> 14 & 0x1f;
-    let history = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_HISTORY));
+    let entries = |c: &mut Cpu| read_track(c, track, |t| t.flags) >> 14 & 0x1f;
+    let history = |c: &mut Cpu| read_track(c, track, |t| t.req_table);
     let mut entry = 0;
     let mut more = entries(c) != 0;
     // Each turn goes by the map and the history from before its event.
@@ -602,7 +607,7 @@ fn path_cleanup(c: &mut Cpu) {
 }
 
 fn path_track_finish(c: &mut Cpu, track: u32, idx: u64, user_handle: u32) -> R<u32> {
-    let handle = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    let handle = read_track(c, track, |t| t.handle);
     let result = gcall(
         c,
         PATH_PLAT_FINISH,
@@ -652,17 +657,17 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
     if table_type == 2 {
         return path_track_finish(c, track, idx, user_handle);
     }
-    let f104 = c.lw(track.wrapping_add(TRACK_COUNTER_F104));
+    let f104 = read_track(c, track, |t| t.pending[0]);
     let entry_f4 = c.lw(entry.wrapping_add(INFO_COUNTER_F4));
     let table_f4 = c.lw(info.wrapping_add(INFO_COUNTER_F4));
-    let sum1 = sx((f104 as u32).wrapping_add(entry_f4 as u32));
+    let sum1 = sx(f104.wrapping_add(entry_f4 as u32));
     let behind = if table_f4 < sum1 {
         true
     } else {
         let entry_f8 = c.lw(entry.wrapping_add(INFO_COUNTER_F8));
-        let f108 = c.lw(track.wrapping_add(TRACK_COUNTER_F108));
+        let f108 = read_track(c, track, |t| t.pending[1]);
         let table_f8 = c.lw(info.wrapping_add(INFO_COUNTER_F8));
-        let sum2 = sx((f108 as u32).wrapping_add(entry_f8 as u32));
+        let sum2 = sx(f108.wrapping_add(entry_f8 as u32));
         table_f8 < sum2
     };
     if !behind {

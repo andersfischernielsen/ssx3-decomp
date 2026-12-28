@@ -8,6 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -69,7 +70,9 @@ mod keyboard {
 }
 
 mod music {
+    #[cfg(test)]
     pub const SCREEN: u32 = 0x6290;
+    #[cfg(test)]
     pub const FLAG: u32 = 0x534;
     pub const PLAYER: u32 = 0x118;
     pub const VTABLE: u32 = 0x5558;
@@ -361,13 +364,13 @@ pub fn keyboard_popup_set_digit_keys_disabled(c: &mut Cpu, this: u64, disabled: 
 }
 
 pub fn set_fe_music_screen(c: &mut Cpu, this: u64, screen: u64) -> Flow {
-    if read(c, this, music::SCREEN) == screen {
+    if read_audio(c, this as u32, |a| sx(a.front_end_music_mode as u32)) == screen {
         return Ok(());
     }
-    write(c, this, music::SCREEN, screen);
+    with_audio(c, this as u32, |a| a.front_end_music_mode = screen as i32);
     let bank = match screen {
         0 => {
-            if read(c, this, music::FLAG) == u64::MAX {
+            if read_audio(c, this as u32, |a| sx(a.music_state as u32)) == u64::MAX {
                 0
             } else {
                 9

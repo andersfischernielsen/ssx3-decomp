@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
+use ssx3_game_base::replay::replay_state;
 
 type R<T> = Result<T, Unwound>;
 
@@ -188,7 +189,7 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
     let world = rd32(c, GP_BASE.wrapping_sub(GP_WORLD));
     let p1 = rd32(c, world.wrapping_add(0x84));
     let p2 = c.read_object::<GameModule, _>(p1, |g| g.replay);
-    let players = rd32(c, p2) as i32;
+    let players = replay_state(c, p2) as i32;
     if players != 0 && players < 10 {
         return Ok(FpuF32::ZERO);
     }
@@ -410,6 +411,7 @@ mod tests {
     const RM_HUDFX: u32 = 0x1b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// This module's gate word and magic (other modules of the crate hook the same slots).
@@ -430,7 +432,7 @@ mod tests {
     const M: u32 = DATA + 0x11000;
     const WORLD: u32 = DATA + 0x12000;
     const P1: u32 = DATA + 0x12100;
-    const P2: u32 = DATA + 0x12200;
+    const P2: u32 = DATA + 0x14000;
     const COUNT: u32 = DATA + 0x12300;
     const VT: u32 = DATA + 0x13000;
     const RIDER: u32 = DATA + 0x15000;
@@ -666,6 +668,9 @@ mod tests {
             seta(c, 2, cash);
             put32(c, GAME_GP - LIT_CASH_SCALE, r.edge_f32());
             put32(c, RESF, 0);
+            if seed % 2 == 1 {
+                adopt_replay(c, P2);
+            }
             unwinds(c, r, seed, 4, 8);
         });
     }
