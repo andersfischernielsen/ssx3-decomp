@@ -260,9 +260,7 @@ stands for, never put the peek back for it.
 
 ## Blocked (as of the census)
 
-| struct | blocker |
-| --- | --- |
-| `MultiParticleMan` | at the census `MultiParticleMan_Load` was held (rule 4) and `Update`/`EmitAll`/`Save` had no port; since then all four are native functions that read and write the four guest slots (`crates/ssx3-game-object/src/movenode_2.rs`, `movenode_3.rs`) |
+Nothing is blocked: `MultiParticleMan`, the last entry, is typed (`ssx3_game_object::multiparticle_state`, adopted in its constructor; only the allocator's free still reads its block).
 
 Census lesson: a tag names an allocation, not a class. Arrays (`ModelVariant`, `TableData`) move with their owner, and lines read by fonts, graphics or `memcpy` under a struct's tag are usually a block freed and reused under another owner.
 
