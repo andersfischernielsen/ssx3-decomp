@@ -13,19 +13,19 @@
 //! calls. Virtual calls read the signed 16-bit delta and function pointer from the real tables
 //! through `VSlot`.
 //!
-//! `UIMenu_FindLastSelectable` is dispatcher-shaped in the generated body: the typed loop keeps
-//! the old resumable `0x50`-byte frame (`ra` at `+0`, `s3`/`s2`/`s1`/`s0` pairs) and accepts the
-//! two event back-edge resume heads (`0x0039_b914` return and `0x0039_b8c8` scan).
+//! `UIMenu_FindLastSelectable` is dispatcher-shaped in the generated body; the typed body is a
+//! plain loop with no frame that delivers due events at the two old back edges (`0x0039_b914`
+//! return and `0x0039_b8c8` scan) and carries on, so its adapter accepts only the entry.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the resumable `FindLastSelectable` frame), stale argument registers for
+//! registers, stale argument registers for
 //! callees that ignore them, event back-edge delivery timing (native code charges no cycles, so
 //! the 60 Hz boundary fixtures never make an event due), and the `UIPair_Load` stale `t0`..`t3`
 //! lanes (its callee `UIObject_Load` takes two arguments). Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
-use crate::events::back_edge_unwinds;
+use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -75,12 +75,11 @@ const SLOT_NOTIFY: u32 = 0xa0;
 const SLOT_FOCUS_MOVE: u32 = 0xa8;
 const SLOT_LISTENER_NOTIFY: u32 = 0x10;
 
-/// `UIMenu_FindLastSelectable` extent, resumable frame and event back-edge heads.
+/// `UIMenu_FindLastSelectable` extent and event back-edge heads.
 const FIND_LAST_ENTRY: u32 = 0x0039_b878;
 const FIND_LAST_END: u32 = 0x0039_b95c;
 const FIND_LAST_RETURN_HEAD: u32 = 0x0039_b914;
 const FIND_LAST_LOOP_HEAD: u32 = 0x0039_b8c8;
-const FIND_LAST_FRAME: u32 = 0x50;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -389,25 +388,27 @@ pub fn ui_menu_select_index(c: &mut Cpu, this_full: u64, old_arg: u64) -> R<u64>
 
 // --- UIMenu_FindLastSelectable (0x0039b878). ---------------------------------------------------
 
-fn find_last_epilogue(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x40));
-    c.lq(S1, frame.wrapping_add(0x30));
-    c.lq(S2, frame.wrapping_add(0x20));
-    c.lq(S3, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(FIND_LAST_FRAME));
-    c.pc = ra as u32;
-}
-
-fn find_last_loop(c: &mut Cpu, frame: u32, this_full: u64, mut idx: u32, mut s2: i32) -> R<()> {
+/// `u8 UIMenu_FindLastSelectable(UIMenu* this, u8 idx)` (0x39b878): clamp `idx` below the
+/// count (`+0x96`), then scan indices downward; a selectable entry (when `+0x90` bit 2 is
+/// clear: item flags bit 5 clear; otherwise the owner slot-0xa0 query with `(this, 1, i, owner)`
+/// returning nonzero) returns its byte index, else 0xff. A plain loop: a due event is delivered
+/// at the old back edges (`0x39b914` before the item-flag return, `0x39b8c8` the scan head) and
+/// the loop carries on.
+pub fn ui_menu_find_last_selectable(c: &mut Cpu, this_full: u64, idx_arg: u64) -> R<u64> {
     let this = this_full as u32;
+    let start = idx_arg & 0xff;
+    let count = c.lbu(this.wrapping_add(MENU_COUNT));
+    let first = if start < count {
+        start
+    } else {
+        count.wrapping_sub(1) & 0xff
+    };
+    let mut idx = first as u32;
+    // The old `s2`: the next index in its upper half.
+    let mut rest = idx.wrapping_shl(16).wrapping_add(0xffff_0000) as i32;
     loop {
-        c.g[S0][0] = idx as u64;
-        c.g[S2][0] = sx(s2 as u32);
         let list = sx(this.wrapping_add(MENU_LIST));
         let item = call_full(c, UI_LIST_GET_AT, [list, idx as u64, 0, 0, 0, 0, 0, 0])?;
-        c.g[V1][0] = item;
         let flags90 = c.lw(this.wrapping_add(MENU_FLAGS_90));
         if flags90 & 4 != 0 {
             let screen = c.lw(this.wrapping_add(OBJECT_SCREEN));
@@ -419,80 +420,28 @@ fn find_last_loop(c: &mut Cpu, frame: u32, this_full: u64, mut idx: u32, mut s2:
                 slot.func as u32,
                 [slot.this(owner), this_full, 1, idx as u64, owner, 0, 0, 0],
             )?;
-            c.g[V0][0] = sx(s2 as u32);
             if hit != 0 {
-                let result = (idx & 0xff) as u64;
-                c.g[V0][0] = result;
-                find_last_epilogue(c, frame);
-                return Ok(());
+                return Ok((idx & 0xff) as u64);
             }
         } else {
-            let item_low = item as u32;
-            let item_flags = c.lw(item_low.wrapping_add(OBJECT_FLAGS));
-            let selectable = ((item_flags as u32 >> 5) & 1) == 0;
-            c.g[V0][0] = sx(s2 as u32);
-            if selectable {
-                if back_edge_unwinds(c, FIND_LAST_RETURN_HEAD) {
-                    return Err(Unwound);
+            let item_flags = c.lw((item as u32).wrapping_add(OBJECT_FLAGS));
+            if (item_flags as u32 >> 5) & 1 == 0 {
+                if event_due(c) {
+                    deliver_event_here(c, FIND_LAST_RETURN_HEAD);
                 }
-                let result = (idx & 0xff) as u64;
-                c.g[V0][0] = result;
-                find_last_epilogue(c, frame);
-                return Ok(());
+                return Ok((idx & 0xff) as u64);
             }
         }
-        let next = s2 >> 16;
-        c.g[V0][0] = sx(s2 as u32);
-        c.g[S0][0] = sx(next as u32);
-        let s2_new = s2.wrapping_sub(0x1_0000);
-        c.g[S2][0] = sx(s2_new as u32);
+        let next = rest >> 16;
+        rest = rest.wrapping_sub(0x1_0000);
         if next < 0 {
-            c.g[V0][0] = 0xff;
-            find_last_epilogue(c, frame);
-            return Ok(());
+            return Ok(0xff);
         }
         idx = next as u32;
-        s2 = s2_new;
-        if back_edge_unwinds(c, FIND_LAST_LOOP_HEAD) {
-            return Err(Unwound);
+        if event_due(c) {
+            deliver_event_here(c, FIND_LAST_LOOP_HEAD);
         }
     }
-}
-
-/// `u8 UIMenu_FindLastSelectable(UIMenu* this, u8 idx)` (0x39b878): clamp `idx` below the
-/// count (`+0x96`), then scan indices downward; a selectable entry (when `+0x90` bit 2 is
-/// clear: item flags bit 5 clear; otherwise the owner slot-0xa0 query with `(this, 1, i, owner)`
-/// returning nonzero) returns its byte index, else 0xff. Keeps the old resumable frame and the
-/// two event back-edge heads.
-pub fn ui_menu_find_last_selectable(c: &mut Cpu, this_full: u64, idx_arg: u64) -> R<()> {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(FIND_LAST_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S1, frame.wrapping_add(0x30));
-    c.sq(S0, frame.wrapping_add(0x40));
-    c.sq(S2, frame.wrapping_add(0x20));
-    c.sq(S3, frame.wrapping_add(0x10));
-    let ra = c.g[RA][0];
-    c.sd(frame, ra);
-    let this = this_full as u32;
-    let start = idx_arg & 0xff;
-    let count = c.lbu(this.wrapping_add(MENU_COUNT));
-    let s0 = if start < count {
-        start
-    } else {
-        count.wrapping_sub(1) & 0xff
-    };
-    if (s0 as i64) < 0 {
-        c.g[V0][0] = 0xff;
-        find_last_epilogue(c, frame);
-        return Ok(());
-    }
-    let v1 = sx((s0 as u32).wrapping_shl(16));
-    let s2 = ((v1 as u32).wrapping_add(0xffff_0000)) as i32;
-    c.g[S1][0] = this_full;
-    c.g[S0][0] = s0;
-    c.g[S2][0] = sx(s2 as u32);
-    c.g[S3][0] = sx(0xffff_0000);
-    find_last_loop(c, frame, this_full, s0 as u32, s2)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -537,25 +486,14 @@ fn a_ui_menu_select_index(c: &mut Cpu) {
 }
 
 fn a_ui_menu_find_last_selectable(c: &mut Cpu) {
-    match c.pc {
-        FIND_LAST_ENTRY => {
-            let _ = ui_menu_find_last_selectable(c, arg64(c, 0), arg64(c, 1));
-        }
-        FIND_LAST_RETURN_HEAD => {
-            let result = c.g[S0][0] & 0xff;
-            let frame = c.g[SP][0] as u32;
-            c.g[V0][0] = result;
-            find_last_epilogue(c, frame);
-        }
-        FIND_LAST_LOOP_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let this_full = c.g[S1][0];
-            let idx = c.g[S0][0] as u32;
-            let s2 = c.g[S2][0] as u32 as i32;
-            let _ = find_last_loop(c, frame, this_full, idx, s2);
-        }
-        pc => c.jump_out(pc, FIND_LAST_ENTRY, FIND_LAST_END),
+    // Only the entry: the typed body opens no frame, so nothing resumes inside it.
+    if c.pc != FIND_LAST_ENTRY {
+        c.jump_out(c.pc, FIND_LAST_ENTRY, FIND_LAST_END);
+        return;
     }
+    let ra = c.g[RA][0];
+    let r = ui_menu_find_last_selectable(c, arg64(c, 0), arg64(c, 1));
+    done_u64(c, ra, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -1455,8 +1393,8 @@ mod tests {
     // 2 clear with item flags bit 5 clear/selectable (immediate, after skipped entries) and set
     // to the end (0xff); flag bit 2 set with owner slot-0xa0 sequence returning 0 then nonzero,
     // all zero to the end, and high-word-only nonzero; whole menu/argument lanes; signed deltas.
-    // Event back edges are checked but not due in the 60 Hz boundary fixtures; non-entry resumes
-    // are not exercised (the resumable frame/state is maintained).
+    // Event back edges are checked but not due in the 60 Hz boundary fixtures; the adapter accepts
+    // only the entry (no frame stays open).
 
     const FL_MENU: u32 = F + 0x12000;
     const FL_SCREEN: u32 = F + 0x12400;

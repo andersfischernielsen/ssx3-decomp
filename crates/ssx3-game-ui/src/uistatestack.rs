@@ -11,20 +11,18 @@
 //! write for aliased `dst`/`size` pointers). `UIObject_SetAnimProgress` converts the frame count
 //! and scales it with [`FpuF32`] (`cvt.s.w`, `mul.s`, `cvt.w.s`, `mfc1`).
 //!
-//! `UIStateMgr_DestroyAll` keeps the old resumable `0x40`-byte guest frame (`ra` at `+0`,
-//! `s1` at `+0x20`, `s0` at `+0x30`, `s2` at `+0x10`) and the two event back-edge resume points
-//! (`0x0039f8f8`, `0x0039f968`) because the generated dispatcher re-enters there after a VBlank
-//! unwind; the loop state reaches those points in `s0`/`s2`/`v0` as the original did.
+//! `UIStateMgr_DestroyAll` is two plain list walks with no guest frame: a due event is delivered
+//! at the old back edges (`0x0039f8f8`, `0x0039f968`) and the walk carries on, so its adapter
+//! accepts only the entry.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the resumable destroy frame), stale argument lanes for callees that ignore them, volatile
-//! FPU leftovers, and event back-edge delivery timing in the structured popup loops (native code
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument lanes for callees that ignore them, volatile FPU leftovers, and event back-edge delivery timing in the structured popup loops (native code
 //! charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services:
 //! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -103,15 +101,11 @@ const CLOSE_UNPINNED_LOOP_HEAD: u32 = 0x0039_f648;
 const CLOSE_ALL_LOOP_HEAD: u32 = 0x0039_f6d0;
 const CLOSE_TOP_LOOP_HEAD: u32 = 0x0039_f750;
 
-/// `UIStateMgr_DestroyAll`: function extent and resumable frame / event heads.
+/// `UIStateMgr_DestroyAll`: function extent and event back-edge heads.
 const DESTROY_ENTRY: u32 = 0x0039_f8c8;
 const DESTROY_END: u32 = 0x0039_f9d4;
 const DESTROY_FIRST_HEAD: u32 = 0x0039_f8f8;
 const DESTROY_SECOND_HEAD: u32 = 0x0039_f968;
-const DESTROY_FRAME: u32 = 0x40;
-const DESTROY_SAVED_S0: u32 = 0x30;
-const DESTROY_SAVED_S1: u32 = 0x20;
-const DESTROY_SAVED_S2: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -486,16 +480,6 @@ pub fn ui_object_get_state_data(c: &mut Cpu, this: u64) -> u64 {
 
 // --- UIStateMgr_DestroyAll (0x0039f8c8). -------------------------------------------------------
 
-fn destroy_epilogue(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(DESTROY_SAVED_S0));
-    c.lq(S1, frame.wrapping_add(DESTROY_SAVED_S1));
-    c.lq(S2, frame.wrapping_add(DESTROY_SAVED_S2));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(DESTROY_FRAME));
-    c.pc = ra as u32;
-}
-
 /// The virtual teardown of one non-explicit state node: slot 5 (`onDestroyScreen`, no
 /// arguments) and then slot 1 (deleting destructor, `a1 = 3` when the node is non-null). Each
 /// slot reads the vtable and its delta/target freshly, as the old body does.
@@ -516,20 +500,18 @@ fn destroy_visit(c: &mut Cpu, node: u64) -> R<()> {
     Ok(())
 }
 
-fn destroy_second_loop(c: &mut Cpu, frame: u32, mut node: u64) -> R<u64> {
+/// Walk one state list from `node` to its sentinel, tearing down every non-explicit node
+/// (bit 6 clear) through the next link saved before the calls. A plain loop: a due event is
+/// delivered at the old back edge `head` and the walk carries on. Returns the sentinel answer.
+fn destroy_walk(c: &mut Cpu, mut node: u64, head: u32) -> R<u64> {
     loop {
         let sentinel = call_full(c, UI_LIST_NODE_IS_SENTINEL, [node, 0, 0, 0, 0, 0, 0, 0])?;
         if sentinel != 0 {
-            destroy_epilogue(c, frame);
             return Ok(sentinel);
         }
         let word = c.lw((node as u32).wrapping_add(NODE_FLAGS));
         if event_due(c) {
-            c.g[S0][0] = node;
-            c.g[V0][0] = word;
-            if deliver_event(c, DESTROY_SECOND_HEAD) {
-                return Err(Unwound);
-            }
+            deliver_event_here(c, head);
         }
         let explicit = (word as u32 & NODE_B6) != 0;
         let next = c.lw((node as u32).wrapping_add(NODE_NEXT));
@@ -537,89 +519,25 @@ fn destroy_second_loop(c: &mut Cpu, frame: u32, mut node: u64) -> R<u64> {
             destroy_visit(c, node)?;
         }
         node = next;
-        c.g[S0][0] = node;
     }
-}
-
-fn destroy_second_phase(c: &mut Cpu, frame: u32, this: u64) -> R<u64> {
-    let list_ptr = sx((this as u32).wrapping_add(0x1c));
-    let first = call_full(c, UI_LIST_FIRST, [list_ptr, 0, 0, 0, 0, 0, 0, 0])?;
-    if first == 0 {
-        destroy_epilogue(c, frame);
-        return Ok(0);
-    }
-    destroy_second_loop(c, frame, first)
-}
-
-fn destroy_first_loop(c: &mut Cpu, frame: u32, this: u64, mut node: u64) -> R<u64> {
-    loop {
-        let sentinel = call_full(c, UI_LIST_NODE_IS_SENTINEL, [node, 0, 0, 0, 0, 0, 0, 0])?;
-        if sentinel != 0 {
-            return destroy_second_phase(c, frame, this);
-        }
-        let word = c.lw((node as u32).wrapping_add(NODE_FLAGS));
-        if event_due(c) {
-            c.g[S0][0] = node;
-            c.g[S2][0] = this;
-            c.g[V0][0] = word;
-            if deliver_event(c, DESTROY_FIRST_HEAD) {
-                return Err(Unwound);
-            }
-        }
-        let explicit = (word as u32 & NODE_B6) != 0;
-        let next = c.lw((node as u32).wrapping_add(NODE_NEXT));
-        if !explicit {
-            destroy_visit(c, node)?;
-        }
-        node = next;
-        c.g[S0][0] = node;
-    }
-}
-
-fn destroy_resume_first(c: &mut Cpu) -> R<u64> {
-    let frame = c.g[SP][0] as u32;
-    let this = c.g[S2][0];
-    let node = c.g[S0][0];
-    let word = c.g[V0][0];
-    let explicit = (word as u32 & NODE_B6) != 0;
-    let next = c.lw((node as u32).wrapping_add(NODE_NEXT));
-    if !explicit {
-        destroy_visit(c, node)?;
-    }
-    destroy_first_loop(c, frame, this, next)
-}
-
-fn destroy_resume_second(c: &mut Cpu) -> R<u64> {
-    let frame = c.g[SP][0] as u32;
-    let node = c.g[S0][0];
-    let word = c.g[V0][0];
-    let explicit = (word as u32 & NODE_B6) != 0;
-    let next = c.lw((node as u32).wrapping_add(NODE_NEXT));
-    if !explicit {
-        destroy_visit(c, node)?;
-    }
-    destroy_second_loop(c, frame, next)
 }
 
 /// `void UIStateMgr_DestroyAll(self)` (0x39f8c8): walk the main state list and the explicit-state
 /// list at `self + 0x1c`; for every non-sentinel node whose explicit bit (bit 6) is clear, call
 /// vtable slot 5 then slot 1 with `a1 = 3`, advancing through the next link saved before the
-/// calls. Leaves the last `UIListNode_IsSentinel` answer in `v0` (0 when the second list is
-/// empty). Keeps the old resumable frame and the two event back-edge heads.
+/// calls. Returns the last `UIListNode_IsSentinel` answer (0 when the second list is empty), the
+/// `v0` the old body leaves.
 pub fn ui_state_mgr_destroy_all(c: &mut Cpu, this: u64) -> R<u64> {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(DESTROY_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S2, frame.wrapping_add(DESTROY_SAVED_S2));
-    c.sq(S0, frame.wrapping_add(DESTROY_SAVED_S0));
-    c.sq(S1, frame.wrapping_add(DESTROY_SAVED_S1));
-    let ra = c.g[RA][0];
-    c.sd(frame, ra);
-    c.g[S2][0] = this;
     let first = call_full(c, UI_LIST_FIRST, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    if first == 0 {
-        return destroy_second_phase(c, frame, this);
+    if first != 0 {
+        destroy_walk(c, first, DESTROY_FIRST_HEAD)?;
     }
-    destroy_first_loop(c, frame, this, first)
+    let list_ptr = sx((this as u32).wrapping_add(0x1c));
+    let first = call_full(c, UI_LIST_FIRST, [list_ptr, 0, 0, 0, 0, 0, 0, 0])?;
+    if first == 0 {
+        return Ok(0);
+    }
+    destroy_walk(c, first, DESTROY_SECOND_HEAD)
 }
 
 // --- UIObject_SetAnimProgress (0x0039fd80). ----------------------------------------------------
@@ -763,24 +681,17 @@ fn a_ui_object_get_state_data(c: &mut Cpu) {
 }
 
 fn a_ui_state_mgr_destroy_all(c: &mut Cpu) {
-    match c.pc {
-        DESTROY_ENTRY => {
-            let this = arg64(c, 0);
-            if let Ok(v) = ui_state_mgr_destroy_all(c, this) {
-                c.g[V0][0] = v;
-            }
-        }
-        DESTROY_FIRST_HEAD => {
-            if let Ok(v) = destroy_resume_first(c) {
-                c.g[V0][0] = v;
-            }
-        }
-        DESTROY_SECOND_HEAD => {
-            if let Ok(v) = destroy_resume_second(c) {
-                c.g[V0][0] = v;
-            }
-        }
-        pc => c.jump_out(pc, DESTROY_ENTRY, DESTROY_END),
+    // Only the entry: the typed body opens no frame, so nothing resumes inside it.
+    if c.pc != DESTROY_ENTRY {
+        c.jump_out(c.pc, DESTROY_ENTRY, DESTROY_END);
+        return;
+    }
+    let ra = c.g[RA][0];
+    let this = arg64(c, 0);
+    if let Ok(v) = ui_state_mgr_destroy_all(c, this) {
+        c.g[V0][0] = v;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 

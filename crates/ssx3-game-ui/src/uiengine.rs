@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -200,18 +201,6 @@ fn addr_arg(addr: u32) -> u64 {
     sx(addr) as u64
 }
 
-/// Run `f` with `bytes` of scratch below the stack pointer, restoring `sp` on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// A `FpuF32` read from guest memory (`lwc1` bit pattern).
 fn rdf(c: &mut Cpu, addr: u32) -> FpuF32 {
     FpuF32(c.bus.read32(addr))
@@ -257,7 +246,8 @@ fn a_ui_engine_ctor(c: &mut Cpu) {
 /// name buffer, load the file, store its handle at `+0x4`, store the font-set word at `+0x50`
 /// and hand the texture data at `+0x58` to `UIEngine_LoadTextures`. Answers 1.
 pub fn ui_engine_load_package(c: &mut Cpu, this: u32, name: u64) -> R<u32> {
-    with_stack(c, 0x70, |c, buf| {
+    // The name buffer `sprintf` fills and `File_Load` reads, at the old frame's size.
+    lend(c, 0x70, |c, buf| {
         call_guest(c, SPRINTF, &[addr_arg(buf), addr_arg(LOAD_FORMAT), name])?;
         let file = call_guest(c, FILE_LOAD, &[addr_arg(buf), 0])? as u32;
         c.sw(this.wrapping_add(ENGINE_FILE), file as u64);
@@ -464,7 +454,8 @@ fn a_uifont_set_add_font(c: &mut Cpu) {
 /// with a `{vt A, on}` functor, then set or clear bit 4 of the group's flags (`+0x14`) from
 /// `on != 0` (whole 64-bit unsigned compare).
 pub fn cui_group_set_focus(c: &mut Cpu, this: u32, on: u64) -> R<()> {
-    with_stack(c, 0x10, |c, buf| {
+    // The functor the visitor is handed.
+    lend(c, 0x10, |c, buf| {
         c.sw(buf, FOCUS_FUNCTOR_VT_A as u64);
         c.sw(buf.wrapping_add(4), on as u32 as u64);
         call_guest(

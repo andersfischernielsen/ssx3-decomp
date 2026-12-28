@@ -11,22 +11,19 @@
 //! `call_args` calls by address (same-unit calls included), and virtual calls read the signed
 //! 16-bit delta and target from the state's real table through `VSlot`.
 //!
-//! `UIStateMgr_ProcessStates` is dispatcher-shaped in the generated body: the typed loop keeps
-//! the old resumable `0x90`-byte guest frame (`ra` at `+0`, `s7..s0` pairs at `+0x10..+0x80`),
-//! its one event back-edge head (`0x0039_ed00`) and the loop state in the guest registers
-//! (`s0` node, `v1` flags, `s2` manager, `s6` closed, `s7` opened), so both the adapter's head
-//! arm and the generated dispatcher can resume a VBlank unwind. The old jump-table dispatch on
-//! modes 2..7 becomes a plain match on the mode bits.
+//! `UIStateMgr_ProcessStates` is dispatcher-shaped in the generated body; the typed body is a
+//! plain loop over Rust state with no guest frame. It delivers a due event at the old back edge
+//! (`0x0039_ed00`) and carries on, so its adapter accepts only the entry. The old jump-table
+//! dispatch on modes 2..7 becomes a plain match on the mode bits.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the resumable `ProcessStates` frame), stale argument registers for callees that ignore them,
-//! volatile `v0` leftovers where the function returns nothing, and event back-edge delivery
-//! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
-//! due). Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, volatile `v0` leftovers where the function
+//! returns nothing, and event back-edge delivery timing (native code charges no cycles, so the
+//! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -107,15 +104,6 @@ const SLOT_ON_POPUP_EVENT: u32 = 0x88;
 const PROCESS_STATES_ENTRY: u32 = 0x0039_ecb0;
 const PROCESS_STATES_END: u32 = 0x0039_f0fc;
 const PROCESS_STATES_HEAD: u32 = 0x0039_ed00;
-const PROCESS_STATES_FRAME: u32 = 0x90;
-const PROCESS_STATES_SAVED_S7: u32 = 0x10;
-const PROCESS_STATES_SAVED_S6: u32 = 0x20;
-const PROCESS_STATES_SAVED_S5: u32 = 0x30;
-const PROCESS_STATES_SAVED_S4: u32 = 0x40;
-const PROCESS_STATES_SAVED_S3: u32 = 0x50;
-const PROCESS_STATES_SAVED_S2: u32 = 0x60;
-const PROCESS_STATES_SAVED_S1: u32 = 0x70;
-const PROCESS_STATES_SAVED_S0: u32 = 0x80;
 
 /// `UIStateMgr_CloseTopStates` loop back-edge head.
 const CLOSE_TOP_LOOP_HEAD: u32 = 0x0039_f1b8;
@@ -285,21 +273,9 @@ struct ProcessState {
     opened: u64,
 }
 
-fn process_states_finish(c: &mut Cpu, frame: u32, closed: u64, opened: u64) -> R<()> {
-    c.g[V0][0] = if closed != 0 { opened ^ 1 } else { 0 };
-    c.lq(S0, frame.wrapping_add(PROCESS_STATES_SAVED_S0));
-    c.lq(S1, frame.wrapping_add(PROCESS_STATES_SAVED_S1));
-    c.lq(S2, frame.wrapping_add(PROCESS_STATES_SAVED_S2));
-    c.lq(S3, frame.wrapping_add(PROCESS_STATES_SAVED_S3));
-    c.lq(S4, frame.wrapping_add(PROCESS_STATES_SAVED_S4));
-    c.lq(S5, frame.wrapping_add(PROCESS_STATES_SAVED_S5));
-    c.lq(S6, frame.wrapping_add(PROCESS_STATES_SAVED_S6));
-    c.lq(S7, frame.wrapping_add(PROCESS_STATES_SAVED_S7));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(PROCESS_STATES_FRAME));
-    c.pc = ra as u32;
-    Ok(())
+/// The result: `!opened` when a state finished closing, else 0.
+fn process_states_result(closed: u64, opened: u64) -> u64 {
+    if closed != 0 { opened ^ 1 } else { 0 }
 }
 
 fn update_screens(c: &mut Cpu, node: u64) -> R<()> {
@@ -409,43 +385,22 @@ fn phase_lose_focus(c: &mut Cpu, st: &mut ProcessState) -> R<()> {
     Ok(())
 }
 
-fn process_states_run(
-    c: &mut Cpu,
-    frame: u32,
-    mut st: ProcessState,
-    mut skip_back_edge: bool,
-) -> R<()> {
+/// The node walk: a plain loop; a due event is delivered at the old back edge (`0x39ed00`) and
+/// the walk carries on.
+fn process_states_run(c: &mut Cpu, mut st: ProcessState) -> R<u64> {
     loop {
-        if !skip_back_edge {
-            c.g[S0][0] = st.node;
-            c.g[S2][0] = st.mgr;
-            c.g[S6][0] = st.closed;
-            c.g[S7][0] = st.opened;
-            let sentinel = call_args(c, UI_LIST_NODE_IS_SENTINEL, &[st.node])?;
-            if sentinel != 0 {
-                return process_states_finish(c, frame, st.closed, st.opened);
-            }
-            let flags = c.lw((st.node as u32).wrapping_add(UI_STATE_FLAGS));
-            st.flags = flags;
-            c.g[V1][0] = flags;
-            if event_due(c) {
-                c.g[S0][0] = st.node;
-                c.g[V1][0] = flags;
-                c.g[S2][0] = st.mgr;
-                c.g[S6][0] = st.closed;
-                c.g[S7][0] = st.opened;
-                if back_edge_unwinds(c, PROCESS_STATES_HEAD) {
-                    return Err(Unwound);
-                }
-            }
+        let sentinel = call_args(c, UI_LIST_NODE_IS_SENTINEL, &[st.node])?;
+        if sentinel != 0 {
+            return Ok(process_states_result(st.closed, st.opened));
         }
-        skip_back_edge = false;
+        st.flags = c.lw((st.node as u32).wrapping_add(UI_STATE_FLAGS));
+        if event_due(c) {
+            deliver_event_here(c, PROCESS_STATES_HEAD);
+        }
 
         let node = st.node;
         let node_low = node as u32;
-        let next = c.lw(node_low.wrapping_add(UI_STATE_NEXT));
-        st.next = next;
-        c.g[S5][0] = next;
+        st.next = c.lw(node_low.wrapping_add(UI_STATE_NEXT));
 
         let flags = st.flags as u32;
         if ((flags >> 5) & 1) != 0 {
@@ -535,27 +490,10 @@ fn process_states_run(
 /// `int UIStateMgr_ProcessStates(UIStateMgr* mgr)` (0x39ecb0): step each enabled state of the
 /// manager's stack list through the open/close state machine (modes 2..7), updating screens and
 /// showing/hiding/restarting parents, and return `!opened` when a state finished closing else 0.
-pub fn ui_state_mgr_process_states(c: &mut Cpu, this: u64) -> R<()> {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(PROCESS_STATES_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S2, frame.wrapping_add(PROCESS_STATES_SAVED_S2));
-    c.g[S2][0] = this;
-    c.sq(S0, frame.wrapping_add(PROCESS_STATES_SAVED_S0));
-    c.sq(S6, frame.wrapping_add(PROCESS_STATES_SAVED_S6));
-    c.g[S6][0] = 0;
-    c.sq(S7, frame.wrapping_add(PROCESS_STATES_SAVED_S7));
-    c.g[S7][0] = 0;
-    c.sq(S1, frame.wrapping_add(PROCESS_STATES_SAVED_S1));
-    c.sq(S3, frame.wrapping_add(PROCESS_STATES_SAVED_S3));
-    c.sq(S4, frame.wrapping_add(PROCESS_STATES_SAVED_S4));
-    c.sq(S5, frame.wrapping_add(PROCESS_STATES_SAVED_S5));
-    let ra = c.g[RA][0];
-    c.sd(frame, ra);
-
+pub fn ui_state_mgr_process_states(c: &mut Cpu, this: u64) -> R<u64> {
     let first = call_args(c, UI_LIST_FIRST, &[this])?;
-    c.g[S0][0] = first;
     if first == 0 {
-        return process_states_finish(c, frame, 0, 0);
+        return Ok(0);
     }
     let st = ProcessState {
         mgr: this,
@@ -565,20 +503,7 @@ pub fn ui_state_mgr_process_states(c: &mut Cpu, this: u64) -> R<()> {
         closed: 0,
         opened: 0,
     };
-    process_states_run(c, frame, st, false)
-}
-
-fn process_states_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let st = ProcessState {
-        mgr: c.g[S2][0],
-        node: c.g[S0][0],
-        next: 0,
-        flags: c.g[V1][0],
-        closed: c.g[S6][0],
-        opened: c.g[S7][0],
-    };
-    process_states_run(c, frame, st, true)
+    process_states_run(c, st)
 }
 
 // --- UIStateMgr_RenderStub (0x0039eca8). -------------------------------------------------------
@@ -615,15 +540,14 @@ fn a_ui_state_mgr_close_top_states(c: &mut Cpu) {
 }
 
 fn a_ui_state_mgr_process_states(c: &mut Cpu) {
-    match c.pc {
-        PROCESS_STATES_ENTRY => {
-            let _ = ui_state_mgr_process_states(c, arg64(c, 0));
-        }
-        PROCESS_STATES_HEAD => {
-            let _ = process_states_resume(c);
-        }
-        pc => c.jump_out(pc, PROCESS_STATES_ENTRY, PROCESS_STATES_END),
+    // Only the entry: the typed body opens no frame, so nothing resumes inside it.
+    if c.pc != PROCESS_STATES_ENTRY {
+        c.jump_out(c.pc, PROCESS_STATES_ENTRY, PROCESS_STATES_END);
+        return;
     }
+    let ra = c.g[RA][0];
+    let r = ui_state_mgr_process_states(c, arg64(c, 0));
+    done_u64(c, ra, r);
 }
 
 fn a_uistatemgr_render_stub(c: &mut Cpu) {
@@ -1098,8 +1022,8 @@ mod tests {
     // notification, handled via push-check bit and via HasStateInPhase zero/high-word nonzero,
     // parent chain visible hide/show, whole-high-word GetActiveState/RestartStateInPhase answers,
     // restart phase 1 and 8, pinned path skipping active checks, and result values 0/1 for opened
-    // and closed combinations. Not reached at 60 Hz: the event back-edge unwind and non-entry
-    // resume at 0x0039_ed00.
+    // and closed combinations. Not reached at 60 Hz: a due event at the 0x0039_ed00 back edge
+    // (the adapter accepts only the entry).
 
     pair_res!(
         old_process_states,

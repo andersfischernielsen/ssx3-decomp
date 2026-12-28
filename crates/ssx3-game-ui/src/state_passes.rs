@@ -5,8 +5,7 @@
 //! the original reads them.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{Flow, Frame, Unwound};
-use crate::events::back_edge_unwinds;
+use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -240,15 +239,12 @@ fn set_parent_chain_visible(c: &mut Cpu, mut state: u64, visible: bool, with_las
     }
 }
 
-/// A search that an event can stop at a loop head, to be entered again there later. So its state
-/// is in the saved registers at that point, and its caller's registers are in its guest frame.
+/// A search: its entry and end (the adapter accepts only the entry). At its loop heads a due
+/// event is delivered and the loop carries on. The old body could stop at a head and be entered
+/// there again; the typed one opens no frame and keeps its state in Rust.
 struct Search {
     entry: u32,
     end: u32,
-    heads: &'static [u32],
-    frame: u32,
-    /// The saved registers and their places in the frame; `ra` is at 0.
-    saved: &'static [(usize, u32)],
 }
 
 const CLOSE_HEAD: u32 = 0x0039_f878;
@@ -259,94 +255,58 @@ const ACTIVE_HEAD: u32 = 0x0039_fab0;
 const CLOSE_ALL: Search = Search {
     entry: 0x0039_f840,
     end: 0x0039_f8c8,
-    heads: &[CLOSE_HEAD],
-    frame: 0x50,
-    saved: &[(S0, 0x40), (S1, 0x30), (S2, 0x20), (S3, 0x10)],
 };
 const FIND_STATE: Search = Search {
     entry: 0x0039_f9d8,
     end: 0x0039_fa84,
-    heads: &[BACKGROUND_HEAD, STACK_HEAD],
-    frame: 0x40,
-    saved: &[(S2, 0x10), (S1, 0x20), (S0, 0x30)],
 };
 const ACTIVE_STATE: Search = Search {
     entry: 0x0039_fa88,
     end: 0x0039_fae8,
-    heads: &[ACTIVE_HEAD],
-    frame: 0x20,
-    saved: &[(S0, 0x10)],
 };
 
-/// Run a search from its entry, or on from the head given to `body`.
-fn run(c: &mut Cpu, search: &Search, body: impl FnOnce(&mut Cpu, Option<u32>) -> Flow) {
-    let frame = Frame { size: search.frame };
-    let head = c.pc;
-    let resumed = if head == search.entry {
-        Frame::open(c, search.frame);
-        for &(register, at) in search.saved {
-            frame.save(c, register, at);
-        }
-        frame.save_ra(c, 0);
-        None
-    } else if search.heads.contains(&head) {
-        Some(head)
-    } else {
-        return c.jump_out(head, search.entry, search.end);
-    };
-    if body(c, resumed).is_ok() {
-        for &(register, at) in search.saved {
-            frame.restore(c, register, at);
-        }
-        frame.restore_ra(c, 0);
-        frame.close(c);
+/// Run a search from its entry; any other `pc` (a resume inside the old body) leaves through
+/// `jump_out`.
+fn run(c: &mut Cpu, search: &Search, body: impl FnOnce(&mut Cpu) -> Flow) {
+    let at = c.pc;
+    if at != search.entry {
+        return c.jump_out(at, search.entry, search.end);
+    }
+    let ra = c.g[RA][0];
+    if body(c).is_ok() {
+        c.g[RA][0] = ra;
+        ret(c);
     }
 }
 
 /// One loop of a search.
-struct Walk<'a> {
+struct Walk {
     head: u32,
     /// The field that is loaded before the event check; the others are read after it.
     loads: Option<u32>,
-    /// What the loop needs besides the state, in the registers the original has it in.
-    keeps: &'a [(usize, u64)],
 }
 
-/// Go through `list`, or on from the state in `s0` without one, until `step` breaks with a
-/// state. It gets each state and the field loaded for it, and continues with the next.
+/// Go through `list` until `step` breaks with a state. It gets each state and the field loaded
+/// for it, and continues with the next. A due event is delivered at the loop head.
 fn walk(
     c: &mut Cpu,
-    list: Option<u64>,
+    list: u64,
     walk: Walk,
     mut step: impl FnMut(&mut Cpu, u64, u64) -> ControlFlow<u64, u64>,
 ) -> Result<Option<u64>, Unwound> {
-    let mut resumed = list.is_none();
-    let mut state = match list {
-        Some(list) => call(c, LIST_FIRST, &[list])?,
-        None => c.g[S0][0],
-    };
-    if state == 0 && !resumed {
+    let mut state = call(c, LIST_FIRST, &[list])?;
+    if state == 0 {
         return Ok(None);
     }
     loop {
-        if !resumed {
-            if is_sentinel(c, state)? {
-                return Ok(None);
-            }
-            c.g[V0][0] = match walk.loads {
-                Some(field) => c.lw((state as u32).wrapping_add(field)),
-                None => 0,
-            };
-            c.g[S0][0] = state;
-            for &(register, v) in walk.keeps {
-                c.g[register][0] = v;
-            }
-            if back_edge_unwinds(c, walk.head) {
-                return Err(Unwound);
-            }
+        if is_sentinel(c, state)? {
+            return Ok(None);
         }
-        resumed = false;
-        let loaded = c.g[V0][0];
+        let loaded = match walk.loads {
+            Some(field) => c.lw((state as u32).wrapping_add(field)),
+            None => 0,
+        };
+        back_edge(c, walk.head);
         match step(c, state, loaded) {
             Break(found) => return Ok(Some(found)),
             Continue(next) => state = next,
@@ -355,15 +315,10 @@ fn walk(
 }
 
 /// Every state in `list` starts to close, and is deleted when it is done.
-fn close_all(c: &mut Cpu, list: Option<u64>) -> Flow {
+fn close_all(c: &mut Cpu, list: u64) -> Flow {
     let closes = Walk {
         head: CLOSE_HEAD,
         loads: Some(FLAGS),
-        keeps: &[
-            (S1, sx(!ACTIVE)),
-            (S2, sx(!PENDING_DELETE)),
-            (S3, sx(!PHASE_MASK)),
-        ],
     };
     walk(c, list, closes, |c, state, flags| {
         let after = next(c, state);
@@ -376,32 +331,25 @@ fn close_all(c: &mut Cpu, list: Option<u64>) -> Flow {
 
 /// The state with `id`, from the background or from the stack, or null. The two loops are not
 /// the same: an event that changes an ID is too late for the first and in time for the second.
-fn find_state(c: &mut Cpu, manager: u64, id: u64, resumed: Option<u32>) -> Result<u64, Unwound> {
-    let keeps = &[(S1, id), (S2, manager)];
-    if resumed != Some(STACK_HEAD) {
-        let background = Walk {
-            head: BACKGROUND_HEAD,
-            loads: Some(ID),
-            keeps,
-        };
-        let list = resumed.is_none().then_some(manager);
-        let found = walk(c, list, background, |c, state, this| {
-            if this == id {
-                return Break(state);
-            }
-            Continue(next(c, state))
-        })?;
-        if let Some(state) = found {
-            return Ok(state);
+fn find_state(c: &mut Cpu, manager: u64, id: u64) -> Result<u64, Unwound> {
+    let background = Walk {
+        head: BACKGROUND_HEAD,
+        loads: Some(ID),
+    };
+    let found = walk(c, manager, background, |c, state, this| {
+        if this == id {
+            return Break(state);
         }
+        Continue(next(c, state))
+    })?;
+    if let Some(state) = found {
+        return Ok(state);
     }
     let stack = Walk {
         head: STACK_HEAD,
         loads: None,
-        keeps,
     };
-    let list = (resumed != Some(STACK_HEAD)).then_some(stack_of(manager));
-    let found = walk(c, list, stack, |c, state, _| {
+    let found = walk(c, stack_of(manager), stack, |c, state, _| {
         if c.lw((state as u32).wrapping_add(ID)) == id {
             return Break(state);
         }
@@ -411,11 +359,10 @@ fn find_state(c: &mut Cpu, manager: u64, id: u64, resumed: Option<u32>) -> Resul
 }
 
 /// The first active state, or null.
-fn active_state(c: &mut Cpu, list: Option<u64>) -> Result<u64, Unwound> {
+fn active_state(c: &mut Cpu, list: u64) -> Result<u64, Unwound> {
     let active = Walk {
         head: ACTIVE_HEAD,
         loads: None,
-        keeps: &[],
     };
     let found = walk(c, list, active, |c, state, _| {
         if field(c, state, FLAGS) & ACTIVE != 0 {
@@ -426,42 +373,43 @@ fn active_state(c: &mut Cpu, list: Option<u64>) -> Result<u64, Unwound> {
     Ok(found.unwrap_or(0))
 }
 
-fn pass(c: &mut Cpu, frame: u32, body: impl FnOnce(&mut Cpu, u64) -> Flow) {
+/// Run a pass as a whole function. Nothing of it lives on the guest stack: no memory is lent.
+fn pass(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> Flow) {
     let object = arg64(c, 0);
-    enter(c, frame, |c| body(c, object));
+    enter(c, 0, |c| body(c, object));
 }
 
-fn search(c: &mut Cpu, frame: u32, body: impl FnOnce(&mut Cpu, u64) -> Result<u64, Unwound>) {
-    pass(c, frame, |c, list| {
+fn search(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> Result<u64, Unwound>) {
+    pass(c, |c, list| {
         c.g[V0][0] = body(c, list)?;
         Ok(())
     });
 }
 
 fn a_update_screens(c: &mut Cpu) {
-    pass(c, 0x20, update_screens);
+    pass(c, update_screens);
 }
 
 fn a_restart_state_in_phase(c: &mut Cpu) {
     let phase = arg(c, 1) as i8;
-    search(c, 0x70, |c, list| {
+    search(c, |c, list| {
         Ok(restart_state_in_phase(c, list, phase)? as u64)
     });
 }
 
 fn a_has_state_in_phase(c: &mut Cpu) {
     let phase = arg(c, 1) as i8;
-    search(c, 0x30, |c, list| {
+    search(c, |c, list| {
         Ok(state_in_phase(c, list, phase, 0x0039_eb90)?.is_some() as u64)
     });
 }
 
 fn a_render(c: &mut Cpu) {
-    pass(c, 0x30, render);
+    pass(c, render);
 }
 
 fn a_update(c: &mut Cpu) {
-    pass(c, 0x20, update);
+    pass(c, update);
 }
 
 fn a_set_parent_chain_visible(c: &mut Cpu) {
@@ -472,27 +420,21 @@ fn a_set_parent_chain_visible(c: &mut Cpu) {
 
 fn a_close_all(c: &mut Cpu) {
     let list = arg64(c, 0);
-    run(c, &CLOSE_ALL, |c, resumed| {
-        close_all(c, resumed.is_none().then_some(list))
-    });
+    run(c, &CLOSE_ALL, |c| close_all(c, list));
 }
 
 fn a_find_state(c: &mut Cpu) {
     let (manager, id) = (arg64(c, 0), arg64(c, 1));
-    run(c, &FIND_STATE, |c, resumed| {
-        let (manager, id) = match resumed {
-            Some(_) => (c.g[S2][0], c.g[S1][0]),
-            None => (manager, id),
-        };
-        c.g[V0][0] = find_state(c, manager, id, resumed)?;
+    run(c, &FIND_STATE, |c| {
+        c.g[V0][0] = find_state(c, manager, id)?;
         Ok(())
     });
 }
 
 fn a_get_active_state(c: &mut Cpu) {
     let list = arg64(c, 0);
-    run(c, &ACTIVE_STATE, |c, resumed| {
-        c.g[V0][0] = active_state(c, resumed.is_none().then_some(list))?;
+    run(c, &ACTIVE_STATE, |c| {
+        c.g[V0][0] = active_state(c, list)?;
         Ok(())
     });
 }
@@ -501,9 +443,7 @@ fn a_get_active_state(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::Rng;
-    use crate::difftest::events::UNWIND;
-    use crate::difftest::fakes::{FAKE, Map, boundary, boundary_mapped};
-    use ssx3_ee::s13;
+    use crate::difftest::fakes::{FAKE, Map, boundary};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -865,7 +805,7 @@ mod tests {
             new_close,
             256,
             (0, 4),
-            CLOSE_ALL.heads,
+            &[CLOSE_HEAD],
             &|c, seed| {
                 search_fixture(c, seed, CLOSE_ALL.entry);
             },
@@ -889,7 +829,7 @@ mod tests {
 
     #[test]
     fn find_state_boundary() {
-        let heads = FIND_STATE.heads;
+        let heads = &[BACKGROUND_HEAD, STACK_HEAD];
         compare(old_find, new_find, 512, (0, 4), heads, &find_fixture);
     }
 
@@ -900,132 +840,11 @@ mod tests {
             new_active,
             256,
             (0, 4),
-            ACTIVE_STATE.heads,
+            &[ACTIVE_HEAD],
             &|c, seed| {
                 search_fixture(c, seed, ACTIVE_STATE.entry);
             },
         );
-    }
-
-    /// The event that stops the search, and how many there were.
-    const STOPS_AT: u32 = BASE + 0x1c00;
-    const EVENTS_SEEN: u32 = BASE + 0x1c04;
-    /// The word that event stores, as address and value.
-    const STOP_STORE: u32 = BASE + 0x1c08;
-    /// Where it stopped, then the registers there and those at the end.
-    const STOPPED_AT: u32 = BASE + 0x1c10;
-    const REGISTERS: u32 = BASE + 0x1c18;
-
-    /// The kernel's event for a thread that has to stop: it marks `pc`.
-    fn stopping(c: &mut Cpu) -> bool {
-        let n = c.bus.read32(EVENTS_SEEN);
-        put(c, EVENTS_SEEN, n + 1);
-        if n != c.bus.read32(STOPS_AT) {
-            return false;
-        }
-        let (at, v) = (c.bus.read32(STOP_STORE), c.bus.read32(STOP_STORE + 4));
-        if at != 0 {
-            put(c, at, v);
-        }
-        c.pc |= UNWIND;
-        true
-    }
-
-    /// Run `body`. If it stops, note the place and the registers, take away what it may not rely
-    /// on, and let `rest` go on.
-    fn stop_and_go_on(c: &mut Cpu, body: GuestFn, rest: GuestFn) {
-        fn note(c: &mut Cpu, at: u32) {
-            for (i, register) in [SP, V0, S0, S1, S2, S3].into_iter().enumerate() {
-                let v = c.g[register][0];
-                c.bus.write64(at + 8 * i as u32, v);
-            }
-        }
-        body(c);
-        if c.pc & UNWIND != 0 {
-            c.pc &= !UNWIND;
-            let head = c.pc;
-            put(c, STOPPED_AT, head);
-            note(c, REGISTERS);
-            for register in [V1, A0, A1, A2, A3, T0, T1, T2, T3, RA] {
-                c.g[register][0] = 0x5a5a_5a5a;
-            }
-            rest(c);
-        }
-        journal(c, Answer::V0);
-        if !unwound(c.pc) {
-            note(c, REGISTERS + 0x30);
-        }
-    }
-
-    /// Stop at each of `heads` with equal memory and registers, and return alike afterwards.
-    /// Either body can go on where the other stopped. `bodies` are the original alone, the typed
-    /// one alone, and each of the two going on after the other.
-    fn check_stops(bodies: [GuestFn; 4], heads: &[u32], fixture: &dyn Fn(&mut Cpu, u32)) {
-        const SEEDS: u32 = 512;
-        let setup = |c: &mut Cpu, seed: u32| {
-            fixture(c, seed);
-            c.next_event = 0;
-            c.hooks.event = stopping;
-            let mut r = Rng(0x51ab_0000 ^ (seed as u64) << 20);
-            let stop = r.next_u32() % 5;
-            put(c, STOPS_AT, stop);
-            // The original has already loaded the word, or not yet.
-            let (field, v) = match r.next_u32() % 4 {
-                0 => (FLAGS, r.next_u32()),
-                1 => (ID, [0, 5, 7][r.next_u32() as usize % 3]),
-                2 => (NEXT, state(9)),
-                _ => return,
-            };
-            let at = state(r.next_u32() % 8) + field;
-            put(c, STOP_STORE, at);
-            put(c, STOP_STORE + 4, v);
-        };
-        for body in &bodies[1..] {
-            boundary_mapped(bodies[0], *body, SEEDS, &setup, |_, _| Map::Keep, &[]);
-        }
-        let mut stops = std::collections::BTreeSet::new();
-        for seed in 0..SEEDS {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            bodies[1](&mut c);
-            stops.insert(c.bus.read32(STOPPED_AT));
-        }
-        stops.remove(&0);
-        assert_eq!(stops, heads.iter().copied().collect(), "heads with stops");
-    }
-
-    macro_rules! stops {
-        ($generated:path, $typed:path) => {{
-            const BODIES: [GuestFn; 4] = [
-                |c| stop_and_go_on(c, $generated, $generated),
-                |c| stop_and_go_on(c, $typed, $typed),
-                |c| stop_and_go_on(c, $generated, $typed),
-                |c| stop_and_go_on(c, $typed, $generated),
-            ];
-            BODIES
-        }};
-    }
-
-    #[test]
-    fn close_all_stops_and_goes_on() {
-        let bodies = stops!(s13::f_0039f840__generated, a_close_all);
-        check_stops(bodies, CLOSE_ALL.heads, &|c, seed| {
-            search_fixture(c, seed, CLOSE_ALL.entry);
-        });
-    }
-
-    #[test]
-    fn find_state_stops_and_goes_on() {
-        let bodies = stops!(s13::f_0039f9d8__generated, a_find_state);
-        check_stops(bodies, FIND_STATE.heads, &find_fixture);
-    }
-
-    #[test]
-    fn get_active_state_stops_and_goes_on() {
-        let bodies = stops!(s13::f_0039fa88__generated, a_get_active_state);
-        check_stops(bodies, ACTIVE_STATE.heads, &|c, seed| {
-            search_fixture(c, seed, ACTIVE_STATE.entry);
-        });
     }
 
     /// Chains of zero to five states with a parent, in every phase.

@@ -15,8 +15,9 @@
 //! add/mul operation order. `UIVector_SetAnimParam` and `UIObject_SetVec3At9c` store raw float
 //! words without arithmetic.
 //!
-//! Rule 4 bridge: `UIVector_Render` fills the old `0xa0`-byte frame's `pos[3]` scratch at
-//! `frame+0` and lends it to the single indexed draw virtual call (`t3`, 12-byte vector).
+//! Rule 4 bridge: `UIVector_Render` fills the draw origin `pos[3]` in a lent buffer
+//! ([`ssx3_game_base::scratch::lend`]) for the single indexed draw virtual call (`t3`, 12-byte
+//! vector).
 //!
 //! The live `v0` is preserved where the old bodies leave one: the last guest call's whole `v0`
 //! in the destructors/list helpers/`cUIGroup_v03`/`render2D`, the vtable constant on the
@@ -34,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,19 +148,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- UIVector_UpdateAnim (0x3a3d28). -----------------------------------------------------------
@@ -541,85 +530,86 @@ pub fn ui_vector_set_anim_param(c: &mut Cpu, this_full: u64, channel: u32) -> R<
 /// is set, otherwise build the strip vertices (render positions offset by `mPosition + (x,y)`,
 /// colour channels halved) and draw them through `vt+0x248/+0x24c`.
 pub fn ui_vector_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<u64> {
-    with_frame(c, 0xa0, |c, base| {
-        let this = this_full as u32;
-        let positions = c.lw(this.wrapping_add(UI_VECTOR_POSITIONS));
-        if positions == 0 {
-            return Ok(0);
-        }
-        let counts0 = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
-        let n0 = sx((counts0 as u32) >> 17);
-        if n0 != 0 {
-            let mut i: u64 = 0;
-            let mut offset: u32 = 0;
-            loop {
-                let dst_base = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
-                i = sx((i as u32).wrapping_add(1));
-                let src_base = c.lw(this.wrapping_add(UI_VECTOR_POSITIONS)) as u32;
-                let dst = dst_base.wrapping_add(offset);
-                let src = src_base.wrapping_add(offset);
-                let xy = Addr(src).read_u64_unaligned(c);
-                let z = c.lw(src.wrapping_add(8));
-                Addr(dst).write_u64_unaligned(c, xy);
-                c.sw(dst.wrapping_add(8), z);
-                // Scale the copied x by this+0x50.
-                let rp = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
-                let scale_x = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_SCALE_X)));
-                let dx = rp.wrapping_add(offset);
-                let cur_x = FpuF32(c.bus.read32(dx));
-                let new_x = cur_x * scale_x;
-                c.bus.write32(dx, new_x.0);
-                // Scale the copied y by this+0x54.
-                let rp2 = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
-                let scale_y = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_SCALE_Y)));
-                let dy = rp2.wrapping_add(offset);
-                let cur_y = FpuF32(c.bus.read32(dy.wrapping_add(4)));
-                let new_y = cur_y * scale_y;
-                c.bus.write32(dy.wrapping_add(4), new_y.0);
-                let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
-                let n = sx((counts as u32) >> 17);
-                let more = i < n;
-                offset = offset.wrapping_add(POSITION_STRIDE);
-                if !more {
-                    break;
-                }
+    let this = this_full as u32;
+    let positions = c.lw(this.wrapping_add(UI_VECTOR_POSITIONS));
+    if positions == 0 {
+        return Ok(0);
+    }
+    let counts0 = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
+    let n0 = sx((counts0 as u32) >> 17);
+    if n0 != 0 {
+        let mut i: u64 = 0;
+        let mut offset: u32 = 0;
+        loop {
+            let dst_base = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
+            i = sx((i as u32).wrapping_add(1));
+            let src_base = c.lw(this.wrapping_add(UI_VECTOR_POSITIONS)) as u32;
+            let dst = dst_base.wrapping_add(offset);
+            let src = src_base.wrapping_add(offset);
+            let xy = Addr(src).read_u64_unaligned(c);
+            let z = c.lw(src.wrapping_add(8));
+            Addr(dst).write_u64_unaligned(c, xy);
+            c.sw(dst.wrapping_add(8), z);
+            // Scale the copied x by this+0x50.
+            let rp = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
+            let scale_x = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_SCALE_X)));
+            let dx = rp.wrapping_add(offset);
+            let cur_x = FpuF32(c.bus.read32(dx));
+            let new_x = cur_x * scale_x;
+            c.bus.write32(dx, new_x.0);
+            // Scale the copied y by this+0x54.
+            let rp2 = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
+            let scale_y = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_SCALE_Y)));
+            let dy = rp2.wrapping_add(offset);
+            let cur_y = FpuF32(c.bus.read32(dy.wrapping_add(4)));
+            let new_y = cur_y * scale_y;
+            c.bus.write32(dy.wrapping_add(4), new_y.0);
+            let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
+            let n = sx((counts as u32) >> 17);
+            let more = i < n;
+            offset = offset.wrapping_add(POSITION_STRIDE);
+            if !more {
+                break;
             }
         }
+    }
 
-        // Draw state: layer bits 5..9, word +0x10 = -1.
-        let gp = c.g[GP][0] as u32;
-        let grman = c.lw(gp.wrapping_sub(GRMAN_GP)) as u32;
-        let layer = c.lbu(this.wrapping_add(UI_VECTOR_LAYER_BYTE)) & 0x1f;
-        let ds = c.lw(grman.wrapping_add(GRMAN_DRAW_STATE)) as u32;
-        let word = c.lw(ds.wrapping_add(8)) as u32;
-        let bits = ((layer as u32).wrapping_add(9) << 5) & 0x3e0;
-        let w = (word & !0x3e0) | bits;
-        c.sw(ds.wrapping_add(8), w as u64);
-        let ds2 = c.lw(grman.wrapping_add(GRMAN_DRAW_STATE)) as u32;
-        c.sh(ds2.wrapping_add(0x10), u64::MAX);
+    // Draw state: layer bits 5..9, word +0x10 = -1.
+    let gp = c.g[GP][0] as u32;
+    let grman = c.lw(gp.wrapping_sub(GRMAN_GP)) as u32;
+    let layer = c.lbu(this.wrapping_add(UI_VECTOR_LAYER_BYTE)) & 0x1f;
+    let ds = c.lw(grman.wrapping_add(GRMAN_DRAW_STATE)) as u32;
+    let word = c.lw(ds.wrapping_add(8)) as u32;
+    let bits = ((layer as u32).wrapping_add(9) << 5) & 0x3e0;
+    let w = (word & !0x3e0) | bits;
+    c.sw(ds.wrapping_add(8), w as u64);
+    let ds2 = c.lw(grman.wrapping_add(GRMAN_DRAW_STATE)) as u32;
+    c.sh(ds2.wrapping_add(0x10), u64::MAX);
 
-        let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS)) as u32;
-        let count = sx(counts >> 17);
-        if counts & 1 != 0 {
-            // Indexed triangles.
-            let posx = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X)));
-            let posy = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X + 4)));
-            let mode = (counts >> 2) & 0x7fff;
-            c.bus.write32(base.wrapping_add(8), 0);
-            let px = posx + x;
-            let py = posy + y;
-            let t4 = c.lw(gp.wrapping_sub(GRMAN_GP)) as u32;
-            let colours = c.lw(this.wrapping_add(UI_VECTOR_COLOURS));
-            let count_arg = sx(counts >> 17);
-            c.bus.write32(base, px.0);
-            c.bus.write32(base.wrapping_add(4), py.0);
-            let vt = c.lw(t4.wrapping_add(GRMAN_VTABLE)) as u32;
-            let triangles = c.lw(this.wrapping_add(UI_VECTOR_TRIANGLES));
-            let delta = c.lh(vt.wrapping_add(DRAW_INDEXED_SLOT)) as i32;
-            let render_positions = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS));
-            let func = c.lw(vt.wrapping_add(DRAW_INDEXED_FN)) as u32;
-            let receiver = sx(t4.wrapping_add(delta as u32));
-            return call_full(
+    let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS)) as u32;
+    let count = sx(counts >> 17);
+    if counts & 1 != 0 {
+        // Indexed triangles.
+        let posx = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X)));
+        let posy = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X + 4)));
+        let mode = (counts >> 2) & 0x7fff;
+        let px = posx + x;
+        let py = posy + y;
+        let t4 = c.lw(gp.wrapping_sub(GRMAN_GP)) as u32;
+        let colours = c.lw(this.wrapping_add(UI_VECTOR_COLOURS));
+        let count_arg = sx(counts >> 17);
+        let vt = c.lw(t4.wrapping_add(GRMAN_VTABLE)) as u32;
+        let triangles = c.lw(this.wrapping_add(UI_VECTOR_TRIANGLES));
+        let delta = c.lh(vt.wrapping_add(DRAW_INDEXED_SLOT)) as i32;
+        let render_positions = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS));
+        let func = c.lw(vt.wrapping_add(DRAW_INDEXED_FN)) as u32;
+        let receiver = sx(t4.wrapping_add(delta as u32));
+        // Real boundary: the draw origin `pos[3]` is lent to the indexed draw (`t3`).
+        return lend(c, 0x10, |c, origin| {
+            c.bus.write32(origin, px.0);
+            c.bus.write32(origin.wrapping_add(4), py.0);
+            c.bus.write32(origin.wrapping_add(8), 0);
+            call_full(
                 c,
                 func,
                 [
@@ -630,109 +620,107 @@ pub fn ui_vector_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<
                     render_positions,
                     0,
                     colours,
-                    sx(base),
+                    sx(origin),
                 ],
-            );
-        }
+            )
+        });
+    }
 
-        let verts = c.lw(this.wrapping_add(UI_VECTOR_VERTICES));
-        if verts == 0 {
-            return Ok(count);
-        }
-        if count != 0 {
-            let half = FpuF32(HALF_F32);
-            let one = ONE_F32;
-            let mut i: u32 = 0;
-            loop {
-                let cur = i;
-                let render_base = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
-                let vert_base = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                i = i.wrapping_add(1);
-                let src = render_base.wrapping_add(cur.wrapping_mul(POSITION_STRIDE));
-                let vtx = vert_base.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
-                let px = c.bus.read32(src);
-                let py = c.bus.read32(src.wrapping_add(4));
-                let pz = c.bus.read32(src.wrapping_add(8));
-                let quad = (px as u128)
-                    | ((py as u128) << 32)
-                    | ((pz as u128) << 64)
-                    | ((one as u128) << 96);
-                c.bus.write128(vtx.wrapping_add(VERTEX_OFFSET), quad);
+    let verts = c.lw(this.wrapping_add(UI_VECTOR_VERTICES));
+    if verts == 0 {
+        return Ok(count);
+    }
+    if count != 0 {
+        let half = FpuF32(HALF_F32);
+        let one = ONE_F32;
+        let mut i: u32 = 0;
+        loop {
+            let cur = i;
+            let render_base = c.lw(this.wrapping_add(UI_VECTOR_RENDER_POSITIONS)) as u32;
+            let vert_base = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            i = i.wrapping_add(1);
+            let src = render_base.wrapping_add(cur.wrapping_mul(POSITION_STRIDE));
+            let vtx = vert_base.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
+            let px = c.bus.read32(src);
+            let py = c.bus.read32(src.wrapping_add(4));
+            let pz = c.bus.read32(src.wrapping_add(8));
+            let quad =
+                (px as u128) | ((py as u128) << 32) | ((pz as u128) << 64) | ((one as u128) << 96);
+            c.bus.write128(vtx.wrapping_add(VERTEX_OFFSET), quad);
 
-                // Offset x, then y (the old order: (mPosition + offset) added to the vertex).
-                let vertices = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                let base_x = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X)));
-                let ax = vertices
+            // Offset x, then y (the old order: (mPosition + offset) added to the vertex).
+            let vertices = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            let base_x = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X)));
+            let ax = vertices
+                .wrapping_add(cur.wrapping_mul(VERTEX_STRIDE))
+                .wrapping_add(VERTEX_OFFSET);
+            let off_x = base_x + x;
+            let cur_x = FpuF32(c.bus.read32(ax));
+            let sum_x = cur_x + off_x;
+            c.bus.write32(ax, sum_x.0);
+
+            let vertices2 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            let base_y = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X + 4)));
+            let ay = vertices2
+                .wrapping_add(cur.wrapping_mul(VERTEX_STRIDE))
+                .wrapping_add(VERTEX_OFFSET)
+                .wrapping_add(4);
+            let off_y = base_y + y;
+            let cur_y = FpuF32(c.bus.read32(ay));
+            let sum_y = cur_y + off_y;
+            c.bus.write32(ay, sum_y.0);
+
+            let vertices3 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            let vq = vertices3.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
+            c.bus.write32(vq.wrapping_add(VERTEX_Q), one);
+            let vertices4 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            let vs = vertices4.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
+            c.sw(vs.wrapping_add(VERTEX_S), 0);
+            let vertices5 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+            let vt0 = vertices5.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
+            c.sw(vt0.wrapping_add(VERTEX_T), 0);
+
+            // Colour channels in the old order: A, R, G, B.
+            for (ch_off, dst_off) in [
+                (0x00u32, VERTEX_COL_A),
+                (0x04, VERTEX_COL_R),
+                (0x08, VERTEX_COL_G),
+                (0x0c, VERTEX_COL_B),
+            ] {
+                let colours_ptr = c.lw(this.wrapping_add(UI_VECTOR_COLOURS)) as u32;
+                let vertices6 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
+                let col = colours_ptr
+                    .wrapping_add(cur.wrapping_mul(COLOUR_STRIDE))
+                    .wrapping_add(ch_off);
+                let channel = c.bus.read32(col);
+                let scaled = FpuF32(channel) * half;
+                c.f[12] = scaled.0;
+                let vtx_dst = vertices6
                     .wrapping_add(cur.wrapping_mul(VERTEX_STRIDE))
-                    .wrapping_add(VERTEX_OFFSET);
-                let off_x = base_x + x;
-                let cur_x = FpuF32(c.bus.read32(ax));
-                let sum_x = cur_x + off_x;
-                c.bus.write32(ax, sum_x.0);
+                    .wrapping_add(dst_off);
+                let v = call_full(c, FIXUNSSFSI, [0; 8])?;
+                c.sw(vtx_dst, v);
+            }
 
-                let vertices2 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                let base_y = FpuF32(c.bus.read32(this.wrapping_add(UI_VECTOR_POSITION_X + 4)));
-                let ay = vertices2
-                    .wrapping_add(cur.wrapping_mul(VERTEX_STRIDE))
-                    .wrapping_add(VERTEX_OFFSET)
-                    .wrapping_add(4);
-                let off_y = base_y + y;
-                let cur_y = FpuF32(c.bus.read32(ay));
-                let sum_y = cur_y + off_y;
-                c.bus.write32(ay, sum_y.0);
-
-                let vertices3 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                let vq = vertices3.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
-                c.bus.write32(vq.wrapping_add(VERTEX_Q), one);
-                let vertices4 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                let vs = vertices4.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
-                c.sw(vs.wrapping_add(VERTEX_S), 0);
-                let vertices5 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                let vt0 = vertices5.wrapping_add(cur.wrapping_mul(VERTEX_STRIDE));
-                c.sw(vt0.wrapping_add(VERTEX_T), 0);
-
-                // Colour channels in the old order: A, R, G, B.
-                for (ch_off, dst_off) in [
-                    (0x00u32, VERTEX_COL_A),
-                    (0x04, VERTEX_COL_R),
-                    (0x08, VERTEX_COL_G),
-                    (0x0c, VERTEX_COL_B),
-                ] {
-                    let colours_ptr = c.lw(this.wrapping_add(UI_VECTOR_COLOURS)) as u32;
-                    let vertices6 = c.lw(this.wrapping_add(UI_VECTOR_VERTICES)) as u32;
-                    let col = colours_ptr
-                        .wrapping_add(cur.wrapping_mul(COLOUR_STRIDE))
-                        .wrapping_add(ch_off);
-                    let channel = c.bus.read32(col);
-                    let scaled = FpuF32(channel) * half;
-                    c.f[12] = scaled.0;
-                    let vtx_dst = vertices6
-                        .wrapping_add(cur.wrapping_mul(VERTEX_STRIDE))
-                        .wrapping_add(dst_off);
-                    let v = call_full(c, FIXUNSSFSI, [0; 8])?;
-                    c.sw(vtx_dst, v);
-                }
-
-                let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
-                let n = sx((counts as u32) >> 17);
-                let more = (i as u64) < n;
-                if !more {
-                    break;
-                }
+            let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
+            let n = sx((counts as u32) >> 17);
+            let more = (i as u64) < n;
+            if !more {
+                break;
             }
         }
+    }
 
-        // Strip draw.
-        let t0 = c.lw(gp.wrapping_sub(GRMAN_GP));
-        let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
-        let vt = c.lw((t0 as u32).wrapping_add(GRMAN_VTABLE)) as u32;
-        let vertices = c.lw(this.wrapping_add(UI_VECTOR_VERTICES));
-        let a1 = sx((counts as u32) >> 17);
-        let delta = c.lh(vt.wrapping_add(DRAW_STRIP_SLOT)) as i32;
-        let func = c.lw(vt.wrapping_add(DRAW_STRIP_FN)) as u32;
-        let receiver = sx((t0 as u32).wrapping_add(delta as u32));
-        call_full(c, func, [receiver, a1, vertices, 0, 0, 0, 0, 0])
-    })
+    // Strip draw.
+    let t0 = c.lw(gp.wrapping_sub(GRMAN_GP));
+    let counts = c.lw(this.wrapping_add(UI_VECTOR_COUNTS));
+    let vt = c.lw((t0 as u32).wrapping_add(GRMAN_VTABLE)) as u32;
+    let vertices = c.lw(this.wrapping_add(UI_VECTOR_VERTICES));
+    let a1 = sx((counts as u32) >> 17);
+    let delta = c.lh(vt.wrapping_add(DRAW_STRIP_SLOT)) as i32;
+    let func = c.lw(vt.wrapping_add(DRAW_STRIP_FN)) as u32;
+    let receiver = sx((t0 as u32).wrapping_add(delta as u32));
+    call_full(c, func, [receiver, a1, vertices, 0, 0, 0, 0, 0])
 }
 
 // --- UIObject_SetVec3At9c (0x1dd950). -----------------------------------------------------------
