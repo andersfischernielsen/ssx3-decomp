@@ -13,9 +13,10 @@
 //!
 //! Calls into code that is still register-level, and the functions of this unit that call each
 //! other, stay `gcall`/`gvcall`s by address (so the call logs match the old bodies'). The
-//! temporaries the old bodies kept in their stack frames (the interpreter's result temporary,
-//! the `cLunoVM` object, the for-loop sum, the stream's read and write buffers) live in a small
-//! frame below `sp` for the duration of the calls that take their address.
+//! temporaries the old bodies kept in their stack frames whose address a callee takes (the
+//! interpreter's result temporary, the `cLunoVM` object, the for-loop sum, the stream's read and
+//! write buffers, the temporary values) are guest memory lent below `sp` (`scratch::lend`) for
+//! the duration of those calls; what a callee fills is read back once into a Rust value.
 //!
 //! Floats: the interpreter's float arithmetic and comparisons go through [`FpuF32`] (PS2
 //! rounding, `c.lt.s` order), int/float conversions through `from_i32`/`to_i32`. Integer
@@ -33,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -229,17 +231,6 @@ fn copy8(c: &mut Cpu, d: u32, s: u32) {
     let hi = rd32(c, s.wrapping_add(4));
     wr32(c, d, lo);
     wr32(c, d.wrapping_add(4), hi);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers register-level callees
-/// fill or read); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `div` on 32-bit values as the hardware answers: `(quotient, remainder)` (a zero divisor gives
@@ -539,7 +530,7 @@ pub fn table_set(c: &mut Cpu, this: u32, key: u32, val: u32) -> R<()> {
 /// a pointer register as two words through the stream's write slot: the pointer relative to
 /// `base`, then the register's second word.
 pub fn register_write_ptr(c: &mut Cpu, this: u32, out: u32, base: u32) -> R<()> {
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let off = rd32(c, this).wrapping_sub(base);
         wr32(c, buf, off);
         gvcall(c, out, 0, SLOT_WRITE, &[buf, 4])?;
@@ -554,7 +545,7 @@ pub fn register_write_ptr(c: &mut Cpu, this: u32, out: u32, base: u32) -> R<()> 
 /// a 32-bit offset and a 32-bit second word from the stream (read slot) and publish
 /// `base + offset` at `self[0]` and the second word at `self[1]`.
 pub fn register_read_ptr(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         gvcall(c, stream, 0, SLOT_READ, &[buf, 4])?;
         let v = rd32(c, buf);
         wr32(c, this, base.wrapping_add(v));
@@ -570,11 +561,12 @@ pub fn register_read_ptr(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()
 /// reference filled by `cLunoTable_Read`, then assigned); anything else is stored as the type
 /// and the stream's next word. A table value at `self` is released first.
 pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
-    framed(c, 0x20, |c, tmp| {
-        let int = tmp.wrapping_add(0x10);
+    let ty = lend(c, 0x10, |c, int| -> R<u32> {
         gvcall(c, stream, 0, SLOT_READ, &[int, 4])?;
-        let ty = rd32(c, int);
-        if ty == T_FUNC {
+        Ok(rd32(c, int))
+    })?;
+    if ty == T_FUNC {
+        lend(c, 0x10, |c, tmp| {
             wr32(c, tmp, 0);
             wr32(c, tmp.wrapping_add(4), 0);
             gcall(c, REG_READ_PTR, [tmp, stream, base])?;
@@ -583,7 +575,10 @@ pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
             wr32(c, this, 0);
             copy8(c, this, tmp);
             wr32(c, this.wrapping_add(V_TYPE), ty);
-        } else if ty == T_TABLE {
+            Ok(())
+        })
+    } else if ty == T_TABLE {
+        lend(c, 0x10, |c, tmp| {
             gcall(c, TABLE_CTOR, [tmp, 0x20])?;
             gcall(c, TABLE_READ, [tmp, stream, base])?;
             release(c, this)?;
@@ -592,12 +587,13 @@ pub fn register_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
             gcall(c, TABLE_ASSIGN, [this, tmp])?;
             wr32(c, this.wrapping_add(V_TYPE), ty);
             gcall(c, TABLE_DTOR, [tmp, 2])?;
-        } else {
-            wr32(c, this.wrapping_add(V_TYPE), ty);
-            gvcall(c, stream, 0, SLOT_READ, &[this, 4])?;
-        }
+            Ok(())
+        })
+    } else {
+        wr32(c, this.wrapping_add(V_TYPE), ty);
+        gvcall(c, stream, 0, SLOT_READ, &[this, 4])?;
         Ok(())
-    })
+    }
 }
 
 /// `void LunoVMRegister_Write(cLunoValue* self, Stream* stream, int base)` (0x225be8): save a
@@ -619,11 +615,9 @@ pub fn register_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
     Ok(())
 }
 
-/// One live entry of [`table_write`]: `--count` (the word at `buf`), then the key and the value
-/// through `LunoVMRegister_Write`.
-fn write_entry(c: &mut Cpu, buf: u32, key: u32, value: u32, stream: u32, base: u32) -> R<()> {
-    let n = rd32(c, buf).wrapping_sub(1);
-    wr32(c, buf, n);
+/// One live entry of [`table_write`]: the key and the value through `LunoVMRegister_Write` (the
+/// old body also counted the entries down in a stack word nothing read).
+fn write_entry(c: &mut Cpu, key: u32, value: u32, stream: u32, base: u32) -> R<()> {
     gcall(c, REG_WRITE, [key, stream, base])?;
     gcall(c, REG_WRITE, [value, stream, base])?;
     Ok(())
@@ -633,73 +627,76 @@ fn write_entry(c: &mut Cpu, buf: u32, key: u32, value: u32, stream: u32, base: u
 /// table: the table pointer (8 bytes), the number of live entries (non-nil values over every
 /// bucket and its chain), then each live entry's key and value (`LunoVMRegister_Write`).
 pub fn table_write(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
-    framed(c, 0x10, |c, buf| {
-        let table = rd32(c, this);
-        // The stream copies the table's first 8 bytes from guest memory.
-        c.release_object(table);
-        gvcall(c, stream, 0, SLOT_WRITE, &[table, 8])?;
-        // Count the live entries.
-        wr32(c, buf, 0);
+    let table = rd32(c, this);
+    // The stream copies the table's first 8 bytes from guest memory.
+    c.release_object(table);
+    gvcall(c, stream, 0, SLOT_WRITE, &[table, 8])?;
+    // Count the live entries.
+    let mut live = 0u32;
+    let tp = rd32(c, this);
+    let t = table_at(c, tp);
+    let modulus = t.modulus as i32;
+    let mut node = t.nodes;
+    if modulus >= 0 {
+        let mut count = 0u32;
+        let mut i = 0i32;
+        loop {
+            if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) != 0 {
+                count = count.wrapping_add(1);
+            }
+            let mut link = rd32(c, node.wrapping_add(ND_NEXT));
+            i = i.wrapping_add(1);
+            let next = node.wrapping_add(ND_SIZE);
+            while link != 0 {
+                if rd32(c, link.wrapping_add(ND_VALUE_TYPE)) != 0 {
+                    count = count.wrapping_add(1);
+                }
+                link = rd32(c, link.wrapping_add(ND_NEXT));
+            }
+            node = next;
+            if modulus < i {
+                break;
+            }
+        }
+        live = count;
+    }
+    // The count goes through a word lent to the stream; it is read back after the write.
+    let live = lend(c, 0x10, |c, buf| -> R<u32> {
+        wr32(c, buf, live);
+        gvcall(c, stream, 0, SLOT_WRITE, &[buf, 4])?;
+        Ok(rd32(c, buf))
+    })?;
+    // Write them.
+    if (live as i32) > 0 {
         let tp = rd32(c, this);
         let t = table_at(c, tp);
         let modulus = t.modulus as i32;
         let mut node = t.nodes;
         if modulus >= 0 {
-            let mut count = 0u32;
             let mut i = 0i32;
             loop {
                 if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) != 0 {
-                    count = count.wrapping_add(1);
+                    write_entry(c, node, node.wrapping_add(ND_VALUE), stream, base)?;
                 }
                 let mut link = rd32(c, node.wrapping_add(ND_NEXT));
                 i = i.wrapping_add(1);
                 let next = node.wrapping_add(ND_SIZE);
                 while link != 0 {
                     if rd32(c, link.wrapping_add(ND_VALUE_TYPE)) != 0 {
-                        count = count.wrapping_add(1);
+                        write_entry(c, link, link.wrapping_add(ND_VALUE), stream, base)?;
                     }
                     link = rd32(c, link.wrapping_add(ND_NEXT));
                 }
+                let tp = rd32(c, this);
+                let m = table_at(c, tp).modulus as i32;
                 node = next;
-                if modulus < i {
+                if m < i {
                     break;
                 }
             }
-            wr32(c, buf, count);
         }
-        gvcall(c, stream, 0, SLOT_WRITE, &[buf, 4])?;
-        // Write them.
-        if (rd32(c, buf) as i32) > 0 {
-            let tp = rd32(c, this);
-            let t = table_at(c, tp);
-            let modulus = t.modulus as i32;
-            let mut node = t.nodes;
-            if modulus >= 0 {
-                let mut i = 0i32;
-                loop {
-                    if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) != 0 {
-                        write_entry(c, buf, node, node.wrapping_add(ND_VALUE), stream, base)?;
-                    }
-                    let mut link = rd32(c, node.wrapping_add(ND_NEXT));
-                    i = i.wrapping_add(1);
-                    let next = node.wrapping_add(ND_SIZE);
-                    while link != 0 {
-                        if rd32(c, link.wrapping_add(ND_VALUE_TYPE)) != 0 {
-                            write_entry(c, buf, link, link.wrapping_add(ND_VALUE), stream, base)?;
-                        }
-                        link = rd32(c, link.wrapping_add(ND_NEXT));
-                    }
-                    let tp = rd32(c, this);
-                    let m = table_at(c, tp).modulus as i32;
-                    node = next;
-                    if m < i {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- The VM. -----------------------------------------------------------------------------------
@@ -775,8 +772,8 @@ const LOOP_CYCLES: u64 = 64;
 const LOOP_LIMIT: u64 = 2 * 294_912_000;
 
 /// What the interpreter's ops share: the VM (`*vm` = the register file), the code, the result
-/// value, the argument array and the scratch frame (the result temporary at `+0`, the `cLunoVM`
-/// object of op 27 at `+0x10`, the for-loop sum at `+0x20`).
+/// value, the argument array and the guest memory lent to the ops' callees (the result temporary
+/// at `+0`, the `cLunoVM` object of op 27 at `+0x10`, the for-loop sum at `+0x20`).
 struct Exec {
     vm: u32,
     code: u32,
@@ -1243,7 +1240,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
             a = a.wrapping_add(0x10);
         }
     }
-    framed(c, 0x40, |c, buf| {
+    lend(c, 0x30, |c, buf| -> R<()> {
         let st = Exec {
             vm,
             code,
@@ -1620,7 +1617,7 @@ pub fn table_find_int(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     if rd32(c, node.wrapping_add(ND_VALUE_TYPE)) == 0 {
         return Ok(NIL);
     }
-    framed(c, 0x10, |c, tmp| {
+    lend(c, 0x10, |c, tmp| {
         loop {
             wr32(c, tmp.wrapping_add(V_TYPE), T_ID);
             let slot = gcall(c, AS_ID, [tmp])?;
@@ -1716,14 +1713,18 @@ pub fn table_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
     alloc_nodes(c, table)?;
     // `Set` below goes through guest calls: the table's new node array is written back first.
     c.release_object(table);
-    // The key at `+0`, the value at `+0x10`, the entry count at `+0x20`.
-    framed(c, 0x30, |c, tmp| {
-        let (key, val, cnt) = (tmp, tmp.wrapping_add(0x10), tmp.wrapping_add(0x20));
+    // The entry count through a word lent to the stream, read back once.
+    let count = lend(c, 0x10, |c, cnt| -> R<i32> {
         gvcall(c, stream, 0, SLOT_READ, &[cnt, 4])?;
+        Ok(rd32(c, cnt) as i32)
+    })?;
+    if count <= 0 {
+        return Ok(());
+    }
+    // The key at `+0`, the value at `+0x10`.
+    lend(c, 0x20, |c, key| {
+        let val = key.wrapping_add(0x10);
         let mut i: i32 = 0;
-        if rd32(c, cnt) as i32 <= 0 {
-            return Ok(());
-        }
         loop {
             wr32(c, key.wrapping_add(V_TYPE), 0);
             wr32(c, key, 0);
@@ -1735,7 +1736,7 @@ pub fn table_read(c: &mut Cpu, this: u32, stream: u32, base: u32) -> R<()> {
             gcall(c, TABLE_SET, [this, key, val])?;
             gcall(c, REG_DTOR, [val, 2])?;
             gcall(c, REG_DTOR, [key, 2])?;
-            if i >= rd32(c, cnt) as i32 {
+            if i >= count {
                 return Ok(());
             }
         }
