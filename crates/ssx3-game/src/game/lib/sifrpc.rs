@@ -133,7 +133,9 @@ pub fn sif_call_rpc(
     wr32(c, client.wrapping_add(C_PACKET), 0);
     wr32(c, client.wrapping_add(C_SEMA), NO_SEMA);
     if end_function != 0 {
-        gcall(c, end_function, [end_param])?;
+        // As the original hook: an unwind of the completion callback does not undo the call,
+        // which still returns 0 to its caller.
+        let _ = gcall(c, end_function, [end_param]);
     }
     Ok(0)
 }
