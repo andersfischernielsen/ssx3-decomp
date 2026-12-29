@@ -2,9 +2,12 @@
 //! VU0/VU1/VIF0 control and context save/restore helpers, as typed Rust.
 //!
 //! Nothing here keeps state of its own: every function reads or writes hardware (the VIF0/VIF1
-//! and DMA registers through `Cpu::lw`/`sw`, which hand the machine the time, VU0's control
-//! registers and its macro-mode register file through `Cpu::vu0()`), or the graph parameter
-//! block at [`GRAPH_PARAM`] that the game reads. What each construct of the old bodies becomes:
+//! and DMA registers through `Cpu::lw`/`sw`, which hand the machine the time; the COP2 control
+//! registers that act on the machine, VPU-STAT, FBRST, TPC, CMSAR0/1 and `vcallms`, on
+//! `c.bus.plat`), the VU0 register file as storage (the context savers copy it to and from guest
+//! RAM through [`vu0_scratch`]), VU0 data memory on the bus (the VU1 register window), or the
+//! graph parameter block at [`GRAPH_PARAM`] that the game reads. What each construct of the old
+//! bodies becomes:
 //!
 //! - cycle charges and the event check at the loops' back edges: dropped (native code charges
 //!   no cycles, and a loop does not deliver events);
@@ -16,6 +19,13 @@
 //!   `gcall` by address (the old body called them as register-level callees too);
 //! - `DisableIntc(2)` and `RemoveIntcHandler(2, id)` (the vsync handler teardown of
 //!   `sceGsResetGraph`): `Hooks::irq_enable` / `Hooks::remove_handler`;
+//! - `sqc2`/`lqc2` of the context savers: quadword stores and loads of the VF value (VF0 stays
+//!   constant: `lqc2` into it loads nothing); `cfc2`/`ctc2` of VI00-VI15, status, MAC, clip, R,
+//!   I and Q: [`vu0_scratch::vi`]/[`vu0_scratch::set_vi`];
+//! - `Vu1GetReg`/`Vu1PutReg`'s macro-mode `lqi`/`sqi` through VI01 and VF01 (both saved and
+//!   restored around the move, so neither keeps a residue): a quadword read or write of VU0 data
+//!   memory at `0x11004000 + 16 * reg`, wrapped to its 4 KiB as the VU model wraps the address
+//!   (the model has no VU1 register window at VU0 quadwords 0x400..);
 //! - the `sceDevVu0Pause`/`sceDevVu1Pause` handler tables (`0x497850`, `0x497870`) are still read
 //!   from the image and dispatched on the three arms they hold; any other target halts.
 //!
@@ -29,6 +39,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
+use crate::ps2f::{Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -85,6 +96,11 @@ const D2_CHCR: u32 = 0x1000_a000;
 /// The 32-byte reset packet `sceGsResetPath` streams into the VIF1 FIFO.
 const RESET_PACKET: u32 = 0x0045_1560;
 
+/// VU0 data memory (4 KiB, 256 quadwords) as the EE sees it: where VU0's macro-mode `lqi`/`sqi`
+/// land.
+const VU0_DATA: u32 = 0x1100_4000;
+const VU0_DATA_QWORDS: u32 = 0x100;
+
 /// COP2 control registers: VPU-STAT (VU0 bit 0, VU1 bit 8), FBRST, TPC, CMSAR0, CMSAR1.
 const C2_TPC: usize = 26;
 const C2_CMSAR0: u32 = 27;
@@ -105,13 +121,20 @@ fn fatal(c: &mut Cpu, msg: &str) {
     (c.hooks.fatal)(c, pc, msg)
 }
 
+/// VPU-STAT (hardware: the run bits of both VUs).
 fn vpu_stat(c: &mut Cpu) -> u32 {
-    c.vu0().read_ctrl(C2_VPU_STAT as u32)
+    c.bus.plat.read_ctrl(C2_VPU_STAT as u32)
 }
 
+/// FBRST |= `bits` (hardware: reset and force-break of either VU).
 fn fbrst_or(c: &mut Cpu, bits: u32) {
-    let v = c.vu0().read_ctrl(C2_FBRST as u32) | bits;
-    c.vu0().write_ctrl(C2_FBRST as u32, v);
+    let v = c.bus.plat.read_ctrl(C2_FBRST as u32) | bits;
+    c.bus.plat.write_ctrl(C2_FBRST as u32, v);
+}
+
+/// The guest address of VU0 data quadword `qword` (wrapped to VU0's 4 KiB).
+fn vu0_data_at(qword: u32) -> u32 {
+    VU0_DATA + 16 * (qword & (VU0_DATA_QWORDS - 1))
 }
 
 fn quad(w: [u32; 4]) -> u128 {
@@ -265,13 +288,15 @@ pub fn sce_dev_vu0_reset(c: &mut Cpu) {
 
 /// `sceDevVu0Exec` (0x3fe818): CMSAR0 = `tpc` (16 bits), then run the microprogram.
 pub fn sce_dev_vu0_exec(c: &mut Cpu, tpc: u32) {
-    c.vu0().write_ctrl(C2_CMSAR0, tpc & 0xffff);
-    c.vcallmsr();
+    c.bus.plat.write_ctrl(C2_CMSAR0, tpc & 0xffff);
+    // `vcallmsr`: the microprogram at CMSAR0 (in doublewords).
+    let start = c.bus.plat.read_ctrl(C2_CMSAR0) * 8;
+    c.bus.plat.vcallms(start);
 }
 
 /// `sceDevVu0GetTpc` (0x3fe828): VU0's microprogram counter (control register 26), 16 bits.
 pub fn sce_dev_vu0_get_tpc(c: &mut Cpu) -> u32 {
-    c.vu0().read_ctrl(C2_TPC as u32) & 0xffff
+    c.bus.plat.read_ctrl(C2_TPC as u32) & 0xffff
 }
 
 /// `sceDevVu0Continue` for the run state `state`: states 1-3 restart the microprogram at the
@@ -342,14 +367,15 @@ pub fn sce_dev_vu0_get_cnd(c: &mut Cpu, out: u32) -> u32 {
         return 0;
     }
     for i in 0..32usize {
-        c.sqc2(i, i as u32 * 0x10);
+        let v = vu0_scratch::vf(c, i);
+        c.bus.write128(i as u32 * 0x10, v.to_bits());
     }
     for (off, reg) in VU0_CTRL_WORDS {
-        let v = c.vu0().read_ctrl(reg);
+        let v = vu0_scratch::vi(c, reg);
         sw(c, out.wrapping_add(off), v);
     }
     for i in 0..16u32 {
-        let v = c.vu0().read_ctrl(i);
+        let v = vu0_scratch::vi(c, i);
         c.sh(out.wrapping_add(VU0_VI_BASE + 2 * i), v as u64);
     }
     1
@@ -363,22 +389,27 @@ pub fn sce_dev_vu0_put_cnd(c: &mut Cpu, inp: u32) -> u32 {
         return 0;
     }
     for i in 0..32usize {
-        c.lqc2(i, inp.wrapping_add(i as u32 * 0x10));
+        let v = Vec4::from_bits(c.bus.read128(inp.wrapping_add(i as u32 * 0x10)));
+        // VF00 is constant: the load into it changes nothing.
+        if i != 0 {
+            vu0_scratch::set_vf(c, i, 0b1111, v);
+        }
     }
     for (off, reg) in VU0_CTRL_WORDS {
         let v = lw(c, inp.wrapping_add(off));
-        c.vu0().write_ctrl(reg, v);
+        vu0_scratch::set_vi(c, reg, v);
     }
     for i in 0..16u32 {
         let v = c.lhu(inp.wrapping_add(VU0_VI_BASE + 2 * i)) as u32;
-        c.vu0().write_ctrl(i, v);
+        vu0_scratch::set_vi(c, i, v);
     }
     1
 }
 
 // ---------------------------------------------------------------------------------------------
-// VU1 (through VU0 macro mode: VU1's registers appear in VU0's data memory at 0x400.. and
-// the register moves go through VI01 and VF01, which are saved and restored around them)
+// VU1 (through VU0 macro mode: VU1's registers appear in VU0's data memory at 0x400.., which
+// the VU model wraps to VU0's own 4 KiB; the old register moves went through VI01 and VF01,
+// saved and restored around them, so they are plain quadword accesses of VU0 data memory)
 
 /// What `libdev_Vu1IsRunning` makes of the VPU status word: VU0's low nibble reads 1 or the
 /// VU1 bits 8-11 read exactly 0x100.
@@ -414,29 +445,17 @@ pub fn libdev_vu1_get_state(c: &mut Cpu) -> u32 {
     vu1_state_of(s)
 }
 
-/// VU1 register `reg` (16 bits) as four words (`libdev_Vu1GetReg` without the store): VI01 is
-/// pointed at it, `lqi` loads it into VF01, and both are restored.
+/// VU1 register `reg` (16 bits) as four words (`libdev_Vu1GetReg` without the store): the
+/// quadword `lqi` reads at VU0 data address `reg`. VI01 and VF01, which the old body pointed and
+/// loaded and then restored, keep their values.
 fn vu1_reg(c: &mut Cpu, reg: u32) -> [u32; 4] {
-    let vi1 = c.vu0().read_ctrl(1);
-    let vf1 = c.vu0().vf(1);
-    c.vu0().write_ctrl(1, reg & 0xffff);
-    c.vu0().lqi(0b1111, 1, 1);
-    let v = c.vu0().vf(1);
-    c.vu0().write_ctrl(1, vi1);
-    c.vu0().set_vf(1, vf1);
-    v
+    words(c.bus.read128(vu0_data_at(reg & 0xffff)))
 }
 
-/// Write VU1 register `reg` (16 bits) (`libdev_Vu1PutReg` with the value in hand): VF01 takes
-/// the value, VI01 points at the register, `sqi` stores it, and both are restored.
+/// Write VU1 register `reg` (16 bits) (`libdev_Vu1PutReg` with the value in hand): the quadword
+/// `sqi` stores at VU0 data address `reg`. VI01 and VF01 keep their values (see [`vu1_reg`]).
 fn vu1_put(c: &mut Cpu, reg: u32, v: [u32; 4]) {
-    let vi1 = c.vu0().read_ctrl(1);
-    let vf1 = c.vu0().vf(1);
-    c.vu0().set_vf(1, v);
-    c.vu0().write_ctrl(1, reg & 0xffff);
-    c.vu0().sqi(0b1111, 1, 1);
-    c.vu0().write_ctrl(1, vi1);
-    c.vu0().set_vf(1, vf1);
+    c.bus.write128(vu0_data_at(reg & 0xffff), quad(v));
 }
 
 /// `libdev_Vu1GetReg` (0x3feb78): VU1 register `reg` into the 16 bytes at `out` (two
@@ -463,7 +482,7 @@ pub fn sce_dev_vu1_reset(c: &mut Cpu) {
 
 /// `sceDevVu1Exec` (0x3fed50): CMSAR1 = `tpc` (16 bits): VU1 starts there.
 pub fn sce_dev_vu1_exec(c: &mut Cpu, tpc: u32) {
-    c.vu0().write_ctrl(C2_CMSAR1, tpc & 0xffff);
+    c.bus.plat.write_ctrl(C2_CMSAR1, tpc & 0xffff);
 }
 
 /// `sceDevVu1GetTpc` (0x3fed60): VU1's microprogram counter (its register 0x43a), 16 bits.

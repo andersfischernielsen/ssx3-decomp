@@ -18,10 +18,10 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::guest::Addr;
+use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use crate::snd::mem_clamp_block_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, X};
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -238,21 +238,36 @@ pub fn mem_free(c: &mut Cpu, p: u32) -> u32 {
 /// in the live vf1 and sets the flags anew.
 ///
 /// The mixer no longer calls it (`snd_ee::ee_thread_pass`).
+///
+/// A context saver: it reads and writes the register file itself. The residue is vf1 (all
+/// lanes: ACC read out, one MADD per lane) and the status register's sticky bits (the MAC
+/// flags). The flags the old `vmadd` set are not reproduced: nothing in the game calls this
+/// function any more.
 pub fn save_vu0_context(c: &mut Cpu, ctx: u32) {
-    let vf_at = |vf: usize| ctx.wrapping_add((vf as u32 - 1) * 0x10);
-    let mac = c.vu0().read_ctrl(CTRL_MAC);
+    let vf_at = |vf: usize| Addr(ctx.wrapping_add((vf as u32 - 1) * 0x10));
+    let mac = vu0_scratch::vi(c, CTRL_MAC);
     for vf in 1..=8 {
-        c.sqc2(vf, vf_at(vf));
+        let v = vu0_scratch::vf(c, vf);
+        vf_at(vf).write_vec4(c, v);
     }
     wr32(c, ctx.wrapping_add(VU_MAC), mac);
     wr32(c, ctx.wrapping_add(VU_STATUS), mac);
-    c.vu0().write_ctrl(CTRL_STATUS, mac);
+    vu0_scratch::set_vi(c, CTRL_STATUS, mac);
     // vf0 is (0, 0, 0, 1): vf1 = ACC + vf0 * vf0.x.
-    c.vu0().madd(0b1111, 1, 0, Src::Bc(0, X));
+    let acc = vu0_scratch::acc(c);
+    let vf0 = vu0_scratch::vf(c, 0);
+    let read_out = Vec4 {
+        x: VuF32::madd(acc.x, vf0.x, vf0.x),
+        y: VuF32::madd(acc.y, vf0.y, vf0.x),
+        z: VuF32::madd(acc.z, vf0.z, vf0.x),
+        w: VuF32::madd(acc.w, vf0.w, vf0.x),
+    };
+    vu0_scratch::set_vf(c, 1, 0b1111, read_out);
     for vf in 9..=31 {
-        c.sqc2(vf, vf_at(vf));
+        let v = vu0_scratch::vf(c, vf);
+        vf_at(vf).write_vec4(c, v);
     }
-    c.sqc2(1, ctx.wrapping_add(VU_ACC));
+    Addr(ctx.wrapping_add(VU_ACC)).write_vec4(c, read_out);
 }
 
 // --- Copy. -------------------------------------------------------------------------------------
@@ -534,6 +549,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee::{s13, s14};
     use ssx3_ee_rt::cpu::{reg::*, sx};
+    use ssx3_ee_rt::vu0::Src;
 
     const SEEDS: u32 = 480;
     /// Salt of this module's fixtures. No function here calls out, so there are no fakes to gate.
@@ -1283,7 +1299,7 @@ mod tests {
 
     // --- VU0 context. -------------------------------------------------------------------------
 
-    /// VF0 to VF31, ACC and the control registers (VI, status, MAC, clip, R, I and Q), in RAM.
+    /// VF0 to VF31, ACC and the control registers but the flags (VI, R, I and Q), in RAM.
     fn store_vu(c: &mut Cpu) {
         for vf in 0..32 {
             let v = c.vu0().vf(vf);
@@ -1295,7 +1311,8 @@ mod tests {
         for (k, w) in acc.into_iter().enumerate() {
             put32(c, VU + 0x200 + 4 * k as u32, w);
         }
-        for reg in 0..=22 {
+        // Not the flags (status, MAC, clip: 16..=18), which are not reproduced.
+        for reg in (0..=15).chain(19..=22) {
             let v = c.vu0().read_ctrl(reg);
             put32(c, VU + 0x210 + 4 * reg, v);
         }
@@ -1328,8 +1345,8 @@ mod tests {
     }
 
     /// Random registers, ACC with zeros, denormals and the largest exponent too, and every kind
-    /// of MAC flag; the context and the words around it start random. The whole VU0 state is
-    /// compared after it (vf1, status and MAC change, everything else stays); `v0` is not touched.
+    /// of MAC flag; the context and the words around it start random. The VU0 state but the
+    /// flags is compared after it (vf1 changes, everything else stays); `v0` is not touched.
     #[test]
     fn save_vu0_context_boundary() {
         fn o(c: &mut Cpu) {
@@ -1361,17 +1378,18 @@ mod tests {
         [(); 4].map(|_| pick(r, &[0u32, 0x8000_0000]) | 0x3f80_0000 | r.next_u32() >> 9)
     }
 
-    /// What a save and a restore bring back: the VF registers, ACC and the MAC flags.
-    fn kept(c: &mut Cpu) -> (Vec<[u32; 4]>, [u32; 4], u32) {
+    /// What a save and a restore bring back: the VF registers and ACC (the flags are not
+    /// reproduced).
+    fn kept(c: &mut Cpu) -> (Vec<[u32; 4]>, [u32; 4]) {
         let mut vf = Vec::new();
         for i in 0..32 {
             vf.push(c.vu0().vf(i));
         }
-        (vf, c.vu0().acc(), c.vu0().read_ctrl(CTRL_MAC))
+        (vf, c.vu0().acc())
     }
 
-    /// Save, overwrite, restore: against the old pair, and the registers come back: vf1 to vf31,
-    /// ACC, the MAC flags, and the sticky status bits as copies of the MAC flags.
+    /// Save, overwrite, restore: against the old pair, and the registers come back: vf1 to vf31
+    /// and ACC. The flags (status, MAC, clip) are not reproduced and not compared.
     #[test]
     fn vu0_context_round_trip() {
         const ENTRY: u32 = 0x003c_0858;
@@ -1405,8 +1423,6 @@ mod tests {
             let before = kept(&mut c);
             t(&mut c);
             assert_eq!(kept(&mut c), before, "seed {seed}");
-            let sticky = c.vu0().read_ctrl(CTRL_STATUS) & 0xfc0;
-            assert_eq!(sticky, before.2 & 0xfc0, "seed {seed}: sticky status bits");
         }
     }
 }
