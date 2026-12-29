@@ -527,13 +527,38 @@ pub(crate) mod tests {
         c
     }
 
-    /// The score object of the placement test. Not `OC444_OBJ`: after its
-    /// first eight calls a fake answers with a pointer into `DATA..DATA +
-    /// 0x40000` (`fakes::fake_call`), and the original's later callees write
-    /// through the interfaces the fakes return; with the object inside that
-    /// window one of those writes (seed 12) landed on the place word the
-    /// original had just stored.
+    /// The score object of the placement test, outside the window fake calls
+    /// answer pointers in after their first eight (`DATA..DATA + 0x40000`,
+    /// `fakes::fake_call`), so no fake-returned interface aliases it.
     const PLACEMENT_SELF: u32 = crate::difftest::DATA + 0xc_0000;
+
+    /// `cBE_getBE` (`BELibrary_GetInstance`): the original's first call after
+    /// it stores the place (return address 0x154f54), and a call most of its
+    /// later callees make.
+    const GET_BE: u32 = 0x0014_dc80;
+    const AFTER_STORE: u32 = 0x0015_4f54;
+
+    thread_local! {
+        /// The place words [`watch_get_be`] reads while the original runs.
+        static WATCH: Cell<Option<[u32; 2]>> = const { Cell::new(None) };
+        /// Per `cBE_getBE` call: its return address and the place words then.
+        static SEEN: std::cell::RefCell<Vec<(u32, [u32; 2])>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Chained onto `cBE_getBE`: with [`WATCH`] set (only this thread, only
+    /// while the original runs) it notes the place words, then runs the port.
+    fn watch_get_be(c: &mut Cpu) {
+        if let Some(at) = WATCH.with(|w| w.get()) {
+            let v = at.map(|a| c.bus.read32(a));
+            SEEN.with(|s| s.borrow_mut().push((c.g[RA][0] as u32, v)));
+        }
+        crate::difftest::fakes::fall_back(
+            c,
+            crate::difftest::fakes::prev_cell(watch_get_be),
+            |_| panic!("cBE_getBE ({GET_BE:#x}) has no port in its slot"),
+        )
+    }
 
     /// The guarded `SubmitPlacement` stores the place for the results screen
     /// and nothing else; the original does more (the control).
@@ -572,13 +597,44 @@ pub(crate) mod tests {
             }
             return;
         }
+        // The original is compared by what it stores as the place, read at its
+        // first call after the store: none of its later callees is given
+        // `self`, but on the fixture's data (fake interfaces, hash-word event
+        // ids) one of them can still scribble on the place word (seed 12).
+        crate::difftest::fakes::hook(
+            std::ptr::addr_of_mut!(s01::OVERRIDE_0014DC80),
+            watch_get_be,
+            crate::difftest::fakes::prev_cell(watch_get_be),
+        );
         let mut original_wrote_more = 0;
         let mut stored = 0;
         for seed in 0..60 {
             let mut orig = machine(seed, 0x15_4ee8, &args);
             let before = orig.bus.ram.clone();
             FORCE.with(|f| f.set(Some(false)));
+            SEEN.with(|s| s.borrow_mut().clear());
+            WATCH.with(|w| w.set(Some([place_words(0), place_words(1)])));
             run_generated(&mut orig, s01::f_00154ee8__generated);
+            WATCH.with(|w| w.set(None));
+            let seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+            let last = [place_words(0), place_words(1)].map(|a| orig.bus.read32(a));
+            // No call: the rider has no profile slot and nothing was stored.
+            let at_store = match seen.first() {
+                Some(&(ra, v)) => {
+                    assert_eq!(ra, AFTER_STORE, "seed {seed}: the first cBE_getBE call");
+                    v
+                }
+                None => last,
+            };
+            if at_store != last {
+                let by = seen.iter().position(|(_, v)| *v != at_store);
+                let between = by.map(|i| (seen[i - 1].0, seen[i].0));
+                eprintln!(
+                    "seed {seed}: the original's later callees changed the place words \
+                     {at_store:x?} to {last:x?} (between the cBE_getBE calls returning to \
+                     {between:x?}; None: after the last one)"
+                );
+            }
             let mut hook = machine(seed, 0x15_4ee8, &args);
             FORCE.with(|f| f.set(Some(true)));
             submit_placement(&mut hook);
@@ -595,7 +651,7 @@ pub(crate) mod tests {
                 if hook.bus.read32(place_words(p)) != orig_value(&before, place_words(p)) {
                     assert_eq!(
                         hook.bus.read32(place_words(p)),
-                        orig.bus.read32(place_words(p)),
+                        at_store[p as usize],
                         "seed {seed}: place {p}"
                     );
                     stored += 1;
