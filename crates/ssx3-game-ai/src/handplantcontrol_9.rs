@@ -892,8 +892,36 @@ mod tests {
     /// - 4: the orientation is zero with a random `up` and normal (`w = 0`, a big angle: the
     ///   axis from `Math_Sin`, the rotations on).
     fn setup_fixture(c: &mut Cpu, seed: u32) {
+        setup_fixture_with(c, seed, false);
+    }
+
+    /// The constants `Setup` documents, for the typed-side checks that need the game's values
+    /// (the synthetic image holds hash words there, and the axes are zero): 0.001, pi/2 and 1e-5
+    /// (both branches' copies, equal as in the game), `t4vect_XAxis` and the cross operand
+    /// `t4vect_ZAxis`.
+    fn put_setup_constants(c: &mut Cpu) {
+        let gp = c.g[GP][0] as u32;
+        crate::difftest::put_equal_floats(
+            c,
+            &[
+                (gp - LIT_LEN_EPS, 0.001),
+                (gp - LIT_HALF_PI, std::f32::consts::FRAC_PI_2),
+                (gp - LIT_ANGLE_EPS, 1e-5),
+                (gp - LIT_HALF_PI_NEG, std::f32::consts::FRAC_PI_2),
+                (gp - LIT_ANGLE_EPS_NEG, 1e-5),
+            ],
+        );
+        put_vec(c, X_AXIS_CONST, [0x3f80_0000, 0, 0, 0]);
+        put_vec(c, CROSS_AXIS_CONST, [0, 0, 0x3f80_0000, 0]);
+    }
+
+    /// [`setup_fixture`], with the game's constants written first when `constants` is set.
+    fn setup_fixture_with(c: &mut Cpu, seed: u32, constants: bool) {
         let mut r = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ 0x138ba0, 0);
         elf_image(c);
+        if constants {
+            put_setup_constants(c);
+        }
         arm(c);
         c.pc = 0x0013_8ba0;
         fill(c, &mut r, THIS, 0xb0);
@@ -1001,7 +1029,7 @@ mod tests {
     fn rider_handplant_state_setup_identity() {
         for seed in [1u32, 7, 13, 2, 8, 3, 9] {
             let mut c = crate::difftest::fresh();
-            setup_fixture(&mut c, seed);
+            setup_fixture_with(&mut c, seed, true);
             a_rider_handplant_state_setup(&mut c);
             let x_axis: Vec<u32> = (0..4).map(|i| c.bus.read32(X_AXIS_CONST + 4 * i)).collect();
             let axis: Vec<u32> = (0..4)

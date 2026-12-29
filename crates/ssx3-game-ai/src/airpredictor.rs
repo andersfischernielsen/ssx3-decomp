@@ -808,6 +808,10 @@ mod tests {
     /// The collision world of Simulate: the application, the game, the grid, a cell tree, one
     /// bounded object with its parts.
     const WORLD: u32 = DATA + 0x2_0000;
+    /// `cWorldLine_vtbl` (the vtable `CollSegment_ctor` stores at `+0x50`) and the
+    /// implementation of its slot 3, `CollSegment_GetDiameter` (a port).
+    const LINE_VTABLE: u32 = 0x0048_e6a8;
+    const LINE_GET_IDEAL_PARAM: u32 = 0x0034_0a10;
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 
@@ -1161,6 +1165,11 @@ mod tests {
         use fakes::FAKE;
         elf_image(c);
         c.g[GP][0] = sx(GAME_GP);
+        // `cWorldLine_vtbl`, which the segment constructor stores in the swept line: both
+        // closest-contact queries call its slot 3 (`GetIdealParam`, `{ delta, fn }` at `+0x18`)
+        // once they have hits. The real `CollSegment_GetDiameter` (`f0 = *(this + 0xa0)`) with
+        // no `this` adjustment, as in the executable.
+        crate::difftest::put_words(c, LINE_VTABLE + 0x18, &[0, LINE_GET_IDEAL_PARAM]);
         // Independently varied literal-pool inputs.
         for (address, value) in [
             (0x49b47c, [0.0f32, 10_000.0, 100_000.0][(case % 3) as usize]),

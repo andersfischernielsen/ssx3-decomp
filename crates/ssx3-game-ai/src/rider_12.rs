@@ -1689,7 +1689,22 @@ mod tests {
                 fake_add_velocity_native,
                 prev_cell(fake_add_velocity_native),
             );
-            // The image holds the stock `.lit4` words; the patch rescales the share.
+            // The stock `.lit4` words (the synthetic image holds hash words there): the wind cap
+            // 1388.89, the speed per weather unit 27.78, the minimum 277.78, degrees to radians,
+            // radians to the 512-entry table, and the share 0.015 (`tick::PER_TICK`'s stock).
+            put_words(
+                &mut c,
+                GAME_GP - LIT_WIND_MAX,
+                &[
+                    0x44ad_9c72,
+                    0x41de_38e4,
+                    0x438a_e38e,
+                    0x3c8e_fa36,
+                    0x42a2_f983,
+                ],
+            );
+            put_words(&mut c, POOL_K, &[STOCK_K]);
+            // The patch rescales the share.
             assert_eq!(c.bus.read32(POOL_K), STOCK_K, "image word 0x49b88c");
             tick::set_for_test(&mut c, hz);
             tick::patch_per_tick(&mut c, hz);

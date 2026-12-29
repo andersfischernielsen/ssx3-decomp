@@ -1568,6 +1568,9 @@ mod tests {
             a_shell_sort_desc_key_val,
             0x0032_da40,
             &|c, r| {
+                // The gap table the old body walks (`.data`, 0x44af98): the synthetic image holds
+                // hash words there, on which its search for the first gap never ends.
+                crate::difftest::put_words(c, 0x0044_af98, &GAPS);
                 fill(c, r, KEYS - 0x40, 0x220);
                 fill(c, r, VALS - 0x40, 0x220);
                 for i in 0..512u32 {

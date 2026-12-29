@@ -918,14 +918,24 @@ mod tests {
     const ROLL: u32 = R_EXIT_SLEW_B - 4;
     const KNEE: u32 = R_EXIT_SLEW_C - 4;
 
-    /// `Exit` through its adapter on the boundary fixture at `hz`: the game image's own `.lit4`
-    /// words, rewritten by the real `tick::patch_per_tick`, the rate set the way the game holds
-    /// it.
+    /// The executable's bits of `Exit`'s two `.lit4` rates, as `tick::PER_TICK` documents them
+    /// (the synthetic image holds hash words there, which `patch_per_tick` leaves alone).
+    fn put_stock_exit_lits(c: &mut Cpu) {
+        for entry in [GAME_GP - LIT_EXIT_A, GAME_GP - LIT_EXIT_B] {
+            let row = tick::PER_TICK.iter().find(|e| e.0 == entry);
+            put32(c, entry, row.expect("PER_TICK row").1);
+        }
+    }
+
+    /// `Exit` through its adapter on the boundary fixture at `hz`: the game image with `Exit`'s
+    /// stock `.lit4` words, rewritten by the real `tick::patch_per_tick`, the rate set the way
+    /// the game holds it.
     fn exit_at_rate(hz: u32) -> Box<Cpu> {
         let mut c = crate::difftest::fresh();
         exit_setup(&mut c, 3);
         // After the fixture, which writes random pool words.
         crate::difftest::elf_image(&mut c);
+        put_stock_exit_lits(&mut c);
         tick::patch_per_tick(&mut c, hz);
         tick::set_for_test(&mut c, hz);
         a_rider_ground_state_exit(&mut c);
@@ -938,6 +948,7 @@ mod tests {
     fn rider_ground_state_exit_caches_scaled_rates() {
         let mut image = crate::difftest::fresh();
         crate::difftest::elf_image(&mut image);
+        put_stock_exit_lits(&mut image);
         assert_eq!(GAME_GP - LIT_EXIT_A, 0x0049_c148);
         assert_eq!(GAME_GP - LIT_EXIT_B, 0x0049_c14c);
         let stock_a = image.bus.read32(GAME_GP - LIT_EXIT_A);

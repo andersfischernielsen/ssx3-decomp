@@ -421,11 +421,15 @@ mod tests {
         run(old_ctor, typed_ctor, SEEDS, false, &synthetic);
     }
 
-    // The same with the game's own stream v-tables (slot 3 = `{0, 0x26eb48}` in both), read from
-    // the image.
+    // The same with the game's own stream v-tables at their addresses (slot 3 = `{0, 0x26eb48}`
+    // in both): the synthetic image holds hash words there, so the fixture writes their slot 3.
     #[test]
     fn particle_modifier_base_ctor_2_real_stream_vtables() {
         run(old_ctor, typed_ctor, 40, true, &|c, r, seed| {
+            for vt in REAL_STREAM_VTS {
+                put32(c, at(vt, STREAM_READ_OBJECT_REF), 0);
+                put32(c, at(vt, STREAM_READ_OBJECT_REF + 4), READ_OBJECT_REF);
+            }
             let vt = REAL_STREAM_VTS[(seed % 2) as usize];
             assert_eq!(c.bus.read16(at(vt, STREAM_READ_OBJECT_REF)), 0);
             assert_eq!(

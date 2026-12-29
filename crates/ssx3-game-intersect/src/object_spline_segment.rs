@@ -439,7 +439,8 @@ mod tests {
         (1..=15).chain([18, 20, 21, 22, 23])
     }
 
-    // What the fixtures reached (old side), see `note`.
+    // What the fixtures reached (the old side; the typed side in a replay or record run, where
+    // the old body does not run), see `note`.
     static SEEN: AtomicU32 = AtomicU32::new(0);
     const ALL_SEEN: u32 = 0xfff;
 
@@ -490,7 +491,7 @@ mod tests {
     // (VF1..VF31, ACC, VI1..VI15, clip, R, I, Q, P), and where the function went with the stack
     // and return registers once it returned.
     fn journaled(c: &mut Cpu, f: fn(&mut Cpu), old: bool) {
-        if old {
+        if old || crate::difftest::vectors::replay() {
             note(c);
         }
         f(c);
