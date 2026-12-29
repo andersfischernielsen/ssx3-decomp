@@ -29,11 +29,11 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{At, pass_cycles};
+use crate::waits::{At, pass};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+use ssx3_ee_rt::{Bus, Cpu, GuestObject, Time};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -766,10 +766,10 @@ pub fn vm_call(c: &mut Cpu, out: u32, state: u32, table: u32, ctx: u32) -> R<()>
 
 const NO_ARGS: [u32; 0] = [];
 
-/// The time one backward jump of a script lets pass, and how much a loop may use up (about two
-/// seconds of the machine) before it halts.
-const LOOP_CYCLES: u64 = 64;
-const LOOP_LIMIT: u64 = 2 * 294_912_000;
+/// The time one backward jump of a script lets pass, and how much a loop may use up (two seconds
+/// of the machine) before it halts.
+const LOOP_STEP: Time = Time::from_cycles(64);
+const LOOP_LIMIT: Time = Time::from_secs(2);
 
 /// What the interpreter's ops share: the VM (`*vm` = the register file), the code, the result
 /// value, the argument array and the guest memory lent to the ops' callees (the result temporary
@@ -1252,7 +1252,7 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
         };
         let mut depth = 0u32;
         let mut pc = rd32(c, entry.wrapping_add(4)) as i32;
-        let mut spent = 0u64;
+        let mut spent = Time::ZERO;
         while pc < num_ops {
             let at = pc;
             let word = rd32(c, ops.wrapping_add((pc as u32) << 2));
@@ -1262,8 +1262,8 @@ pub fn vm_execute(c: &mut Cpu, vm: u32, func: u32, result: u32) -> R<()> {
                 // A backward jump: a script loop (often one that waits for something the
                 // machine does over time) lets a little time pass and delivers what is due, as
                 // the old body's per-instruction cycle charges and event checks did.
-                pass_cycles(c, LOOP_CYCLES, At::Here);
-                spent += LOOP_CYCLES;
+                pass(c, LOOP_STEP, At::Here);
+                spent += LOOP_STEP;
                 if spent > LOOP_LIMIT {
                     (c.hooks.fatal)(c, EXECUTE, "LunoVM_Execute: a script loop never ends");
                     return Ok(());

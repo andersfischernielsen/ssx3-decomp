@@ -171,7 +171,7 @@ impl Platform for Machine {
         profile(p, true);
         self.hw.write128(p, v, ram, spr)
     }
-    fn set_now(&mut self, now: u64) {
+    fn set_now(&mut self, now: ssx3_ee_rt::Time) {
         self.hw.now = now;
     }
     fn irq_dirty(&self) -> bool {

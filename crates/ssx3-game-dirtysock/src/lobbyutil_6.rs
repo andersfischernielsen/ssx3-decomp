@@ -243,7 +243,7 @@ pub fn net_tick(c: &mut Cpu) -> R<u64> {
     loop {
         let count_sample = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
         let epoch_sample = c.ld(DIRTY_RPC_STATE.wrapping_add(NET_TICK_EPOCH));
-        let sample = c.now().wrapping_add(skew) as u32;
+        let sample = c.now().cycles().wrapping_add(skew) as u32;
         let reload_count = c.lw(DIRTY_RPC_STATE.wrapping_add(NET_TICK_COUNT));
         if count_sample != reload_count {
             if event_due(c) {
@@ -1035,13 +1035,13 @@ mod tests {
         let mut c = crate::difftest::fresh();
         fakes::machine(&mut c, 0, MAGIC as u64, 0);
         arm(&mut c);
-        c.clock = Some(c.cycles);
+        c.start_clock();
         c.next_event = u64::MAX;
         // The deadline is 5; the first of each later pair of answers is dropped.
         script_tick(&mut c, &[0, 1, 9, 4, 9, 5]);
         let start = c.now();
         assert!(net_conn_sleep(&mut c, 5).is_ok());
-        assert_eq!(c.now() - start, 2 * crate::waits::SCANLINE_CYCLES);
+        assert_eq!(c.now() - start, crate::waits::SCANLINE * 2);
     }
 
     // --- NetConnIdle. --------------------------------------------------------------------------

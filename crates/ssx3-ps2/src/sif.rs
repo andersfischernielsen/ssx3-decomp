@@ -15,12 +15,18 @@ use std::path::PathBuf;
 
 use crate::cpu::Cpu;
 use crate::iso::{Disc, SECTOR};
+use ssx3_ee_rt::Time;
 
 const RPC_RECV_ADDR: u32 = 0xDEAD_BEF0;
 const SERVER_XOR: u32 = 0xACAC_ACAC;
 const CMD_BUFFER: u32 = 0x0001_E000;
 const CMD_REND: u32 = 0x8000_0008;
 const CMD_SET_SREG: u32 = 0x8000_0001;
+
+/// An EE → IOP DMA (`SifSetDma`) takes this to start ...
+const SIF_DMA_START: Time = Time::from_cycles(256);
+/// ... and this per byte: one byte per bus clock.
+const SIF_DMA_BYTE: Time = Time::from_bus_cycles(1);
 
 /// `(method, args, send_size, recv, recv_size) -> done`
 type Server = fn(&mut Cpu, u32, u32, u32, u32, u32) -> bool;
@@ -35,7 +41,8 @@ pub struct Sif {
     outgoing: VecDeque<Vec<u8>>,
     sreg: [u32; 32],
     ee_dma_id: u32,
-    ee_dma_done: u64,
+    /// When the last EE → IOP DMA is done.
+    ee_dma_done: Time,
     pub disc: Option<Disc>,
     fds: BTreeMap<i32, (u32, u32, u32)>, // fd → (sector, size, pos)
     next_fd: i32,
@@ -77,7 +84,7 @@ impl Sif {
             outgoing: VecDeque::new(),
             sreg: [0; 32],
             ee_dma_id: 1,
-            ee_dma_done: 0,
+            ee_dma_done: Time::ZERO,
             disc: None,
             fds: BTreeMap::new(),
             next_fd: 3,
@@ -245,7 +252,8 @@ fn transfer(c: &mut Cpu, src: u32, dst: u32, size: u32) {
 
 /// The DMA's completion time and id, after the transfers of one `SifSetDma`.
 fn finish_dma(c: &mut Cpu, bytes: u64) -> u32 {
-    m!(c).sif.ee_dma_done = m!(c).sif.ee_dma_done.max(c.now()) + 256 + bytes * 2;
+    let done = m!(c).sif.ee_dma_done.max(c.now()) + SIF_DMA_START + SIF_DMA_BYTE * bytes;
+    m!(c).sif.ee_dma_done = done;
     let id = m!(c).sif.ee_dma_id;
     m!(c).sif.ee_dma_id += 1;
     id

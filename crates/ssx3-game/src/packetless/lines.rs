@@ -80,7 +80,6 @@ pub fn draw_indexed_triangles(c: &mut Cpu) {
     let q1 = (vu0::ONE as u64) << 32;
     // GIFtag (NLOOP 1, A+D), PRIM.
     let mut gif = vec![qw(0x1000_0000_0000_0001, 0xe)];
-    let mut cycles = 120;
     let ok = if untextured {
         gif.push(qw(0x4b, 0));
         // REGLIST, NREG 6 (RGBAQ, XYZ2 ×3), EOP, NLOOP n.
@@ -96,7 +95,6 @@ pub fn draw_indexed_triangles(c: &mut Cpu) {
             let a = int(f(c, cv) * half);
             gif.push(qw(r | g << 8 | b << 16 | a << 24 | q1, xyz(&p)));
         }
-        cycles += 72 * k.max(0) as u64;
         // (CNT 3n+4 ends at the record's end.)
         n >= 0 && k as i64 + 4 <= 0xffff
     } else {
@@ -105,9 +103,6 @@ pub fn draw_indexed_triangles(c: &mut Cpu) {
         gif.push(qw(sx64(n as u32) | 0x8000 | 0x9400 << 48, 0x5_1251_2512));
         // (CNT 9n/2 + (n&1) + 4 ends at the record's end only for n = 0;
         // for n > 0 nothing is captured, so the vertices are not built.)
-        if n != 0 {
-            cycles += 82 * n.max(0) as u64;
-        }
         n == 0
     };
     let start = empty_packet(c, gm);
@@ -116,7 +111,7 @@ pub fn draw_indexed_triangles(c: &mut Cpu) {
         Cmd::Vu(if ok { vec![Step::Gif(gif)] } else { Vec::new() }),
     );
     add_record(c, gm, start, start, false);
-    ret(c, cycles);
+    ret(c);
 }
 
 /// `m · (pos, 1)`, then all lanes times Q = 1/w (`vdiv`, `vmulq`).
@@ -481,7 +476,7 @@ pub fn draw_line_strip(c: &mut Cpu) {
         record(start, Cmd::Vu(vec![Step::Gif(gif)]));
         add_record(c, gm_rec, start, start, false);
     }
-    ret(c, 80 + 90 * n.max(0) as u64);
+    ret(c);
 }
 
 /// Slot 75 `PS2GraphicsMan_DrawLineShape(gm, matrix, argb, n)` (0x381f10,
@@ -522,5 +517,5 @@ pub fn draw_line_shape(c: &mut Cpu) {
         ]),
     );
     add_record(c, gm, start, start, false);
-    ret(c, 80);
+    ret(c);
 }

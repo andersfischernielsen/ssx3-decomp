@@ -4,8 +4,8 @@
 //! The machine delivers events (interrupts, VBlank, thread switches) only at
 //! `c.event()` calls, which the generated code makes at loop back edges when
 //! `c.cycles >= c.next_event`. A replacement makes the same checks with the
-//! same `c.pc` and the same cycle count, and copies the shape of its
-//! original:
+//! same `c.pc` at the time ([`Cpu::now`]: what it charges is not time), and
+//! copies the shape of its original:
 //!
 //! - **Structured loops** (`'l_…: loop` in the generated code): at a back
 //!   edge, `if event_due(c) { deliver_event(c, head); }`. The result of
@@ -31,12 +31,11 @@
 
 use ssx3_ee_rt::Cpu;
 
-/// Is an event due? (`cycles >= next_event`, tested at back edges.) Charges alone also bring a
-/// loop here; they are not time, so the machine delivers nothing, drops them, and halts a loop
-/// that keeps waiting on them.
+/// Is an event due? (`now >= next_event`, tested at back edges.) Charges do not count: they are
+/// not time ([`Cpu::event_due`]).
 #[inline]
 pub fn event_due(c: &Cpu) -> bool {
-    c.cycles >= c.next_event
+    c.event_due()
 }
 
 /// Deliver an event with `pc` at the loop head `head`; true when the thread
@@ -89,30 +88,37 @@ impl<S> From<crate::call::Unwound> for Resume<S> {
 #[cfg(all(test, feature = "difftest"))]
 mod tests {
     use super::*;
-    use ssx3_ps2::machine::{FRAME_CYCLES, service_events};
+    use ssx3_ee_rt::Time;
+    use ssx3_ps2::machine::{VSYNC, service_events};
 
-    /// The checks hand-written loops use reach the machine's watchdog: time never passes here.
+    /// Charges are not time: in the game they never make an event due for the checks hand-written
+    /// loops use, so those deliver nothing until time passes.
     #[test]
-    fn a_loop_that_waits_on_charges_halts_at_its_head() {
-        let checks: [fn(&mut Cpu, u32) -> bool; 2] = [back_edge_unwinds, |c, head| {
-            if event_due(c) {
-                deliver_event_here(c, head);
-            }
-            ssx3_ps2::mr!(c).kernel.halted.is_some()
-        }];
-        for (n, check) in checks.into_iter().enumerate() {
-            let mut c = crate::difftest::fresh();
-            c.hooks.event = service_events;
-            c.clock = Some(0);
-            c.next_event = FRAME_CYCLES;
-            let halts = (0..1_000).any(|_| {
-                c.cycles += FRAME_CYCLES;
-                check(&mut c, 0x0010_0040)
-            });
-            assert!(halts, "check {n}");
-            let halted = ssx3_ps2::mr!(c).kernel.halted.clone().unwrap();
-            assert!(halted.ends_with("at 0x00100040"), "{halted}");
-            assert_eq!(c.now(), 0);
+    fn charges_do_not_make_an_event_due() {
+        let mut c = crate::difftest::fresh();
+        c.hooks.event = service_events;
+        c.clock = Some(Time::ZERO);
+        c.next_event = VSYNC.cycles();
+        for _ in 0..1_000 {
+            c.cycles += VSYNC.cycles();
+            assert!(!back_edge_unwinds(&mut c, 0x0010_0040));
+            assert!(!event_due(&c));
         }
+        assert!(ssx3_ps2::mr!(c).kernel.halted.is_none());
+        assert_eq!(c.now(), Time::ZERO);
+        c.pass(VSYNC);
+        assert!(event_due(&c));
+    }
+
+    /// Without a clock (unit tests, `SSX3_CHARGES`) charges are the time.
+    #[test]
+    fn charges_are_time_without_a_clock() {
+        let mut c = crate::difftest::fresh();
+        c.clock = None;
+        c.next_event = c.cycles + 10;
+        c.cycles += 9;
+        assert!(!event_due(&c));
+        c.cycles += 1;
+        assert!(event_due(&c));
     }
 }

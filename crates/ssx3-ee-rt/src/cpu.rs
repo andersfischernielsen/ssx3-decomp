@@ -13,6 +13,7 @@
 
 use crate::bus::Bus;
 use crate::platform::{NullPlatform, Platform};
+use crate::time::Time;
 use crate::vu0::Vu0;
 
 /// Sign-extend a 32-bit result to 64 bits (MIPS64 convention for 32-bit ops).
@@ -195,13 +196,16 @@ pub struct Cpu {
     pub cop0: [u32; 32],
     /// Address of the next guest instruction to run, as seen by the trampoline.
     pub pc: u32,
-    /// EE cycles: the time ([`Cpu::now`]) plus what register-level code has charged since time
-    /// last moved (approximate: one per instruction).
+    /// What register-level (generated) code counts: the time ([`Cpu::now`]) in EE cycles plus what
+    /// it has charged since time last moved (approximate: one per instruction). Typed code charges
+    /// nothing.
     pub cycles: u64,
-    /// The time, in EE cycles, when charges do not count as time: the game. `None`: charges are
-    /// the time, for tests and runs that compare with generated code.
-    pub clock: Option<u64>,
-    /// When `cycles` reaches this, generated code calls [`Cpu::event`].
+    /// The time when charges do not count as time: the game ([`Cpu::start_clock`]). `None`:
+    /// charges are the time, for unit tests and for runs of generated code (`SSX3_CHARGES`, with
+    /// `ee-reference`).
+    pub clock: Option<Time>,
+    /// The time of the next event, in EE cycles: when `cycles` reaches it generated code calls
+    /// [`Cpu::event`]; typed code compares [`Cpu::now`] ([`Cpu::event_due`]).
     pub next_event: u64,
     /// Host call depth; capped so deep guest recursion unwinds to the trampoline.
     pub depth: u32,
@@ -269,30 +273,59 @@ impl Cpu {
 
     // ----------------------------------------------------------------- time
 
-    /// The time in EE cycles. Only [`Cpu::pass`] moves it, unless charges count (`clock`).
+    /// The time. Only [`Cpu::pass`] moves it, unless charges count (`clock` is `None`).
     #[inline(always)]
-    pub fn now(&self) -> u64 {
-        self.clock.unwrap_or(self.cycles)
+    pub fn now(&self) -> Time {
+        match self.clock {
+            Some(t) => t,
+            None => Time::from_cycles(self.cycles),
+        }
+    }
+
+    /// From now on charges are not time: the clock starts at the time and only [`Cpu::pass`]
+    /// moves it.
+    pub fn start_clock(&mut self) {
+        self.clock = Some(self.now());
     }
 
     /// Put `cycles` back to the time, dropping what was charged since; returns the time.
-    pub fn settle(&mut self) -> u64 {
-        self.cycles = self.now();
-        self.cycles
+    pub fn settle(&mut self) -> Time {
+        let now = self.now();
+        self.cycles = now.cycles();
+        now
     }
 
-    /// Let `cycles` pass. For the frame driver and `ssx3_game_base::waits` only.
-    pub fn pass(&mut self, cycles: u64) {
-        self.cycles = self.now().saturating_add(cycles);
+    /// Let `d` pass. For the frame driver and `ssx3_game_base::waits` only.
+    pub fn pass(&mut self, d: Time) {
+        let now = self.now().saturating_add(d);
+        self.cycles = now.cycles();
         if let Some(clock) = &mut self.clock {
-            *clock = self.cycles;
+            *clock = now;
         }
+    }
+
+    /// The time of the next event.
+    #[inline(always)]
+    pub fn next_event_at(&self) -> Time {
+        Time::from_cycles(self.next_event)
+    }
+
+    /// Is an event due? Typed code's check; charges do not make one due.
+    #[inline(always)]
+    pub fn event_due(&self) -> bool {
+        self.now() >= self.next_event_at()
+    }
+
+    /// The time left to the next event (zero when one is due).
+    #[inline(always)]
+    pub fn until_event(&self) -> Time {
+        self.next_event_at().saturating_sub(self.now())
     }
 
     /// Ask for an event at the next check.
     #[inline(always)]
     pub fn request_event(&mut self) {
-        self.next_event = self.now();
+        self.next_event = self.now().cycles();
     }
 
     // ---------------------------------------------------------------- calls
@@ -563,7 +596,7 @@ impl Cpu {
 
     pub fn mfc0(&mut self, rt: usize, rd: usize) {
         let v = match rd {
-            9 => self.now() as u32,
+            9 => self.now().cycles() as u32,
             15 => 0x2e20,
             _ => self.cop0[rd],
         };

@@ -10,17 +10,22 @@
 //!   as on the IOP (the init RPC itself wakes SNDDRV's main thread);
 //! - user command 0 type 1 uploads bank data from IOP RAM to SPU RAM and
 //!   answers with command 1 type 2 (token);
-//! - every [`TICK_EE_CYCLES`] (512 frames at 48 kHz) [`service`] runs one
+//! - every [`SOUND_TICK`] (512 frames at 48 kHz) [`service`] runs one
 //!   tick on the tag buffer the EE last DMA'd to [`TAG_RX`], writes the
 //!   status block to the EE and sends command 1 type 0 with `opt = TAG_RX`,
 //!   which wakes the EE sound thread.
 
 use std::sync::OnceLock;
 
-use ssx3_snd::driver::{SndDriver, TICK_EE_CYCLES};
+use ssx3_ee_rt::Time;
+use ssx3_snd::driver::{OUTPUT_RATE, SndDriver, TICK_FRAMES};
 use ssx3_snd::proto::{InitParams, UploadCmd};
 
 use crate::cpu::Cpu;
+
+/// One sound driver tick: [`TICK_FRAMES`] output frames at the SPU2's 48 kHz. Machine time, so the
+/// sound keeps the wall clock at every game rate.
+pub const SOUND_TICK: Time = Time::from_samples(TICK_FRAMES as u64, OUTPUT_RATE as u64);
 
 /// IOP RAM address the EE DMAs its tag buffer to (SNDDRV's receive area).
 pub const TAG_RX: u32 = 0x0003_b3c4;
@@ -31,14 +36,14 @@ const TAG_MAX: usize = 0x2c00;
 
 pub struct NativeSnd {
     drv: SndDriver,
-    /// EE cycle of the next tick (`None` until the init RPC).
-    next_tick: Option<u64>,
+    /// The time of the next tick (`None` until the init RPC).
+    next_tick: Option<Time>,
     sink: ssx3_audio::Sink,
     pub ticks: u64,
-    /// EE cycle the last tick (scheduled or extra) ran (`run_tick` stamps
+    /// When the last tick (scheduled or extra) ran (`run_tick` stamps
     /// it): the extra gate measures the gap from here, never from the
     /// schedule (which runs ahead while extras borrow from the future).
-    last_tick: u64,
+    last_tick: Time,
     /// The EE sent a tag buffer since the last tick (it answers each tick's
     /// command 1 with the next one: voice commands and the PCM it mixed).
     tag_fresh: bool,
@@ -58,7 +63,7 @@ fn state(c: &mut Cpu) -> &mut NativeSnd {
             next_tick: None,
             sink: ssx3_audio::Sink::from_env(),
             ticks: 0,
-            last_tick: 0,
+            last_tick: Time::ZERO,
             tag_fresh: false,
         })
     })
@@ -107,22 +112,22 @@ pub fn user_cmd0(c: &mut Cpu, packet: &[u8]) -> Option<u32> {
 /// Real-time mode: keep the device's queue at
 /// [`crate::machine::audio_lead_frames`] (at least 60 ms), and look again
 /// this often.
-const RT_POLL_CYCLES: u64 = crate::machine::EE_CLOCK / 4000;
+const RT_POLL: Time = Time::from_hz(4000);
 
 /// Space real-time extra ticks half a sound period apart to limit bursts
 /// while the sink is low. Measure from execution time: extras advance the
-/// schedule ahead of the EE clock.
-const MIN_EXTRA_GAP: u64 = TICK_EE_CYCLES / 2;
+/// schedule ahead of the machine's time.
+const MIN_EXTRA_GAP: Time = SOUND_TICK.divided(2);
 
 /// Whether a real-time extra tick may run now: the sink is below lead, the EE
 /// answered the last tick with a fresh tag buffer, and at least
-/// [`MIN_EXTRA_GAP`] EE cycles passed since a tick actually ran. Below half
-/// the lead the gap gives way: the gap caps extras at two per period of EE
-/// time, too few to feed the sink when the guest runs under half speed.
+/// [`MIN_EXTRA_GAP`] passed since a tick actually ran. Below half the lead
+/// the gap gives way: the gap caps extras at two per period of machine time,
+/// too few to feed the sink when the guest runs under half speed.
 /// `queued` and `lead` are the ring's own ([`ring_share`]).
-fn extra_due(cycles: u64, last_tick: u64, queued: Option<usize>, lead: usize, fresh: bool) -> bool {
+fn extra_due(now: Time, last_tick: Time, queued: Option<usize>, lead: usize, fresh: bool) -> bool {
     let Some(q) = queued else { return false };
-    let spaced = cycles.saturating_sub(last_tick) >= MIN_EXTRA_GAP;
+    let spaced = now.saturating_sub(last_tick) >= MIN_EXTRA_GAP;
     fresh && q < lead && (spaced || q < lead / 2)
 }
 
@@ -149,16 +154,16 @@ pub fn note_dma(c: &mut Cpu, dst: u32, size: u32) {
     }
 }
 
-/// Run the ticks that are due. Returns the EE cycle of the next one.
+/// Run the ticks that are due. Returns the time of the next one.
 ///
-/// Ticks follow the EE clock (replays are exact). In real-time mode
+/// Ticks follow the machine's time (replays are exact). In real-time mode
 /// ([`crate::machine::realtime`]) a guest slower than real time would starve
 /// the device, so extra ticks run when its queue runs low, as the IOP runs
-/// on its own clock on the console; they move the EE-clock schedule along
+/// on its own clock on the console; they move the schedule along
 /// so the total stays at real time. An extra tick waits for the EE's next
 /// tag buffer: running one on the last buffer again would replay its PCM
 /// (the music the EE mixes) and repeat its voice commands.
-pub fn service(c: &mut Cpu) -> Option<u64> {
+pub fn service(c: &mut Cpu) -> Option<Time> {
     if !enabled() {
         return None;
     }
@@ -166,7 +171,7 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
     let mut due = s.next_tick?;
     while c.now() >= due {
         run_tick(c);
-        due += TICK_EE_CYCLES;
+        due += SOUND_TICK;
         m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
     }
     if !crate::machine::realtime() {
@@ -190,10 +195,10 @@ pub fn service(c: &mut Cpu) -> Option<u64> {
         // One tick per fresh buffer, spaced at least MIN_EXTRA_GAP apart; the
         // EE answers within its own time and a later service call runs another.
         run_tick(c);
-        due += TICK_EE_CYCLES;
+        due += SOUND_TICK;
         m!(c).sif.native_snd.as_mut().unwrap().next_tick = Some(due);
     }
-    Some(due.min(c.now() + RT_POLL_CYCLES))
+    Some(due.min(c.now() + RT_POLL))
 }
 
 /// One sound driver tick: mix 512 frames from the tag buffer the EE last
@@ -242,7 +247,7 @@ pub fn status(c: &Cpu) -> Option<String> {
     Some(format!(
         "snd native ticks {} audio {:.1}s",
         s.ticks,
-        s.ticks as f64 * 512.0 / 48000.0
+        s.ticks as f64 * TICK_FRAMES as f64 / OUTPUT_RATE as f64
     ))
 }
 
@@ -254,13 +259,25 @@ mod tests {
     /// Below lead but not below half of it: extras keep their spacing.
     const LOW: Option<usize> = Some(LEAD / 2);
 
+    fn t(n: u64) -> Time {
+        Time::from_cycles(n)
+    }
+
+    #[test]
+    fn a_tick_is_512_frames_at_48_khz() {
+        assert_eq!(SOUND_TICK.cycles(), 294_912_000 * 512 / 48_000);
+        assert_eq!(SOUND_TICK.cycles(), 3_145_728);
+        assert_eq!(MIN_EXTRA_GAP.cycles(), 3_145_728 / 2);
+        assert_eq!(RT_POLL.cycles(), 294_912_000 / 4000);
+    }
+
     #[test]
     fn extras_stay_spaced_while_the_sink_is_low() {
         // Each extra is stamped with its own cycle (`run_tick`), whatever
         // the schedule it pushed ahead says.
-        let mut last = 0u64;
+        let mut last = Time::ZERO;
         let mut fired = Vec::new();
-        for now in (0..8 * TICK_EE_CYCLES).step_by(100_000) {
+        for now in (0..8 * SOUND_TICK.cycles()).step_by(100_000).map(t) {
             if extra_due(now, last, LOW, LEAD, true) {
                 fired.push(now);
                 last = now;
@@ -279,9 +296,9 @@ mod tests {
     fn a_nearly_empty_sink_refills_without_the_gap() {
         // A guest under half speed gets too few extras from the gap alone.
         let low = Some(LEAD / 2 - 1);
-        assert!(extra_due(1, 0, low, LEAD, true));
-        assert!(!extra_due(1, 0, LOW, LEAD, true));
-        assert!(!extra_due(1, 0, low, LEAD, false));
+        assert!(extra_due(t(1), t(0), low, LEAD, true));
+        assert!(!extra_due(t(1), t(0), LOW, LEAD, true));
+        assert!(!extra_due(t(1), t(0), low, LEAD, false));
     }
 
     #[test]
@@ -290,23 +307,23 @@ mod tests {
         // No device: the tick mixes into a sink that plays nothing.
         ssx3_audio::set_output(ssx3_audio::Output::Off);
         let mut c = crate::new_cpu();
-        let due = 3 * TICK_EE_CYCLES;
+        let due = SOUND_TICK * 3;
         let now = due + MIN_EXTRA_GAP / 2;
-        c.cycles = now;
+        c.cycles = now.cycles();
         {
             let s = state(&mut c);
             s.next_tick = Some(due);
-            s.last_tick = 0;
+            s.last_tick = Time::ZERO;
             s.tag_fresh = false;
         }
         let _ = service(&mut c);
         let s = mr!(&c).sif.native_snd.as_ref().unwrap();
         assert_eq!(s.ticks, 1);
-        assert_eq!(s.next_tick, Some(due + TICK_EE_CYCLES));
+        assert_eq!(s.next_tick, Some(due + SOUND_TICK));
         assert_eq!(s.last_tick, now);
-        assert!(!extra_due(now + 1, s.last_tick, LOW, LEAD, true));
+        assert!(!extra_due(now + Time::CYCLE, s.last_tick, LOW, LEAD, true));
         assert!(!extra_due(
-            now + MIN_EXTRA_GAP - 1,
+            now + MIN_EXTRA_GAP - Time::CYCLE,
             s.last_tick,
             LOW,
             LEAD,
@@ -319,16 +336,16 @@ mod tests {
     fn a_large_downstream_buffer_does_not_hide_an_empty_ring() {
         // 84 ms held by the front end, 60 ms wanted in the ring, ring empty.
         let (front, total_lead) = (4032, 4032 + 2880);
-        assert!(!extra_due(1, 0, Some(front), total_lead, true));
+        assert!(!extra_due(t(1), t(0), Some(front), total_lead, true));
         let (queued, lead) = ring_share(Some(front), total_lead, front);
         assert_eq!((queued, lead), (Some(0), 2880));
-        assert!(extra_due(1, 0, queued, lead, true));
+        assert!(extra_due(t(1), t(0), queued, lead, true));
     }
 
     #[test]
     fn stale_buffer_or_full_queue_never_fires() {
-        assert!(!extra_due(u64::MAX, 0, Some(0), LEAD, false));
-        assert!(!extra_due(u64::MAX, 0, Some(LEAD), LEAD, true));
-        assert!(!extra_due(u64::MAX, 0, None, LEAD, true));
+        assert!(!extra_due(Time::NEVER, t(0), Some(0), LEAD, false));
+        assert!(!extra_due(Time::NEVER, t(0), Some(LEAD), LEAD, true));
+        assert!(!extra_due(Time::NEVER, t(0), None, LEAD, true));
     }
 }

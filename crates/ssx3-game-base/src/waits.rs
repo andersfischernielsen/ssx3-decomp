@@ -2,26 +2,29 @@
 //!
 //! What code charges to `c.cycles` is not time (`Cpu::now`), and typed code charges nothing, so a
 //! loop that polls the machine (a DMA channel, the IOP, the timer tick) has to move the clock
-//! itself, or what it waits for never happens. Every such loop does it here: [`pass_cycles`] moves
-//! the clock and delivers what is due, and the other steps are lengths of it. How long a wait may
-//! last differs per loop, so the bound stays with the loop; [`wait_round`] is the common bounded
-//! one.
+//! itself, or what it waits for never happens. Every such loop does it here: [`pass`] moves the
+//! clock by a machine [`Time`] and delivers what is due, and the other steps are lengths of it.
+//! How long a wait may last differs per loop, so the bound stays with the loop; [`wait_round`] is
+//! the common bounded one, [`MAX_WAIT`] the common bound of the others.
 //!
 //! Deadlines and steps must fit in the 64-bit clock: no step here handles an overflow.
 //!
 //! A job that can sleep until a later VSync awaits `Ctx::sleep` instead.
 
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::time::video::LINES;
+/// One scanline of the NTSC frame: the step of most polls.
+pub use ssx3_ee_rt::time::video::SCANLINE;
+use ssx3_ee_rt::{Cpu, Time};
 
 #[cfg(any(test, feature = "difftest"))]
 pub mod testing;
 
-/// One scanline of the NTSC frame in EE cycles (`ssx3_ps2::machine::HSYNC_CYCLES`).
-pub const SCANLINE_CYCLES: u64 = 294_912_000 * 1001 / 60_000 / 263;
-
 /// How many rounds [`wait_round`] lets pass before it halts: about a second of scanlines.
 pub const WAIT_ROUNDS: u32 = 0x4000;
+
+/// The bound of a wait that halts: a second of scanlines (60 fields of 263).
+pub const MAX_WAIT: Time = SCANLINE.times(LINES * 60);
 
 /// What happens to `pc` when an event is delivered. Without one, nothing touches it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -33,9 +36,9 @@ pub enum At {
     Here,
 }
 
-/// Let `cycles` pass, then deliver the events that are due.
-pub fn pass_cycles(c: &mut Cpu, cycles: u64, at: At) {
-    c.pass(cycles);
+/// Let `d` pass, then deliver the events that are due.
+pub fn pass(c: &mut Cpu, d: Time, at: At) {
+    c.pass(d);
     if !event_due(c) {
         return;
     }
@@ -51,39 +54,34 @@ pub fn pass_cycles(c: &mut Cpu, cycles: u64, at: At) {
 
 /// Let one scanline pass, then deliver the events that are due.
 pub fn pass_scanline(c: &mut Cpu, at: At) {
-    pass_cycles(c, SCANLINE_CYCLES, at);
+    pass(c, SCANLINE, at);
 }
 
 /// Let `lines` scanlines pass, delivering each event when it falls due. `pc` is left as the
 /// events leave it.
 pub fn pass_scanlines(c: &mut Cpu, lines: u32) {
-    let target = c.now() + lines as u64 * SCANLINE_CYCLES;
+    let target = c.now() + SCANLINE * lines as u64;
     while c.now() < target {
-        let step = c
-            .next_event
-            .saturating_sub(c.now())
-            .clamp(1, target - c.now());
+        let step = c.until_event().clamp(Time::CYCLE, target - c.now());
         let pc = c.pc;
-        pass_cycles(c, step, At::Head(pc));
+        pass(c, step, At::Head(pc));
     }
 }
 
 /// The time to the next event: at least one cycle, at most a scanline.
-pub fn cycles_to_event(c: &Cpu) -> u64 {
-    c.next_event
-        .saturating_sub(c.now())
-        .clamp(1, SCANLINE_CYCLES)
+pub fn time_to_event(c: &Cpu) -> Time {
+    c.until_event().clamp(Time::CYCLE, SCANLINE)
 }
 
 /// Let time pass to the next event (at most a scanline), then deliver what is due.
 pub fn pass_to_event(c: &mut Cpu, at: At) {
-    pass_cycles(c, cycles_to_event(c), at);
+    pass(c, time_to_event(c), at);
 }
 
 /// Move the clock to the next event (at most a scanline) and deliver nothing: for a loop whose
 /// own event check can unwind.
 pub fn advance_to_event(c: &mut Cpu) {
-    c.pass(cycles_to_event(c));
+    c.pass(time_to_event(c));
 }
 
 /// One round of a bounded poll at the loop head `head`: time passes to the next event (at most a
@@ -123,31 +121,35 @@ mod tests {
         watch(&mut machine(), every, quiet, f)
     }
 
-    #[test]
-    fn a_scanline_is_the_machines() {
-        assert_eq!(SCANLINE_CYCLES, LINE);
-        #[cfg(feature = "difftest")]
-        assert_eq!(SCANLINE_CYCLES, ssx3_ps2::machine::HSYNC_CYCLES);
+    /// Cycles as the watch counts them.
+    fn t(n: u64) -> Time {
+        Time::from_cycles(n)
     }
 
     #[test]
-    fn pass_cycles_delivers_only_what_is_due() {
-        let early = step(101, |c| pass_cycles(c, 100, At::Here));
+    fn a_scanline_is_the_machines() {
+        assert_eq!(SCANLINE.cycles(), LINE);
+        assert_eq!(MAX_WAIT.cycles(), LINE * 263 * 60);
+    }
+
+    #[test]
+    fn pass_delivers_only_what_is_due() {
+        let early = step(101, |c| pass(c, t(100), At::Here));
         assert_eq!((early.events.len(), early.end), (0, (100, START)));
-        let due = step(100, |c| pass_cycles(c, 100, At::Here));
+        let due = step(100, |c| pass(c, t(100), At::Here));
         assert_eq!((due.events, due.end), (vec![(100, START)], (100, START)));
-        let overdue = step(7, |c| pass_cycles(c, 100, At::Here));
+        let overdue = step(7, |c| pass(c, t(100), At::Here));
         assert_eq!(overdue.events, [(100, START)]);
     }
 
     /// Only `Here` undoes what the event did to `pc`.
     #[test]
     fn an_event_that_moves_pc() {
-        let here = step(5, |c| pass_cycles(c, 5, At::Here));
+        let here = step(5, |c| pass(c, t(5), At::Here));
         assert_eq!((here.events, here.end), (vec![(5, START)], (5, START)));
-        let head = step(5, |c| pass_cycles(c, 5, At::Head(HEAD)));
+        let head = step(5, |c| pass(c, t(5), At::Head(HEAD)));
         assert_eq!((head.events, head.end), (vec![(5, HEAD)], (5, MOVED)));
-        let not_due = step(6, |c| pass_cycles(c, 5, At::Head(HEAD)));
+        let not_due = step(6, |c| pass(c, t(5), At::Head(HEAD)));
         assert_eq!(not_due.end, (5, START));
     }
 
@@ -171,11 +173,11 @@ mod tests {
                         let c = cx.cpu();
                         c.pc = pc;
                         c.g[16][0] = reg;
-                        pass_cycles(c, steps[0], at);
+                        pass(c, t(steps[0]), at);
                         cx.yield_now().await;
                         let c = cx.cpu();
                         log.borrow_mut().push((c.g[16][0], c.cycles - start, c.pc));
-                        pass_cycles(c, steps[1], at);
+                        pass(c, t(steps[1]), at);
                         log.borrow_mut().push((c.g[16][0], c.cycles - start, c.pc));
                     });
                 }
@@ -233,7 +235,7 @@ mod tests {
     #[test]
     fn a_wait_starts_from_the_time() {
         let steps: [(fn(&mut Cpu), u64, usize); 5] = [
-            (|c| pass_cycles(c, 9, At::Here), 9, 0),
+            (|c| pass(c, t(9), At::Here), 9, 0),
             (|c| pass_scanline(c, At::Here), LINE, 1),
             (|c| pass_scanlines(c, 2), 2 * LINE, 3),
             (|c| pass_to_event(c, At::Here), 12_000, 1),
@@ -241,13 +243,13 @@ mod tests {
         ];
         for (n, (wait, passed, events)) in steps.into_iter().enumerate() {
             let mut c = machine();
-            c.clock = Some(c.cycles);
+            c.start_clock();
             let w = watch(&mut c, 12_000, quiet, |c| {
                 c.cycles += 500_000;
                 wait(c);
             });
             assert_eq!((w.end.0, w.events.len()), (passed, events), "step {n}");
-            assert_eq!(c.now(), c.cycles, "step {n}");
+            assert_eq!(c.now().cycles(), c.cycles, "step {n}");
         }
     }
 
@@ -255,7 +257,7 @@ mod tests {
     fn an_overdue_event_takes_one_cycle() {
         let mut c = machine();
         c.next_event = c.cycles - 500;
-        assert_eq!(cycles_to_event(&c), 1);
+        assert_eq!(time_to_event(&c), Time::CYCLE);
     }
 
     #[test]

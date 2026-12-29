@@ -13,7 +13,7 @@ callprof = ["ssx3-ee-rt/callprof"]
 census = ["ssx3-ee-rt/census"]
 # The generated EE code (guest threads run nested on the frame driver's stack).
 ee-threads = ["dep:ssx3-ee-threads", "ssx3-game/ee-threads"]
-ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game/ee-reference"]
+ee-reference = ["ee-threads", "ssx3-ee-threads/ee-reference", "ssx3-game/ee-reference", "ssx3-ps2/ee-reference"]
 # The emulated GS (verification renderers SSX3_RENDER=emu/shadow, GS
 # captures and VRAM dumps); the game itself renders natively.
 emu-gs = ["ssx3-ps2/emu-gs"]

@@ -144,7 +144,7 @@ pub fn draw_model(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
     let alpha = FpuF32(c.f[12]);
     if r32(c, gp + 0x1400) != 0 || alpha.0 & 0x7fff_ffff == 0 {
-        return ret(c, 10);
+        return ret(c);
     }
     let (gm, inst, textab, world) = (
         c.g[A0][0] as u32,
@@ -153,7 +153,6 @@ pub fn draw_model(c: &mut Cpu) {
         c.g[A3][0] as u32,
     );
     let (node_arg, mat2_arg, mut flags) = (c.g[T0][0] as u32, c.g[T1][0] as u32, c.g[T2][0] as u32);
-    let mut groups_drawn = 0u64;
     ensure_view_matrices(c, gm, 0x0037_e2bc);
     if flags & 0x400 == 0 {
         let mut r = clip_test_box(
@@ -166,7 +165,7 @@ pub fn draw_model(c: &mut Cpu) {
             0x0037_e330,
         );
         if r == 1 {
-            return ret(c, 60);
+            return ret(c);
         }
         if r == 2 {
             r = clip_test_box(
@@ -330,7 +329,6 @@ pub fn draw_model(c: &mut Cpu) {
         let groups = r32(c, ml + 0x20);
         let ngroups = r32(c, ml + 0x1c) as i32;
         for j in 0..ngroups.max(0) as u32 {
-            groups_drawn += 1;
             let g = r32(c, groups + 4 * j);
             let mat = c.bus.read16(g) as i16 as i32;
             let e = r32(c, textab.wrapping_add(4).wrapping_add((4 * mat) as u32));
@@ -484,7 +482,7 @@ pub fn draw_model(c: &mut Cpu) {
     if sorted_model {
         pop_state(c, gm);
     }
-    ret(c, 300 + 250 * groups_drawn);
+    ret(c);
 }
 
 /// The opaque base-state path: no record; the packet goes straight into
@@ -574,7 +572,7 @@ pub fn grid_mesh_draw(c: &mut Cpu) {
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, false);
-    ret(c, 150);
+    ret(c);
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::waits::{At, pass_cycles, pass_scanlines};
+use crate::waits::{At, pass, pass_scanlines};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -482,7 +482,7 @@ fn delay(c: &mut Cpu, ticks: u32) -> Result<u32, Unwound> {
 /// Where a yield without a sleep lands: a place where due events are delivered (one job runs at
 /// a time, so rotating the ready queue changes nothing else).
 fn deliver_events(c: &mut Cpu) {
-    if c.cycles >= c.next_event {
+    if c.event_due() {
         let pc = c.pc;
         c.event();
         c.pc = pc;
@@ -1039,9 +1039,9 @@ fn wait_for_irq_count(c: &mut Cpu, end: i32) {
             );
             return;
         }
-        let step = c.next_event.saturating_sub(c.now()).max(1);
+        let step = c.until_event().max(ssx3_ee_rt::Time::CYCLE);
         let pc = c.pc;
-        pass_cycles(c, step, At::Head(pc));
+        pass(c, step, At::Head(pc));
     }
 }
 
@@ -4973,7 +4973,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, SP};
-    use crate::waits::SCANLINE_CYCLES;
     use std::ptr::addr_of_mut;
 
     // -- gated fakes of the register-level callees -------------------------------------------
@@ -8833,6 +8832,7 @@ mod tests {
     /// the old body made a semaphore and an alarm.)
     #[test]
     fn delay_ticks_advances_the_clock() {
+        use crate::waits::testing::LINE;
         use std::sync::atomic::{AtomicU32, Ordering};
         static EVENTS: AtomicU32 = AtomicU32::new(0);
         fn count_event(c: &mut Cpu) -> bool {
@@ -8847,23 +8847,19 @@ mod tests {
             c.g[A0][0] = ticks as u64;
             c.g[RA][0] = 0x1234;
             adapt_delay_ticks(&mut c);
-            assert_eq!(
-                c.cycles,
-                1000 + expect * SCANLINE_CYCLES,
-                "ticks {ticks:#x}"
-            );
+            assert_eq!(c.cycles, 1000 + expect * LINE, "ticks {ticks:#x}");
             assert_eq!(c.pc, 0x1234);
         }
         let mut c = crate::difftest::fresh();
         c.hooks.event = count_event;
         c.cycles = 1000;
-        c.next_event = 1000 + SCANLINE_CYCLES + 7;
+        c.next_event = 1000 + LINE + 7;
         c.g[A0][0] = 3;
         c.g[RA][0] = 0x1234;
         EVENTS.store(0, Ordering::SeqCst);
         adapt_delay_ticks(&mut c);
         assert_eq!(EVENTS.load(Ordering::SeqCst), 1);
-        assert_eq!(c.cycles, 1000 + 3 * SCANLINE_CYCLES);
+        assert_eq!(c.cycles, 1000 + 3 * LINE);
     }
 
     // -- EAFile_HashName ----------------------------------------------------------------------

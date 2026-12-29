@@ -45,7 +45,6 @@ pub fn draw_board_wake(c: &mut Cpu) {
             input.steps(e, &mut steps);
         }
     }
-    let work = steps.len() as u64;
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, false);
@@ -55,7 +54,7 @@ pub fn draw_board_wake(c: &mut Cpu) {
         let v = r32(c, DEFAULT_STATE + 4 * k);
         w32(c, st + 4 * k, v);
     }
-    ret(c, 200 + 40 * work);
+    ret(c);
 }
 
 /// One GIF A+D block (`DIRECT`): a tag with `regs.len()` loops, EOP.
@@ -188,7 +187,6 @@ pub fn draw_shadow_volume(c: &mut Cpu) {
         shadow_pass(c, list, count, 0, 1, true, true, &mut s);
         s.push(ad_block(&[(0x5_0000, 0x47)]));
     }
-    let work = s.len() as u64;
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(s));
     add_record(c, gm, start, start, false);
@@ -198,5 +196,5 @@ pub fn draw_shadow_volume(c: &mut Cpu) {
         let v = r32(c, DEFAULT_STATE + 4 * k);
         w32(c, st + 4 * k, v);
     }
-    ret(c, 400 + 40 * work);
+    ret(c);
 }

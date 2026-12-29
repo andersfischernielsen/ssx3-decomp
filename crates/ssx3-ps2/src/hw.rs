@@ -11,6 +11,7 @@ use crate::gs::Gs;
 use crate::ipu::{self, Ipu};
 use crate::vif::Vif;
 use crate::vu::Vu;
+use ssx3_ee_rt::Time;
 
 /// INTC cause bits.
 pub mod int {
@@ -68,12 +69,21 @@ pub struct Timer {
     pub mode: u32,
     pub comp: u32,
     pub hold: u32,
-    /// Counter value at `base` (in EE cycles).
+    /// Counter value at `base`.
     pub count_at_base: u32,
-    pub base: u64,
-    /// EE cycle at which the next compare/overflow interrupt fires.
-    pub irq_at: Option<u64>,
+    pub base: Time,
+    /// When the next compare/overflow interrupt fires.
+    pub irq_at: Option<Time>,
 }
+
+/// One count of a timer, by its clock select (mode bits 0-1): the bus clock, the bus clock / 16,
+/// the bus clock / 256, or the H-blank (15.734 kHz).
+const TIMER_TICK: [Time; 4] = [
+    Time::from_bus_cycles(1),
+    Time::from_bus_cycles(16),
+    Time::from_bus_cycles(256),
+    Time::from_hz(15_734),
+];
 
 pub struct Hw {
     pub i_stat: u32,
@@ -101,8 +111,8 @@ pub struct Hw {
     pub vu1: Vu,
     /// IPU (MPEG decoder); its DMA channels 3/4 are driven via `ipu::dma`.
     pub ipu: Ipu,
-    /// Current EE cycle count, refreshed by the CPU before I/O accesses.
-    pub now: u64,
+    /// The time, refreshed by the CPU before I/O accesses.
+    pub now: Time,
     /// Set when an interrupt source changed; the CPU then services events.
     pub irq_dirty: bool,
     /// Debug output written via the SIO TX register.
@@ -175,7 +185,7 @@ impl Hw {
             vu0: Vu::new(0),
             vu1: Vu::new(1),
             ipu: Ipu::new(),
-            now: 0,
+            now: Time::ZERO,
             irq_dirty: false,
             sio_line: Vec::new(),
             log_unknown: true,
@@ -207,14 +217,8 @@ impl Hw {
 
     // ------------------------------------------------------------- timers
 
-    fn timer_div(mode: u32) -> u64 {
-        // EE cycles per tick: bus clock is EE/2.
-        match mode & 3 {
-            0 => 2,
-            1 => 32,
-            2 => 512,
-            _ => 18_743, // ~one H-blank (294.912 MHz / 15.734 kHz)
-        }
+    fn timer_tick(mode: u32) -> Time {
+        TIMER_TICK[(mode & 3) as usize]
     }
 
     fn timer_count(&self, i: usize) -> u32 {
@@ -222,7 +226,7 @@ impl Hw {
         if t.mode & 0x80 == 0 {
             return t.count_at_base;
         }
-        let ticks = (self.now.saturating_sub(t.base)) / Self::timer_div(t.mode);
+        let ticks = self.now.saturating_sub(t.base) / Self::timer_tick(t.mode);
         let mut v = t.count_at_base as u64 + ticks;
         if t.mode & 0x40 != 0 && t.comp != 0 {
             v %= t.comp as u64 + 1;
@@ -258,7 +262,7 @@ impl Hw {
             ticks = ticks.min(0x1_0000 - count);
         }
         let ticks = ticks.max(1);
-        self.timers[i].irq_at = Some(self.now + ticks * Self::timer_div(t.mode));
+        self.timers[i].irq_at = Some(self.now + Self::timer_tick(t.mode) * ticks);
     }
 
     /// Fire due timer interrupts (EQUF/OVFF + INTC TIMn). `self.now` must be current.
@@ -293,7 +297,7 @@ impl Hw {
                 // Step past the event so the next one is found.
                 self.timers[i].count_at_base = count;
                 self.timers[i].base = at;
-                self.now = at + Self::timer_div(t.mode);
+                self.now = at + Self::timer_tick(t.mode);
                 self.timer_schedule(i);
                 self.now = now;
             }
@@ -302,7 +306,7 @@ impl Hw {
     }
 
     /// Earliest pending timer interrupt.
-    pub fn next_timer_event(&self) -> Option<u64> {
+    pub fn next_timer_event(&self) -> Option<Time> {
         self.timers.iter().filter_map(|t| t.irq_at).min()
     }
 
@@ -885,4 +889,33 @@ fn watch_qword() -> Option<u64> {
 
 pub fn watch_qword_pub() -> Option<u64> {
     watch_qword()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `EATimer_Init`'s library tick: timer 1 counting the bus clock / 256 up to the compare
+    /// value 9600, with its interrupt: 60 times a second of machine time, at every game rate.
+    #[test]
+    fn the_ea_timer_interrupts_at_60_hz() {
+        let period = Time::from_bus_cycles(256) * 9600;
+        assert_eq!(period, Time::from_hz(60));
+        assert_eq!(period.cycles(), 4_915_200);
+        let mut hw = Hw::new();
+        let (mut ram, mut spr) = (vec![0u8; 0x100], vec![0u8; 0x100]);
+        hw.now = Time::from_cycles(1000);
+        hw.write32(0x1000_0800, 0, &mut ram, &mut spr);
+        hw.write32(0x1000_0820, 9600, &mut ram, &mut spr);
+        hw.write32(0x1000_0810, 2 | 0x180, &mut ram, &mut spr);
+        assert_eq!(hw.next_timer_event(), Some(hw.now + period));
+        hw.now += period;
+        assert_eq!(hw.read32(0x1000_0800), 9600);
+    }
+
+    #[test]
+    fn the_timer_clocks_are_the_machines() {
+        let cycles = TIMER_TICK.map(Time::cycles);
+        assert_eq!(cycles, [2, 32, 512, 18_743]);
+    }
 }

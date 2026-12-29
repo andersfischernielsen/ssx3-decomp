@@ -164,7 +164,7 @@ pub fn draw_transition(c: &mut Cpu) {
     add_record(c, gm, start, start, false);
     w32(c, gm + 0xf44, 1);
     pop_state(c, gm);
-    ret(c, 260);
+    ret(c);
 }
 
 #[cfg(test)]

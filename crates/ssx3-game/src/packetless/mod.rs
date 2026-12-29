@@ -159,8 +159,7 @@ fn ensure_view_matrices(c: &mut Cpu, gm: u32, ret: u32) {
     c.g[A0] = a0;
 }
 
-fn ret(c: &mut Cpu, cycles: u64) {
-    c.cycles += cycles;
+fn ret(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
@@ -220,7 +219,7 @@ pub fn draw_tri_strip(c: &mut Cpu) {
     );
     add_record(c, gm, start, start, false);
     clear_type(c, gm);
-    ret(c, 60 + 20 * n as u64);
+    ret(c);
 }
 
 /// A strip begun with `BeginTriStrip`: entry, PRIM, vertex count, where
@@ -262,7 +261,7 @@ pub fn begin_tri_strip(c: &mut Cpu) {
     *OPEN_STRIP.lock().unwrap() = Some((entry, prim, n, block + 0x40));
     // The caller writes the vertices from here on.
     c.g[V0][0] = (block + 0x40) as i32 as i64 as u64;
-    ret(c, 70);
+    ret(c);
 }
 
 /// `PS2GraphicsMan_EndTriStrip(gm)` (0x37a430).
@@ -285,7 +284,7 @@ pub fn end_tri_strip(c: &mut Cpu) {
     clear_type(c, gm);
     w32(c, gm + gmf::STRIP_AT, 0);
     w32(c, gm + gmf::STRIP_START, 0);
-    ret(c, 40);
+    ret(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +413,7 @@ pub fn draw_emitter(c: &mut Cpu) {
     let (gm, desc) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
     let gp = c.g[GP][0] as u32;
     if r32(c, gp + 0x1408) != 0 {
-        return ret(c, 9);
+        return ret(c);
     }
     let st = push_state(c, gm);
     state_word(c, st, 0, !0x3c0, 0x100);
@@ -426,7 +425,7 @@ pub fn draw_emitter(c: &mut Cpu) {
     ensure_view_matrices(c, gm, 0x0038_06d0);
     vu_draw(c, gm, vec![(0, d)], 0);
     pop_state(c, gm);
-    ret(c, 120);
+    ret(c);
 }
 
 /// A ring emitter's batch input (slots 83, 84): the descriptor, then a
@@ -579,21 +578,20 @@ pub fn draw_dynamic_emitter(c: &mut Cpu) {
     let (gm, e) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
     let gp = c.g[GP][0] as u32;
     if r32(c, gp + 0x140c) != 0 {
-        return ret(c, 9);
+        return ret(c);
     }
     let st = r32(c, gm + gmf::CUR_STATE);
     state_word(c, st, 0, !0x3c0, 0x100);
     state_word(c, st, 3, 0xc000_0000, 0);
     ensure_view_matrices(c, gm, 0x0038_081c);
     let Some((_, batches)) = ring_emitter_batches(c, e, 64, |size| (size >> 6) + 1, false) else {
-        return ret(c, 20);
+        return ret(c);
     };
-    let n = batches.len() as u64;
     for batch in batches {
         vu_draw(c, gm, vec![(0, batch.a), (22 + 65, batch.b)], 0x510);
     }
     clear_type(c, gm);
-    ret(c, 60 + 400 * n);
+    ret(c);
 }
 
 /// Slot 84 `DrawMEmitter(gm, e)` (0x380ce0): batches of 43 ring particles
@@ -603,7 +601,7 @@ pub fn draw_m_emitter(c: &mut Cpu) {
     let (gm, e) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
     let gp = c.g[GP][0] as u32;
     if r32(c, gp + 0x140c) != 0 {
-        return ret(c, 9);
+        return ret(c);
     }
     let st = r32(c, gm + gmf::CUR_STATE);
     state_word(c, st, 0, !0x3c0, 0x100);
@@ -611,10 +609,9 @@ pub fn draw_m_emitter(c: &mut Cpu) {
     ensure_view_matrices(c, gm, 0x0038_0d5c);
     let Some((avalanche, batches)) = ring_emitter_batches(c, e, 43, |size| size / 43 + 1, true)
     else {
-        return ret(c, 20);
+        return ret(c);
     };
     let entry = if avalanche { 0xf10 } else { 0xa00 };
-    let n = batches.len() as u64;
     for batch in batches {
         vu_draw(
             c,
@@ -624,7 +621,7 @@ pub fn draw_m_emitter(c: &mut Cpu) {
         );
     }
     clear_type(c, gm);
-    ret(c, 60 + 400 * n);
+    ret(c);
 }
 
 /// Slots 85 / 86 `DrawTrail(B)(gm, d)` (0x381310 / 0x3816f0): SnowBox
@@ -658,7 +655,7 @@ fn draw_trail_with(c: &mut Cpu, entry: u32, view_ret: u32) {
     state_word(c, st, 1, !3, 0);
     state_word(c, st, 2, 0xe000_03ff, 0);
     clear_type(c, gm);
-    ret(c, 150);
+    ret(c);
 }
 
 pub fn draw_trail(c: &mut Cpu) {
@@ -684,7 +681,7 @@ pub fn draw_patch_fx(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
     let gm = r32(c, gp + 0x2a90);
     if r32(c, patch + 0xc) & 0x80_0000 == 0 {
-        return ret(c, 8);
+        return ret(c);
     }
     let f = |c: &mut Cpu, a: u32| FpuF32(r32(c, a));
     let dx = f(c, patch + 0x158) - f(c, patch + 0x164);
@@ -697,7 +694,7 @@ pub fn draw_patch_fx(c: &mut Cpu) {
         n /= 2;
     }
     if n <= 0 {
-        return ret(c, 30);
+        return ret(c);
     }
     w32(c, bm + 0x43c, n as u32);
     let mut data = qwords(c, patch + 0x40, 16);
@@ -717,7 +714,7 @@ pub fn draw_patch_fx(c: &mut Cpu) {
         ]),
     );
     add_record(c, gm, start, start, false);
-    ret(c, 120);
+    ret(c);
 }
 
 /// [`draw_patch_fx`]'s override (its graphics manager and cursor are not

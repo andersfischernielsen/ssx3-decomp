@@ -624,10 +624,14 @@ fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::pro
     } else {
         b.next_event
     };
-    for v in [next_event, m.sched.next_vblank, m.sched.next_vblank_end] {
+    for v in [
+        next_event,
+        m.sched.next_vblank.cycles(),
+        m.sched.next_vblank_end.cycles(),
+    ] {
         d.u64(v);
     }
-    d.u64(m.hw.next_timer_event().unwrap_or(u64::MAX));
+    d.u64(m.hw.next_timer_event().map_or(u64::MAX, |t| t.cycles()));
     d.ram(b, &[]);
     d.spr(b);
 }

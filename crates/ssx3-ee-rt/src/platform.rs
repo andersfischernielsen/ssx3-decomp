@@ -7,6 +7,7 @@
 //! (syscalls, scheduled events, fatal errors) are plain function pointers in
 //! [`Hooks`](crate::Hooks), since they take `&mut Cpu`.
 
+use crate::time::Time;
 use crate::vu0::Vu0;
 use std::any::Any;
 
@@ -24,9 +25,9 @@ pub trait Platform: Vu0 + Any {
     fn write32(&mut self, p: u32, v: u32, ram: &mut [u8], spr: &mut [u8]);
     fn write64(&mut self, p: u32, v: u64, ram: &mut [u8], spr: &mut [u8]);
     fn write128(&mut self, p: u32, v: u128, ram: &mut [u8], spr: &mut [u8]);
-    /// Tell the hardware the current EE cycle count (before `lw`/`lwu`/`sw`
-    /// I/O accesses, as the hardware model expects).
-    fn set_now(&mut self, now: u64);
+    /// Tell the hardware the time (before `lw`/`lwu`/`sw` I/O accesses, as
+    /// the hardware model expects).
+    fn set_now(&mut self, now: Time);
     /// An interrupt source changed: the CPU should service events now.
     fn irq_dirty(&self) -> bool;
     /// Current guest thread id, for diagnostics only.
@@ -80,7 +81,7 @@ impl Platform for NullPlatform {
     fn write32(&mut self, _p: u32, _v: u32, _ram: &mut [u8], _spr: &mut [u8]) {}
     fn write64(&mut self, _p: u32, _v: u64, _ram: &mut [u8], _spr: &mut [u8]) {}
     fn write128(&mut self, _p: u32, _v: u128, _ram: &mut [u8], _spr: &mut [u8]) {}
-    fn set_now(&mut self, _now: u64) {}
+    fn set_now(&mut self, _now: Time) {}
     fn irq_dirty(&self) -> bool {
         false
     }

@@ -43,7 +43,7 @@ pub fn emit_lighting_packet(c: &mut Cpu) {
             Step::Start(0x1150),
         ],
     );
-    ret(c, 40);
+    ret(c);
 }
 
 /// Slot 101 `SetShadowHeader(gm, matrix, scale, offset)` (0x37ba50): type
@@ -68,7 +68,7 @@ pub fn set_shadow_header(c: &mut Cpu) {
             data,
         }],
     );
-    ret(c, 30);
+    ret(c);
 }
 
 /// One bone batch: the palette's bones from the scratchpad bone base to
@@ -114,7 +114,7 @@ fn weight(w: u32) -> Step {
 pub fn draw_skinned_model(c: &mut Cpu) {
     let gp = c.g[GP][0] as u32;
     if r32(c, gp + 0x1420) != 0 {
-        return ret(c, 6);
+        return ret(c);
     }
     let (gm, model, base, whole) = (
         c.g[A0][0] as u32,
@@ -157,7 +157,6 @@ pub fn draw_skinned_model(c: &mut Cpu) {
     let weights = r32(c, model + 0x40);
     let nmorph = c.bus.read16(model + 0x50) as i16 as i32;
     let mut first_batch = 0u32;
-    let mut work = 0u64;
     for _ in 0..ngroups.max(0) {
         let flags = r32(c, group);
         let tex = r32(c, group + 4);
@@ -257,7 +256,6 @@ pub fn draw_skinned_model(c: &mut Cpu) {
             false
         };
         if drawn {
-            work += steps.len() as u64;
             let start = empty_packet(c, gm);
             record(start, Cmd::Vu(steps));
             add_record(c, gm, start, start, false);
@@ -267,7 +265,7 @@ pub fn draw_skinned_model(c: &mut Cpu) {
     }
     pop_state(c, gm);
     clear_type(c, gm);
-    ret(c, 200 + 30 * work);
+    ret(c);
 }
 
 /// Slot 100 `DrawSkinnedModelShadow(gm, model, base, colour)` (0x37b548):
@@ -323,7 +321,6 @@ pub fn draw_skinned_model_shadow(c: &mut Cpu) {
         first_batch += nbatch;
         group += 0x14;
     }
-    let work = steps.len() as u64;
     let start = empty_packet(c, gm);
     record(
         start,
@@ -335,5 +332,5 @@ pub fn draw_skinned_model_shadow(c: &mut Cpu) {
     );
     add_record(c, gm, start, start, true);
     clear_type(c, gm);
-    ret(c, 100 + 30 * work);
+    ret(c);
 }

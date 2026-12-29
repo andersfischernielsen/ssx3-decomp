@@ -30,10 +30,10 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
-use crate::waits::{At, SCANLINE_CYCLES, pass_cycles};
-use ssx3_ee_rt::Cpu;
+use crate::waits::{At, MAX_WAIT, pass};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Time};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -85,10 +85,8 @@ const DMAC4_QWC: u32 = 0x1000_b420;
 /// The IPU busy/error bits checked by the bit readers: `(IPU_CTRL & mask) == busy`.
 const IPU_BUSY_MASK: u32 = 0x8000_4000;
 const IPU_BUSY: u32 = 0x8000_0000;
-/// One second of scanlines (the wait bound).
-const MAX_WAIT_CYCLES: u64 = SCANLINE_CYCLES * 263 * 60;
-/// Cycles the old busy-poll loop charged per round; used as waiting time in the native loop.
-const WAIT_POLL_CYCLES: u64 = 12;
+/// What the old busy-poll loop charged per round; used as waiting time in the native loop.
+const WAIT_POLL: Time = Time::from_cycles(12);
 const GET_BITS_WAIT_HEAD: u32 = 0x0040_7338;
 
 // MpegDec / internal decoder state offsets.
@@ -209,8 +207,8 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
             }
             // Let time pass as the old 12-cycle poll loop did, and deliver due events at the
             // loop head; halt rather than spin if the IPU never becomes idle.
-            pass_cycles(c, WAIT_POLL_CYCLES, At::Head(GET_BITS_WAIT_HEAD));
-            if c.now().saturating_sub(started) >= MAX_WAIT_CYCLES {
+            pass(c, WAIT_POLL, At::Head(GET_BITS_WAIT_HEAD));
+            if c.now().saturating_sub(started) >= MAX_WAIT {
                 (c.hooks.fatal)(c, GET_BITS_WAIT_HEAD, "libmpeg_GetBits: IPU stays busy");
                 return Err(Unwound);
             }

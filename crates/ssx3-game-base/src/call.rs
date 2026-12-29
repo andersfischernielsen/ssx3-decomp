@@ -15,9 +15,7 @@
 //!   slot, so a replaced callee is reached too) or through the function
 //!   table ([`call_ptr`]: `call_indirect`, for `jalr` and for the cross-shard
 //!   direct calls the generator emitted as `call_indirect`);
-//! - the unwind check (below);
-//! - cycles charged block by block at the same points relative to the calls
-//!   (a callee sees `c.cycles`).
+//! - the unwind check (below).
 //!
 //! Callee-saved values (`this` in s0 ...) can be kept in Rust locals after a
 //! call: every guest function preserves s0-s7 and sp.

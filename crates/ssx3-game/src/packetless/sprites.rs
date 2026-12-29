@@ -102,7 +102,7 @@ pub fn draw_sprite_3d(c: &mut Cpu) {
     let lo = vu0::sub(&a, &b);
     let hi = vu0::add(&a, &b);
     if clip_code(c, gm, &lo) & clip_code(c, gm, &hi) != 0 {
-        return ret(c, 120);
+        return ret(c);
     }
     let colour = rgbaq(std::array::from_fn(|k| f(c, col + 4 * k as u32)));
     let corner = |v: &V| {
@@ -120,7 +120,7 @@ pub fn draw_sprite_3d(c: &mut Cpu) {
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(vec![Step::Gif(gif)]));
     add_record(c, gm, start, start, false);
-    ret(c, 260);
+    ret(c);
 }
 
 /// The projected centre of a rotated sprite and its two projected half
@@ -217,9 +217,8 @@ pub fn draw_rotated_sprites(c: &mut Cpu) {
         ];
         steps = (0..count).map(|_| Step::Gif(gif.clone())).collect();
     }
-    let n = steps.len() as u64;
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, false);
-    ret(c, 600 + 35 * n);
+    ret(c);
 }

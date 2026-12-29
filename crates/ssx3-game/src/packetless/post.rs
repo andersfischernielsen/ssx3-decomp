@@ -256,9 +256,8 @@ pub fn render_color_filter(c: &mut Cpu) {
             windows = 1;
         }
     }
-    let n = gif.len() as u64;
     record_post(vifv, PostKind::ColorFilter, gif, windows);
-    ret(c, 60 + 8 * n);
+    ret(c);
 }
 
 // ---------------------------------------------------------------------------
@@ -465,7 +464,7 @@ pub fn render_bloom(c: &mut Cpu) {
     let vifv = r32(c, vif);
     if r32(c, gp + 0x12d8) == 0 {
         record_post(vifv, PostKind::Bloom, Vec::new(), 0);
-        return ret(c, 20);
+        return ret(c);
     }
     if r32(c, gp + 0x12dc) != 0 {
         reset_bloom_params(c, gm, view, gp);
@@ -483,7 +482,7 @@ pub fn render_bloom(c: &mut Cpu) {
     ];
     if alpha.iter().all(|&a| a == 0) {
         record_post(vifv, PostKind::Bloom, Vec::new(), 0);
-        return ret(c, 40);
+        return ret(c);
     }
     let buf0 = (r32(c, gm + 0x5a80) << 5) as i32;
     let bufs = [buf0, buf0.wrapping_add(0x400)];
@@ -550,7 +549,6 @@ pub fn render_bloom(c: &mut Cpu) {
     s.push(qw(sx64(fbp) | ((v >> 6) as u64) << 16, 0x4c));
     s.push(xy);
     let gif = gif_data(&s);
-    let n = gif.len() as u64;
     record_post(vifv, PostKind::Bloom, gif, 1);
-    ret(c, 400 + 8 * n);
+    ret(c);
 }

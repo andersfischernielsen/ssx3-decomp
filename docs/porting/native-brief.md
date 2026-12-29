@@ -124,9 +124,10 @@ kernel services the function no longer uses, and anything uncertain.
 - **A wait for something the machine finishes over time must let time pass.** Native code
   charges no cycles, so a loop that polls a hardware register, an IOP answer (a SIF register)
   or a timer tick never sees it change unless each round advances the clock and delivers what is
-  due. Do that through `ssx3_game_base::waits` (`wait_round` is the bounded poll), never by
-  adding to `c.cycles`, with a bound of about a second of scanlines and a halt after it. A loop
-  over guest state only the game changes (a list walk) needs no time.
+  due. Do that through `ssx3_game_base::waits` (`wait_round` is the bounded poll, `pass(c, d,
+  at)` with a named `Time` step), never by adding to `c.cycles`, with a bound of about a second
+  of scanlines (`waits::MAX_WAIT`) and a halt after it. A loop over guest state only the game
+  changes (a list walk) needs no time.
 - **`SP` in a sys test module is the difftest stack constant** (`crate::difftest::SP`, a `u32`),
   not the register index: write `c.g[ssx3_ee_rt::cpu::reg::SP]` there.
 - **Jump tables and other `.rodata` the old body reads are zero in the test machine.** A

@@ -106,9 +106,8 @@ fn arg(c: &Cpu, i: usize) -> u32 {
     c.g[A0 + i][0] as u32
 }
 
-fn ret(c: &mut Cpu, v: u32, cycles: u64) {
+fn ret(c: &mut Cpu, v: u32) {
     c.g[V0][0] = v as i32 as i64 as u64;
-    c.cycles += cycles;
     c.pc = c.g[RA][0] as u32;
 }
 
@@ -131,7 +130,7 @@ fn read_bytes(c: &Cpu, a: u32, n: usize) -> Vec<u8> {
 
 /// `int sceMpegInit(void)`: nothing to set up. Returns 1.
 fn mpeg_init(c: &mut Cpu) {
-    ret(c, 1, 40);
+    ret(c, 1);
 }
 
 /// `int sceMpegCreate(sceMpeg *mp, u_char *work, int size)`: the public
@@ -142,7 +141,7 @@ fn mpeg_create(c: &mut Cpu) {
     let aligned = (work + 3) & !3;
     let left = size - (aligned - work) as i32;
     if left <= 0x10bf {
-        return ret(c, 0, 100);
+        return ret(c, 0);
     }
     for o in [0, 4, 8] {
         w32(c, mp + o, 0);
@@ -169,7 +168,7 @@ fn mpeg_create(c: &mut Cpu) {
         dec: Decoder::new(),
         callbacks: [(0, 0); 8],
     });
-    ret(c, 1, 2000);
+    ret(c, 1);
 }
 
 /// `int sceMpegAddBs(sceMpeg *mp, u_long128 *bs, int size)`: the bytes
@@ -191,7 +190,7 @@ fn mpeg_add_bs(c: &mut Cpu) {
             }
         }
     }
-    ret(c, 1, 60 + n as u64 / 16);
+    ret(c, 1);
 }
 
 /// `int sceMpegAddCallback(sceMpeg *mp, int type, func, void *data)`:
@@ -203,7 +202,7 @@ fn mpeg_add_callback(c: &mut Cpu) {
         Some(st) if ty < 8 => std::mem::replace(&mut st.callbacks[ty], (f, data)).0,
         _ => 0,
     };
-    ret(c, old, 20);
+    ret(c, old);
 }
 
 /// `int sceMpegIsEnd(sceMpeg *mp)`: the work area's end flag.
@@ -211,7 +210,7 @@ fn mpeg_is_end(c: &mut Cpu) {
     let mp = arg(c, 0);
     let work = c.bus.read32(mp + 0x40);
     let v = c.bus.read32(work);
-    ret(c, v, 6);
+    ret(c, v);
 }
 
 /// `int sceMpegReset(sceMpeg *mp)`: back to the start (the bitstream and
@@ -227,7 +226,7 @@ fn mpeg_reset(c: &mut Cpu) {
         st.dec.reset();
     }
     PENDING.lock().unwrap().retain(|x| x.0 != mp);
-    ret(c, 1, 200);
+    ret(c, 1);
 }
 
 /// The "no data" callback (type 1), called when the decoder runs dry: it
@@ -273,7 +272,7 @@ fn mpeg_get_picture(c: &mut Cpu) {
         s.iter().position(|x| x.mp == mp).map(|i| s.swap_remove(i))
     };
     let Some(mut st) = st else {
-        return ret(c, 0, 100);
+        return ret(c, 0);
     };
     let ra = c.g[RA];
     let work = st.work;
@@ -316,8 +315,6 @@ fn mpeg_get_picture(c: &mut Cpu) {
             )
         });
     }
-    // (Cycles: about what the IPU path takes per picture.)
-    let cycles = 400 + mbcount as u64 * 600;
     STREAMS.lock().unwrap().push(st);
-    ret(c, 1, cycles);
+    ret(c, 1);
 }

@@ -103,7 +103,7 @@ pub fn schedule(c: &mut Cpu, r: &mut Rng, seed: u32, entry: u32) -> Events {
         _ => {
             ssx3_ps2::platform::machine_of(&mut c.bus.plat)
                 .sched
-                .next_vblank = 1 << 40;
+                .next_vblank = ssx3_ee_rt::Time::from_cycles(1 << 40);
             c.next_event = c.cycles + k;
             Events::Deliver
         }
@@ -117,8 +117,16 @@ pub fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
     // A nearer poll can mask a difference in the deadlines it is polling.
     for (name, generated, hand) in [
         ("next_event", a.next_event, b.next_event),
-        ("next_vblank", sa.next_vblank, sb.next_vblank),
-        ("next_vblank_end", sa.next_vblank_end, sb.next_vblank_end),
+        (
+            "next_vblank",
+            sa.next_vblank.cycles(),
+            sb.next_vblank.cycles(),
+        ),
+        (
+            "next_vblank_end",
+            sa.next_vblank_end.cycles(),
+            sb.next_vblank_end.cycles(),
+        ),
     ] {
         if generated != hand {
             hard.push(format!(

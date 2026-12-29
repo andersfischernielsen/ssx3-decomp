@@ -78,7 +78,7 @@ fn ensure(c: &mut Cpu) {
         return;
     }
     let mut iop = Iop::new();
-    iop.cycles = c.now() / 8;
+    iop.cycles = c.now().cycles() / 8;
     iop.spu.next_tick =
         iop.cycles + ssx3_iop::spu2::BATCH as u64 * ssx3_iop::spu2::CYCLES_PER_SAMPLE;
     // With native sound the IOP's SPU2 is idle and must not open a second
@@ -318,7 +318,7 @@ pub fn vblank(c: &mut Cpu) {
 /// Run the IOP up to the EE's clock (EE cycles / 8). Called from the EE event
 /// service (`machine::service_events`).
 pub fn sync(c: &mut Cpu) {
-    let target = c.now() / 8;
+    let target = c.now().cycles() / 8;
     let Some(side) = m!(c).sif.iop.as_mut() else {
         return;
     };

@@ -55,7 +55,7 @@ pub fn set_render_target_texture(c: &mut Cpu) {
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, false);
     c.g[V0][0] = 1;
-    ret(c, 120);
+    ret(c);
 }
 
 /// Slot 54 `RestoreRenderTarget(gm)` (0x37d450): back to the frame buffer
@@ -90,7 +90,7 @@ pub fn restore_render_target(c: &mut Cpu) {
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, true);
     c.g[V0][0] = 0;
-    ret(c, 110);
+    ret(c);
 }
 
 /// Slot 55 `FillRenderTarget(gm, id, argb)` (0x37d800): a sprite over the
@@ -122,5 +122,5 @@ pub fn fill_render_target(c: &mut Cpu) {
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(steps));
     add_record(c, gm, start, start, true);
-    ret(c, 180);
+    ret(c);
 }
