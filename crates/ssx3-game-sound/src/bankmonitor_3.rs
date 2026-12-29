@@ -2207,6 +2207,9 @@ mod value_tests {
 
     fn loop_bank_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         audio_fakes::texts(c);
+        // The path's format, as the typed code documents it: the synthetic image has hash bytes
+        // there, whose conversions run the old frame's buffer over its saved `ra`.
+        crate::difftest::put_c_str(c, LOOP_FORMAT, "%s%s");
         audio_fakes::record_path(s);
         fill(c, r, OTHER, 0xd00 / 4);
         let current = if seed % 8 == 0 { 0 } else { SONGS[0] };

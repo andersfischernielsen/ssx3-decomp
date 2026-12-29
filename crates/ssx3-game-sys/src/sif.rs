@@ -2954,13 +2954,16 @@ mod tests {
     /// function ran with its argument, the client holds no packet; nothing was sent.
     #[test]
     fn mcall_through_the_hook_runs_the_end_function() {
+        // An end function where the function table has no code (a fake: the call is logged).
+        // An address inside the game's code would run the function that contains it.
+        const END_FUNC: u32 = crate::difftest::fakes::FAKE + 0x40;
         install_fakes();
         let mut c = crate::difftest::fresh();
         st(&mut c, 4, 2, 0x40b6d0);
         client_setup(&mut c, 4);
         c.bus.write32(CLIENT + C_PACKET, 0x99);
         c.hooks.sif_rpc = hook_call;
-        set_args(&mut c, &[CLIENT, 7, 0, BUF0, 0x40, BUF1, 0x80, 0x0041_2345]);
+        set_args(&mut c, &[CLIENT, 7, 0, BUF0, 0x40, BUF1, 0x80, END_FUNC]);
         c.bus.write32(SP, 0xabcd);
         c.g[RA][0] = 0x1234;
         sce_sif_mcall_rpc_a(&mut c);
@@ -2974,10 +2977,10 @@ mod tests {
             .wrapping_add(0x80);
         assert_eq!(c.bus.read32(0x00a6_0000), sum);
         assert_eq!(c.bus.read32(CLIENT + C_PACKET), 0);
-        assert_eq!(c.bus.read32(CLIENT + C_END_FUNC), 0x0041_2345);
+        assert_eq!(c.bus.read32(CLIENT + C_END_FUNC), END_FUNC);
         assert_eq!(c.bus.read32(CLIENT + C_END_PARAM), 0xabcd);
         // The end function is the only guest call (the table has no code there: a fake).
-        assert_eq!(logged_targets(&mut c), vec![0x0041_2345]);
+        assert_eq!(logged_targets(&mut c), vec![END_FUNC]);
     }
 
     /// The halts: a reply that never came (all three commands) says so, once each.

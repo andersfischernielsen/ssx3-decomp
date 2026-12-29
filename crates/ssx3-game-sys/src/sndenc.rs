@@ -2168,6 +2168,22 @@ mod tests {
         snapshot(c);
     }
 
+    /// Events deliver nothing (the old body's loop heads check them; the typed side has none):
+    /// the hardware the encoder touches (the scratchpad DMA, the clock) may make one due, and
+    /// the machine's delivery would unwind the old body at a loop head. A run past the cycle
+    /// budget still fails.
+    fn no_event(c: &mut Cpu) -> bool {
+        let budget = crate::difftest::cycle_budget();
+        assert!(
+            c.cycles < budget,
+            "cycle budget exceeded ({} cycles, pc {:#x}): runaway on test data",
+            c.cycles,
+            c.pc
+        );
+        c.next_event = budget;
+        false
+    }
+
     /// Mode 1 and 2, one to five channels, all four filter lengths (the fourth takes the
     /// default table of the scratchpad path and none in RAM), the work area in RAM or in the
     /// scratchpad, a repeated output (no header rewrite), an odd output and a misaligned input
@@ -2175,6 +2191,7 @@ mod tests {
     #[test]
     fn encode_frame_boundary() {
         run(frame_old, frame_new, 0x003b_f0f0, 72, &|c, r, seed| {
+            c.hooks.event = no_event;
             let mode = 1 + seed % 2;
             let n4 = [0xe0, 0x160, 0x1e0, 0x100][(seed / 2 % 4) as usize];
             let nch = 1 + seed / 8 % 5;

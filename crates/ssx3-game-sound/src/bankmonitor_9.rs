@@ -1826,6 +1826,18 @@ mod value_tests {
 
     fn ctor_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
         audio_fakes::texts(c);
+        // The paths' formats and parts (the synthetic image has hash bytes there, whose
+        // conversions run the old frame's buffer over its saved `ra`), as the typed code and
+        // `musicsys.cpp` have them.
+        for (at, text) in [
+            (LOOP_FORMAT, "%s%s%s"),
+            (STR_DATA_SLASH, "data/"),
+            (STR_PCT_S_S, "%s%s"),
+            (STR_AUDIO_MUSIC_BIG, "audio/music.big"),
+            (STR_AUDIO_MUSIC2_BIG, "audio/music2.big"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
         fill(c, r, OBJECT, 0x100 / 4);
         fill(c, r, OTHER, 0x800 / 4);
         audio_fakes::text(c, r, BASE_PATH, 0x1f);
