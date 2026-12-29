@@ -25,9 +25,9 @@
 //! `sceSifAllocIopHeap` (0x42aba0: one `sceSifCallRpc`, already typed over `Hooks::sif_rpc`) and
 //! `__cmpsf2` (0x413860: the soft-float unpack and compare helpers).
 
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{SifRpc, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Firmware};
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
@@ -523,9 +523,9 @@ fn libmrpc_request_end_a(c: &mut Cpu) {
 //
 // What became of the PS2 constructs:
 //
-// * `sceSifSetDma`, `sceSifDmaStat` and `isceSifSetDChain` stay syscalls (hardware settings of
-//   the SIF DMA channel): one typed helper (`syscall_stub`) sets `v1` and traps at the stub's
-//   own `syscall` address, as the old wrapper did. No cycle charge, no event check.
+// * `sceSifSetDma`, `sceSifDmaStat` and `isceSifSetDChain` are typed firmware calls
+//   (`firmware_stub`, hardware settings of the SIF DMA channel). No cycle charge, no event
+//   check.
 // * `sceSifCmdIntrHandler` keeps the packet in guest memory lent below the caller's `sp`
 //   (`lend`): the handlers get a pointer to it.
 // * The loader calls reach the IOP through `sceSifCallRpc` (a guest call by address, still
@@ -600,29 +600,34 @@ fn wr8(c: &mut Cpu, a: u32, v: u8) {
 
 // --- SIF DMA syscall stubs. ---------------------------------------------------------------
 
-/// A syscall wrapper: `v1 = code`, trap at the stub's `syscall` address, return to the caller.
-/// `after` is the address after the `syscall` instruction (where the hook returns to).
-fn syscall_stub(c: &mut Cpu, code: u32, at: u32, after: u32) {
-    c.g[V1][0] = sx(code);
-    c.pc = after;
-    c.syscall(at);
-    if c.pc != after {
-        return; // a thread switch mid-syscall
+/// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
+/// the machine.
+fn firmware_ret(c: &mut Cpu, r: Option<i64>) {
+    if let Some(v) = r {
+        c.g[V0][0] = v as u64;
+        abi::ret(c);
     }
-    abi::ret(c);
+}
+
+/// A stub's adapter: the firmware call built from the argument registers.
+fn firmware_stub(c: &mut Cpu, call: Firmware) {
+    let r = c.firmware(call);
+    firmware_ret(c, r);
 }
 
 /// `int sceSifDmaStat(unsigned int id)` (0x424140): syscall 0x76.
 fn sce_sif_dma_stat_a(c: &mut Cpu) {
-    syscall_stub(c, 0x76, 0x0042_4144, 0x0042_4148);
+    let id = abi::arg(c, 0);
+    firmware_stub(c, Firmware::SifDmaStat { id });
 }
 /// `int sceSifSetDma(SifDmaTransfer* t, int len)` (0x424160): syscall 0x77.
 fn sce_sif_set_dma_a(c: &mut Cpu) {
-    syscall_stub(c, 0x77, 0x0042_4164, 0x0042_4168);
+    let (transfers, count) = (abi::arg(c, 0), abi::arg(c, 1));
+    firmware_stub(c, Firmware::SifSetDma { transfers, count });
 }
 /// `int isceSifSetDChain(void)` (0x424190): syscall -0x78.
 fn isce_sif_set_dchain_a(c: &mut Cpu) {
-    syscall_stub(c, (-120i32) as u32, 0x0042_4194, 0x0042_4198);
+    firmware_stub(c, Firmware::SifSetDChain { interrupt: true });
 }
 
 macro_rules! adapter {
@@ -1119,15 +1124,17 @@ fn cstr_len(c: &mut Cpu, s: u32) -> u32 {
 
 /// `int sceSifStopDma(void)` (0x424070): syscall 0x6b.
 fn sce_sif_stop_dma_a(c: &mut Cpu) {
-    syscall_stub(c, 0x6b, 0x0042_4074, 0x0042_4078);
+    firmware_stub(c, Firmware::SifStopDma);
 }
 /// `int isceSifDmaStat(unsigned int id)` (0x424150): syscall -0x76.
 fn isce_sif_dma_stat_a(c: &mut Cpu) {
-    syscall_stub(c, 0xffff_ff8a, 0x0042_4154, 0x0042_4158);
+    let id = abi::arg(c, 0);
+    firmware_stub(c, Firmware::SifDmaStat { id });
 }
 /// `int isceSifSetDma(SifDmaTransfer* t, int len)` (0x424170): syscall -0x77.
 fn isce_sif_set_dma_a(c: &mut Cpu) {
-    syscall_stub(c, 0xffff_ff89, 0x0042_4174, 0x0042_4178);
+    let (transfers, count) = (abi::arg(c, 0), abi::arg(c, 1));
+    firmware_stub(c, Firmware::SifSetDma { transfers, count });
 }
 
 // --- The multi-client RPC manager. ----------------------------------------------------------
@@ -1585,8 +1592,8 @@ adapter!(sce_sif_reboot_iop_a, |c| {
 //
 // What the kernel services became here:
 //
-// * `sceSifSetDChain`/`sceSifSetReg`/`sceSifGetReg`/`Deci2Call` stay syscalls (hardware
-//   settings): the same thin stubs as the other SIF DMA calls (`syscall_stub`).
+// * `sceSifSetDChain`/`sceSifSetReg`/`sceSifGetReg`/`Deci2Call` are typed firmware calls
+//   (hardware settings), like the other SIF DMA calls (`firmware_stub`).
 // * `sceSifRpc_RequestCall` queued a request for the server thread and woke it with
 //   `iWakeupThread`. No EE thread serves a queue any more (`sceSifRpcLoop` runs the requests
 //   that are queued and halts on an empty queue), so the wake is dropped.
@@ -1667,19 +1674,22 @@ fn wait_tick(c: &mut Cpu, round: &mut u32, pc: u32, what: &str) -> bool {
 
 /// `int sceSifSetDChain(void)` (0x424180): syscall 0x78.
 fn sce_sif_set_dchain_a(c: &mut Cpu) {
-    syscall_stub(c, 0x78, 0x0042_4184, 0x0042_4188);
+    firmware_stub(c, Firmware::SifSetDChain { interrupt: false });
 }
 /// `int sceSifSetReg(int reg, unsigned int val)` (0x4241a0): syscall 0x79.
 fn sce_sif_set_reg_a(c: &mut Cpu) {
-    syscall_stub(c, 0x79, 0x0042_41a4, 0x0042_41a8);
+    let (reg, value) = (abi::arg(c, 0), abi::arg(c, 1));
+    firmware_stub(c, Firmware::SifSetReg { reg, value });
 }
 /// `unsigned int sceSifGetReg(int reg)` (0x4241b0): syscall 0x7a.
 fn sce_sif_get_reg_a(c: &mut Cpu) {
-    syscall_stub(c, 0x7a, 0x0042_41b4, 0x0042_41b8);
+    let reg = abi::arg(c, 0);
+    firmware_stub(c, Firmware::SifGetReg { reg });
 }
 /// `int Deci2Call(int func, void* arg)` (0x4241d0): syscall 0x7c.
 fn deci2_call_a(c: &mut Cpu) {
-    syscall_stub(c, 0x7c, 0x0042_41d4, 0x0042_41d8);
+    let (function, param) = (abi::arg(c, 0), abi::arg(c, 1));
+    firmware_stub(c, Firmware::Deci2Call { function, param });
 }
 
 // --- Command handler table. -----------------------------------------------------------------
@@ -2407,8 +2417,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{
-        boundary_mapped, boundary_unwinding, fall_back, hook, kernel_map, logged_targets, machine,
-        mix, prev_cell,
+        boundary_mapped, fall_back, hook, kernel_map, logged_targets, machine, mix, prev_cell,
     };
     use crate::difftest::{Rng, SP};
 
@@ -3635,37 +3644,6 @@ mod tests {
         isce_sif_set_dma_a,
         0x424170
     );
-
-    /// The DMA syscalls with a thread switch inside: the stub stops there, `pc` as the kernel left it.
-    #[test]
-    fn sif_dma_syscalls_unwind() {
-        use ssx3_ee::s15::*;
-        let stubs: [(u32, fn(&mut Cpu), fn(&mut Cpu), u64); 4] = [
-            (0x0042_4160, f_00424160__generated, sce_sif_set_dma_a, 34),
-            (0x0042_4140, f_00424140__generated, sce_sif_dma_stat_a, 38),
-            (
-                0x0042_4150,
-                f_00424150__generated,
-                isce_sif_dma_stat_a,
-                1_321_002,
-            ),
-            (
-                0x0042_4170,
-                f_00424170__generated,
-                isce_sif_set_dma_a,
-                1_321_003,
-            ),
-        ];
-        for (entry, generated, typed, salt) in stubs {
-            boundary_unwinding(generated, typed, 200, &|c, seed| {
-                c.pc = entry;
-                let mut r = machine(c, seed, salt, 1);
-                for reg in [A0, A1, A2, A3] {
-                    c.g[reg][0] = (crate::difftest::DATA + (r.next_u32() & 0xff0)) as u64;
-                }
-            });
-        }
-    }
 
     // --- The multi-client RPC manager. ----------------------------------------------------
 

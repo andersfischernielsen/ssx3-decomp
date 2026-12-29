@@ -17,9 +17,9 @@
 //! Every function here is `fn(&mut Cpu, ..) -> R<..>` over typed values; the `*_a` functions are
 //! the thin register adapters of [`TYPED`].
 
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Firmware};
 use ssx3_game_base::scratch::lend;
 
 use crate::abi;
@@ -956,36 +956,32 @@ fn snd_sif_cmd_handler_a(c: &mut Cpu) {
 // see the semaphore services answer at once); `StartThread` halts (threads are jobs started
 // through `Hooks::start_job` at creation time).
 
-/// One of the stubs' `syscall` instructions: code in `v1`, the kernel at `at`, back at `ret`.
-/// False when the syscall unwound the machine (the registers then belong to another job). The
-/// argument registers go to the kernel as the caller left them.
-fn syscall_stub(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
-    c.g[V1][0] = sx(code);
-    c.pc = ret;
-    c.syscall(at);
-    c.pc == ret
+/// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
+/// the machine.
+fn firmware_ret(c: &mut Cpu, r: Option<i64>) {
+    if let Some(v) = r {
+        c.g[V0][0] = v as u64;
+        abi::ret(c);
+    }
 }
 
-/// `_Exit(status)` (0x4239c0): syscall 4 (the machine stops; `status` stays in `a0`).
-pub fn exit(c: &mut Cpu) -> bool {
-    syscall_stub(c, 4, 0x0042_39c4, 0x0042_39c8)
+/// `_Exit(status)` (0x4239c0): the machine stops (syscall 4).
+pub fn exit(c: &mut Cpu, status: u32) -> Option<i64> {
+    c.firmware(Firmware::Exit { code: status })
 }
 
-/// `_LoadExecPS2(path, argc, argv)` (0x4239e0): syscall 6 (the machine stops; the arguments
-/// stay in `a0..a2`).
-pub fn load_exec_ps2(c: &mut Cpu) -> bool {
-    syscall_stub(c, 6, 0x0042_39e4, 0x0042_39e8)
+/// `_LoadExecPS2(path, argc, argv)` (0x4239e0): the machine stops (syscall 6).
+pub fn load_exec_ps2(c: &mut Cpu, path: u32) -> Option<i64> {
+    c.firmware(Firmware::LoadExecPs2 { path })
 }
 
 fn exit_a(c: &mut Cpu) {
-    if exit(c) {
-        abi::ret(c);
-    }
+    let r = exit(c, abi::arg(c, 0));
+    firmware_ret(c, r);
 }
 fn load_exec_ps2_a(c: &mut Cpu) {
-    if load_exec_ps2(c) {
-        abi::ret(c);
-    }
+    let r = load_exec_ps2(c, abi::arg(c, 0));
+    firmware_ret(c, r);
 }
 
 /// `AddIntcHandler(cause, handler, next, arg)` (0x423a80, 0x423a90): register `handler` for
@@ -1107,8 +1103,8 @@ fn sema_removed_a(c: &mut Cpu) {
 //   when Status.EIE was set; the guard stays (a register-level `DIntr`/`EIntr` pair), the
 //   cache loop is gone. `EIntr` was a tail call: its result is the result.
 // - `GsPutIMR`, `_ExecOSD`, `_InitTLB`, `kCopy`, `kCopy_2`, `FindAddress`, `RFU116_SetSyscall`:
-//   hardware / kernel-patching syscalls, kept as syscalls through `syscall_stub` (the machine's
-//   kernel answers them; no event delivery is reproduced).
+//   hardware settings and kernel patching: typed firmware calls (`firmware_fn!`); `SetSyscall`
+//   halts there (the machine has no syscall table). No event delivery is reproduced.
 // - `InitTLB` (0x42cd58, 0x42c628), `Exit`, `LoadExecPS2`, `ExecOSD`, `_exit`, `GetSyscallHandler`:
 //   typed bodies over `gcall` (their callees are register-level kernel code, called by address
 //   so the call logs match); the old tail calls are `gcall`s followed by the adapter's return.
@@ -1133,84 +1129,72 @@ const OSD_ARGS_DEST: u32 = 0x0049_ad90;
 /// Memory size of a 32 MB machine (`GetMemorySize`).
 const MEM_32MB: u32 = 0x0200_0000;
 
-/// A one-syscall stub: `pub fn $f` runs it (false when it unwound), `$a` is the adapter.
-macro_rules! syscall_fn {
-    ($(#[$m:meta])* $f:ident, $a:ident, $code:expr, $at:expr, $ret:expr) => {
+/// A one-call stub's adapter: the firmware call built from the argument registers.
+macro_rules! firmware_fn {
+    ($(#[$m:meta])* $a:ident, |$c:ident| $call:expr) => {
         $(#[$m])*
-        pub fn $f(c: &mut Cpu) -> bool {
-            syscall_stub(c, $code, $at, $ret)
-        }
-        fn $a(c: &mut Cpu) {
-            if $f(c) {
-                abi::ret(c);
-            }
+        fn $a($c: &mut Cpu) {
+            let call = $call;
+            let r = $c.firmware(call);
+            firmware_ret($c, r);
         }
     };
 }
 
-syscall_fn!(
+firmware_fn!(
     /// `GsPutIMR(imr)` (0x4240e0): syscall 0x71, set the GS interrupt mask.
-    gs_put_imr,
     gs_put_imr_a,
-    0x71,
-    0x0042_40e4,
-    0x0042_40e8
+    |c| Firmware::GsPutImr {
+        imr: abi::arg(c, 0)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `_ExecOSD(argc, argv)` (0x4241c0): syscall 0x7b.
-    exec_osd_syscall,
     exec_osd_syscall_a,
-    0x7b,
-    0x0042_41c4,
-    0x0042_41c8
+    |c| Firmware::ExecOsd {
+        argc: abi::arg(c, 0),
+        argv: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `_InitTLB()` (0x424210): syscall 0x82.
-    init_tlb_syscall,
     init_tlb_syscall_a,
-    0x82,
-    0x0042_4214,
-    0x0042_4218
+    |c| Firmware::InitTlb
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy(dst, src, n)` (0x42c120): syscall 0x5a.
-    kcopy,
     kcopy_a,
-    0x5a,
-    0x0042_c124,
-    0x0042_c128
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `FindAddress(..)` (0x42c1a8): reserved syscall 0x83.
-    find_address,
     find_address_a,
-    0x83,
-    0x0042_c1ac,
-    0x0042_c1b0
+    |c| Firmware::FindAddress {
+        start: abi::arg(c, 0),
+        end: abi::arg(c, 1),
+        value: abi::arg(c, 2)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c2f0): syscall 0x74.
-    rfu116_set_syscall_5,
     rfu116_set_syscall_5_a,
-    0x74,
-    0x0042_c2f4,
-    0x0042_c2f8
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c340): syscall 0x74.
-    rfu116_set_syscall_4,
     rfu116_set_syscall_4_a,
-    0x74,
-    0x0042_c344,
-    0x0042_c348
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_2(dst, src, n)` (0x42c350): syscall 0x5a.
-    kcopy_2,
     kcopy_2_a,
-    0x5a,
-    0x0042_c354,
-    0x0042_c358
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
 
 /// `FlushCache(mode)` (0x424020), `_SyncDCache` (0x4245f0), `_InvalidDCache` (0x424730): the
@@ -1343,8 +1327,8 @@ fn get_syscall_handler_a(c: &mut Cpu) {
 // fold, `exit`, the TTY ring).
 //
 // What each became:
-// - The one-syscall wrappers (`RFU091`, `RFU116_SetSyscall`, `kCopy_*`, `RFU086`): kept as
-//   syscalls through `syscall_fn!` (the machine's kernel answers them), as in list w1/w2.
+// - The one-syscall wrappers (`RFU091`, `RFU116_SetSyscall`, `kCopy_*`, `RFU086`): typed
+//   firmware calls (`firmware_fn!`), as in list w1/w2.
 // - `FlushCache` calls of `InitOsd` are dropped (the machine has no cache). Everything else
 //   calls the register-level kernel stubs by address (`gcall`), so the call logs match.
 // - Cycle charges and event delivery inside loops are not reproduced.
@@ -1399,85 +1383,64 @@ const TTY_HEAD_OFF: u32 = 0x8;
 const TTY_TAIL_OFF: u32 = 0xc;
 const TTY_HDR: u32 = 0x10;
 
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42c398): syscall 0x5b.
-    rfu091_3,
     rfu091_3_a,
-    0x5b,
-    0x0042_c39c,
-    0x0042_c3a0
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_3` (0x42c4c0): syscall 0x5a.
-    kcopy_3,
     kcopy_3_a,
-    0x5a,
-    0x0042_c4c4,
-    0x0042_c4c8
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c500): syscall 0x74.
-    rfu116_set_syscall_3,
     rfu116_set_syscall_3_a,
-    0x74,
-    0x0042_c504,
-    0x0042_c508
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c760): syscall 0x74.
-    rfu116_set_syscall_2,
     rfu116_set_syscall_2_a,
-    0x74,
-    0x0042_c764,
-    0x0042_c768
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_4` (0x42c770): syscall 0x5a.
-    kcopy_4,
     kcopy_4_a,
-    0x5a,
-    0x0042_c774,
-    0x0042_c778
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42c7b8): syscall 0x5b.
-    rfu091_2,
     rfu091_2_a,
-    0x5b,
-    0x0042_c7bc,
-    0x0042_c7c0
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_5` (0x42cb68): syscall 0x5a.
-    kcopy_5,
     kcopy_5_a,
-    0x5a,
-    0x0042_cb6c,
-    0x0042_cb70
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42cbb0): syscall 0x5b.
-    rfu091,
     rfu091_a,
-    0x5b,
-    0x0042_cbb4,
-    0x0042_cbb8
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42cbc0): syscall 0x74.
-    rfu116_set_syscall,
     rfu116_set_syscall_a,
-    0x74,
-    0x0042_cbc4,
-    0x0042_cbc8
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU086_WaitEvnetFlag` (0x42ccb8): syscall 0x56.
-    rfu086_wait_evnet_flag,
     rfu086_wait_evnet_flag_a,
-    0x56,
-    0x0042_ccbc,
-    0x0042_ccc0
+    |c| Firmware::KernelPatch { code: 0x56 }
 );
 
 /// `InitOsd` (0x42c410): when the OSD config is old (never with the HLE kernel), installs the
@@ -2980,6 +2943,20 @@ mod tests {
     /// undefined).
     fn kmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
         let t = r[0] as u32;
+        // The kernel patching, `FindAddress` and the OSD settings as firmware calls (a typed
+        // callee's): answered as at their syscall sites below.
+        if t == crate::difftest::fakes::hook::FIRMWARE {
+            return match r[1] as u32 {
+                0x83 => Map::Drop(sx(0x8003_0000
+                    + match r[4] as u32 {
+                        0x0042_c168 => 0x20c,
+                        0x0042_c130 => 0x168,
+                        _ => 0x100,
+                    })),
+                0x4a | 0x4b | 0x55..=0x5b | 0x64 | 0x68 | 0x74 | 0x82 => Map::Drop(0),
+                _ => Map::Keep,
+            };
+        }
         if ENTRIES.contains(&t) {
             return Map::Drop(0);
         }
@@ -4272,7 +4249,9 @@ mod tests {
     const MEM_FLAG: u32 = 0x00a3_0000;
 
     fn kmap_mem(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        if r[0] as u32 == 0x0042_4204 && c.bus.read32(MEM_FLAG) != 0 {
+        let memory_size = r[0] as u32 == 0x0042_4204
+            || (r[0] as u32 == crate::difftest::fakes::hook::FIRMWARE && r[1] == 0x7f);
+        if memory_size && c.bus.read32(MEM_FLAG) != 0 {
             return Map::Drop(MEM_32MB as u64);
         }
         kmap(c, r)

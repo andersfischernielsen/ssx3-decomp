@@ -4107,6 +4107,14 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// `EndOfHeap` as a firmware call (the typed stub's): the same fixed heap end.
+    fn end_of_heap_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+        match call {
+            ssx3_ee_rt::Firmware::EndOfHeap => Some(0x01e0_0000),
+            _ => fakes::record_firmware(c, call),
+        }
+    }
+
     /// Inside a folded producer the old formatter's newlib reentrancy lookup asks `GetThreadId`
     /// (syscall at 0x423c94): the one running thread, so the real code runs on. Every other
     /// syscall is the usual fake.
@@ -4392,6 +4400,7 @@ mod tests {
             install_folds();
             c.hooks.miss = miss;
             c.hooks.syscall = g5_syscall;
+            c.hooks.firmware = end_of_heap_firmware;
             c.pc = entry;
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(UNWIND_AT, u32::MAX);
