@@ -62,6 +62,16 @@ which reads `sp` itself (a slot adapter reading its ninth argument at `sp + 0`) 
   `pc` and sends any other to `jump_out` or halts with a message.
 - **Stack copies of vtables** (gcc's ctor/dtor building an object on the stack whose address
   stays in an object's vtable word) keep the old frame size and offsets inside one `lend`.
+- **Addresses that escape.** A callee that stores a lent address in guest RAM outside the stack
+  (an object word, a list, a pointer table) needs the old frame size and offsets, so the address
+  stays the same. Never lend less than the callee may write: check the record's real size.
+- **Stack bytes nobody writes.** The boundary harness ignores only `sp-0x1000..sp`: a buffer
+  deeper than that is compared RAM, so frames over 0x1000 keep their address. It fills
+  `SP-0x100..SP` with random bytes, so when a fake callee writes nothing, both sides read
+  whatever is there: a buffer moved into or out of that range reads different bytes. A fake that
+  copies unwritten bytes (padding, tails) into compared RAM must zero or mask them.
+- **C++ throws and longjmps** set `sp` themselves; `lend` would overwrite it. Frames that a
+  throw's landing pads run in stay on their own frame (`eh.rs`).
 - **Imports.** Move imports only the tests use (`sx`, `SP`) into the test module: an unused
   import fails the build.
 
