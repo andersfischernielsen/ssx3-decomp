@@ -11,30 +11,33 @@
 //!
 //! `SSXAudioSystem_RiderSay207D` (0x2a0560) is native: `Math_SinCos` is the pure core
 //! `ssx3_game_util::math_sincos::sin_cos` (no stack words), the heading vector `(cos, sin, 0, 0)`
-//! is a Rust value loaded straight into `vf3`, and the two direction dot products run the old VU0
-//! macro sequence on it and the riders' direction vectors; every other callee is still a `gcall`
-//! by address.
+//! is a Rust value, and the two direction dot products are `VuF32` math in the old VU0 macro order
+//! on it and the riders' direction vectors; every other callee is still a `gcall` by address.
 //!
-//! Floats: the VU0 distance math of `IsCloserToSecondView` keeps the exact VU0 macro sequence of
-//! the old body, with its two difference vectors as Rust values; the wipeout progress test uses `FpuF32` (`c.le.s` total
-//! order) and the speech context compares through the explicit `f12`.
+//! Floats: the VU0 distance math of `IsCloserToSecondView` and the heading dot products of
+//! `RiderSay207D` are `VuF32` math in the old VU0 operation order (`vsub`, `vmul`, then
+//! `adda`/`madda`/`madd` with `vf6.x = 1.0`), bit for bit; the VF registers, `ACC.x` they wrote
+//! are left in VU0 with their final values (and at the calls in between, the values the old body
+//! left there). The comparisons use `FpuF32` (`c.lt.s`/`c.le.s` total order); the speech context
+//! compares through the explicit `f12`.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (also the stack
-//! copies of `IsCloserToSecondView`'s vectors and the 128-bit `v0`/`v1` loads between them), the
-//! stale argument registers left for callees that ignore them, the `v0` leftovers of void functions and the stack-local key copy of
-//! `StartAmbienceLoop` (the same unaligned 8-byte copy goes straight from `.data` to the queue
-//! slot). Kernel services: none (all calls are game functions).
+//! copies of `IsCloserToSecondView`'s vectors and the 128-bit `v0`/`v1` loads between them, its
+//! `qmfc2`/`mtc1` copies of the two lengths in `a0`/`v1` and `f1`/`f0` and the `c.lt.s` condition
+//! bit, and `RiderSay207D`'s copies of the dot products in `a0`/`v1`), the VU0 MAC/status flags,
+//! the stale argument registers left for callees that ignore them, the `v0` leftovers of void
+//! functions and the stack-local key copy of `StartAmbienceLoop` (the same unaligned 8-byte copy
+//! goes straight from `.data` to the queue slot). Kernel services: none (all calls are game functions).
 
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
 use crate::sound_state::BankMonitorInstance;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
@@ -204,7 +207,11 @@ pub fn crowd_audio_pitch_bend_callback(c: &mut Cpu, voice: u32) -> R<()> {
 
 /// `int SSXAudioSystem_IsCloserToSecondView(SSXAudioSystem* self, const Vec4* pos)`
 /// (0x288940): 0 with fewer than two listener views, else 1 when view 1's squared distance to
-/// `pos` is not greater than view 0's (the old `!(dot0 < dot1)` test).
+/// `pos` is not greater than view 0's (the old `!(dot0 < dot1)` test, `c.lt.s` order).
+///
+/// VU0 is left as the old body leaves it: at the second `GetViewPos` call `vf3` holds view 0's
+/// eye, `vf4` the vector at `pos` and `vf5` their difference; at the end `vf3`/`vf5` hold view
+/// 1's difference and `vf4`, `vf6.x` and `ACC.x` the steps of its squared length.
 pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R<u32> {
     let _ = gcall(c, GET_LISTENER_COUNT, [this])?;
     if (c.g[V0][0] as i64) < 2 {
@@ -212,39 +219,101 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
     }
     let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
     let p0 = c.g[V0][0] as u32;
-    let to_first = eye_offset(c, p0, pos);
+    let first = eye_offset(c, p0, pos);
+    vu0_scratch::set_vf(c, 3, 0b1111, vec4(first.eye));
+    vu0_scratch::set_vf(c, 4, 0b1111, vec4(first.pos));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(first.diff));
     let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
     let p1 = c.g[V0][0] as u32;
-    let to_second = eye_offset(c, p1, pos);
-    // dot0 (f1), then dot1 (f0).
-    squared_length(c, to_first, A0, 1);
-    squared_length(c, to_second, V1, 0);
-    c.c_lt_s(1, 0);
-    Ok(if !c.fcc() { 1 } else { 0 })
+    let second = eye_offset(c, p1, pos);
+    let dot0 = squared_length(first.diff);
+    let dot1 = squared_length(second.diff);
+    vu0_scratch::set_vf(c, 3, 0b1111, vec4(second.diff));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(second.diff));
+    dot1.leave(c);
+    Ok(if !dot0.value().lt(dot1.value()) { 1 } else { 0 })
+}
+
+/// The eye of a view, the vector at `pos` and their difference (`vsub`, all four lanes).
+struct EyeOffset {
+    eye: [VuF32; 4],
+    pos: [VuF32; 4],
+    diff: [VuF32; 4],
 }
 
 /// The eye of the view whose position record is at `view` (its camera `0x20` before it), less
-/// the vector at `pos`, as VU0 makes it in `vf5`.
-fn eye_offset(c: &mut Cpu, view: u32, pos: u32) -> [u32; 4] {
-    let eye = c.read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye);
-    c.vu0().set_vf(3, eye);
-    c.lqc2(4, pos);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.vu0().vf(5)
+/// the vector at `pos` (read as `lqc2` reads it: the low four address bits ignored).
+fn eye_offset(c: &mut Cpu, view: u32, pos: u32) -> EyeOffset {
+    let eye = c
+        .read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye)
+        .map(VuF32);
+    let pos = vec_lanes(Addr(pos & !0xf).read_vec4(c));
+    EyeOffset {
+        eye,
+        pos,
+        diff: sub4(eye, pos),
+    }
 }
 
-/// The dot product of `v` with itself (x, y and z, through `vf0.w`'s `add`), as VU0 makes it,
-/// moved through the integer register `gpr` into the float register `fpr`.
-fn squared_length(c: &mut Cpu, v: [u32; 4], gpr: usize, fpr: usize) {
-    c.vu0().set_vf(3, v);
-    c.vu0().set_vf(5, v);
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.qmfc2(gpr, 4);
-    c.mtc1(gpr, fpr);
+/// The dot product of `v` with itself (all four lanes), as the old VU0 sequence makes it.
+fn squared_length(v: [VuF32; 4]) -> VuDot {
+    vu_dot(v, v)
+}
+
+/// The steps of the old VU0 dot-product sequence: `vf6.x = vf0.x + vf0.w` (1.0), `vf4 = vf3 *
+/// vf5`, `ACC.x = vf4.x + vf4.y`, `ACC.x += vf6.x * vf4.z`, `vf4.x = ACC.x + vf6.x * vf4.w`.
+#[derive(Clone, Copy)]
+struct VuDot {
+    /// `vf6.x`.
+    one: VuF32,
+    /// `vf4`: the lane products, with the dot product in x.
+    prod: [VuF32; 4],
+    /// `ACC.x`.
+    acc: VuF32,
+}
+
+impl VuDot {
+    /// The dot product, as the FPU reads it after `qmfc2`/`mtc1`.
+    fn value(&self) -> FpuF32 {
+        FpuF32(self.prod[0].0)
+    }
+
+    /// Leave `vf4`, `vf6.x` and `ACC.x` as the old sequence does.
+    fn leave(&self, c: &mut Cpu) {
+        vu0_scratch::set_vf(c, 4, 0b1111, vec4(self.prod));
+        vu0_scratch::set_vf(c, 6, 0b1000, x_lane(self.one));
+        vu0_scratch::set_acc(c, 0b1000, x_lane(self.acc));
+    }
+}
+
+/// `a . b` over four lanes in the old VU0 order (`a` in `vf3`, `b` in `vf5`).
+fn vu_dot(a: [VuF32; 4], b: [VuF32; 4]) -> VuDot {
+    let one = VuF32::ZERO + VuF32::ONE;
+    let p = mul4(a, b);
+    let acc = VuF32::madd(p[0] + p[1], one, p[2]);
+    let dot = VuF32::madd(acc, one, p[3]);
+    VuDot {
+        one,
+        prod: [dot, p[1], p[2], p[3]],
+        acc,
+    }
+}
+
+fn vec_lanes(v: Vec4) -> [VuF32; 4] {
+    [v.x, v.y, v.z, v.w]
+}
+
+fn vec4(v: [VuF32; 4]) -> Vec4 {
+    let [x, y, z, w] = v;
+    Vec4 { x, y, z, w }
+}
+
+/// A vector with `x` in its x lane (for a write of the x lane alone).
+fn x_lane(x: VuF32) -> Vec4 {
+    Vec4 {
+        x,
+        ..Vec4::default()
+    }
 }
 
 // --- SSXAudioSystem_StartAmbienceLoop (0x2910e0). ---------------------------------------------
@@ -491,18 +560,16 @@ fn is_ai_or_nonlocal(c: &mut Cpu, rider: u32) -> R<bool> {
     Ok(read_rider(c, rider, |x| x.is_local) == 0)
 }
 
-/// `dir . *vec` as the old VU0 macro sequence computes it (`vmul`, then the x lane of
-/// `adda`/`madda`/`madd` over y, z and w): the four-lane dot product of the heading `dir` and
-/// the 16-byte vector at `at`.
-fn heading_dot(c: &mut Cpu, dir: [u32; 4], at: u32) -> FpuF32 {
-    c.vu0().set_vf(3, dir);
-    c.peek_at(&[at], |c| c.lqc2(5, at));
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    FpuF32(c.vu0().vf(4)[0])
+/// `dir . v` as the old VU0 macro sequence computes it (`vmul`, then the x lane of
+/// `adda`/`madda`/`madd` over y, z and w): the four-lane dot product of the heading `dir`
+/// (`vf3`) and a rider's direction vector (`vf5`).
+fn heading_dot(dir: [VuF32; 4], v: [VuF32; 4]) -> VuDot {
+    vu_dot(dir, v)
+}
+
+/// The 16-byte vector at `at`, as `lqc2` reads it (the low four address bits ignored).
+fn direction_at(c: &mut Cpu, at: u32) -> [VuF32; 4] {
+    c.peek_at(&[at], |c| vec_lanes(Addr(at & !0xf).read_vec4(c)))
 }
 
 /// Post a speech line through the post hook (`gp + 0x173c`) with `argc` arguments: the
@@ -543,9 +610,10 @@ fn speech_post_say(
 /// form with the voice mask `| 0x1000`) and 0x207d (for `b`); anything else says nothing. The
 /// priority word is 2 when the difference reaches the close threshold, else 1.
 ///
-/// `Math_SinCos` is the pure core (no stack out-words); the heading vector is a Rust value loaded
-/// into `vf3`. The `t0` word of the two-argument posts is not set (the hook reads it only for
-/// `argc == 3`).
+/// `Math_SinCos` is the pure core (no stack out-words); the heading vector and both dot products
+/// are Rust values, left in VU0 (`vf3` the heading, `vf5` the direction, `vf4`/`vf6.x`/`ACC.x` the
+/// dot product's steps) as the old body leaves them at each later call. The `t0` word of the
+/// two-argument posts is not set (the hook reads it only for `argc == 3`).
 pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) -> R<()> {
     let _ = gcall(c, IS_SPEECH_VOLUME_ON, [sys])?;
     if c.g[V0][0] == 0 {
@@ -611,12 +679,20 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     // Heading of b against both riders' directions.
     let heading = FpuF32::from_f32(read_rider(c, b, |x| x.path_heading));
     let (sin, cos) = sin_cos(heading);
-    let dir = [cos.0, sin.0, 0, 0];
+    let dir = [VuF32(cos.0), VuF32(sin.0), VuF32::ZERO, VuF32::ZERO];
     let dir_a = script_vcall(c, a, VT_DIRECTION)? as u32;
-    let dot_a = heading_dot(c, dir, dir_a);
+    let va = direction_at(c, dir_a);
+    let dot_a = heading_dot(dir, va);
+    // VU0 at the next call: the heading in `vf3`, rider a's direction in `vf5`, its product.
+    vu0_scratch::set_vf(c, 3, 0b1111, vec4(dir));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(va));
+    dot_a.leave(c);
     let dir_b = script_vcall(c, b, VT_DIRECTION)? as u32;
-    let dot_b = heading_dot(c, dir, dir_b);
-    let diff = dot_a - dot_b;
+    let vb = direction_at(c, dir_b);
+    let dot_b = heading_dot(dir, vb);
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(vb));
+    dot_b.leave(c);
+    let diff = dot_a.value() - dot_b.value();
     let near = FpuF32(c.lw(gp(c).wrapping_sub(GP_SAY_NEAR)) as u32);
     if !near.lt(diff) {
         return Ok(());
@@ -1819,5 +1895,106 @@ mod tests {
             drop_sin_cos,
             &[],
         );
+    }
+}
+
+/// The VU0 math of this unit against the VU0 model's macro ops: edge-valued and random lanes,
+/// with leftovers in every register the sequences touch, compared over VF0..VF7 and ACC.
+#[cfg(test)]
+mod vu0_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+
+    /// Zeros, denormals, one, the smallest and largest normals, the PS2's largest values (no
+    /// infinities or NaNs), and values whose products overflow or underflow.
+    const EDGE: [u32; 13] = [
+        0,
+        0x8000_0000,
+        1,
+        0x807f_ffff,
+        0x3f80_0000,
+        0xbf80_0000,
+        0x0080_0000,
+        0x7f7f_ffff,
+        0xff7f_ffff,
+        0x7fff_ffff,
+        0xffff_ffff,
+        0x5f80_0000,
+        0x1f80_0000,
+    ];
+
+    fn lane(r: &mut Rng) -> u32 {
+        match r.next_u32() % 4 {
+            0 => EDGE[(r.next_u32() % EDGE.len() as u32) as usize],
+            1 => (r.next_u32() & 0x807f_ffff) | ((0x76 + r.next_u32() % 20) << 23),
+            _ => r.next_u32(),
+        }
+    }
+
+    fn vector(r: &mut Rng) -> [u32; 4] {
+        [lane(r), lane(r), lane(r), lane(r)]
+    }
+
+    fn regs(c: &mut Cpu) -> ([[u32; 4]; 8], [u32; 4]) {
+        let mut vf = [[0; 4]; 8];
+        for (i, v) in vf.iter_mut().enumerate() {
+            *v = c.vu0().vf(i);
+        }
+        (vf, c.vu0().acc())
+    }
+
+    /// The old bodies' dot-product sequence on `vf3` and `vf5`.
+    fn dot_ops(c: &mut Cpu) {
+        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+        c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
+        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    }
+
+    #[test]
+    fn vu_math_matches_vu0() {
+        let mut old = crate::difftest::fresh();
+        let mut new = crate::difftest::fresh();
+        let mut r = Rng(0x5e20_0013);
+        for case in 0..20_000 {
+            for reg in 1..8 {
+                let v = vector(&mut r);
+                old.vu0().set_vf(reg, v);
+                new.vu0().set_vf(reg, v);
+            }
+            let acc = vector(&mut r);
+            old.vu0().set_acc(acc);
+            new.vu0().set_acc(acc);
+            let (a, b) = (vector(&mut r), vector(&mut r));
+            if case % 2 == 0 {
+                // `eye_offset` then `squared_length`.
+                old.vu0().set_vf(3, a);
+                old.vu0().set_vf(4, b);
+                old.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+                let d = old.vu0().vf(5);
+                old.vu0().set_vf(3, d);
+                old.vu0().set_vf(5, d);
+                dot_ops(&mut old);
+                let diff = sub4(a.map(VuF32), b.map(VuF32));
+                let dot = squared_length(diff);
+                vu0_scratch::set_vf(&mut new, 3, 0b1111, vec4(diff));
+                vu0_scratch::set_vf(&mut new, 4, 0b1111, vec4(b.map(VuF32)));
+                vu0_scratch::set_vf(&mut new, 5, 0b1111, vec4(diff));
+                dot.leave(&mut new);
+                assert_eq!(old.vu0().vf(4)[0], dot.value().0, "{a:x?} {b:x?}");
+            } else {
+                // `heading_dot`.
+                old.vu0().set_vf(3, a);
+                old.vu0().set_vf(5, b);
+                dot_ops(&mut old);
+                let dot = heading_dot(a.map(VuF32), b.map(VuF32));
+                vu0_scratch::set_vf(&mut new, 3, 0b1111, vec4(a.map(VuF32)));
+                vu0_scratch::set_vf(&mut new, 5, 0b1111, vec4(b.map(VuF32)));
+                dot.leave(&mut new);
+            }
+            assert_eq!(regs(&mut old), regs(&mut new), "{a:x?} {b:x?}");
+        }
     }
 }
