@@ -685,24 +685,38 @@ mod tests {
     /// Owned core vs the old body: the name bytes the old body wrote (up to its NUL, which must
     /// be the first NUL) equal `trick_build_name_value(..).bytes`, over the same seeds and
     /// fixtures as the boundary test (branches: empty and multi-byte parts, real game tables).
+    /// Without the oracle the core's bytes and residue are the seed's outcome.
     #[test]
     fn trick_build_name_value_matches_old_body() {
+        use crate::difftest::vectors::{self, Digest};
         for seed in 0..crate::difftest::seed_count(120) {
-            let mut old = crate::difftest::fresh();
-            trick_setup(&mut old, seed);
-            old_trick_build_name(&mut old);
-            let mut written = Vec::new();
-            let mut at = OUT;
-            while old.bus.read8(at) != 0 {
-                written.push(old.bus.read8(at));
-                at += 1;
-            }
+            let old = (!vectors::replay()).then(|| {
+                let mut old = crate::difftest::fresh();
+                trick_setup(&mut old, seed);
+                old_trick_build_name(&mut old);
+                let mut written = Vec::new();
+                let mut at = OUT;
+                while old.bus.read8(at) != 0 {
+                    written.push(old.bus.read8(at));
+                    at += 1;
+                }
+                (written, old.bus.read64(RESULT))
+            });
             let mut new = crate::difftest::fresh();
             trick_setup(&mut new, seed);
             let id = new.g[A1][0] as u32;
             let name = trick_build_name_value(&mut new, id);
-            assert_eq!(name.bytes, written, "seed {seed}");
-            assert_eq!(name.residue_v0, old.bus.read64(RESULT), "seed {seed}");
+            if let Some((written, residue)) = old {
+                assert_eq!(name.bytes, written, "seed {seed}");
+                assert_eq!(name.residue_v0, residue, "seed {seed}");
+            }
+            let mut d = Digest::default();
+            d.u64(name.residue_v0);
+            d.u64(name.bytes.len() as u64);
+            for &b in &name.bytes {
+                d.u64(b as u64);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 

@@ -874,6 +874,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -1918,15 +1919,23 @@ mod tests {
                 c.bus.write32(DMAC3_CHCR, chcr);
             };
 
-            let mut old = crate::difftest::fresh();
-            setup(&mut *old);
-            for (k, w) in [cnt, stop, size, addr, n].into_iter().enumerate() {
-                old.bus.write32(XFER + 4 * k as u32, w);
-            }
-            old.g[A0][0] = 3;
-            old.g[A1][0] = XFER as u64;
-            old.pc = 0x0040_8ca8;
-            ssx3_ee::s15::f_00408ca8__generated(&mut old);
+            const REGS: [u32; 5] = [DMAC3_MADR, DMAC3_QWC, DMAC3_CHCR, DMAC_D_STAT, IPU_CMD];
+
+            // The old body runs only with the oracle.
+            let old = (!vectors::replay()).then(|| {
+                let mut old = crate::difftest::fresh();
+                setup(&mut *old);
+                for (k, w) in [cnt, stop, size, addr, n].into_iter().enumerate() {
+                    old.bus.write32(XFER + 4 * k as u32, w);
+                }
+                old.g[A0][0] = 3;
+                old.g[A1][0] = XFER as u64;
+                old.pc = 0x0040_8ca8;
+                ssx3_ee::s15::f_00408ca8__generated(&mut old);
+                let words: Vec<u32> = (0..5).map(|k| old.bus.read32(XFER + 4 * k)).collect();
+                let regs = REGS.map(|reg| old.bus.read32(reg));
+                (old.g[V0][0] as u32, words, regs)
+            });
 
             let mut new = crate::difftest::fresh();
             setup(&mut *new);
@@ -1938,22 +1947,22 @@ mod tests {
                 n,
             };
             let v = ipu_from_dma_handler(&mut new, 3, 0);
-
-            assert_eq!(old.g[V0][0] as u32, v, "seed {seed}: result");
             let st = *new.state::<CscXfer>();
-            let words: Vec<u32> = (0..5).map(|k| old.bus.read32(XFER + 4 * k)).collect();
-            assert_eq!(
-                words,
-                [st.cnt, st.stop, st.size, st.addr, st.n],
-                "seed {seed}: state"
-            );
-            for reg in [DMAC3_MADR, DMAC3_QWC, DMAC3_CHCR, DMAC_D_STAT, IPU_CMD] {
-                assert_eq!(
-                    old.bus.read32(reg),
-                    new.bus.read32(reg),
-                    "seed {seed}: register {reg:#x}"
-                );
+            let state = [st.cnt, st.stop, st.size, st.addr, st.n];
+            let regs = REGS.map(|reg| new.bus.read32(reg));
+
+            if let Some((old_v, words, old_regs)) = old {
+                assert_eq!(old_v, v, "seed {seed}: result");
+                assert_eq!(words, state, "seed {seed}: state");
+                for (i, reg) in REGS.into_iter().enumerate() {
+                    assert_eq!(old_regs[i], regs[i], "seed {seed}: register {reg:#x}");
+                }
             }
+            let mut d = Digest::default();
+            for w in [v].into_iter().chain(state).chain(regs) {
+                d.u64(w as u64);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 

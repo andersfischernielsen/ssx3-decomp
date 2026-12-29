@@ -882,6 +882,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, SP, elf_image, fill, fresh};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -1259,19 +1260,30 @@ mod tests {
         regs: &[u32],
     ) {
         for seed in 0..seeds {
-            let mut a = fresh();
-            setup(&mut a, seed);
-            old(&mut a);
+            // The old body runs only with the oracle; the typed side's registers are the
+            // seed's outcome (the harness's RAM digest does not see them).
+            let mut a = (!vectors::replay()).then(|| {
+                let mut a = fresh();
+                setup(&mut a, seed);
+                old(&mut a);
+                a
+            });
             let mut b = fresh();
             setup(&mut b, seed);
             typed(&mut b);
+            let mut d = Digest::default();
             for &reg in regs {
-                assert_eq!(
-                    a.bus.read32(reg),
-                    b.bus.read32(reg),
-                    "seed {seed}: hardware register {reg:#x}"
-                );
+                let value = b.bus.read32(reg);
+                d.u64((reg as u64) << 32 | value as u64);
+                if let Some(a) = &mut a {
+                    assert_eq!(
+                        a.bus.read32(reg),
+                        value,
+                        "seed {seed}: hardware register {reg:#x}"
+                    );
+                }
             }
+            vectors::check_outcome(seed, &d);
         }
     }
 

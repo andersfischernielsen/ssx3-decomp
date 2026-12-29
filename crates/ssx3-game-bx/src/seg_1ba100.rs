@@ -965,7 +965,12 @@ mod tests {
             c.pc = UNWIND_PC;
             return;
         }
-        ssx3_ee::s08::f_002c17c0__generated(c);
+        // The callee's port (the slot the fake was hooked over), so that a replay runs it too.
+        fall_back(
+            c,
+            prev_cell(fake_quad_init),
+            ssx3_ee::s08::f_002c17c0__generated,
+        );
     }
 
     fn fake_wp_data_relocate(c: &mut Cpu) {

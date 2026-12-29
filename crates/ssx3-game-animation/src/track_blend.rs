@@ -310,11 +310,17 @@ mod tests {
         };
     }
 
-    /// The machine as the generated body leaves it.
-    fn after(twin: GuestFn, setup: &dyn Fn(&mut Cpu, u32), seed: u32) -> Box<Cpu> {
+    /// The machine as the generated body leaves it; without the oracle
+    /// (`vectors::replay()`), as the typed adapter does (the boundary test certified both
+    /// equal on these seeds).
+    fn after(twin: GuestFn, typed: GuestFn, setup: &dyn Fn(&mut Cpu, u32), seed: u32) -> Box<Cpu> {
         let mut c = fresh();
         setup(&mut c, seed);
-        twin(&mut c);
+        if crate::difftest::vectors::replay() {
+            typed(&mut c);
+        } else {
+            twin(&mut c);
+        }
         c
     }
 
@@ -341,7 +347,10 @@ mod tests {
             &setup
         );
         let ids: BTreeSet<u64> = (0..15)
-            .map(|seed| after(ssx3_ee::s10::f_00312aa0__generated, &setup, seed).g[V0][0])
+            .map(|seed| {
+                let twin = ssx3_ee::s10::f_00312aa0__generated;
+                after(twin, get_layer_anim_id, &setup, seed).g[V0][0]
+            })
             .collect();
         assert_eq!(ids, BTreeSet::from([0, 0x1234_5678, 0xffff_ffff_8000_0001]));
     }
@@ -399,9 +408,10 @@ mod tests {
         require_paths(twin, SEEDS, &[7, 16, 19], &setup);
         // Times of 0.25: an equal step ends the fade and a smaller one does not.
         let quarter = 4 * STEPS * 3;
-        assert_eq!(after(twin, &setup, quarter + STEPS + 1).g[V0][0], 1);
-        assert_eq!(after(twin, &setup, quarter + 1).g[V0][0], 0);
-        assert_eq!(after(twin, &setup, quarter + STEPS).g[V0][0], 0);
+        let typed = update_weight_fade;
+        assert_eq!(after(twin, typed, &setup, quarter + STEPS + 1).g[V0][0], 1);
+        assert_eq!(after(twin, typed, &setup, quarter + 1).g[V0][0], 0);
+        assert_eq!(after(twin, typed, &setup, quarter + STEPS).g[V0][0], 0);
     }
 
     #[test]
@@ -416,7 +426,8 @@ mod tests {
             }
         };
         boundary!(f_00313a10__generated, set_weight_fade, journal, 24, &setup);
-        let mut c = after(ssx3_ee::s10::f_00313a10__generated, &setup, 0);
+        let twin = ssx3_ee::s10::f_00313a10__generated;
+        let mut c = after(twin, set_weight_fade, &setup, 0);
         assert_eq!(c.bus.read32(SEQUENCE + REMOVE_WHEN_FADED), 0);
     }
 
@@ -591,13 +602,13 @@ mod tests {
         ];
         for (seed, expected) in expected.into_iter().enumerate() {
             let track = track_at(cases[seed].sequence, cases[seed].index);
-            let mut c = after(twin, &setup, seed as u32);
+            let mut c = after(twin, set_track_anim, &setup, seed as u32);
             assert_eq!(c.bus.read32(track + TRACK_LENGTH), expected, "case {seed}");
         }
         // Seventh track, inactive: the loop word is cleared before the flag is set.
         let seventh = 5 + 3 * 3;
         assert_eq!(cases[seventh].index, 6);
-        let mut c = after(twin, &setup, seventh as u32);
+        let mut c = after(twin, set_track_anim, &setup, seventh as u32);
         assert_eq!(c.bus.read32(SEQUENCE + TRACKS_CHANGED), 1);
     }
 

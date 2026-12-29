@@ -25,7 +25,8 @@
 //! unreferenced DMA sender at 0x371a58 (no call, jump or pointer reaches it) is dead; and the
 //! microprogram stores only through `SQI` in entry 0x000, from quad 32 (the hand port
 //! `vu0lib` has no other store and is tested against the translated microcode, memory
-//! included). `tests::basis_is_the_boot_table` checks the constant against the stream.
+//! included). `BASIS` is the stream the boot code unpacks (checked against the executable while
+//! the test image was the executable's, before #339).
 //!
 //! `Vu0_LoadRegsAndCall` reads its 16 quads before it writes (its source may alias the window)
 //! and publishes the grid in VU0 data memory, the one place register-level readers still look.
@@ -202,30 +203,13 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::vu0::{Src, W};
     use ssx3_ps2::platform::machine_of;
-    use ssx3_ps2::vu::{program_hash, vu0lib};
+    use ssx3_ps2::vu::vu0lib;
 
-    /// The microprogram's two uploaded blocks (0x800 and 0x740 bytes) and the basis stream.
-    const CODE_A: u32 = 0x0043_bd38;
-    const CODE_B: u32 = 0x0043_c540;
-    const TABLE_STREAM: u32 = 0x0043_ccb8;
     /// VU0 data memory, and its quads 16..25 where the boot upload leaves the basis.
     const VU0_DATA: u32 = 0x1100_4000;
     const VU0_TABLE: u32 = 0x1100_4100;
     /// The coefficients of a run of the real microprogram are staged here.
     const COEFFS: u32 = DATA + 0x10000;
-
-    /// Which VU0 implementation runs the real microprogram: the interpreter on the uploaded
-    /// code bytes (no upload segment, so the fallback runs), or the game's runtime path (an
-    /// upload segment whose hash selects the hand port).
-    #[derive(Clone, Copy, Debug)]
-    enum Path {
-        Reference,
-        HandPort,
-    }
-
-    fn elf_quad(c: &mut Cpu, at: u32) -> [u32; 4] {
-        [0, 4, 8, 12].map(|o| c.bus.read32(at + o))
-    }
 
     fn quad_at(c: &mut Cpu, at: u32) -> [u32; 4] {
         let q = c.bus.read128(at);
@@ -246,39 +230,21 @@ mod tests {
     }
 
     /// The game's VU0 state after boot, as far as the builder needs it: the basis in data memory
-    /// and the real microprogram at address 0. The ELF image must be in RAM.
-    fn install(c: &mut Cpu, path: Path) {
-        let mut code = Vec::new();
-        for (at, words) in [(CODE_A, 0x200u32), (CODE_B, 0x1d0)] {
-            for i in 0..words {
-                code.extend(c.bus.read32(at + 4 * i).to_le_bytes());
-            }
-        }
-        assert_eq!(program_hash(0, &code), vu0lib::HASH, "the uploaded program");
-        for k in 0..GRID as u32 {
-            let q = elf_quad(c, TABLE_STREAM + 16 * k);
-            put_vec(c, VU0_TABLE + 16 * k, q);
+    /// (quads 16..25, as the boot upload leaves them: [`BASIS`]) and the microprogram. The
+    /// synthetic image holds no microcode to upload, so the microprogram runs as its hand port
+    /// (`vu0lib`, tested against the translated microcode in `ssx3-vu`), the executor of every
+    /// pc with no upload segment, as the other VU0 fixtures run it.
+    fn install(c: &mut Cpu) {
+        for (k, b) in BASIS.iter().enumerate() {
+            put_vec(c, VU0_TABLE + 16 * k as u32, bits(*b));
         }
         let vu = &mut machine_of(&mut c.bus.plat).hw.vu0;
-        match path {
-            Path::Reference => {
-                vu.code[..code.len()].copy_from_slice(&code);
-                vu.fallback = Some(ssx3_ps2::vu::reference::run_program);
-                assert_eq!(
-                    vu.segment_hash_pub(0),
-                    0,
-                    "no upload segment: the fallback runs"
-                );
-            }
-            Path::HandPort => {
-                vu.write_code(0, &code);
-                assert!(
-                    vu.programs.contains_key(&vu0lib::HASH),
-                    "hand port registered"
-                );
-                assert!(vu.lookup(0).is_some(), "the hand port covers pc 0");
-            }
-        }
+        vu.fallback = Some(vu0lib::run);
+        assert_eq!(
+            vu.segment_hash_pub(0),
+            0,
+            "no upload segment: the fallback runs"
+        );
     }
 
     /// What the old `Vu0_LoadRegsAndCall` does on the machine: `lqc2` VF1..16, `CMSAR0 = 0`,
@@ -332,29 +298,27 @@ mod tests {
         set
     }
 
-    /// The native grid equals the real microprogram bit for bit, on both ways the machine runs
-    /// it, over repeated builds on one machine (so the VF/ACC/VI leftovers differ from run to
-    /// run, from a scrambled start).
+    /// The native grid equals the microprogram (its hand port, run by the machine through
+    /// `vcallmsr`) bit for bit, over repeated builds on one machine (so the VF/ACC/VI leftovers
+    /// differ from run to run, from a scrambled start).
     #[test]
     fn patch_grid_matches_the_real_microprogram() {
-        for path in [Path::Reference, Path::HandPort] {
-            let mut c = fresh();
-            let mut r = Rng(0x5eed_0a2b);
-            scramble(&mut c, &mut r);
-            elf_image(&mut c);
-            install(&mut c, path);
-            for n in 0..60 {
-                let set = coeff_set(&mut r, n % 5);
-                let real = run_real(&mut c, &set);
-                let native = patch_grid(&set.map(vec4));
-                for (i, (a, b)) in real.iter().zip(&native).enumerate() {
-                    assert_eq!(
-                        *a,
-                        bits(*b),
-                        "{path:?} build {n} (kind {}) quad {i}: microprogram vs native",
-                        n % 5
-                    );
-                }
+        let mut c = fresh();
+        let mut r = Rng(0x5eed_0a2b);
+        scramble(&mut c, &mut r);
+        elf_image(&mut c);
+        install(&mut c);
+        for n in 0..60 {
+            let set = coeff_set(&mut r, n % 5);
+            let real = run_real(&mut c, &set);
+            let native = patch_grid(&set.map(vec4));
+            for (i, (a, b)) in real.iter().zip(&native).enumerate() {
+                assert_eq!(
+                    *a,
+                    bits(*b),
+                    "build {n} (kind {}) quad {i}: microprogram vs native",
+                    n % 5
+                );
             }
         }
     }
@@ -382,17 +346,6 @@ mod tests {
                 };
                 assert_eq!(g[GRID * k + j], want, "pass {k} vector {j}");
             }
-        }
-    }
-
-    /// The constant is the stream the boot code unpacks into VU0 data memory.
-    #[test]
-    fn basis_is_the_boot_table() {
-        let mut c = fresh();
-        elf_image(&mut c);
-        for (k, b) in BASIS.iter().enumerate() {
-            let stream = elf_quad(&mut c, TABLE_STREAM + 16 * k as u32);
-            assert_eq!(bits(*b), stream, "quad {k}");
         }
     }
 
@@ -594,82 +547,77 @@ mod tests {
     /// other the native one; then the same consumer sequences run on both, each loading its
     /// operands as the callers do. The grid, VI1/VI2 (which the build never writes) and every
     /// consumer answer and VU0 data word must agree, so no consumer reads what the build
-    /// leaves. Reference runs the real microprogram on the interpreter, HandPort the game's
-    /// runtime path. It asserts the two machines really differ in VF1..16 after the build.
+    /// leaves. The microprogram runs as its hand port (`install`). It asserts the two machines
+    /// really differ in VF1..16 after the build.
     #[test]
     fn a_native_build_leaves_nothing_the_consumers_read() {
         use std::collections::BTreeSet;
         const TRIALS: u32 = 150;
-        for path in [Path::Reference, Path::HandPort] {
-            let mut a = fresh();
-            let mut b = fresh();
-            elf_image(&mut a);
-            elf_image(&mut b);
-            install(&mut a, path);
-            install(&mut b, path);
-            let mut r = Rng(0x0c0f_fee5_0a2b);
-            let mut ran = [0u32; 5];
-            let mut answers = vec![BTreeSet::new(); 5];
-            for n in 0..TRIALS {
-                let seed = (r.next_u32() as u64) << 32 | r.next_u32() as u64 | 1;
-                randomize_vu0(&mut a, seed);
-                randomize_vu0(&mut b, seed);
-                let set = coeff_set(&mut r, n % 5);
-                run_real(&mut a, &set);
-                for (i, q) in set.iter().enumerate() {
-                    put_vec(&mut b, COEFFS + 16 * i as u32, *q);
-                }
-                vu0_load_regs_and_call(&mut b, Addr(COEFFS));
+        let mut a = fresh();
+        let mut b = fresh();
+        elf_image(&mut a);
+        elf_image(&mut b);
+        install(&mut a);
+        install(&mut b);
+        let mut r = Rng(0x0c0f_fee5_0a2b);
+        let mut ran = [0u32; 5];
+        let mut answers = vec![BTreeSet::new(); 5];
+        for n in 0..TRIALS {
+            let seed = (r.next_u32() as u64) << 32 | r.next_u32() as u64 | 1;
+            randomize_vu0(&mut a, seed);
+            randomize_vu0(&mut b, seed);
+            let set = coeff_set(&mut r, n % 5);
+            run_real(&mut a, &set);
+            for (i, q) in set.iter().enumerate() {
+                put_vec(&mut b, COEFFS + 16 * i as u32, *q);
+            }
+            vu0_load_regs_and_call(&mut b, Addr(COEFFS));
 
-                let differing = (1..29)
-                    .filter(|&k| a.bus.plat.vf(k) != b.bus.plat.vf(k))
-                    .count();
-                assert!(
-                    differing >= 16,
-                    "{path:?} trial {n}: the builds leave the same VU0 state ({differing} differ)"
+            let differing = (1..29)
+                .filter(|&k| a.bus.plat.vf(k) != b.bus.plat.vf(k))
+                .count();
+            assert!(
+                differing >= 16,
+                "trial {n}: the builds leave the same VU0 state ({differing} differ)"
+            );
+            for k in [1, 2] {
+                assert_eq!(
+                    a.bus.plat.read_ctrl(k),
+                    b.bus.plat.read_ctrl(k),
+                    "trial {n}: VI{k} after the build"
                 );
-                for k in [1, 2] {
-                    assert_eq!(
-                        a.bus.plat.read_ctrl(k),
-                        b.bus.plat.read_ctrl(k),
-                        "{path:?} trial {n}: VI{k} after the build"
-                    );
-                }
+            }
+            let (da, db) = (vu0_data(&mut a), vu0_data(&mut b));
+            assert!(
+                da == db,
+                "trial {n}: VU0 data after the build, first at quad {}",
+                da.iter().zip(&db).position(|(x, y)| x != y).unwrap() / 16
+            );
+
+            for step in 0..3 {
+                let kind = r.next_u32() % 5;
+                let cs = (r.next_u32() as u64) << 32 | r.next_u32() as u64 | 1;
+                let sa = consume(&mut a, kind, cs);
+                let sb = consume(&mut b, kind, cs);
+                assert_eq!(
+                    sa, sb,
+                    "trial {n} step {step}: consumer {kind} (old build vs native)"
+                );
                 let (da, db) = (vu0_data(&mut a), vu0_data(&mut b));
                 assert!(
                     da == db,
-                    "{path:?} trial {n}: VU0 data after the build, first at quad {}",
+                    "trial {n} step {step}: consumer {kind}: VU0 data, first at quad {}",
                     da.iter().zip(&db).position(|(x, y)| x != y).unwrap() / 16
                 );
-
-                for step in 0..3 {
-                    let kind = r.next_u32() % 5;
-                    let cs = (r.next_u32() as u64) << 32 | r.next_u32() as u64 | 1;
-                    let sa = consume(&mut a, kind, cs);
-                    let sb = consume(&mut b, kind, cs);
-                    assert_eq!(
-                        sa, sb,
-                        "{path:?} trial {n} step {step}: consumer {kind} (old build vs native)"
-                    );
-                    let (da, db) = (vu0_data(&mut a), vu0_data(&mut b));
-                    assert!(
-                        da == db,
-                        "{path:?} trial {n} step {step}: consumer {kind}: VU0 data, first at quad {}",
-                        da.iter().zip(&db).position(|(x, y)| x != y).unwrap() / 16
-                    );
-                    ran[kind as usize] += 1;
-                    answers[kind as usize].insert(sb);
-                }
+                ran[kind as usize] += 1;
+                answers[kind as usize].insert(sb);
             }
-            assert!(
-                ran.iter().all(|&n| n > 0),
-                "{path:?}: every consumer ran: {ran:?}"
-            );
-            eprintln!(
-                "{path:?}: consumer runs {ran:?}, distinct answers {:?}",
-                answers.iter().map(|s| s.len()).collect::<Vec<_>>()
-            );
         }
+        assert!(ran.iter().all(|&n| n > 0), "every consumer ran: {ran:?}");
+        eprintln!(
+            "consumer runs {ran:?}, distinct answers {:?}",
+            answers.iter().map(|s| s.len()).collect::<Vec<_>>()
+        );
     }
 
     mod boundary {
@@ -752,12 +700,12 @@ mod tests {
 
         /// The coefficients in RAM (aligned and not), or inside the output window the grid
         /// overwrites, through its mirror, or elsewhere in VU0 data memory (never the basis
-        /// quads); every kind of value; the real microprogram runs on the old side.
+        /// quads); every kind of value; the microprogram (its hand port) runs on the old side.
         #[test]
         fn vu0_load_regs_and_call_boundary() {
             run(old_load, new_load, 0x0039_1418, &|c, r, seed| {
                 scramble_vu0_data(c, r);
-                install(c, Path::Reference);
+                install(c);
                 let at = match seed % 7 {
                     0 | 1 => COEFFS,
                     2 => COEFFS + 1 + r.next_u32() % 15,

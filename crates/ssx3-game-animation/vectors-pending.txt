@@ -1,7 +1,0 @@
-# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
-# need data of the real executable, or do not end on the synthetic image. Replay skips them.
-# Fix the fixture, record the test, then delete its line.
-track_blend::tests::layer_anim_id_boundary
-track_blend::tests::sequence_set_track_anim_boundary
-track_blend::tests::sequence_set_weight_fade_boundary
-track_blend::tests::sequence_update_weight_fade_boundary

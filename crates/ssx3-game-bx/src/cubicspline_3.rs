@@ -1011,9 +1011,12 @@ mod tests {
         };
     }
 
-    /// Run a generated setup body directly at `addr` with `args`, checking it returns.
-    fn run_generated(c: &mut Cpu, addr: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
+    /// Run the setup body at `addr` with `args`, checking it returns: the port in its override
+    /// slot (the game's slot table), so that the fixture builds the same heap with and without
+    /// the oracle.
+    fn run_port(c: &mut Cpu, addr: u32, args: &[u64]) -> u64 {
         const BACK: u32 = 0x0000_7770;
+        let f = ssx3_ee::get_override(addr).expect("a function with an override slot");
         for (i, a) in args.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = *a;
         }
@@ -1087,19 +1090,13 @@ mod tests {
         fakes::boundary(old_sys_alloc, new_sys_alloc, 270, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_e2d8, 0x31_e2d8);
             c.bus.write32(GAME_GP + 0xdd8, 0);
-            run_generated(
+            run_port(
                 c,
                 0x0031_ff60,
-                ssx3_ee::s10::f_0031ff60__generated,
                 &[HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
             );
             for size in [0x40u64, 0x100 + (r.next_u32() % 0x400) as u64] {
-                let _ = run_generated(
-                    c,
-                    0x0031_e818,
-                    ssx3_ee::s10::f_0031e818__generated,
-                    &[HEAP as u64, size],
-                );
+                let _ = run_port(c, 0x0031_e818, &[HEAP as u64, size]);
             }
             let av = c.bus.read32(HEAP);
             let mut nb = 0x10 * (1 + r.next_u32() % 0x200);
@@ -1184,10 +1181,9 @@ mod tests {
         }
         fakes::boundary(old_malloc, new_malloc, 300, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_e818, 0x31_e818);
-            let _ = run_generated(
+            let _ = run_port(
                 c,
                 0x0031_ff60,
-                ssx3_ee::s10::f_0031ff60__generated,
                 &[HEAP as u64, ARENA as u64, ARENA_SIZE as u64],
             );
             let ops = match seed % 10 {
@@ -1203,20 +1199,10 @@ mod tests {
                     let i = (r.next_u32() as usize) % live.len();
                     let (p, size) = live.swap_remove(i);
                     freed.push(size);
-                    let _ = run_generated(
-                        c,
-                        0x0031_ed60,
-                        ssx3_ee::s10::f_0031ed60__generated,
-                        &[HEAP as u64, p],
-                    );
+                    let _ = run_port(c, 0x0031_ed60, &[HEAP as u64, p]);
                 } else {
                     let size = pick_size(&mut r);
-                    let p = run_generated(
-                        c,
-                        0x0031_e818,
-                        ssx3_ee::s10::f_0031e818__generated,
-                        &[HEAP as u64, size as u64],
-                    );
+                    let p = run_port(c, 0x0031_e818, &[HEAP as u64, size as u64]);
                     if p != 0 {
                         live.push((p, size));
                     }

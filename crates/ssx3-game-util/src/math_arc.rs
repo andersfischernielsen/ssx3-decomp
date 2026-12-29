@@ -96,6 +96,26 @@ mod tests {
     const RESULT: u32 = DATA + 0x1_1000;
     /// Coefficients unlike the game's, so that a hard-coded or swapped one shows.
     const OTHER_COEFFICIENTS: [u32; 4] = [0x3f40_0000, 0xbe99_999a, 0x3f8c_cccd, 0xbf19_999a];
+    /// In place of the game's coefficients (the synthetic image has hash words there): the
+    /// arcsine's Taylor terms `1/6, 3/40, 15/336, 105/3456`, so the angles are real ones.
+    const SERIES_COEFFICIENTS: [u32; 4] = [0x3e2a_aaab, 0x3d99_999a, 0x3d36_db6e, 0x3cf8_e38e];
+
+    /// The old bodies' `.lit4` constants (at `gp - 0x2e60`): the switch points and the
+    /// quarter turns the typed code hardcodes.
+    fn put_lit4(c: &mut Cpu) {
+        crate::difftest::put_words(
+            c,
+            0x004a_0290,
+            &[
+                (-SQRT_HALF).0,
+                (-HALF_PI).0,
+                SQRT_HALF.0,
+                HALF_PI.0,
+                (-HALF_PI).0,
+                HALF_PI.0,
+            ],
+        );
+    }
 
     /// Both functions against their originals over every exponent and both signs with edge
     /// mantissas, every neighbour of a switch point, and random bits.
@@ -119,6 +139,8 @@ mod tests {
         let mut machines = [fresh(), fresh()];
         for c in &mut machines {
             elf_image(c);
+            put_lit4(c);
+            crate::difftest::put_words(c, COEFFICIENTS.0, &SERIES_COEFFICIENTS);
             c.g[28][0] = crate::difftest::GAME_GP as u64;
         }
         for replaced in [false, true] {
@@ -159,18 +181,7 @@ mod tests {
                 c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
-                crate::difftest::put_words(
-                    c,
-                    0x004a_0290,
-                    &[
-                        (-SQRT_HALF).0,
-                        (-HALF_PI).0,
-                        SQRT_HALF.0,
-                        HALF_PI.0,
-                        (-HALF_PI).0,
-                        HALF_PI.0,
-                    ],
-                );
+                put_lit4(c);
                 crate::difftest::put_words(c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
                 c.f[12] = r.edge_f32();
             },

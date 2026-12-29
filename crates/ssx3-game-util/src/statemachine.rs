@@ -806,6 +806,20 @@ mod tests {
         );
     }
 
+    /// The formatters' `char*` format strings (the synthetic image has hash bytes there, which
+    /// the real formatter expands past the old body's stack buffer, over its return address).
+    fn put_formats(c: &mut Cpu) {
+        for (at, text) in [
+            (FMT_TIME_24, "%02d:%02d:%02d"),
+            (FMT_TIME_AM, "%02d:%02d:%02d AM"),
+            (FMT_TIME_PM, "%02d:%02d:%02d PM"),
+            (FMT_YEAR_FIRST, "%04d:%02d:%02d"),
+            (FMT_DAY_OR_MONTH_FIRST, "%02d:%02d:%04d"),
+        ] {
+            crate::difftest::put_c_str(c, at, text);
+        }
+    }
+
     /// Modes 0 (24 hours), 1 (hours before 12, 12 and up, negative), 2, 3 and -1 (the unformatted
     /// buffer); sizes 0 to 40 units; the real formatter and copier run on both sides.
     #[test]
@@ -816,6 +830,7 @@ mod tests {
             0x002c_6f78,
             SEEDS,
             &|c, r, seed| {
+                put_formats(c);
                 let hour = pick(r, &[0, 5, 11, 12, 13, 23, 25, 0xffff_ffff]);
                 let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
                 args(
@@ -843,6 +858,7 @@ mod tests {
             0x002c_7038,
             SEEDS,
             &|c, r, seed| {
+                put_formats(c);
                 let mode = [0u32, 1, 2, 3, 0xffff_ffff][(seed % 5) as usize];
                 args(
                     c,

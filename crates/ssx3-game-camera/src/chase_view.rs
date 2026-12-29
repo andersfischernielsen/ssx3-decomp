@@ -1097,21 +1097,37 @@ pub(crate) mod tests {
         }
     }
 
+    /// The old body (with the oracle) and the typed read leave the same position and the same
+    /// `a1`/`a2`. Without the oracle the typed side's position and registers are the outcome.
     #[test]
     fn hips_matches_rider_get_hips_position() {
-        for index in [0, 1, 7, 19] {
+        use crate::difftest::vectors::{self, Digest};
+        for (n, index) in [0, 1, 7, 19].into_iter().enumerate() {
             let mut c = fresh();
             apply_machine(&mut c, 0x11ff48, index);
             skeleton(&mut c, index);
             abi::set_reg(&mut c, A0, 0xaecd_abed_0000_0000 | u64::from(STATE));
             abi::set_word(&mut c, A1, RIDER);
-            s00::f_0011ff48__generated(&mut c);
-            let expected = c.bus.read128(STATE);
-            let leftover = [abi::reg(&c, A1), abi::reg(&c, A2)];
+            let old = (!vectors::replay()).then(|| {
+                s00::f_0011ff48__generated(&mut c);
+                let expected = c.bus.read128(STATE);
+                (expected, [abi::reg(&c, A1), abi::reg(&c, A2)])
+            });
             abi::set_word(&mut c, A1, RIDER);
             abi::set_word(&mut c, A2, 0x1234);
-            assert_eq!(hips(&mut c, Addr(RIDER)).to_bits(), expected);
-            assert_eq!([abi::reg(&c, A1), abi::reg(&c, A2)], leftover);
+            let hip = hips(&mut c, Addr(RIDER)).to_bits();
+            let regs = [abi::reg(&c, A1), abi::reg(&c, A2)];
+            if let Some((expected, leftover)) = old {
+                assert_eq!(hip, expected);
+                assert_eq!(regs, leftover);
+            }
+            let mut d = Digest::default();
+            d.u64(hip as u64);
+            d.u64((hip >> 64) as u64);
+            for r in regs {
+                d.u64(r);
+            }
+            vectors::check_outcome(n as u32, &d);
         }
     }
 

@@ -522,6 +522,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, SP as STACK_TOP, fresh, ram_diff, scramble, seed_count};
     use crate::ssx3_ee::s12;
     use ssx3_ee_rt::cpu::sx;
@@ -657,6 +658,13 @@ mod tests {
         })
     }
 
+    /// The body in `addr`'s override slot: the port the game's slot table put there. The
+    /// fixtures build and use their heaps with the ports, so that they run the same with and
+    /// without the oracle.
+    fn port(addr: u32) -> fn(&mut Cpu) {
+        crate::ssx3_ee::get_override(addr).expect("a function with an override slot")
+    }
+
     /// Call `f` with `args` in `a0`.. and `t0`.., check that it returned, and return `v0`.
     fn call(c: &mut Cpu, entry: u32, f: fn(&mut Cpu), args: &[u64]) -> u64 {
         for (i, a) in args.iter().enumerate() {
@@ -716,7 +724,7 @@ mod tests {
         call(
             c,
             HEAP_INIT,
-            s12::f_00365e40__generated,
+            port(HEAP_INIT),
             &[
                 HEAP as u64,
                 base as u64,
@@ -726,7 +734,7 @@ mod tests {
         );
     }
 
-    /// Use the heap through the generated bodies, then lock some blocks and choose the record
+    /// Use the heap through the ports, then lock some blocks and choose the record
     /// pair of others.
     fn use_heap(c: &mut Cpu, r: &mut Rng, fill: Fill) {
         let (calls, limit) = match fill {
@@ -738,12 +746,7 @@ mod tests {
             let now = blocks(c);
             if one_in(r, 4) {
                 if let Some(b) = pick_block(c, r, true) {
-                    call(
-                        c,
-                        FREE,
-                        s12::f_003663d8__generated,
-                        &[HEAP as u64, b.index as u64],
-                    );
+                    call(c, FREE, port(FREE), &[HEAP as u64, b.index as u64]);
                 }
                 continue;
             }
@@ -753,7 +756,7 @@ mod tests {
                 continue;
             }
             let args = [HEAP, size, owner, keep, 50, 0].map(u64::from);
-            call(c, ALLOC, s12::f_00366ce0__generated, &args);
+            call(c, ALLOC, port(ALLOC), &args);
         }
         for b in blocks(c).into_iter().filter(Block::used) {
             let flags = pick(r, &[0, 0, 0, LOCKED, SECOND_PAIR, SECOND_PAIR]);
@@ -871,12 +874,7 @@ mod tests {
             let Some(b) = blocks(c).into_iter().find(Block::used) else {
                 break;
             };
-            call(
-                c,
-                FREE,
-                s12::f_003663d8__generated,
-                &[HEAP as u64, b.index as u64],
-            );
+            call(c, FREE, port(FREE), &[HEAP as u64, b.index as u64]);
             left -= 1;
         }
         c.g[V0][0] = if rd(c, WRITES_V0) != 0 {
@@ -967,12 +965,7 @@ mod tests {
                 let mut r = heap_machine(c, seed, LINK, some_fill(seed));
                 let block = pick(&mut r, &blocks(c));
                 let keep = c.g;
-                call(
-                    c,
-                    UNLINK,
-                    s12::f_00366238__generated,
-                    &[HEAP as u64, block.index as u64],
-                );
+                call(c, UNLINK, port(UNLINK), &[HEAP as u64, block.index as u64]);
                 c.g = keep;
                 c.pc = LINK;
                 let n = node_addr(c, block.index);
@@ -1088,12 +1081,7 @@ mod tests {
                     }
                     let near_node = node_addr(c, near);
                     if rd(c, near_node + WORD) & 1 != 0 {
-                        call(
-                            c,
-                            FREE,
-                            s12::f_003663d8__generated,
-                            &[HEAP as u64, near as u64],
-                        );
+                        call(c, FREE, port(FREE), &[HEAP as u64, near as u64]);
                     }
                 }
                 c.g = keep;
@@ -1306,11 +1294,14 @@ mod tests {
         ]
     }
 
-    /// The generated bodies on one machine, the adapters on the other.
+    /// The generated bodies on one machine, the adapters on the other. Without the oracle
+    /// (`vectors::replay()`) there is only the typed machine: what it does (the values the
+    /// compared calls return, and the RAM and scratchpad it leaves) goes into [`Pair::outcome`].
     struct Pair {
-        old: Box<Cpu>,
+        old: Option<Box<Cpu>>,
         typed: Box<Cpu>,
         step: u32,
+        digest: Digest,
     }
 
     impl Pair {
@@ -1324,13 +1315,32 @@ mod tests {
                 put(&mut c, GATE, COUNTED);
                 (c, r)
             };
-            let ((old, r), (typed, _)) = (set_up(), set_up());
-            let step = 0;
-            (Pair { old, typed, step }, r)
+            let (typed, r) = set_up();
+            let old = (!vectors::replay()).then(|| set_up().0);
+            let (step, digest) = (0, Digest::default());
+            (
+                Pair {
+                    old,
+                    typed,
+                    step,
+                    digest,
+                },
+                r,
+            )
+        }
+
+        /// The machine the steps look at: the old one, or the typed one in a replay.
+        fn view(&mut self) -> &mut Cpu {
+            match &mut self.old {
+                Some(old) => &mut **old,
+                None => &mut *self.typed,
+            }
         }
 
         fn both(&mut self, f: impl Fn(&mut Cpu)) {
-            f(&mut self.old);
+            if let Some(old) = &mut self.old {
+                f(old);
+            }
             f(&mut self.typed);
         }
 
@@ -1342,13 +1352,14 @@ mod tests {
             typed: fn(&mut Cpu),
             args: &[u64],
         ) -> (u64, u64) {
-            let results = (
-                call(&mut self.old, entry, old, args),
-                call(&mut self.typed, entry, typed, args),
-            );
+            let typed_v0 = call(&mut self.typed, entry, typed, args);
+            let Some(old_cpu) = self.old.as_deref_mut() else {
+                return (typed_v0, typed_v0);
+            };
+            let results = (call(old_cpu, entry, old, args), typed_v0);
             for range in heap_memory() {
                 let (a, b) = (
-                    &self.old.bus.ram[range.clone()],
+                    &old_cpu.bus.ram[range.clone()],
                     &self.typed.bus.ram[range.clone()],
                 );
                 if let Some(at) = a.iter().zip(b).position(|(x, y)| x != y) {
@@ -1360,7 +1371,7 @@ mod tests {
                 }
             }
             assert!(
-                self.old.bus.spr == self.typed.bus.spr,
+                old_cpu.bus.spr == self.typed.bus.spr,
                 "step {}: {entry:#x}({args:x?}) scratchpad",
                 self.step
             );
@@ -1376,12 +1387,22 @@ mod tests {
         ) -> u64 {
             let (a, b) = self.call(entry, old, typed, args);
             assert_eq!(a, b, "step {}: {entry:#x}({args:x?}) v0", self.step);
-            a
+            self.digest.u64(b);
+            b
+        }
+
+        /// The typed machine's outcome so far (the values of the compared calls, the RAM
+        /// outside `stack` and the scratchpad), checked against the recorded one.
+        fn outcome(&mut self, seed: u32, stack: std::ops::Range<u32>) {
+            let mut d = std::mem::take(&mut self.digest);
+            d.ram(&self.typed, &[stack]);
+            d.spr(&self.typed);
+            vectors::check_outcome(seed, &d);
         }
     }
 
     fn step(p: &mut Pair, r: &mut Rng, seen: &mut Seen) {
-        let now = blocks(&mut p.old);
+        let now = blocks(p.view());
         let used: Vec<Block> = now.iter().copied().filter(Block::used).collect();
         let in_use: u32 = used.iter().map(|b| b.size).sum();
         // Fill up for a while (allocations then have to evict), then drain to a quarter.
@@ -1431,7 +1452,7 @@ mod tests {
                 a_free_block,
                 &[HEAP as u64, block.index as u64],
             );
-            seen.merges += (blocks(&mut p.old).len() < now.len()) as u32;
+            seen.merges += (blocks(p.view()).len() < now.len()) as u32;
         } else if choice < 14 + frees && !used.is_empty() {
             let size = pick(r, &used).size;
             let (keep_a, keep_b) = (some_owner(r), some_owner(r));
@@ -1455,22 +1476,22 @@ mod tests {
                 return;
             }
             let args = [HEAP, size, owner, keep, r.next_u32() % 100, align as u32].map(u64::from);
-            let ranges = rd(&mut p.old, CALLS);
+            let ranges = rd(p.view(), CALLS);
             let index = p.call_value(ALLOC, s12::f_00366ce0__generated, a_alloc, &args);
-            let after = blocks(&mut p.old);
+            let after = blocks(p.view());
             let block = after
                 .iter()
                 .find(|b| b.index as u64 == index)
                 .expect("the new block is in the address list");
             assert!(block.used() && block.size >= bytes && block.owner == owner);
             seen.splits += (after.len() > now.len()) as u32;
-            seen.evicted_ranges += rd(&mut p.old, CALLS) - ranges;
+            seen.evicted_ranges += rd(p.view(), CALLS) - ranges;
             seen.aligned += align as u32;
         }
     }
 
     /// Thousands of allocations, frees and evictions on one heap, with the heap, the owner
-    /// records and the stats compared after each. `VramHeap_EvictRange` is the generated body on
+    /// records and the stats compared after each. `VramHeap_EvictRange` is its port on
     /// both sides. The node array is in the heap, behind it or in the scratchpad.
     #[test]
     fn long_sequence_matches() {
@@ -1484,8 +1505,11 @@ mod tests {
                 step(&mut p, &mut r, &mut seen);
             }
             let stack = STACK_TOP - 0x1000..STACK_TOP;
-            let differing = ram_diff(&p.old, &p.typed, stack);
-            assert!(differing.is_empty(), "seed {seed}: {differing:#?}");
+            if let Some(old) = &p.old {
+                let differing = ram_diff(old, &p.typed, stack.clone());
+                assert!(differing.is_empty(), "seed {seed}: {differing:#?}");
+            }
+            p.outcome(seed, stack);
         }
         let Seen {
             splits,
@@ -1507,22 +1531,23 @@ mod tests {
     #[test]
     fn split_and_merge_in_the_scratchpad() {
         let (mut p, _) = Pair::new(1, SCRATCHPAD);
-        let nodes = |p: &mut Pair| p.old.bus.spr[..(NODE_COUNT * NODE_BYTES) as usize].to_vec();
+        let nodes = |p: &mut Pair| p.view().bus.spr[..(NODE_COUNT * NODE_BYTES) as usize].to_vec();
         let mut states = vec![nodes(&mut p)];
         let mut indices = Vec::new();
         for (size, left) in [(0x1100, 2), (0x2300, 3)] {
             let args = [HEAP, size, 3, 7, 50, 0].map(u64::from);
             let index = p.call_value(ALLOC, s12::f_00366ce0__generated, a_alloc, &args);
             indices.push(index);
-            assert_eq!(blocks(&mut p.old).len(), left);
+            assert_eq!(blocks(p.view()).len(), left);
             states.push(nodes(&mut p));
         }
         for (index, left) in indices.into_iter().zip([3, 1]) {
             let args = [HEAP as u64, index];
             p.call(FREE, s12::f_003663d8__generated, a_free_block, &args);
-            assert_eq!(blocks(&mut p.old).len(), left);
+            assert_eq!(blocks(p.view()).len(), left);
             states.push(nodes(&mut p));
         }
         assert!(states.windows(2).all(|pair| pair[0] != pair[1]));
+        p.outcome(1, STACK_TOP - 0x1000..STACK_TOP);
     }
 }
