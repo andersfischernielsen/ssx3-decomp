@@ -922,6 +922,23 @@ mod tests {
         );
     }
 
+    /// The leg-IK band words as the typed code documents them (the synthetic image holds hash
+    /// words there): towards 0 the step 0.05 and the lower edge -0.05, towards 1 the upper edge
+    /// 1.05, the step 0.05 and the lower edge 0.95.
+    fn put_leg_ik_constants(c: &mut Cpu) {
+        let gp = c.g[GP][0] as u32;
+        crate::difftest::put_equal_floats(
+            c,
+            &[
+                (gp - LIT_AIR_STEP, 0.05),
+                (gp - LIT_AIR_LOWER, -0.05),
+                (gp - LIT_GROUND_UPPER, 1.05),
+                (gp - LIT_GROUND_STEP, 0.05),
+                (gp - LIT_GROUND_LOWER, 0.95),
+            ],
+        );
+    }
+
     /// Typed only: at 120 and 240 Hz a tick carries `60/rate` of the 0.05 step, so the same
     /// wall-clock time moves the blend the same distance, towards 0 (air animation) and towards
     /// 1; and a blend inside the band of one tick snaps to the target at every rate.
@@ -930,6 +947,7 @@ mod tests {
         let run = |hz: u32, entry: u32, start: f32, ticks: u32| -> f32 {
             let mut c = crate::difftest::fresh();
             let _ = setup_rider(&mut c, 1, 0x5e07_003f_0000 ^ 0x120d91);
+            put_leg_ik_constants(&mut c);
             tick::set_for_test(&mut c, hz);
             c.bus.write32(FX_ENTRY, entry);
             c.bus.write32(RIDER + R_LEG_BLEND, start.to_bits());

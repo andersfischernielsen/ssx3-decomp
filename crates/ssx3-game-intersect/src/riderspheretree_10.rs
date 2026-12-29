@@ -749,7 +749,8 @@ mod tests {
             0
         };
         fake_shell_sort s11 OVERRIDE_0032DA40 f_0032da40__generated |c| {
-            // The keys it is given, then the real sort.
+            // The keys it is given, then the real sort: the port in the slot (the generated body
+            // is not present in a replay, and it walks the image's gap table).
             let (_, at) = next_slot(c);
             let (count, keys) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             c.bus.write32(at, count);
@@ -757,13 +758,13 @@ mod tests {
                 let key = c.bus.read32(keys + 4 * i);
                 c.bus.write32(at + 0x10 + 4 * i, key);
             }
-            ssx3_ee::s11::f_0032da40__generated(c);
+            fall_back(c, prev_cell(fake_shell_sort), ssx3_ee::s11::f_0032da40__generated);
             c.g[V0][0] as u32
         };
     }
 
-    /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool and
-    /// the shell sort's gap table), the stack window zeroed, the call counter reset, then `fix`.
+    /// A scrambled machine at `entry`, the fakes armed, the image loaded (the `.lit4` pool), the
+    /// stack window zeroed, the call counter reset, then `fix`.
     fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
             old,

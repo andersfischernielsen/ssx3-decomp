@@ -1796,13 +1796,16 @@ mod tests {
             },
         );
         // What the old body wrote of VU0 (the test compares all of it, the typed side must
-        // match): VF1..VF8, VF12 and ACC, nothing else, Q and I never.
-        let written = PARENT_VU.load(Ordering::Relaxed);
-        assert_eq!(
-            written,
-            0x1fe | (1 << 12) | VU_ACC,
-            "VU0 registers the old body wrote"
-        );
+        // match): VF1..VF8, VF12 and ACC, nothing else, Q and I never. Only the oracle runs the
+        // old body: a replay (and a record run) has nothing to note.
+        if !crate::difftest::vectors::replay() {
+            let written = PARENT_VU.load(Ordering::Relaxed);
+            assert_eq!(
+                written,
+                0x1fe | (1 << 12) | VU_ACC,
+                "VU0 registers the old body wrote"
+            );
+        }
     }
 
     // --- MultiSplineModifier_v03. ----------------------------------------------------------------
@@ -2105,9 +2108,12 @@ mod tests {
             &nodes_fixture,
             nodes_map,
         );
-        // VF1..VF15 and ACC (the nodes with a spin angle), nothing else, Q and I never.
-        let written = NODES_VU.load(Ordering::Relaxed);
-        assert_eq!(written, 0xfffe | VU_ACC, "VU0 registers the old body wrote");
+        // VF1..VF15 and ACC (the nodes with a spin angle), nothing else, Q and I never. Only the
+        // oracle runs the old body: a replay (and a record run) has nothing to note.
+        if !crate::difftest::vectors::replay() {
+            let written = NODES_VU.load(Ordering::Relaxed);
+            assert_eq!(written, 0xfffe | VU_ACC, "VU0 registers the old body wrote");
+        }
     }
 
     // A node count above the old frame's 256-word distance table, a count that grows past the

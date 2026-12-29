@@ -206,7 +206,8 @@ mod tests {
         (1..=15).chain([18, 20, 21, 22, 23])
     }
 
-    // What the fixtures reached (old side): bit 0 `m == dst`, 1 partial overlap with `m` above
+    // What the fixtures reached (the old side; the typed side in a replay or record run, where
+    // the old body does not run): bit 0 `m == dst`, 1 partial overlap with `m` above
     // `dst`, 2 with `m` below, 3 separate, 4 an unaligned pointer, 5 `self + 0x90` wrapping the
     // low word, 6 `m` through the uncached mirror.
     static SEEN: AtomicU32 = AtomicU32::new(0);
@@ -240,7 +241,7 @@ mod tests {
     // and return registers once it returned.
     fn journaled(c: &mut Cpu, f: fn(&mut Cpu), old: bool) {
         let ra = c.g[RA][0];
-        if old {
+        if old || crate::difftest::vectors::replay() {
             note(c);
         }
         f(c);

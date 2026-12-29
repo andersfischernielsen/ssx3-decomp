@@ -912,6 +912,26 @@ mod tests {
         c.g[A0][0] = sx(THIS);
     }
 
+    /// The `.lit4` constants of `Rider_UpdateIdleLookAnim` (the synthetic image holds hash words
+    /// there): the clock step, the heading's quarter and half turns, the look and glance limits
+    /// and the turn wraps.
+    fn idle_lits() -> [(u32, f32); 12] {
+        [
+            (GAME_GP - LIT_IDLE_STEP, 1.0 / 60.0),
+            (GAME_GP - LIT_HEADING_NEG, -std::f32::consts::FRAC_PI_2),
+            (GAME_GP - LIT_HEADING_POS, std::f32::consts::FRAC_PI_2),
+            (GAME_GP - LIT_TURN_ADD, std::f32::consts::PI),
+            (GAME_GP - LIT_TURN_SUB, std::f32::consts::PI),
+            (GAME_GP - LIT_LOOK_NEAR, 60.0f32.to_radians()),
+            (GAME_GP - LIT_LOOK_BEHIND, 135.0f32.to_radians()),
+            (GAME_GP - LIT_INV_TURN, 1.0 / std::f32::consts::TAU),
+            (GAME_GP - LIT_TURN, std::f32::consts::TAU),
+            (GAME_GP - LIT_GLANCE_LIMIT, 120.0f32.to_radians()),
+            (GAME_GP - LIT_GLANCE_INV_TURN, 1.0 / std::f32::consts::TAU),
+            (GAME_GP - LIT_GLANCE_TURN, std::f32::consts::TAU),
+        ]
+    }
+
     /// `Rider_UpdateIdleLookAnim`. By seed: layer 1 busy (1 in 9: the clock is cleared); the
     /// clock below 1 s after the step (0.0, 0.5, 0.98333) or past it; the velocity row (x, y)
     /// all zero (the heading is `y`; some seeds a negative zero), x zero with y positive or
@@ -926,23 +946,7 @@ mod tests {
     fn rider_update_idle_look_anim_boundary() {
         run(old_idle, new_idle, 0x115d48, 1500, &|c, r, seed| {
             c.pc = 0x0011_5d48;
-            put_floats(
-                c,
-                &[
-                    (GAME_GP - LIT_IDLE_STEP, 1.0 / 60.0),
-                    (GAME_GP - LIT_HEADING_NEG, -std::f32::consts::FRAC_PI_2),
-                    (GAME_GP - LIT_HEADING_POS, std::f32::consts::FRAC_PI_2),
-                    (GAME_GP - LIT_TURN_ADD, std::f32::consts::PI),
-                    (GAME_GP - LIT_TURN_SUB, std::f32::consts::PI),
-                    (GAME_GP - LIT_LOOK_NEAR, 60.0f32.to_radians()),
-                    (GAME_GP - LIT_LOOK_BEHIND, 135.0f32.to_radians()),
-                    (GAME_GP - LIT_INV_TURN, 1.0 / std::f32::consts::TAU),
-                    (GAME_GP - LIT_TURN, std::f32::consts::TAU),
-                    (GAME_GP - LIT_GLANCE_LIMIT, 120.0f32.to_radians()),
-                    (GAME_GP - LIT_GLANCE_INV_TURN, 1.0 / std::f32::consts::TAU),
-                    (GAME_GP - LIT_GLANCE_TURN, std::f32::consts::TAU),
-                ],
-            );
+            put_floats(c, &idle_lits());
             let clock = match seed % 8 {
                 0 => 0.0f32,
                 1 => 0.5,
@@ -982,6 +986,7 @@ mod tests {
             let mut c = crate::difftest::fresh();
             let mut r = Rng(0x5e07_0056_0001);
             elf_image(&mut c);
+            crate::difftest::put_equal_floats(&mut c, &idle_lits());
             c.g[GP][0] = GAME_GP as u64;
             arm(&mut c);
             tick::set_for_test(&mut c, hz);
