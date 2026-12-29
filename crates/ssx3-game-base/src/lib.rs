@@ -54,6 +54,8 @@ pub mod nash;
 pub mod obj_node;
 pub mod object_calls;
 pub mod pathfinder;
+#[cfg(feature = "ee-threads")]
+pub mod ports;
 pub mod profile_bolts;
 pub mod ps2f;
 pub mod qsort;
