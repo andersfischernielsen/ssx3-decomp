@@ -15,8 +15,9 @@
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! register garbage. `SND_StrCat` returns 0 like the old body (it left `v0` at the terminator).
-//! The interrupt disable/enable pair of the SIF queue keeps its `di` / `ei`. The DMA waits let
-//! the clock run and halt after about a second.
+//! The interrupt disable/enable pair of the SIF queue keeps its `di` / `ei`. The SIF queue's
+//! wait for room lets the clock run and halts after about a second. The scratchpad transfers
+//! are plain copies (#411): no DMA channel register is written or polled.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -28,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
+use ssx3_game_base::spr::{from_scratchpad, to_scratchpad};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,8 +125,9 @@ const ENTRY_SIZE: u32 = 16;
 const SY_IOP_DEST: u32 = 0xe8c;
 /// `u16`: the scratchpad block size in bytes (the DMA moves `>> 4` quadwords).
 const SY_SPR_BYTES: u32 = 0x1aae;
-/// The saved DMA channel registers (seven words) and the scratchpad's memory copy.
-const SY_SAVED_REGS: u32 = 0x1b1c;
+/// `u32`: the scratchpad block's memory copy. (The seven words before it, `+0x1b1c`.., held
+/// the DMA channel registers the old save/restore pair kept; nothing else reads them, and the
+/// pair no longer touches them.)
 const SY_SPR_MEM: u32 = 0x1b38;
 
 /// The bus kind bits of an effect flag word.
@@ -132,23 +135,11 @@ const FX_KINDS: u32 = 0x1f8;
 /// `1/127`.
 const INV_127: FpuF32 = FpuF32(0x3c01_0204);
 
-/// The DMA channels' CHCR addresses (toSPR = channel 9, fromSPR = channel 8); MADR (`+0x10`),
-/// QWC (`+0x20`) and SADR (`+0x80`) follow.
-const TO_SPR: u32 = 0x1000_d400;
-const FROM_SPR: u32 = 0x1000_d000;
-const CHCR_STR: u32 = 0x100;
-/// `SND_DmaToSpr`/`FromSpr` flag: wait for the transfer.
+/// `SND_DmaToSpr`/`FromSpr` flag: wait for the transfer (the save/restore pass it; the copies
+/// are complete when they return, so nothing reads it any more).
 const WAIT: u32 = 0x1_0000;
-/// The DMA registers the SPR save/restore moves, in the order of the saved words.
-const SAVED_DMA_REGS: [u32; 7] = [
-    0x1000_d010,
-    0x1000_d080,
-    0x1000_d020,
-    0x1000_d410,
-    0x1000_d430,
-    0x1000_d480,
-    0x1000_d420,
-];
+/// The channel's QWC register is 16 bits wide: a transfer moves `qwc & 0xffff` quadwords.
+const QWC_BITS: u32 = 0xffff;
 /// How many scanlines a wait lets pass before it halts (about a second).
 const WAIT_LINES: u32 = 263 * 60;
 
@@ -216,29 +207,6 @@ fn wait_line(c: &mut Cpu, lines: &mut u32, what: &str) -> R<()> {
     *lines += 1;
     let pc = c.pc;
     pass_scanline(c, At::Head(pc));
-    Ok(())
-}
-
-/// Wait until the start bit of the DMA channel's CHCR clears.
-fn dma_wait(c: &mut Cpu, chan: u32) -> R<()> {
-    let mut lines = 0;
-    while c.lw(chan) as u32 & CHCR_STR != 0 {
-        wait_line(c, &mut lines, "SND DMA wait: the channel stays busy")?;
-    }
-    Ok(())
-}
-
-/// Wait for the channel to be idle, set its address registers and start it; with [`WAIT`] in
-/// `flags` wait for the end.
-fn dma_start(c: &mut Cpu, chan: u32, madr: u32, sadr: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_wait(c, chan)?;
-    wr32(c, chan + 0x10, madr);
-    wr32(c, chan + 0x80, sadr);
-    wr32(c, chan + 0x20, qwc);
-    wr32(c, chan, CHCR_STR);
-    if flags & WAIT != 0 {
-        dma_wait(c, chan)?;
-    }
     Ok(())
 }
 
@@ -531,25 +499,26 @@ pub fn str_cat(c: &mut Cpu, dst: u32, src: u32) -> u32 {
 
 // --- Scratchpad DMA. ---------------------------------------------------------------------------
 
-/// `void SND_DmaToSpr(mem, spr, qwc, flags)` (0x3c4978): copy `qwc` quadwords to the scratchpad
-/// on channel 9; `flags & 0x10000` waits for the end.
-pub fn dma_to_spr(c: &mut Cpu, mem: u32, spr: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_start(c, TO_SPR, mem, spr, qwc, flags)
+/// `void SND_DmaToSpr(mem, spr, qwc, flags)` (0x3c4978): copy `qwc` quadwords from `mem` into
+/// the scratchpad at `spr`, what channel 9's normal-mode transfer did, as a plain copy. The old
+/// body waited for the channel to go idle, wrote MADR/SADR/QWC/CHCR and, with `flags &
+/// 0x10000`, waited for the end: the copy is complete when this returns, so `flags` has nothing
+/// left to select.
+pub fn dma_to_spr(c: &mut Cpu, mem: u32, spr: u32, qwc: u32) {
+    to_scratchpad(c, mem, spr, qwc & QWC_BITS);
 }
 
-/// `void SND_DmaFromSpr(spr, mem, qwc, flags)` (0x3c4a38): the same from the scratchpad to
-/// memory on channel 8.
-pub fn dma_from_spr(c: &mut Cpu, spr: u32, mem: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_start(c, FROM_SPR, mem, spr, qwc, flags)
+/// `void SND_DmaFromSpr(spr, mem, qwc, flags)` (0x3c4a38): the same from the scratchpad at
+/// `spr` to `mem` (channel 8).
+pub fn dma_from_spr(c: &mut Cpu, spr: u32, mem: u32, qwc: u32) {
+    from_scratchpad(c, spr, mem, qwc & QWC_BITS);
 }
 
-/// `void SND_SaveSprDma(void)` (0x3c09b8): save the seven DMA channel registers into the sync
-/// block (`+0x1b1c`..), then copy the sound scratchpad block out to memory and wait.
+/// `void SND_SaveSprDma(void)` (0x3c09b8): copy the sound scratchpad block out to memory. The
+/// old body first saved seven channel 8/9 registers (MADR/SADR/QWC, ch9 TADR) into the sync
+/// block (`+0x1b1c`..) for its restore to put back; every scratchpad transfer is a plain copy
+/// now (#411), so there is no channel state to keep, and only the pair read those words.
 pub fn save_spr_dma(c: &mut Cpu) -> R<()> {
-    for (i, reg) in SAVED_DMA_REGS.into_iter().enumerate() {
-        let v = rd32(c, reg);
-        wr32(c, SYNC + SY_SAVED_REGS + 4 * i as u32, v);
-    }
     let spr = read_set(c, |s| s.fast_ram_addr);
     let mem = rd32(c, SYNC + SY_SPR_MEM);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
@@ -557,17 +526,14 @@ pub fn save_spr_dma(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
-/// `void SND_RestoreSprDma(void)` (0x3c0a60): copy the sound scratchpad block back in (and
-/// wait), then put the saved DMA channel registers back.
+/// `void SND_RestoreSprDma(void)` (0x3c0a60): copy the sound scratchpad block back in. The old
+/// body then wrote the saved channel registers back; there are none to restore (see
+/// [`save_spr_dma`]).
 pub fn restore_spr_dma(c: &mut Cpu) -> R<()> {
     let spr = read_set(c, |s| s.fast_ram_addr);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
     let mem = rd32(c, SYNC + SY_SPR_MEM);
     gcall(c, DMA_TO_SPR, [mem, spr, qwc, WAIT])?;
-    for (i, reg) in SAVED_DMA_REGS.into_iter().enumerate() {
-        let v = rd32(c, SYNC + SY_SAVED_REGS + 4 * i as u32);
-        wr32(c, reg, v);
-    }
     Ok(())
 }
 
@@ -840,15 +806,13 @@ fn a_str_cat(c: &mut Cpu) {
 }
 
 fn a_dma_to_spr(c: &mut Cpu) {
-    if dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)).is_ok() {
-        ret(c);
-    }
+    dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
 }
 
 fn a_dma_from_spr(c: &mut Cpu) {
-    if dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)).is_ok() {
-        ret(c);
-    }
+    dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
 }
 
 fn a_save_spr_dma(c: &mut Cpu) {
@@ -929,7 +893,7 @@ mod tests {
 
     const SEEDS: u32 = 300;
     const DMA_SEEDS: u32 = 40;
-    /// Where the wrappers store `v0` and the DMA registers.
+    /// Where the wrappers store `v0`.
     const RES: u32 = DATA + 0x9100;
     const SPR_COPY: u32 = DATA + 0x80000;
     const SPR: u32 = 0x7000_0000;
@@ -982,6 +946,18 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_skipping(old, typed, entry, seeds, &[], fix);
+    }
+
+    /// [`run`] with RAM ranges left out of the comparison.
+    fn run_skipping(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        skip: &[std::ops::Range<u32>],
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -992,7 +968,7 @@ mod tests {
                 fix(c, &mut r, seed);
             },
             fakes::kernel_map,
-            &[],
+            skip,
         );
     }
 
@@ -1443,15 +1419,14 @@ mod tests {
 
     // --- Scratchpad DMA. -----------------------------------------------------------------------
 
-    /// What the DMA left behind: the channel registers and the scratchpad, copied into RAM.
+    /// The CHCR registers of channel 9 (to the scratchpad) and 8 (from it): the fixture leaves
+    /// them idle so the old body's waits end.
+    const CH9_CHCR: u32 = 0x1000_d400;
+    const CH8_CHCR: u32 = 0x1000_d000;
+
+    /// What the transfer left in the scratchpad, copied into RAM (the channel registers are not
+    /// outputs any more: the typed copy writes none).
     fn snapshot(c: &mut Cpu) {
-        for (i, reg) in [0x10u32, 0x20, 0x80, 0].into_iter().enumerate() {
-            for (j, chan) in [TO_SPR, FROM_SPR].into_iter().enumerate() {
-                let v = c.bus.read32(chan + reg);
-                c.bus
-                    .write32(RES + 0x10 + 0x10 * j as u32 + 4 * i as u32, v);
-            }
-        }
         for k in 0..0x1000u32 {
             let v = c.bus.read32(SPR + 4 * k);
             c.bus.write32(SPR_COPY + 4 * k, v);
@@ -1479,17 +1454,22 @@ mod tests {
     }
 
     fn dma_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, mem_first: bool) {
-        c.bus.write32(TO_SPR, 0);
-        c.bus.write32(FROM_SPR, 0);
+        c.bus.write32(CH9_CHCR, 0);
+        c.bus.write32(CH8_CHCR, 0);
         fill(c, r, DATA + 0x4000, 0x400);
         for k in 0..0x1000u32 {
             let v = r.next_u32();
             c.bus.write32(SPR + 4 * k, v);
         }
-        let mem = DATA + 0x4000 + 0x100 * (seed % 8);
-        let spr = ((seed * 16) % 0x3000) | if seed % 3 == 0 { SPR } else { 0 };
+        let mem = DATA + 0x4000 + 0x100 * (seed % 8) + 4 * (seed % 4);
+        let base = if seed % 7 == 6 {
+            0x3fe0
+        } else {
+            (seed * 16) % 0x3000
+        };
+        let spr = base | (seed % 3) * 4 | if seed % 3 == 0 { SPR } else { 0 };
         let flags = (r.next_u32() & !WAIT) | if seed % 2 == 0 { WAIT } else { 0 };
-        let qwc = seed % 5;
+        let qwc = [0, 1, 2, 3, 4, 0x1_0003][seed as usize % 6];
         if mem_first {
             args(c, &[mem, spr, qwc, flags]);
         } else {
@@ -1497,10 +1477,12 @@ mod tests {
         }
     }
 
+    /// The test machine runs the real DMA model, so the old body's register writes do the copy.
     /// Both flag settings (wait or not), the SPR address with and without the 0x70000000 bit,
-    /// zero to four quadwords; the channel idle (the hardware model finishes at once, so the
-    /// "channel busy at entry" branch is not reachable). The channel registers and the
-    /// scratchpad are compared through RAM.
+    /// with low bits set, and at 0x3fe0 (the copy wraps at 16 KiB); memory addresses not
+    /// quadword aligned; zero to four quadwords and 0x10003 (QWC keeps 16 bits); the channel
+    /// idle (the model finishes at once, so the "channel busy at entry" wait does not loop).
+    /// RAM and the scratchpad (copied into RAM) are compared.
     #[test]
     fn dma_to_spr_boundary() {
         run(
@@ -1523,15 +1505,33 @@ mod tests {
         );
     }
 
-    /// Random DMA channel registers, the block size and pointers in the state, the DMA call
-    /// itself faked (its arguments are compared): the saved words land in the sync block.
+    /// The channel 8/9 registers the old save/restore pair kept, in the order of the saved
+    /// words at `SYNC + SY_SAVED_REGS`.
+    const SAVED_DMA_REGS: [u32; 7] = [
+        0x1000_d010,
+        0x1000_d080,
+        0x1000_d020,
+        0x1000_d410,
+        0x1000_d430,
+        0x1000_d480,
+        0x1000_d420,
+    ];
+    const SY_SAVED_REGS: u32 = 0x1b1c;
+
+    /// Random channel registers (the old body copies them; they are hardware state, not an
+    /// output), the block size and pointers in the state, the DMA call itself faked (its
+    /// arguments are compared). RAM is compared except the seven saved-register words
+    /// (`SYNC + 0x1b1c..0x1b38`): the old body copies the channel registers there, the typed
+    /// one keeps no channel state, and only `SND_RestoreSprDma` read those words.
     #[test]
     fn save_spr_dma_boundary() {
-        run(
+        let saved = SYNC + SY_SAVED_REGS..SYNC + SY_SPR_MEM;
+        run_skipping(
             ssx3_ee::s13::f_003c09b8__generated,
             a_save_spr_dma,
             0x003c_09b8,
             SEEDS,
+            &[saved],
             &|c, r, _| {
                 arm(c);
                 fill(c, r, SYNC + 0x1a00, 0x200 / 4);
@@ -1545,33 +1545,24 @@ mod tests {
         );
     }
 
-    fn restore_snapshot(c: &mut Cpu) {
-        for (i, reg) in SAVED_DMA_REGS.into_iter().enumerate() {
-            let v = c.bus.read32(reg);
-            c.bus.write32(RES + 0x40 + 4 * i as u32, v);
-        }
-    }
-
-    fn restore_old(c: &mut Cpu) {
-        ssx3_ee::s13::f_003c0a60__generated(c);
-        restore_snapshot(c);
-    }
-
-    fn restore_new(c: &mut Cpu) {
-        a_restore_spr_dma(c);
-        restore_snapshot(c);
-    }
-
-    /// The saved words go back to the registers (read back through RAM), after the faked DMA
-    /// call.
+    /// The faked DMA call's arguments and all of RAM are compared. No longer compared: the
+    /// seven channel 8/9 registers the old body writes back from the sync block after the call
+    /// (they were read back through RAM before). They are hardware state no transfer uses any
+    /// more, and none of them is a CHCR, so the old writes start no DMA and leave RAM alone.
     #[test]
     fn restore_spr_dma_boundary() {
-        run(restore_old, restore_new, 0x003c_0a60, SEEDS, &|c, r, _| {
-            arm(c);
-            fill(c, r, SYNC + 0x1a00, 0x200 / 4);
-            let ptr = r.next_u32();
-            put32(c, SPR_BUF_PTR, ptr);
-        });
+        run(
+            ssx3_ee::s13::f_003c0a60__generated,
+            a_restore_spr_dma,
+            0x003c_0a60,
+            SEEDS,
+            &|c, r, _| {
+                arm(c);
+                fill(c, r, SYNC + 0x1a00, 0x200 / 4);
+                let ptr = r.next_u32();
+                put32(c, SPR_BUF_PTR, ptr);
+            },
+        );
     }
 
     // --- SIF DMA queue. ------------------------------------------------------------------------
