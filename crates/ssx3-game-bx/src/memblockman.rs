@@ -18,9 +18,10 @@
 //! loops of `ssx_LoadIopModule` and `ssx_IopReboot` let a scanline pass per round and deliver
 //! due events (`wait_round`), halting after about a second of rounds.
 //!
-//! Floats: `VU0_SetSignedUnitVector` only moves raw float bits (`lwc1`/`swc1`/`neg` sign
-//! flip) and performs the VU0 multiply on the model (`lhs * rhs`, VF1/VF2 restored) so the VU0
-//! MAC flags are the same; no FPU arithmetic is used. Not reproduced on purpose: cycle charges,
+//! VU0: `VU0_SetSignedUnitVector` existed only to recreate the MAC flags by a multiply whose
+//! registers it restores, so with the flags not kept (#410) it leaves VU0 as it was.
+//! `VU0_SaveContext` reads the register file (its job) and copies ACC into VF1 as the old
+//! `vmaddx` did, in VU float math. Not reproduced on purpose: cycle charges,
 //! stack frames and saved registers of the old bodies, stale argument registers for callees that do not read them (`a1` of the FPU-saved handler
 //! call, `a1`/`a2` of `cExecutionMan_halt`'s slot handler), the `t0`/`t1` leftovers of
 //! `VU0_SaveContext`, and event back-edge delivery in native code other than `wait_round`.
@@ -33,7 +34,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, X};
+use ssx3_game_base::ps2f::{Vec4, VuF32, madd4, vu0_scratch};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -124,11 +125,6 @@ const GP_TRAY_OPENED: u32 = 0xde0;
 /// `CDVD_state[0]` (`0x520000 - 0x63c0`): the CD status bits (mask 6 = re-mount).
 const CD_STATUS: u32 = 0x0051_9c40;
 const CD_REMOUNT_BITS: u32 = 6;
-
-/// The VU0 flag probe's constant tables (`gp - 0x2ee0` / `gp - 0x2edc`) and 1.0f.
-const GP_VU_SMALL: u32 = 0x2ee0;
-const GP_VU_LARGE: u32 = 0x2edc;
-const ONE_F32: u32 = 0x3f80_0000;
 
 /// `ssx_GetModulesDir`: `sprintf(out, "%sDATA\\MODULES\\", "cdrom0:")`.
 const STR_MODULES_FMT: u32 = 0x0048_d9d8;
@@ -391,45 +387,16 @@ fn a_mem_report_pool_stats(c: &mut Cpu) {
 
 // --- 8. VU0_SetSignedUnitVector. ----------------------------------------------------------------
 
-/// `void VU0_SetSignedUnitVector(int flags, float* out)` (0x31a268): recreate a saved VU0 MAC
-/// flag value by multiplying two float4 vectors built from `flags` bits (0x8800/0x8 choose
-/// the component, 0x80 its sign), restoring VF1/VF2 around the multiply.
-pub fn vu0_set_signed_unit_vector(c: &mut Cpu, flags: u32) {
-    let gp = c.g[GP][0] as u32;
-    let mut lhs = [0u32; 4];
-    let mut rhs = [0u32; 4];
-    let mut f = flags;
-    for i in 0..4 {
-        let hi = f & 0x8800 != 0;
-        let bit3 = f & 0x8 != 0;
-        let comp = if hi {
-            if bit3 {
-                c.bus.read32(gp.wrapping_sub(GP_VU_SMALL))
-            } else {
-                c.bus.read32(gp.wrapping_sub(GP_VU_LARGE))
-            }
-        } else if bit3 {
-            0
-        } else {
-            ONE_F32
-        };
-        let positive = f & 0x80 == 0;
-        lhs[i] = comp;
-        rhs[i] = if positive { comp } else { comp ^ 0x8000_0000 };
-        f <<= 1;
-    }
-    let saved1 = c.bus.plat.vf(1);
-    let saved2 = c.bus.plat.vf(2);
-    c.bus.plat.set_vf(1, lhs);
-    c.bus.plat.set_vf(2, rhs);
-    c.vu0().mul(0b1111, 1, 1, Src::Vec(2));
-    c.bus.plat.set_vf(1, saved1);
-    c.bus.plat.set_vf(2, saved2);
-    c.vu0().vnop();
-}
+/// `void VU0_SetSignedUnitVector(int flags, float* out)` (0x31a268): the old body recreated a
+/// saved VU0 MAC flag value by multiplying two float4 vectors built from `flags` (0x8800/0x8
+/// chose each component from the constants at `gp - 0x2ee0`/`gp - 0x2edc` or 0/1, 0x80 its
+/// sign) in VF1/VF2, then restored VF1/VF2. The product was discarded, so its only effect was
+/// the MAC and status flags, which the typed VU0 code no longer keeps (#410): nothing is left
+/// to do, and VU0 stays as the caller left it.
+pub fn vu0_set_signed_unit_vector() {}
 
 fn a_vu0_set_signed_unit_vector(c: &mut Cpu) {
-    vu0_set_signed_unit_vector(c, arg(c, 0));
+    vu0_set_signed_unit_vector();
     ret(c);
 }
 
@@ -999,30 +966,38 @@ fn a_ssx_iop_reboot(c: &mut Cpu) {
 
 /// `VU0_SaveContext(ctx)` (0x0031a308): stores VU0 into a context record: the control words
 /// vi17 (+0x200), vi16 (+0x204), vi22 (+0x208) and vi18 (+0x20c), and vf1..vf31 at
-/// +0x00..+0x1e0 (vf1 again at +0x1f0, after the final madd).
+/// +0x00..+0x1e0. Then ACC goes through VF1 (`vmaddx.xyzw vf1, vf0, vf0x`: ACC + VF0 * 0, lane by
+/// lane) into +0x1f0, and VF1 keeps that copy (the residue). The old `vwaitq` before reading Q
+/// had nothing to wait for: macro ops and `vcallms` leave no Q pending.
 pub fn vu0_save_context(c: &mut Cpu, ctx: u32) {
-    let mac = c.bus.plat.read_ctrl(17);
-    c.sqc2(1, ctx);
-    c.sqc2(2, ctx.wrapping_add(0x10));
+    let store = |c: &mut Cpu, vf: usize, at: u32| {
+        let v = vu0_scratch::vf(c, vf).to_bits();
+        c.bus.write128(at, v);
+    };
+    let mac = vu0_scratch::vi(c, 17);
+    store(c, 1, ctx);
+    store(c, 2, ctx.wrapping_add(0x10));
     c.sw(ctx.wrapping_add(0x200), mac as u64);
-    c.sqc2(3, ctx.wrapping_add(0x20));
-    c.sqc2(4, ctx.wrapping_add(0x30));
-    let status = c.bus.plat.read_ctrl(16);
-    c.sqc2(5, ctx.wrapping_add(0x40));
-    c.sqc2(6, ctx.wrapping_add(0x50));
+    store(c, 3, ctx.wrapping_add(0x20));
+    store(c, 4, ctx.wrapping_add(0x30));
+    let status = vu0_scratch::vi(c, 16);
+    store(c, 5, ctx.wrapping_add(0x40));
+    store(c, 6, ctx.wrapping_add(0x50));
     c.sw(ctx.wrapping_add(0x204), status as u64);
-    c.vu0().waitq();
-    let q = c.bus.plat.read_ctrl(22);
+    let q = vu0_scratch::vi(c, 22);
     c.sw(ctx.wrapping_add(0x208), q as u64);
-    let clip = c.bus.plat.read_ctrl(18);
+    let clip = vu0_scratch::vi(c, 18);
     c.sw(ctx.wrapping_add(0x20c), clip as u64);
-    c.sqc2(7, ctx.wrapping_add(0x60));
-    c.sqc2(8, ctx.wrapping_add(0x70));
-    c.vu0().madd(0b1111, 1, 0, Src::Bc(0, X));
+    store(c, 7, ctx.wrapping_add(0x60));
+    store(c, 8, ctx.wrapping_add(0x70));
+    let acc = vu0_scratch::acc(c);
+    let vf0 = [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
+    let [x, y, z, w] = madd4([acc.x, acc.y, acc.z, acc.w], vf0, [vf0[0]; 4]);
+    vu0_scratch::set_vf(c, 1, 0b1111, Vec4 { x, y, z, w });
     for vf in 9..=31u32 {
-        c.sqc2(vf as usize, ctx.wrapping_add(0x10 * (vf - 1)));
+        store(c, vf as usize, ctx.wrapping_add(0x10 * (vf - 1)));
     }
-    c.sqc2(1, ctx.wrapping_add(0x1f0));
+    store(c, 1, ctx.wrapping_add(0x1f0));
 }
 
 fn a_vu0_save_context(c: &mut Cpu) {
@@ -1120,6 +1095,11 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    /// The VU0 flag probe's constant tables (`gp - 0x2ee0` / `gp - 0x2edc`), which the old
+    /// `VU0_SetSignedUnitVector` read.
+    const GP_VU_SMALL: u32 = 0x2ee0;
+    const GP_VU_LARGE: u32 = 0x2edc;
 
     /// The gate word and magic of this unit (`target/gate/native/n29/gates.tsv`, `memblockman`).
     const GATE: u32 = DATA + 0x4280;
@@ -1653,10 +1633,9 @@ mod tests {
 
     // --- 8. VU0_SetSignedUnitVector. --------------------------------------------------------
     // Leaf: the flags bits 0x8800/0x8 (component source), 0x80 (sign) and their four shifted
-    // components; fixed and random patterns.
-    //
-    // Not compared by the boundary oracle: the VU0 VF1/VF2 restore and MAC flag update (the old
-    // and typed bodies execute the same VU0 multiply on the same values).
+    // components; fixed and random patterns. The old body restores VF1/VF2, so the VF registers,
+    // ACC and Q compare equal; the MAC/status flags of its multiply are not kept (compared
+    // softly).
 
     pair_void!(
         old_vu0_set_signed_unit_vector,

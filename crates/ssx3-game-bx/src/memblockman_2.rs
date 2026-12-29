@@ -4,21 +4,22 @@
 //!
 //! `VU0_RestoreContext` keeps the context record at its guest layout (`vf1..vf31` in 16-byte
 //! slots at `+0x00..+0x1e0`, `vf1` again at `+0x1f0`, then the control words at `+0x200..`);
-//! the restore sequence issues the same `lqc2`/`ctc2`/`adda` operations and calls
+//! the restore writes the VU0 registers in the old `lqc2`/`ctc2` order (ACC from the saved
+//! `vf1` copy as the old `vaddax` computed it, in VU float math) and calls
 //! `VU0_SetSignedUnitVector` by address (`gcall`, same unit but still a guest call) so the call
-//! log matches the old body's. The two leaves are register-free.
+//! log matches the old body's; the registers written before that call are in place when it runs.
+//! The two leaves are register-free.
 //!
 //! Not reproduced on purpose: cycle charges, the old `VU0_RestoreContext` stack frame and its
 //! saved `s0`/`ra`, the stale argument registers passed on to `VU0_SetSignedUnitVector` (it
-//! reads only `a0`), and incidental dead GPR leftovers. The VU0 VF/ACC/control state is
-//! restored as the old body did, but the boundary oracle does not compare it. Kernel services:
-//! none.
+//! reads only `a0`), incidental dead GPR leftovers, and the MAC/status flags the old `vaddax`
+//! set before the status word is restored. Kernel services: none.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::cpu::{Cpu, reg::RA};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, X};
+use ssx3_game_base::ps2f::{Vec4, VuF32, add4, vu0_scratch};
 
 type R<T> = Result<T, Unwound>;
 
@@ -40,10 +41,9 @@ const CTX_STATUS: u32 = 0x204;
 const CTX_Q: u32 = 0x208;
 const CTX_CLIP: u32 = 0x20c;
 
-/// VU0 control-register numbers for `ctc2`/`write_ctrl`.
+/// VU0 control-register numbers for `ctc2`.
 const VU0_CTRL_STATUS: u32 = 16; // vi16
 const VU0_CTRL_CLIP: u32 = 18; // vi18
-const VU0_CTRL_Q: u32 = 22; // vi22
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -55,6 +55,19 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn ctx_vf(ctx: u32, vf: usize) -> u32 {
     ctx.wrapping_add(CTX_VF_STRIDE * (vf as u32 - 1))
+}
+
+/// The quadword at `at` (the old `lqc2`'s load).
+fn read_vec(c: &mut Cpu, at: u32) -> Vec4 {
+    Vec4::from_bits(c.bus.read128(at))
+}
+
+/// Load VF registers `regs` from their slots of the context record.
+fn load_vfs(c: &mut Cpu, ctx: u32, regs: std::ops::RangeInclusive<usize>) {
+    for vf in regs {
+        let v = read_vec(c, ctx_vf(ctx, vf));
+        vu0_scratch::set_vf(c, vf, 0b1111, v);
+    }
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -72,27 +85,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// then `vf7..vf12`, read vi16/status from `+0x204`, `vf13..vf14`, write vi16, and `vf15..vf31`.
 pub fn vu0_restore_context(c: &mut Cpu, ctx: u32) -> R<()> {
     let q = rd32(c, ctx.wrapping_add(CTX_Q));
-    c.bus.plat.write_ctrl(VU0_CTRL_Q, q);
+    vu0_scratch::set_q(c, VuF32(q));
     let clip = rd32(c, ctx.wrapping_add(CTX_CLIP));
-    c.bus.plat.write_ctrl(VU0_CTRL_CLIP, clip);
-    c.lqc2(1, ctx.wrapping_add(CTX_VF1_COPY));
-    c.vu0().adda(0b1111, 1, Src::Bc(0, X));
-    for vf in 1..=6usize {
-        c.lqc2(vf, ctx_vf(ctx, vf));
-    }
+    vu0_scratch::set_vi(c, VU0_CTRL_CLIP, clip);
+    // `vaddx.xyzw ACC, vf1, vf0x`: the saved copy plus 0, lane by lane. VF1 is reloaded next.
+    let copy = read_vec(c, ctx.wrapping_add(CTX_VF1_COPY));
+    let [x, y, z, w] = add4([copy.x, copy.y, copy.z, copy.w], [VuF32::ZERO; 4]);
+    vu0_scratch::set_acc(c, 0b1111, Vec4 { x, y, z, w });
+    load_vfs(c, ctx, 1..=6);
     let mac = rd32(c, ctx.wrapping_add(CTX_MAC));
     gcall(c, VU0_SET_SIGNED_UNIT_VECTOR, [mac])?;
-    for vf in 7..=12usize {
-        c.lqc2(vf, ctx_vf(ctx, vf));
-    }
+    load_vfs(c, ctx, 7..=12);
     let status = rd32(c, ctx.wrapping_add(CTX_STATUS));
-    for vf in 13..=14usize {
-        c.lqc2(vf, ctx_vf(ctx, vf));
-    }
-    c.bus.plat.write_ctrl(VU0_CTRL_STATUS, status);
-    for vf in 15..=31usize {
-        c.lqc2(vf, ctx_vf(ctx, vf));
-    }
+    load_vfs(c, ctx, 13..=14);
+    vu0_scratch::set_vi(c, VU0_CTRL_STATUS, status);
+    load_vfs(c, ctx, 15..=31);
     Ok(())
 }
 
@@ -205,9 +212,8 @@ mod tests {
     // --- 1. VU0_RestoreContext. -------------------------------------------------------------
     // Straight line: one call to VU0_SetSignedUnitVector (0x31a268) with the context's MAC
     // flags at +0x200; no branches in this body (the real generated callee's flag-bit branches
-    // are reached by the random flags). The VU0 VF/ACC/control state is not compared by the
-    // oracle: the old and typed bodies execute the same lqc2/ctc2/adaa operations on the same
-    // context record.
+    // are reached by the random flags). The harness compares VF1..VF31, ACC, Q, clip and the
+    // VI registers bit for bit; the MAC/status flags softly (the old `vaddax` sets them).
 
     pair_void!(
         old_vu0_restore_context,

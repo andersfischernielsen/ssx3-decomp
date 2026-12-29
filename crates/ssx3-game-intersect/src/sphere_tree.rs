@@ -3,11 +3,10 @@
 
 use crate::abi;
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, add4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, Vu0};
 use ssx3_game_animation::animmodel::record;
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
@@ -133,19 +132,21 @@ fn a_sphere_tree_get_radius(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Add all four lanes on VU0. Context saves observe both operands and the
-/// sum, as well as status and the read-only MAC flags.
-fn add_position(vu: &mut dyn Vu0, base: Vec4, delta: Vec4) -> Vec4 {
-    vu.set_vf(3, [base.x.0, base.y.0, base.z.0, base.w.0]);
-    vu.set_vf(4, [delta.x.0, delta.y.0, delta.z.0, delta.w.0]);
-    vu.add(0b1111, 5, 3, Src::Vec(4));
-    let [x, y, z, w] = vu.vf(5);
-    Vec4 {
-        x: VuF32(x),
-        y: VuF32(y),
-        z: VuF32(z),
-        w: VuF32(w),
-    }
+/// All four lanes added in VU float math (the old `vadd.xyzw vf5, vf3, vf4`).
+fn add_position(base: Vec4, delta: Vec4) -> Vec4 {
+    let [x, y, z, w] = add4(
+        [base.x, base.y, base.z, base.w],
+        [delta.x, delta.y, delta.z, delta.w],
+    );
+    Vec4 { x, y, z, w }
+}
+
+/// What the old addition left in VU0: the operands in VF3 and VF4, the sum in VF5. Context
+/// saves see them. (The MAC and status flags it set are not kept.)
+fn leave_add(c: &mut Cpu, base: Vec4, delta: Vec4, sum: Vec4) {
+    vu0_scratch::set_vf(c, 3, 0b1111, base);
+    vu0_scratch::set_vf(c, 4, 0b1111, delta);
+    vu0_scratch::set_vf(c, 5, 0b1111, sum);
 }
 
 fn sphere_tree_set_position(c: &mut Cpu, tree: Addr, input: Addr) -> Vec4 {
@@ -158,7 +159,8 @@ fn sphere_tree_set_position(c: &mut Cpu, tree: Addr, input: Addr) -> Vec4 {
         w: VuF32::ONE,
     };
     let position = input.read_vec4(c);
-    let sum = add_position(c.vu0(), offset, position);
+    let sum = add_position(offset, position);
+    leave_add(c, offset, position, sum);
     tree.off(POSITION).write_vec4(c, sum);
     sum
 }
@@ -175,7 +177,8 @@ fn sphere_tree_translate(c: &mut Cpu, tree: Addr, delta: Addr) {
     let position = tree.off(POSITION);
     let current = position.read_vec4(c);
     let movement = delta.read_vec4(c);
-    let sum = add_position(c.vu0(), current, movement);
+    let sum = add_position(current, movement);
+    leave_add(c, current, movement, sum);
     position.write_vec4(c, sum);
 }
 
@@ -216,6 +219,7 @@ mod tests {
     use crate::difftest::{self, DATA, Rng, fakes};
     use crate::ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, SP};
+    use ssx3_ee_rt::vu0::Src;
 
     const TREE: u32 = DATA + 0x32_9940;
     const TRANSFORMS: u32 = TREE + 0x200;
@@ -261,7 +265,12 @@ mod tests {
         }
         let acc = c.vu0().acc();
         difftest::put_words(c, JOURNAL + 0x300, &acc);
+        // The typed additions do not keep the MAC, status and clip flags (16..=18).
+        let typed_vu = matches!(entry, 0x0032_c5e0 | 0x0032_c630);
         for reg in (1..=23).chain([27]) {
+            if typed_vu && (16..=18).contains(&reg) {
+                continue;
+            }
             let bits = c.vu0().read_ctrl(reg);
             c.bus.write32(JOURNAL + 0x310 + 4 * reg, bits);
         }

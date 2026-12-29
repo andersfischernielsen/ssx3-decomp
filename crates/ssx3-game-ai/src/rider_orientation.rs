@@ -1,18 +1,19 @@
 //! Rider orientation and the world transform in `src/ai/rider.cpp`.
 //!
-//! The quaternion and matrix helpers take and return vectors. Their arithmetic runs on
-//! VU0 because context saves expose the accumulator, untouched lanes and flags, including
-//! the read-only MAC register. The half-angle and axis products use COP1 arithmetic.
+//! The quaternion and matrix helpers take and return vectors. Their arithmetic is VU float
+//! math in the old macro order; afterwards the functions write the VF registers, ACC and Q the
+//! old bodies left in VU0 (`vu0_scratch`), which context saves expose. The MAC and status flags
+//! are not kept. The half-angle and axis products use COP1 arithmetic.
 
 use crate::abi;
 use crate::call::{Flow, gcall};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_bx::matrix_math::{dot4, quat_product};
 
 const WORLD_MATRIX: u32 = 0x1a0;
 /// The rider's `ground_normal`: the axis most callers pass.
@@ -30,71 +31,109 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 
 const XYZ: u8 = 0b1110;
 const XYZW: u8 = 0b1111;
+/// `VF0.w`, the 1 the macro code adds and multiplies by (`VF0 = (0, 0, 0, 1)`).
+const ONE: VuF32 = VuF32::ONE;
 
-fn lanes(v: Vec4) -> [u32; 4] {
-    [v.x.0, v.y.0, v.z.0, v.w.0]
+type Lanes = [VuF32; 4];
+
+fn lanes(v: Vec4) -> Lanes {
+    [v.x, v.y, v.z, v.w]
 }
 
-fn vector([x, y, z, w]: [u32; 4]) -> Vec4 {
-    Vec4 {
-        x: VuF32(x),
-        y: VuF32(y),
-        z: VuF32(z),
-        w: VuF32(w),
+fn vector([x, y, z, w]: Lanes) -> Vec4 {
+    Vec4 { x, y, z, w }
+}
+
+/// q / |q| as the old block computed it: `dot4(q, q)` (the length includes w), then
+/// `vrsqrt Q, vf0w, vf4x` (also for zero) and `q * Q`. Of the registers on the way only Q
+/// outlives the basis that follows.
+struct Normalized {
+    q: VuF32,
+    unit: Lanes,
+}
+
+fn normalize(q: Lanes) -> Normalized {
+    let rsqrt = VuF32::rsqrt(ONE, dot4(q, q).vf4[0]);
+    Normalized {
+        q: rsqrt,
+        unit: mul4(q, [rsqrt; 4]),
     }
 }
 
-/// q / |q|. The length includes w and the reciprocal square root also runs for zero.
-fn normalize(vu: &mut dyn Vu0, q: Vec4) -> Vec4 {
-    vu.set_vf(3, lanes(q));
-    vu.add(0b1000, 6, 0, Src::Bc(0, W));
-    vu.mul(XYZW, 4, 3, Src::Vec(3));
-    vu.adda(0b1000, 4, Src::Bc(4, Y));
-    vu.madda(0b1000, 6, Src::Bc(4, Z));
-    vu.madd(0b1000, 4, 6, Src::Bc(4, W));
-    vu.rsqrt(0, W, 4, X);
-    vu.waitq();
-    vu.mul(XYZW, 5, 3, Src::Q);
-    vector(vu.vf(5))
+/// Rotation rows from the unit quaternion, and what the old block left on the way: `twice`
+/// is `q + q` (VF5.xyz), `squares` the doubled squares (VF6), `with_w` the doubled products
+/// with w (VF7), `mixed` twice (yz, zx, xy) (VF8, `vopmula` plus `0 * 0`, which keeps the adds
+/// of +0 for −0) and `acc` ACC.xyz after the last row entry.
+struct Basis {
+    twice: [VuF32; 3],
+    squares: [VuF32; 3],
+    with_w: [VuF32; 3],
+    mixed: [VuF32; 3],
+    acc: [VuF32; 3],
+    rows: [Lanes; 3],
 }
 
-/// Rotation rows from the unit quaternion. vf6 holds the doubled squares, vf7 the
-/// doubled products with w, and vf8 twice (yz, zx, xy). Keep the adds of +0 for −0.
-fn basis(vu: &mut dyn Vu0, q: Vec4, position: Vec4) -> [Vec4; 3] {
-    vu.set_vf(4, lanes(q));
-    vu.set_vf(3, lanes(position));
-    vu.add(XYZ, 1, 0, Src::Bc(0, W));
-    vu.add(XYZ, 5, 4, Src::Vec(4));
-    for row in 10..=12 {
-        vu.sub(0b0001, row, row, Src::Vec(row));
+fn basis(q: Lanes) -> Basis {
+    let zero = VuF32::ZERO;
+    // VF1.xyz = VF0.xyz + VF0.w.
+    let one = zero + ONE;
+    let twice: [VuF32; 3] = std::array::from_fn(|l| q[l] + q[l]);
+    let squares: [VuF32; 3] = std::array::from_fn(|l| twice[l] * q[l]);
+    let with_w: [VuF32; 3] = std::array::from_fn(|l| twice[l] * q[3]);
+    // `vopmula ACC, vf5, vf4`, then `vmadd.xyz vf8, vf0, vf0`.
+    let outer = [twice[1] * q[2], twice[2] * q[0], twice[0] * q[1]];
+    let mixed: [VuF32; 3] = std::array::from_fn(|l| VuF32::madd(outer[l], zero, zero));
+    let [s, p, m] = [squares, with_w, mixed];
+
+    // Diagonal entries, subtracting one square at a time (`vsuba`, `vmsub` by VF1).
+    let r0x = VuF32::msub(one - s[1], one, s[2]);
+    let r1y = VuF32::msub(one - s[2], one, s[0]);
+    let r2z = VuF32::msub(one - s[0], one, s[1]);
+
+    // Off-diagonal entries in issue order: ACC = 0 + mixed, then add or subtract 1 * with_w.
+    let r0y = VuF32::madd(zero + m[2], one, p[2]);
+    let r1z = VuF32::madd(zero + m[0], one, p[0]);
+    let r2y = VuF32::msub(zero + m[0], one, p[0]);
+    let r0z = VuF32::msub(zero + m[1], one, p[1]);
+    let r1x = VuF32::msub(zero + m[2], one, p[2]);
+    let r2x = VuF32::madd(zero + m[1], one, p[1]);
+    // The last ACC lanes: x = 0 + m.y, y = 0 + m.x, z = 0 + m.y.
+    let acc = [zero + m[1], zero + m[0], zero + m[1]];
+    // Each row's w is `w - w` (+0 for every word, `ps2f::tests::self_sub_is_plus_zero`).
+    Basis {
+        twice,
+        squares,
+        with_w,
+        mixed,
+        acc,
+        rows: [
+            [r0x, r0y, r0z, zero],
+            [r1x, r1y, r1z, zero],
+            [r2x, r2y, r2z, zero],
+        ],
     }
-    vu.mul(XYZ, 6, 5, Src::Vec(4));
-    vu.mul(XYZ, 7, 5, Src::Bc(4, W));
-    vu.opmula(5, 4);
-    vu.madd(XYZ, 8, 0, Src::Vec(0));
+}
 
-    // Diagonal entries, subtracting one square at a time.
-    vu.suba(0b1000, 1, Src::Bc(6, Y));
-    vu.msub(0b1000, 10, 1, Src::Bc(6, Z));
-    vu.suba(0b0100, 1, Src::Bc(6, Z));
-    vu.msub(0b0100, 11, 1, Src::Bc(6, X));
-    vu.suba(0b0010, 1, Src::Bc(6, X));
-    vu.msub(0b0010, 12, 1, Src::Bc(6, Y));
-
-    // Off-diagonal entries in issue order. The last addition sets MAC and status.
-    vu.adda(0b0100, 0, Src::Bc(8, Z));
-    vu.madd(0b0100, 10, 1, Src::Bc(7, Z));
-    vu.adda(0b0010, 0, Src::Bc(8, X));
-    vu.madd(0b0010, 11, 1, Src::Bc(7, X));
-    vu.adda(0b0100, 0, Src::Bc(8, X));
-    vu.msub(0b0100, 12, 1, Src::Bc(7, X));
-    vu.adda(0b0010, 0, Src::Bc(8, Y));
-    vu.msub(0b0010, 10, 1, Src::Bc(7, Y));
-    vu.adda(0b1000, 0, Src::Bc(8, Z));
-    vu.msub(0b1000, 11, 1, Src::Bc(7, Z));
-    vu.adda(0b1000, 0, Src::Bc(8, Y));
-    vu.madd(0b1000, 12, 1, Src::Bc(7, Y));
-    [vector(vu.vf(10)), vector(vu.vf(11)), vector(vu.vf(12))]
+/// The VU0 registers `Rider_BuildWorldMatrix` leaves: VF1.xyz = 1, the position in VF3, the
+/// unit quaternion in VF4, `q + q` in VF5.xyz (VF5.w the normalized w), the basis
+/// intermediates in VF6..VF8 (xyz), the rows in VF10..VF12, ACC.xyz and Q. ACC.w and the w lanes
+/// of VF1 and VF6..VF8 stay as the caller left them.
+fn leave_world_matrix(c: &mut Cpu, n: &Normalized, b: &Basis, position: Vec4) {
+    let xyz = |[x, y, z]: [VuF32; 3]| vector([x, y, z, VuF32::ZERO]);
+    let one = VuF32::ZERO + ONE;
+    vu0_scratch::set_vf(c, 1, XYZ, vector([one; 4]));
+    vu0_scratch::set_vf(c, 3, XYZW, position);
+    vu0_scratch::set_vf(c, 4, XYZW, vector(n.unit));
+    let [tx, ty, tz] = b.twice;
+    vu0_scratch::set_vf(c, 5, XYZW, vector([tx, ty, tz, n.unit[3]]));
+    vu0_scratch::set_vf(c, 6, XYZ, xyz(b.squares));
+    vu0_scratch::set_vf(c, 7, XYZ, xyz(b.with_w));
+    vu0_scratch::set_vf(c, 8, XYZ, xyz(b.mixed));
+    for (i, row) in b.rows.into_iter().enumerate() {
+        vu0_scratch::set_vf(c, 10 + i, XYZW, vector(row));
+    }
+    vu0_scratch::set_acc(c, XYZ, xyz(b.acc));
+    vu0_scratch::set_q(c, n.q);
 }
 
 /// Normalize the rider's orientation in place and rebuild the world matrix, including
@@ -103,8 +142,11 @@ fn rider_build_world_matrix(c: &mut Cpu, rider: Addr) -> Addr {
     let (q, position) = read_rider(c, rider.0, |r| {
         (Vec4::from_f32s(r.rotation), Vec4::from_f32s(r.position))
     });
-    let unit = normalize(c.vu0(), q);
-    let [x, y, z] = basis(c.vu0(), unit, position);
+    let n = normalize(lanes(q));
+    let b = basis(n.unit);
+    leave_world_matrix(c, &n, &b, position);
+    let unit = vector(n.unit);
+    let [x, y, z] = b.rows.map(vector);
     with_rider(c, rider.0, |r| {
         r.rotation = unit.to_f32s();
         r.matrix = [x, y, z, position].map(Vec4::to_f32s);
@@ -153,20 +195,20 @@ fn sin_cos(c: &mut Cpu, rad: FpuF32) -> (FpuF32, FpuF32) {
     }
 }
 
-/// Hamilton product, with the axis rotation on the left.
-fn quat_mul(vu: &mut dyn Vu0, delta: Vec4, current: Vec4) -> Vec4 {
-    vu.set_vf(4, lanes(delta));
-    vu.set_vf(5, lanes(current));
-    vu.mul(XYZW, 7, 4, Src::Vec(5));
-    vu.opmula(4, 5);
-    vu.opmsub(6, 5, 4);
-    vu.mula(XYZ, 4, Src::Bc(5, W));
-    vu.madda(XYZ, 5, Src::Bc(4, W));
-    vu.suba(0b0001, 7, Src::Bc(7, X));
-    vu.msuba(0b0001, 0, Src::Bc(7, Y));
-    vu.msub(0b0001, 8, 0, Src::Bc(7, Z));
-    vu.madd(XYZ, 8, 6, Src::Bc(0, W));
-    vector(vu.vf(8))
+/// Hamilton product, with the axis rotation on the left. Leaves the old block's registers:
+/// the operands in VF4/VF5, the cross product in VF6.xyz, the lane products in VF7, ACC and the
+/// product in VF8.
+fn quat_mul(c: &mut Cpu, delta: Vec4, current: Vec4) -> Vec4 {
+    let (d, q) = (lanes(delta), lanes(current));
+    let p = quat_product(d, q);
+    let [x, y, z] = p.cross;
+    vu0_scratch::set_vf(c, 4, XYZW, delta);
+    vu0_scratch::set_vf(c, 5, XYZW, current);
+    vu0_scratch::set_vf(c, 6, XYZ, vector([x, y, z, VuF32::ZERO]));
+    vu0_scratch::set_vf(c, 7, XYZW, vector(p.lane_products));
+    vu0_scratch::set_vf(c, 8, XYZW, vector(p.product));
+    vu0_scratch::set_acc(c, XYZW, vector(p.acc));
+    vector(p.product)
 }
 
 /// Rotate about the given axis, which can point into the rider, then rebuild the
@@ -193,9 +235,9 @@ fn rider_rotate_around_axis(c: &mut Cpu, rider: Addr, axis: Addr, angle: FpuF32)
         })
     };
     let (dz, dx, dy) = (sin * z, sin * x, sin * y);
-    let delta = vector([dx.0, dy.0, dz.0, cos.0]);
+    let delta = vector([dx, dy, dz, cos].map(|v| VuF32(v.0)));
     let current = Vec4::from_f32s(read_rider(c, rider.0, |r| r.rotation));
-    let product = quat_mul(c.vu0(), delta, current);
+    let product = quat_mul(c, delta, current);
     with_rider(c, rider.0, |r| r.rotation = product.to_f32s());
 
     abi::set_gpr128(c, V0, product.to_bits());
@@ -234,6 +276,7 @@ mod tests {
     use crate::difftest::{self, DATA, GAME_GP, fakes};
     use crate::ssx3_ee::s00;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
+    use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
     const GATE: u32 = DATA + 0x16_dfe0;
     const MAGIC: u32 = 0xdfe0_e098;
@@ -264,7 +307,9 @@ mod tests {
         for (lane, bits) in c.vu0().acc().into_iter().enumerate() {
             c.bus.write32(base + 0x300 + 4 * lane as u32, bits);
         }
-        for reg in (1..=23).chain([27]) {
+        // Not the MAC, status and clip flags (16..=18): the typed VU arithmetic does not keep
+        // them.
+        for reg in (1..=15).chain(19..=23).chain([27]) {
             let bits = c.vu0().read_ctrl(reg);
             c.bus.write32(base + 0x310 + 4 * reg, bits);
         }
@@ -433,5 +478,93 @@ mod tests {
             orientation_calls,
             &[],
         );
+    }
+
+    /// The old macro blocks of `Rider_BuildWorldMatrix`: the normalization, then the basis.
+    /// Returns the unit quaternion and the three rows.
+    fn world_matrix_on_vu0(vu: &mut dyn Vu0, q: [u32; 4], position: [u32; 4]) -> [[u32; 4]; 4] {
+        vu.set_vf(3, q);
+        vu.add(0b1000, 6, 0, Src::Bc(0, W));
+        vu.mul(XYZW, 4, 3, Src::Vec(3));
+        vu.adda(0b1000, 4, Src::Bc(4, Y));
+        vu.madda(0b1000, 6, Src::Bc(4, Z));
+        vu.madd(0b1000, 4, 6, Src::Bc(4, W));
+        vu.rsqrt(0, W, 4, X);
+        vu.waitq();
+        vu.mul(XYZW, 5, 3, Src::Q);
+        let unit = vu.vf(5);
+
+        vu.set_vf(4, unit);
+        vu.set_vf(3, position);
+        vu.add(XYZ, 1, 0, Src::Bc(0, W));
+        vu.add(XYZ, 5, 4, Src::Vec(4));
+        for row in 10..=12 {
+            vu.sub(0b0001, row, row, Src::Vec(row));
+        }
+        vu.mul(XYZ, 6, 5, Src::Vec(4));
+        vu.mul(XYZ, 7, 5, Src::Bc(4, W));
+        vu.opmula(5, 4);
+        vu.madd(XYZ, 8, 0, Src::Vec(0));
+        vu.suba(0b1000, 1, Src::Bc(6, Y));
+        vu.msub(0b1000, 10, 1, Src::Bc(6, Z));
+        vu.suba(0b0100, 1, Src::Bc(6, Z));
+        vu.msub(0b0100, 11, 1, Src::Bc(6, X));
+        vu.suba(0b0010, 1, Src::Bc(6, X));
+        vu.msub(0b0010, 12, 1, Src::Bc(6, Y));
+        vu.adda(0b0100, 0, Src::Bc(8, Z));
+        vu.madd(0b0100, 10, 1, Src::Bc(7, Z));
+        vu.adda(0b0010, 0, Src::Bc(8, X));
+        vu.madd(0b0010, 11, 1, Src::Bc(7, X));
+        vu.adda(0b0100, 0, Src::Bc(8, X));
+        vu.msub(0b0100, 12, 1, Src::Bc(7, X));
+        vu.adda(0b0010, 0, Src::Bc(8, Y));
+        vu.msub(0b0010, 10, 1, Src::Bc(7, Y));
+        vu.adda(0b1000, 0, Src::Bc(8, Z));
+        vu.msub(0b1000, 11, 1, Src::Bc(7, Z));
+        vu.adda(0b1000, 0, Src::Bc(8, Y));
+        vu.madd(0b1000, 12, 1, Src::Bc(7, Y));
+        [unit, vu.vf(10), vu.vf(11), vu.vf(12)]
+    }
+
+    /// The world matrix's VU float math against the old macro blocks on the VU0 model: the
+    /// unit quaternion, the rows and every VF register, ACC and Q left behind, over any bits,
+    /// edge values and ordinary numbers (the MAC and status flags are not kept).
+    #[test]
+    fn world_matrix_matches_vu0() {
+        let mut c = difftest::fresh();
+        let mut r = difftest::Rng(0x11e0_9811);
+        let registers = |c: &mut Cpu| {
+            let vf: Vec<_> = (0..32).map(|reg| c.vu0().vf(reg)).collect();
+            (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+        };
+        for n in 0..40_000u32 {
+            let mut draw = || -> [u32; 4] {
+                std::array::from_fn(|_| match n % 4 {
+                    0 => r.edge_f32(),
+                    1 => r.next_u32(),
+                    _ => r.f32(3.0),
+                })
+            };
+            let (q, position, filler) = (draw(), draw(), draw());
+            let dirty = |c: &mut Cpu| {
+                for reg in 1..32 {
+                    c.vu0().set_vf(reg, filler);
+                }
+                c.vu0().set_acc(filler);
+                c.vu0().write_ctrl(22, filler[0]);
+            };
+            dirty(&mut c);
+            let want = (world_matrix_on_vu0(c.vu0(), q, position), registers(&mut c));
+            dirty(&mut c);
+            let normalized = normalize(q.map(VuF32));
+            let b = basis(normalized.unit);
+            leave_world_matrix(&mut c, &normalized, &b, vector(position.map(VuF32)));
+            let [r0, r1, r2] = b.rows;
+            let got = (
+                [normalized.unit, r0, r1, r2].map(|v| v.map(|x| x.0)),
+                registers(&mut c),
+            );
+            assert_eq!(got, want, "case {n}: {q:x?} {position:x?}");
+        }
     }
 }
