@@ -61,6 +61,26 @@ changes them, and it changes nothing else.
    map. (c) Constant-target calls become direct typed calls (scripted; writers where the
    arguments cannot be decoded). Fakes become interceptions, so `fall_back` and `prev_cell`
    go. A call into a crate that is not a dependency keeps address dispatch.
+   - (a) **Done.** `tools/signatures.py` writes `difftest/signatures.tsv` (8,543 ports whose
+     adapter reads its arguments only through `arg`/`arg64`/`farg`, and whose typed function
+     reads no argument register itself; the others keep every lane). A digest takes a call by
+     its declared lanes at their width (`w` 32 bits, `d` 64); the per-call result is left out,
+     the callee's own outcome covers it. The re-key was one replay that checked the old digest
+     and wrote the new one beside it: every test matched, about 9,300 of 14,000 tests changed.
+     Signatures can be refined the same way (a second digest beside the first for one run).
+   - (b, c) **Started.** `tools/direct_calls.py` writes `call_<name>` beside the adapter of
+     each callee with a signature and no float lanes (831 so far): the adapter's body on the
+     arguments, run as `gcall` runs it, recorded through `ports::Direct` with the declared
+     lanes. It still writes the argument registers `gcall` wrote, for register-level code
+     below the callee (a callee with no signature reads them, and the digest takes all its
+     lanes). A slot re-hooked after install (a fake, a plugin) or a fixture's own function
+     table (`funcs::PortSlot::rehooked`) goes through the slot. `SSX3_DIRECT=0` (or a list of
+     hex addresses) turns direct calls off, to compare or bisect. 1,644 of about 4,400
+     constant-target `gcall` sites are direct now. Left: 904 calls into a crate that is not a
+     dependency, 1,581 into callees with no signature (macro-built adapters, float lanes), 187
+     that pass an argument the callee does not declare, 90 with a computed argument list, and
+     the four `cLunoTable` functions of `direct_calls.py`'s `DENY` (an unexplained difference
+     in a typed view's refcount).
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
    registers; an unwind becomes an error value.
