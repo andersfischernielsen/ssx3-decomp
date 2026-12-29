@@ -3634,22 +3634,54 @@ mod tests {
         );
     }
 
+    /// `__check_eh_spec`'s entry in the function table of [`eh_resume_412b98_matches`]: its slot
+    /// (the port) at every `pc`, as the skeleton build's wrapper does. The generated wrapper runs
+    /// the generated body for entries other than the start, so with the oracle the typed tail
+    /// jump would run the old dispatcher and its outcome (the stale argument registers of its
+    /// calls) would differ from a replay's, where the port runs.
+    fn check_eh_spec_via_slot(c: &mut Cpu) {
+        ssx3_ee_rt::prof::enter(c, 0x0041_2b20);
+        let port = ssx3_ee::get_override(0x0041_2b20).expect("__check_eh_spec has a slot");
+        port(c);
+    }
+
+    fn resume_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            let e = table
+                .iter_mut()
+                .find(|e| e.start == 0x0041_2b20)
+                .expect("__check_eh_spec is in the function table");
+            assert!(e.start <= SPEC_RESUME_B && SPEC_RESUME_B < e.end);
+            e.f = check_eh_spec_via_slot;
+            table
+        })
+    }
+
     /// The bare tail jump lands in the dispatcher's cleanup pad, set up as
     /// `check_eh_spec_resume_b98_matches` sets it up: its `__throw` is the logging fake that
-    /// unwinds (the real unwinder would walk hash words of the image).
+    /// unwinds (the real unwinder would walk hash words of the image). On both sides the jump
+    /// reaches the dispatcher's port through its slot ([`resume_table`]; the dispatcher itself
+    /// is compared with the old one by `check_eh_spec_resume_b98_matches`), in a child process
+    /// because the function table is the process's.
     #[test]
     fn eh_resume_412b98_matches() {
-        install_eh3_fakes();
-        boundary(
-            ssx3_ee::s15::f_00412cc4__generated,
-            eh_resume_412b98_a,
-            40,
-            &|c, seed| {
-                fakes::may_not_return();
-                let mut r = spec_fixture(c, seed, 0x1071, 0x0041_2cc4);
-                spec_landing(c, seed, &mut r);
-            },
-        );
+        fakes::in_child(module_path!(), "eh_resume_412b98_matches", || {
+            install_eh3_fakes();
+            boundary(
+                ssx3_ee::s15::f_00412cc4__generated,
+                eh_resume_412b98_a,
+                40,
+                &|c, seed| {
+                    ssx3_ee_rt::funcs::register_functions(resume_table());
+                    fakes::may_not_return();
+                    let mut r = spec_fixture(c, seed, 0x1071, 0x0041_2cc4);
+                    spec_landing(c, seed, &mut r);
+                },
+            );
+        });
     }
 
     #[test]

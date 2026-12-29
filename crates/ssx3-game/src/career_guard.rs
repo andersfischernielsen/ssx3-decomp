@@ -527,16 +527,51 @@ pub(crate) mod tests {
         c
     }
 
+    /// The score object of the placement test. Not `OC444_OBJ`: after its
+    /// first eight calls a fake answers with a pointer into `DATA..DATA +
+    /// 0x40000` (`fakes::fake_call`), and the original's later callees write
+    /// through the interfaces the fakes return; with the object inside that
+    /// window one of those writes (seed 12) landed on the place word the
+    /// original had just stored.
+    const PLACEMENT_SELF: u32 = crate::difftest::DATA + 0xc_0000;
+
     /// The guarded `SubmitPlacement` stores the place for the results screen
     /// and nothing else; the original does more (the control).
     #[test]
     fn a_plugin_event_keeps_its_placement_out_of_the_career() {
         let args = |c: &mut Cpu, r: &mut crate::difftest::Rng, seed: u32| {
-            c.g[A0][0] = OC444_OBJ as u64;
+            c.g[A0][0] = PLACEMENT_SELF as u64;
             c.g[A1][0] = (r.next_u32() % 4) as u64;
             c.g[A2][0] = [0u64, 1, 2, 3, 5][seed as usize % 5];
             c.g[A3][0] = [100u64, 6000][seed as usize % 2];
         };
+        let place_words = |p: u32| PLACEMENT_SELF + 0x20 + p * 0xb0 + 0xac;
+        let in_place = |a: &u32| (0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a));
+        // Without the oracle (replay, record) the guarded side runs alone: the
+        // bytes it changed (only place words) and where it returns are its
+        // outcome. The live run compared the stored place with the original's
+        // and saw the control.
+        if crate::difftest::vectors::replay() {
+            use crate::difftest::vectors::{Digest, check_outcome};
+            for seed in 0..60 {
+                let mut hook = machine(seed, 0x15_4ee8, &args);
+                let before = hook.bus.ram.clone();
+                FORCE.with(|f| f.set(Some(true)));
+                submit_placement(&mut hook);
+                FORCE.with(|f| f.set(None));
+                let hook_changes = changed(&before, &hook);
+                for a in &hook_changes {
+                    assert!(in_place(a), "seed {seed}: the guard wrote {a:#x}");
+                }
+                let mut d = Digest::default();
+                for &a in &hook_changes {
+                    d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
+                }
+                d.u64(hook.pc as u64);
+                check_outcome(seed, &d);
+            }
+            return;
+        }
         let mut original_wrote_more = 0;
         let mut stored = 0;
         for seed in 0..60 {
@@ -548,20 +583,13 @@ pub(crate) mod tests {
             FORCE.with(|f| f.set(Some(true)));
             submit_placement(&mut hook);
             FORCE.with(|f| f.set(None));
-            let place_words = |p: u32| OC444_OBJ + 0x20 + p * 0xb0 + 0xac;
             let orig_changes = changed(&before, &orig);
             let hook_changes = changed(&before, &hook);
-            if orig_changes
-                .iter()
-                .any(|a| !(0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a)))
-            {
+            if orig_changes.iter().any(|a| !in_place(a)) {
                 original_wrote_more += 1;
             }
             for a in &hook_changes {
-                assert!(
-                    (0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a)),
-                    "seed {seed}: the guard wrote {a:#x}"
-                );
+                assert!(in_place(a), "seed {seed}: the guard wrote {a:#x}");
             }
             for p in 0..2 {
                 if hook.bus.read32(place_words(p)) != orig_value(&before, place_words(p)) {
