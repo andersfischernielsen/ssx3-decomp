@@ -3,7 +3,7 @@
 use crate::abi;
 use crate::call::{Flow, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -70,24 +70,28 @@ pub type Row = [u32; 4];
 /// slot's body leaves it (the other lanes stay the caller's, as the slot's body left them).
 ///
 /// The rows are read after the refresh and before the caller stores anything, so an output that
-/// overlaps the matrix still sees the refreshed rows. VF1..VF4 hold the rows afterwards, as the
-/// old copy left them (`VU0_SaveContext` exposes all four loaded vectors).
+/// overlaps the matrix still sees the refreshed rows. The old body loaded the rows into VU0
+/// VF1..VF4 (`lqc2`); they are left there as its residue (`VU0_SaveContext` exposes all four).
 pub fn world_to_clip_matrix_value(c: &mut Cpu, manager: u64) -> Result<[Row; 4], Unwound> {
     abi::set_reg(c, A0, manager);
     abi::set_reg(c, A1, manager);
     call_ptr(c, ENSURE_VIEW_MATRICES, AFTER_ENSURE)?;
     let matrix = Addr(manager as u32).off(WORLD_TO_CLIP);
-    for i in 0..4 {
-        c.lqc2(i + 1, matrix.off(16 * i as u32).0);
+    let rows: [Vec4; 4] = std::array::from_fn(|i| matrix.off(16 * i as u32).read_vec4(c));
+    for (i, row) in rows.iter().enumerate() {
+        vu0_scratch::set_vf(c, i + 1, 0b1111, *row);
     }
-    Ok(std::array::from_fn(|i| c.vu0().vf(i + 1)))
+    Ok(rows.map(|v| [v.x.0, v.y.0, v.z.0, v.w.0]))
+}
+
+fn row_bits([x, y, z, w]: Row) -> u128 {
+    (x as u128) | (y as u128) << 32 | (z as u128) << 64 | (w as u128) << 96
 }
 
 fn get_world_to_clip_matrix(c: &mut Cpu, out: Addr, manager: u64) -> Flow {
-    // The rows are left in VF1..VF4; store them from there.
-    world_to_clip_matrix_value(c, manager)?;
-    for i in 0..4 {
-        c.sqc2(i + 1, out.off(16 * i as u32).0);
+    let rows = world_to_clip_matrix_value(c, manager)?;
+    for (i, row) in rows.iter().enumerate() {
+        c.bus.write128(out.off(16 * i as u32).0, row_bits(*row));
     }
     Ok(())
 }

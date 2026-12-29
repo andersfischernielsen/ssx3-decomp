@@ -15,8 +15,8 @@
 //! `cPS2GridMesh_PackUV` use [`FpuF32`] for their `mul.s`, `min.s`, total-order `c.le.s` and
 //! `cvt.w.s` operations in the old order. The remaining functions copy raw float bits or do no
 //! float arithmetic. The old 64-bit sign-extension effects of `(ulong)int` in the vertex/colour
-//! packers are preserved bit-for-bit. `PS2GraphicsMan_AddView` copies its matrix through VU0
-//! VF1..VF4 as the old body did, leaving the same matrix words in those VF registers.
+//! packers are preserved bit-for-bit. `PS2GraphicsMan_AddView` copies its matrix as plain
+//! qwords and leaves the rows in VU0 VF1..VF4, where the old body's `lqc2`/`sqc2` copy left them.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
 //! incidental `v0`/FPU/VU leftovers (apart from the view-matrix VF1..VF4 copy) of these void
@@ -28,7 +28,7 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -458,15 +458,15 @@ pub fn ps2_graphics_man_add_view(c: &mut Cpu, this: u32, idx: u32) {
         .wrapping_shl(6)
         .wrapping_add(this)
         .wrapping_add(GM_VIEW_ENTRIES);
-    // The old body copies the matrix through VU0 VF1..VF4 (all loads, then all stores).
-    c.lqc2(1, src);
-    c.lqc2(2, src.wrapping_add(0x10));
-    c.lqc2(3, src.wrapping_add(0x20));
-    c.lqc2(4, src.wrapping_add(0x30));
-    c.sqc2(1, dst);
-    c.sqc2(2, dst.wrapping_add(0x10));
-    c.sqc2(3, dst.wrapping_add(0x20));
-    c.sqc2(4, dst.wrapping_add(0x30));
+    // All four rows are read before the first store, as the old body's `lqc2` x4 / `sqc2` x4.
+    let rows: [u128; 4] = std::array::from_fn(|i| c.bus.read128(src.wrapping_add(i as u32 * 0x10)));
+    for (i, row) in rows.iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(i as u32 * 0x10), *row);
+    }
+    // The old body moved the rows through VU0 VF1..VF4: they stay there as its residue.
+    for (i, row) in rows.iter().enumerate() {
+        vu0_scratch::set_vf(c, 1 + i, 0b1111, Vec4::from_bits(*row));
+    }
     let pair_src = this.wrapping_add(GM_VIEW_PAIR_SRC);
     let pair_dst = idx
         .wrapping_shl(3)

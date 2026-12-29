@@ -11,8 +11,8 @@
 //!
 //! The inline `Depth` VU0 routine runs natively on [`VuF32`] in the old
 //! `mula`/`madda`/`madda`/`madd`/`mul`/`max`/`mini`/`ftoi` order and publishes the VF/ACC/VI1
-//! leftovers through `ps2f::vu0_scratch`; the matrix copies in `UploadMtx` keep the old
-//! `lqc2`/`sqc2` VF1..4 transfers. All packet words are built with the old sign-extending
+//! leftovers through `ps2f::vu0_scratch`; the matrix copies in `UploadMtx` are plain qword
+//! copies that leave the rows in VF1..4 as the old `lqc2`/`sqc2` transfers did. All packet words are built with the old sign-extending
 //! `lw`/`lwu` semantics, including the `w[0] >= 0` combined scale/weight word and the
 //! `n << 32` footer words.
 //!
@@ -254,20 +254,21 @@ fn depth(c: &mut Cpu, self_: u32, v: V4) -> u32 {
     vu0_scratch::set_vf(c, 10, 0b1111, as_vec4(v));
     vu0_scratch::set_vf(c, 11, 0b1111, as_vec4(vf11));
     vu0_scratch::set_acc(c, 0b1111, as_vec4(acc));
-    c.vu0().write_ctrl(1, vi1);
+    vu0_scratch::set_vi(c, 1, vi1);
     vi1
 }
 
-/// The old `lqc2`/`sqc2` 4x4 matrix copy.
+/// The old 4x4 matrix copy: four qwords, all read before the stores (`lqc2` x4, then `sqc2` x4).
+/// The old body moved the rows through VU0 VF1..VF4; they are left there (all lanes) as its
+/// residue, at every copy (the caller's loop can deliver an event between copies).
 fn copy_matrix_via_vu(c: &mut Cpu, src: u32, dst: u32) {
-    c.lqc2(1, src);
-    c.lqc2(2, src.wrapping_add(0x10));
-    c.lqc2(3, src.wrapping_add(0x20));
-    c.lqc2(4, src.wrapping_add(0x30));
-    c.sqc2(1, dst);
-    c.sqc2(2, dst.wrapping_add(0x10));
-    c.sqc2(3, dst.wrapping_add(0x20));
-    c.sqc2(4, dst.wrapping_add(0x30));
+    let rows: [u128; 4] = std::array::from_fn(|i| c.bus.read128(src.wrapping_add(i as u32 * 0x10)));
+    for (i, row) in rows.iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(i as u32 * 0x10), *row);
+    }
+    for (i, row) in rows.iter().enumerate() {
+        vu0_scratch::set_vf(c, 1 + i, 0b1111, Vec4::from_bits(*row));
+    }
 }
 
 fn mtx_header_p0(n: u64) -> u64 {

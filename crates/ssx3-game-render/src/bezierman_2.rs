@@ -13,9 +13,10 @@
 //! bodies leave their whole register arguments (including `t0`..`t2`) as the old bodies did.
 //!
 //! The draw-state copies, the ring record copies and the packet stores use the old bodies' byte
-//! layout; the 4x4 shine-matrix copy keeps the old `lqc2`/`sqc2` transfer to memory and VU0
-//! `VF1`..`VF4`. The integer products (`sub * 12`, `idx * stride`, `n * n`, `3 * nn`) are plain
-//! wrapping 32-bit arithmetic: no floats are involved.
+//! layout; the 4x4 shine-matrix copy is a plain qword copy that leaves the rows in VU0
+//! `VF1`..`VF4` as the old `lqc2`/`sqc2` transfer did. The integer products (`sub * 12`,
+//! `idx * stride`, `n * n`, `3 * nn`) are plain wrapping 32-bit arithmetic: no floats are
+//! involved.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and callee-saved saves, the `LO`/`HI`
 //! leftovers of the `mult` instructions, the scratch GPRs and the stale argument registers the
@@ -24,6 +25,7 @@
 
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall};
+use crate::ps2f::{Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -166,15 +168,16 @@ fn copy_state(c: &mut Cpu, dst: u32, src: u32) {
     }
 }
 
-/// Copy the 4x4 matrix at `src` to `dst` through VU0 `VF1`..`VF4` (`lqc2`/`sqc2`, four qwords).
+/// Copy the 4x4 matrix at `src` to `dst` (four qwords, all read before the stores, as the old
+/// body's `lqc2`/`sqc2` pairs did). The old body moved the rows through VU0 `VF1`..`VF4`; they
+/// are left there (all lanes) as its residue.
 fn copy_matrix(c: &mut Cpu, dst: u32, src: u32) {
-    for i in 0..4u32 {
-        let vf = (i + 1) as usize;
-        c.lqc2(vf, src.wrapping_add(i * 0x10));
+    let rows: [u128; 4] = std::array::from_fn(|i| c.bus.read128(src.wrapping_add(i as u32 * 0x10)));
+    for (i, row) in rows.iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(i as u32 * 0x10), *row);
     }
-    for i in 0..4u32 {
-        let vf = (i + 1) as usize;
-        c.sqc2(vf, dst.wrapping_add(i * 0x10));
+    for (i, row) in rows.iter().enumerate() {
+        vu0_scratch::set_vf(c, i + 1, 0b1111, Vec4::from_bits(*row));
     }
 }
 
