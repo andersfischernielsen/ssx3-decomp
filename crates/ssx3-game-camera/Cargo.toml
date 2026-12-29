@@ -14,6 +14,9 @@ ssx3-game-intersect = { path = "../ssx3-game-intersect", default-features = fals
 ssx3-game-bx = { path = "../ssx3-game-bx", default-features = false }
 ssx3-game-util = { path = "../ssx3-game-util" }
 ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
+ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-be = { path = "../ssx3-game-be", default-features = false }
+ssx3-game-input = { path = "../ssx3-game-input", default-features = false }
 
 [features]
 

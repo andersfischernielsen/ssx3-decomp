@@ -12,6 +12,9 @@ ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
 ssx3-vu = { path = "../ssx3-vu" }
 ssx3-game-input = { path = "../ssx3-game-input", default-features = false }
+ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-lib = { path = "../ssx3-game-lib", default-features = false }
+ssx3-game-libc = { path = "../ssx3-game-libc", default-features = false }
 
 [features]
 

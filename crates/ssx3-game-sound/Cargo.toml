@@ -14,6 +14,17 @@ ssx3-game-visualfx = { path = "../ssx3-game-visualfx", default-features = false 
 ssx3-game-sys = { path = "../ssx3-game-sys", default-features = false }
 ssx3-game-util = { path = "../ssx3-game-util", default-features = false }
 ssx3-game-intersect = { path = "../ssx3-game-intersect", default-features = false }
+ssx3-game-fe = { path = "../ssx3-game-fe", default-features = false }
+ssx3-game-libc = { path = "../ssx3-game-libc", default-features = false }
+ssx3-game-mem = { path = "../ssx3-game-mem", default-features = false }
+ssx3-game-ai = { path = "../ssx3-game-ai", default-features = false }
+ssx3-game-be = { path = "../ssx3-game-be", default-features = false }
+ssx3-game-worldpainter = { path = "../ssx3-game-worldpainter", default-features = false }
+ssx3-game-seg = { path = "../ssx3-game-seg", default-features = false }
+ssx3-game-bx = { path = "../ssx3-game-bx", default-features = false }
+ssx3-game-lib = { path = "../ssx3-game-lib", default-features = false }
+ssx3-game-ui = { path = "../ssx3-game-ui", default-features = false }
+ssx3-game-render = { path = "../ssx3-game-render", default-features = false }
 
 [features]
 
