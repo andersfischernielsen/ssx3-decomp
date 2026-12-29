@@ -133,8 +133,12 @@ pub enum Firmware {
     GetOsdConfigParam { param: u32 },
     /// `GetOsdConfigParam2(out, size, offset)`: the extended configuration (none: 0).
     GetOsdConfigParam2 { out: u32, size: u32, offset: u32 },
-    /// `kCopy(dst, src, n)` and the other kernel patching `_InitSys` does: accepted.
-    KernelPatch,
+    /// `kCopy(dst, src, n)` (`code` 0x5a) and the other kernel patching and TLB setup
+    /// `_InitSys` does: accepted.
+    KernelPatch { code: u32 },
+    /// `SetSyscall(index, address)`: patching the syscall table, which the machine does not
+    /// have (halts).
+    SetSyscall { index: u32, address: u32 },
     /// `SifStopDma()`.
     SifStopDma,
     /// `GsGetIMR()`: the GS interrupt mask.
@@ -164,6 +168,129 @@ pub enum Firmware {
     MemorySize,
     /// `FindAddress(start, end, value)`: `_InitSys` looks up two syscall-table entries.
     FindAddress { start: u32, end: u32, value: u32 },
+}
+
+impl Firmware {
+    /// The call a libkernl stub's `syscall` makes: `code` from `v1` (negative for the interrupt
+    /// variants), `a` the argument registers. `None` for a syscall that is not a firmware call.
+    pub fn from_syscall(code: u32, a: [u32; 4]) -> Option<Firmware> {
+        let interrupt = code & 0x8000_0000 != 0;
+        let n = if interrupt { code.wrapping_neg() } else { code };
+        Some(match n {
+            0x02 => Firmware::SetGsCrt {
+                interlace: a[0],
+                mode: a[1],
+                field: a[2],
+            },
+            0x04 => Firmware::Exit { code: a[0] },
+            0x06 | 0x07 => Firmware::LoadExecPs2 { path: a[0] },
+            0x3C => Firmware::InitMainThread {
+                gp: a[0],
+                stack: a[1],
+                size: a[2],
+                args: a[3],
+            },
+            0x3D => Firmware::InitHeap {
+                start: a[0],
+                size: a[1],
+            },
+            0x3E => Firmware::EndOfHeap,
+            0x4A => Firmware::SetOsdConfigParam { param: a[0] },
+            0x4B => Firmware::GetOsdConfigParam { param: a[0] },
+            0x55..=0x5B | 0x64 | 0x68 => Firmware::KernelPatch { code: n },
+            0x6B => Firmware::SifStopDma,
+            0x74 => Firmware::SetSyscall {
+                index: a[0],
+                address: a[1],
+            },
+            0x6F => Firmware::GetOsdConfigParam2 {
+                out: a[0],
+                size: a[1],
+                offset: a[2],
+            },
+            0x70 => Firmware::GsGetImr,
+            0x71 => Firmware::GsPutImr { imr: a[0] },
+            0x73 => Firmware::SetVSyncFlag {
+                flag: a[0],
+                data: a[1],
+            },
+            0x76 => Firmware::SifDmaStat { id: a[0] },
+            0x77 => Firmware::SifSetDma {
+                transfers: a[0],
+                count: a[1],
+            },
+            0x78 => Firmware::SifSetDChain { interrupt },
+            0x79 => Firmware::SifSetReg {
+                reg: a[0],
+                value: a[1],
+            },
+            0x7A => Firmware::SifGetReg { reg: a[0] },
+            0x7B => Firmware::ExecOsd {
+                argc: a[0],
+                argv: a[1],
+            },
+            0x7C => Firmware::Deci2Call {
+                function: a[0],
+                param: a[1],
+            },
+            0x7F => Firmware::MemorySize,
+            0x82 => Firmware::InitTlb,
+            0x83 => Firmware::FindAddress {
+                start: a[0],
+                end: a[1],
+                value: a[2],
+            },
+            _ => return None,
+        })
+    }
+
+    /// The syscall code and arguments of the call (the inverse of [`Firmware::from_syscall`],
+    /// with the unused arguments 0 and the interrupt variants that behave alike folded).
+    pub fn syscall(&self) -> (u32, [u32; 4]) {
+        match *self {
+            Firmware::SetGsCrt {
+                interlace,
+                mode,
+                field,
+            } => (0x02, [interlace, mode, field, 0]),
+            Firmware::Exit { code } => (0x04, [code, 0, 0, 0]),
+            Firmware::LoadExecPs2 { path } => (0x06, [path, 0, 0, 0]),
+            Firmware::InitMainThread {
+                gp,
+                stack,
+                size,
+                args,
+            } => (0x3C, [gp, stack, size, args]),
+            Firmware::InitHeap { start, size } => (0x3D, [start, size, 0, 0]),
+            Firmware::EndOfHeap => (0x3E, [0; 4]),
+            Firmware::SetOsdConfigParam { param } => (0x4A, [param, 0, 0, 0]),
+            Firmware::GetOsdConfigParam { param } => (0x4B, [param, 0, 0, 0]),
+            Firmware::KernelPatch { code } => (code, [0; 4]),
+            Firmware::SifStopDma => (0x6B, [0; 4]),
+            Firmware::SetSyscall { index, address } => (0x74, [index, address, 0, 0]),
+            Firmware::GetOsdConfigParam2 { out, size, offset } => (0x6F, [out, size, offset, 0]),
+            Firmware::GsGetImr => (0x70, [0; 4]),
+            Firmware::GsPutImr { imr } => (0x71, [imr, 0, 0, 0]),
+            Firmware::SetVSyncFlag { flag, data } => (0x73, [flag, data, 0, 0]),
+            Firmware::SifDmaStat { id } => (0x76, [id, 0, 0, 0]),
+            Firmware::SifSetDma { transfers, count } => (0x77, [transfers, count, 0, 0]),
+            Firmware::SifSetDChain { interrupt } => (
+                if interrupt {
+                    0x78u32.wrapping_neg()
+                } else {
+                    0x78
+                },
+                [0; 4],
+            ),
+            Firmware::SifSetReg { reg, value } => (0x79, [reg, value, 0, 0]),
+            Firmware::SifGetReg { reg } => (0x7A, [reg, 0, 0, 0]),
+            Firmware::ExecOsd { argc, argv } => (0x7B, [argc, argv, 0, 0]),
+            Firmware::Deci2Call { function, param } => (0x7C, [function, param, 0, 0]),
+            Firmware::MemorySize => (0x7F, [0; 4]),
+            Firmware::InitTlb => (0x82, [0; 4]),
+            Firmware::FindAddress { start, end, value } => (0x83, [start, end, value, 0]),
+        }
+    }
 }
 
 /// A SIF RPC request for [`Hooks::sif_rpc`].
@@ -329,6 +456,12 @@ impl Cpu {
     #[inline(always)]
     pub fn syscall(&mut self, pc: u32) {
         (self.hooks.syscall)(self, pc)
+    }
+
+    /// A hardware or firmware setting ([`Hooks::firmware`]): its result, or `None` when the
+    /// call stopped the machine.
+    pub fn firmware(&mut self, call: Firmware) -> Option<i64> {
+        (self.hooks.firmware)(self, call)
     }
 
     /// Stop the machine with a diagnostic.
