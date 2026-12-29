@@ -30,13 +30,41 @@ pub struct Digest {
     trace: Option<Vec<u64>>,
 }
 
+const SEED: u64 = 0x243f_6a88_85a3_08d3;
+
 impl Default for Digest {
     fn default() -> Self {
         Self {
-            h: 0x243f_6a88_85a3_08d3,
+            h: SEED,
             trace: std::env::var_os("SSX3_VECTORS_TRACE").map(|_| Vec::new()),
         }
     }
+}
+
+fn step(h: u64, v: u64) -> u64 {
+    mix(h ^ v).wrapping_add(0x9e37_79b9_7f4a_7c15)
+}
+
+/// The argument lanes the port at `start` declares (`signatures.tsv`, `tools/signatures.py`):
+/// a0..a3 and t0..t3 as `b'w'` (32 bits), `b'd'` (64 bits) or `b'-'`, f12..f15 as `b'f'` or
+/// `b'-'`. `None` for a function with no row: every lane at full width.
+pub fn signature(start: u32) -> Option<&'static ([u8; 8], [u8; 4])> {
+    static TABLE: OnceLock<HashMap<u32, ([u8; 8], [u8; 4])>> = OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            include_str!("signatures.tsv")
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .map(|l| {
+                    let mut it = l.split('\t');
+                    let start = u32::from_str_radix(it.next().unwrap(), 16).unwrap();
+                    let ints = it.next().unwrap().as_bytes().try_into().unwrap();
+                    let floats = it.next().unwrap().as_bytes().try_into().unwrap();
+                    (start, (ints, floats))
+                })
+                .collect()
+        })
+        .get(&start)
 }
 
 /// A register value; one inside `stack` (a pointer into the frames below the fixture's `sp`, laid
@@ -48,7 +76,7 @@ pub fn value_or_stack(v: u64, stack: &std::ops::Range<u32>) -> u64 {
 
 impl Digest {
     pub fn u64(&mut self, v: u64) {
-        self.h = mix(self.h ^ v).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        self.h = step(self.h, v);
         if let Some(t) = &mut self.trace {
             t.push(v);
         }
@@ -115,19 +143,48 @@ impl Digest {
     }
 
     /// One boundary call, its arguments as [`value_or_stack`] counts them.
+    ///
+    /// A callee with a [`signature`] counts by its declared lanes, each at its width; another by
+    /// every lane (a0..a3, f12, f13, t0..t3, f14, f15) at full width. (The digests were re-keyed
+    /// from every lane to the declared ones by a run that matched the old ones, docs/plans/
+    /// delete-oracle.md stage 4.)
     pub fn call(&mut self, k: &BoundaryCall, stack: &std::ops::Range<u32>) {
-        self.u64(k.args[0]);
-        for &v in &k.args[1..5] {
-            self.u64(value_or_stack(v, stack));
-        }
-        for &v in &k.args[5..] {
+        let lanes = declared(k, stack).unwrap_or_else(|| {
+            let mut all = vec![k.args[0]];
+            all.extend(k.args[1..5].iter().map(|&v| value_or_stack(v, stack)));
+            all.extend_from_slice(&k.args[5..]);
+            all.extend(k.extra.iter().map(|&v| value_or_stack(v, stack)));
+            all
+        });
+        for v in lanes {
             self.u64(v);
-        }
-        for &v in &k.extra {
-            self.u64(value_or_stack(v, stack));
         }
     }
 }
+
+/// The lanes of call `k` its callee declares ([`signature`]), each at its width; `None` when the
+/// callee has no signature.
+fn declared(k: &BoundaryCall, stack: &std::ops::Range<u32>) -> Option<Vec<u64>> {
+    let (ints, floats) = signature(k.args[0] as u32)?;
+    let int_lanes = [
+        k.args[1], k.args[2], k.args[3], k.args[4], k.extra[0], k.extra[1], k.extra[2], k.extra[3],
+    ];
+    let float_lanes = [k.args[5], k.args[6], k.extra[4], k.extra[5]];
+    let int = |i: usize| match ints[i] {
+        b'w' => Some(value_or_stack(int_lanes[i] as u32 as u64, stack)),
+        b'd' => Some(value_or_stack(int_lanes[i], stack)),
+        _ => None,
+    };
+    let float = |i: usize| (floats[i] == b'f').then_some(float_lanes[i] as u32 as u64);
+    let mut out = vec![k.args[0]];
+    out.extend((0..4).filter_map(int));
+    out.extend((0..2).filter_map(float));
+    out.extend((4..8).filter_map(int));
+    out.extend((2..4).filter_map(float));
+    Some(out)
+}
+
+impl Digest {}
 
 thread_local! {
     /// Values the typed side folded into this seed's outcome ([`note`]).

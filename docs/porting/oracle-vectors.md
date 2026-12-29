@@ -11,7 +11,10 @@ more.
 files.
 
 A digest covers what the harness compares, taken from the typed machine alone:
-- the guest calls and their arguments (pointers into the stack window as one token);
+- the guest calls and their arguments (pointers into the stack window as one token): the lanes
+  the callee declares at their width (`difftest/signatures.tsv`, written by
+  `tools/signatures.py`), every argument register for a callee with no signature. A change of
+  an adapter's argument reads changes the signature: run `tools/signatures.py --check`;
 - how a boundary run ended. A run that came back adds the function's result (`v0` or `f0`, all 32
   or 64 bits, zero included), looked up by the fixture's `pc` in `difftest/results.tsv`. That list
   is inferred from the executable (`tools/resultreads.py`): a function outside it may still return
