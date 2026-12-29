@@ -5048,7 +5048,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
@@ -5195,14 +5194,10 @@ mod tests {
         ($(($port:ident, $fake:ident)),* $(,)?) => {
             $(
                 fn $port(c: &mut Cpu) {
-                    fakes::fall_back(c, fakes::prev_cell($fake), unhooked);
+                    fakes::fall_back(c, fakes::prev_cell($fake));
                 }
             )*
         };
-    }
-
-    fn unhooked(_: &mut Cpu) {
-        panic!("a port asked of a fake that was never hooked");
     }
 
     ports!(
@@ -5238,7 +5233,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -6700,17 +6695,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -7688,7 +7678,6 @@ mod tests {
             fn $name() {
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     $seeds,
                     &|c, seed| {
@@ -7742,16 +7731,11 @@ mod tests {
     }
     #[test]
     fn char_equip_get_preview_texture_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s03::f_0019a098__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             char_equip_get_preview_texture_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             new,
             96,
             &|c, seed| {
@@ -8263,7 +8247,6 @@ mod tests {
             fn $name() {
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     $seeds,
                     &|c, seed| {
@@ -8283,16 +8266,11 @@ mod tests {
     // `FindTextureByName` is asked for is digested into `SEEN`, its answer is the result.
     #[test]
     fn trading_cards_get_icon_id_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001d1340__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             trading_cards_get_icon_id_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {
@@ -8458,10 +8436,6 @@ mod tests {
     // (none); the names include an empty one and one with a high byte; unwinds at calls 0..8.
     #[test]
     fn reward_list_transition_in_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s05::f_001fff78__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             reward_list_transition_in_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -8469,7 +8443,6 @@ mod tests {
         const EVENTS: [u8; 16] = [5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 12, 13, 0xff, 0x80];
         const MODES: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 0xff, 0x80, 0, 3];
         fakes::boundary_mapped(
-            old,
             new,
             240,
             &|c, seed| {
@@ -8499,10 +8472,6 @@ mod tests {
     // negative and zero values); unwinds at calls 0..8.
     #[test]
     fn mf_pre_init_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001fc878__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             mf_pre_init_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -8511,7 +8480,6 @@ mod tests {
         const MPS: [u8; 6] = [0, 2, 2, 1, 3, 0xff];
         const EVENTS: [u8; 7] = [0, 4, 4, 1, 2, 5, 0xff];
         fakes::boundary_mapped(
-            old,
             new,
             420,
             &|c, seed| {

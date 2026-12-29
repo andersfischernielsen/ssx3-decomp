@@ -861,15 +861,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -905,7 +898,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1022,39 +1015,26 @@ mod tests {
     /// stored (two channel reads, track index 0).
     #[test]
     fn dummy_read_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027cbb0__generated,
-            a_dummy_read_fields,
-            0x0027_cbb0,
-            SEEDS,
-            &|c, r, _| {
-                channel(c, r);
-                args(c, &[CHANNEL, OUT]);
-            },
-        );
+        run(a_dummy_read_fields, 0x0027_cbb0, SEEDS, &|c, r, _| {
+            channel(c, r);
+            args(c, &[CHANNEL, OUT]);
+        });
     }
 
     /// As the dummy: five tracks, indices 0 to 4, ten words stored.
     #[test]
     fn audio_read_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0027cc28__generated,
-            a_audio_read_fields,
-            0x0027_cc28,
-            SEEDS,
-            &|c, r, _| {
-                channel(c, r);
-                args(c, &[CHANNEL, OUT]);
-            },
-        );
+        run(a_audio_read_fields, 0x0027_cc28, SEEDS, &|c, r, _| {
+            channel(c, r);
+            args(c, &[CHANNEL, OUT]);
+        });
     }
 
     /// Random engine contents: the vtable, the live pointer, 20 slots and 30 records set.
     #[test]
     fn obj_table_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027cdd0__generated);
         store_v0!(t, a_obj_table_ctor);
-        run(o, t, 0x0027_cdd0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_cdd0, SEEDS, &|c, r, _| {
             engine(c, r);
             let live = r.next_u32();
             put32(c, GAME_GP + GP_DATABASE, live);
@@ -1066,27 +1046,20 @@ mod tests {
     /// Five flag combinations (bit 0 deletes the object); the live pointer set before.
     #[test]
     fn obj_table_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_0027ce58__generated,
-            a_obj_table_dtor,
-            0x0027_ce58,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                put32(c, GAME_GP + GP_DATABASE, ENGINE);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[ENGINE, flags]);
-            },
-        );
+        run(a_obj_table_dtor, 0x0027_ce58, SEEDS, &|c, r, _| {
+            engine(c, r);
+            put32(c, GAME_GP + GP_DATABASE, ENGINE);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[ENGINE, flags]);
+        });
     }
 
     /// The first free slot at 0, 1, 5, 19 or none (20: nothing stored); the object with no
     /// entities (answer 0), one, two and three.
     #[test]
     fn add_script_obj_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027cea8__generated);
         store_v0!(t, a_add_script_obj);
-        run(o, t, 0x0027_cea8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_cea8, SEEDS, &|c, r, _| {
             engine(c, r);
             let first_free = pick(r, &[0, 1, 5, 19, 20]);
             for k in 0..OBJECT_SLOTS {
@@ -1109,9 +1082,8 @@ mod tests {
     /// A free slot (0 returned); an object with no entities (answer 0), one, two, three.
     #[test]
     fn remove_script_obj_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027cf88__generated);
         store_v0!(t, a_remove_script_obj);
-        run(o, t, 0x0027_cf88, SEEDS, &|c, r, _| {
+        run(t, 0x0027_cf88, SEEDS, &|c, r, _| {
             engine(c, r);
             for k in 0..OBJECT_SLOTS {
                 let v = pick(r, &[0, OBJ]);
@@ -1128,29 +1100,22 @@ mod tests {
     /// No entities (answer 0), one, two, three; a random filter and slot.
     #[test]
     fn set_obj_binding_filter_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d0c0__generated,
-            a_set_obj_binding_filter,
-            0x0027_d0c0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                all_objects(c);
-                let count = pick(r, &[0, 1, 2, 3]);
-                put32(c, ANS_VCALL, count);
-                let index = pick(r, &[0, 1, 7, 19]);
-                let filter = r.next_u32();
-                stale_engine(c, r);
-                args(c, &[ENGINE, index, filter]);
-            },
-        );
+        run(a_set_obj_binding_filter, 0x0027_d0c0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            all_objects(c);
+            let count = pick(r, &[0, 1, 2, 3]);
+            put32(c, ANS_VCALL, count);
+            let index = pick(r, &[0, 1, 7, 19]);
+            let filter = r.next_u32();
+            stale_engine(c, r);
+            args(c, &[ENGINE, index, filter]);
+        });
     }
 
     /// As the set test, without the filter.
     #[test]
     fn clear_obj_binding_filter_boundary() {
         run(
-            ssx3_ee::s07::f_0027d170__generated,
             a_clear_obj_binding_filter,
             0x0027_d170,
             SEEDS,
@@ -1169,9 +1134,8 @@ mod tests {
     /// The record's word equal to the process or not; records 0 to 29.
     #[test]
     fn binding_has_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d2c8__generated);
         store_v0!(t, a_binding_has_process);
-        run(o, t, 0x0027_d2c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d2c8, SEEDS, &|c, r, _| {
             engine(c, r);
             let i = r.next_u32() % RECORD_COUNT;
             let process = pick(r, &[0, 1, 0xffff_ffff, 0x1234_5678]);
@@ -1185,9 +1149,8 @@ mod tests {
     /// A random live pointer.
     #[test]
     fn get_instance_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d2e8__generated);
         store_v0!(t, a_get_instance);
-        run(o, t, 0x0027_d2e8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d2e8, SEEDS, &|c, r, _| {
             let live = r.next_u32();
             put32(c, GAME_GP + GP_DATABASE, live);
             args(c, &[]);
@@ -1197,9 +1160,8 @@ mod tests {
     /// The record's state 1 (the value returned: random) or not (-1 returned).
     #[test]
     fn get_binding_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d2f0__generated);
         store_v0!(t, a_get_binding_process);
-        run(o, t, 0x0027_d2f0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d2f0, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = r.next_u32() % RECORD_COUNT;
             entity(c, r, index);
@@ -1213,9 +1175,8 @@ mod tests {
     /// Slots 0, 1, 7, 19 (any word, the pointer or null).
     #[test]
     fn get_script_obj_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d320__generated);
         store_v0!(t, a_get_script_obj);
-        run(o, t, 0x0027_d320, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d320, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 7, 19]);
             stale_engine(c, r);
@@ -1227,9 +1188,8 @@ mod tests {
     /// states; the record's entity `OBJ` (its index word reset).
     #[test]
     fn remove_binding_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d390__generated);
         store_v0!(t, a_remove_binding);
-        run(o, t, 0x0027_d390, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d390, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = r.next_u32() % RECORD_COUNT;
             entity(c, r, index);
@@ -1244,88 +1204,64 @@ mod tests {
     /// object's slot 4 is called with the object in `a2`).
     #[test]
     fn activate_binding_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d400__generated,
-            a_activate_binding,
-            0x0027_d400,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                all_objects(c);
-                let index = r.next_u32() % RECORD_COUNT;
-                entity(c, r, index);
-                let owner = pick(r, &[0, 1, 7, 19]);
-                set_record(c, index, OBJ, owner, 0);
-                let accepted = pick(r, &[0, 0, 1, 0x1234]);
-                put32(c, ANS_VCALL, accepted);
-                let value = r.next_u32();
-                stale_engine(c, r);
-                args(c, &[ENGINE, ENTITY, value]);
-            },
-        );
+        run(a_activate_binding, 0x0027_d400, SEEDS, &|c, r, _| {
+            engine(c, r);
+            all_objects(c);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            let owner = pick(r, &[0, 1, 7, 19]);
+            set_record(c, index, OBJ, owner, 0);
+            let accepted = pick(r, &[0, 0, 1, 0x1234]);
+            put32(c, ANS_VCALL, accepted);
+            let value = r.next_u32();
+            stale_engine(c, r);
+            args(c, &[ENGINE, ENTITY, value]);
+        });
     }
 
     /// As the activate test: the old value (random, now and then -1) offered; declined, the
     /// object's slot 5 called.
     #[test]
     fn deactivate_binding_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d4a0__generated,
-            a_deactivate_binding,
-            0x0027_d4a0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                all_objects(c);
-                let index = r.next_u32() % RECORD_COUNT;
-                entity(c, r, index);
-                let owner = pick(r, &[0, 1, 7, 19]);
-                set_record(c, index, OBJ, owner, 1);
-                let value = pick(r, &[0xffff_ffff, 5, 0x1234_5678]);
-                put32(c, record(ENGINE, index) + R_VALUE, value);
-                let accepted = pick(r, &[0, 0, 1, 0x1234]);
-                put32(c, ANS_VCALL, accepted);
-                stale_engine(c, r);
-                args(c, &[ENGINE, ENTITY]);
-            },
-        );
+        run(a_deactivate_binding, 0x0027_d4a0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            all_objects(c);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            let owner = pick(r, &[0, 1, 7, 19]);
+            set_record(c, index, OBJ, owner, 1);
+            let value = pick(r, &[0xffff_ffff, 5, 0x1234_5678]);
+            put32(c, record(ENGINE, index) + R_VALUE, value);
+            let accepted = pick(r, &[0, 0, 1, 0x1234]);
+            put32(c, ANS_VCALL, accepted);
+            stale_engine(c, r);
+            args(c, &[ENGINE, ENTITY]);
+        });
     }
 
     /// Records 0 to 29, a random filter.
     #[test]
     fn set_binding_filter_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d540__generated,
-            a_set_binding_filter,
-            0x0027_d540,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = r.next_u32() % RECORD_COUNT;
-                entity(c, r, index);
-                let filter = r.next_u32();
-                stale_engine(c, r);
-                args(c, &[ENGINE, ENTITY, filter]);
-            },
-        );
+        run(a_set_binding_filter, 0x0027_d540, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            let filter = r.next_u32();
+            stale_engine(c, r);
+            args(c, &[ENGINE, ENTITY, filter]);
+        });
     }
 
     /// Records 0 to 29.
     #[test]
     fn clear_binding_filter_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d558__generated,
-            a_clear_binding_filter,
-            0x0027_d558,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = r.next_u32() % RECORD_COUNT;
-                entity(c, r, index);
-                stale_engine(c, r);
-                args(c, &[ENGINE, ENTITY]);
-            },
-        );
+        run(a_clear_binding_filter, 0x0027_d558, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % RECORD_COUNT;
+            entity(c, r, index);
+            stale_engine(c, r);
+            args(c, &[ENGINE, ENTITY]);
+        });
     }
 
     /// Records free (entity null), process records (state 1), reserved for the key, reserved for
@@ -1333,9 +1269,8 @@ mod tests {
     /// runs end on `max`, some on the 30th record), the key 5 or 7 (or -1).
     #[test]
     fn collect_free_bindings_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d578__generated);
         store_v0!(t, a_collect_free_bindings);
-        run(o, t, 0x0027_d578, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d578, SEEDS, &|c, r, _| {
             engine(c, r);
             let key = pick(r, &[5, 7, 0xffff_ffff]);
             for i in 0..RECORD_COUNT {
@@ -1358,9 +1293,8 @@ mod tests {
     /// the matrix set.
     #[test]
     fn cam_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d5e8__generated);
         store_v0!(t, a_cam_ctor);
-        run(o, t, 0x0027_d5e8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d5e8, SEEDS, &|c, r, _| {
             engine(c, r);
             matrix(c, r);
             noise(c, r, CAM, 0x20);
@@ -1374,23 +1308,17 @@ mod tests {
     /// released) and nothing (no animation either way).
     #[test]
     fn cam_set_binding_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d688__generated,
-            a_cam_set_binding,
-            0x0027_d688,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                matrix(c, r);
-                noise(c, r, CAM, 0x20);
-                put32(c, CAM + CAM_VTABLE_FIELD, CAM_VT);
-                fake_slots(c, r, CAM_VT, &[4, 5]);
-                let bound = pick(r, &[0, 0x0093_0000, 0x0093_0010]);
-                put32(c, CAM + CAM_ENTITY, bound);
-                let anim = pick(r, &[0, 0x0094_0000, 0x0094_0020]);
-                maybe_stale::<ScriptObjCamera>(c, r, CAM);
-                args(c, &[CAM, anim]);
-            },
-        );
+        run(a_cam_set_binding, 0x0027_d688, SEEDS, &|c, r, _| {
+            engine(c, r);
+            matrix(c, r);
+            noise(c, r, CAM, 0x20);
+            put32(c, CAM + CAM_VTABLE_FIELD, CAM_VT);
+            fake_slots(c, r, CAM_VT, &[4, 5]);
+            let bound = pick(r, &[0, 0x0093_0000, 0x0093_0010]);
+            put32(c, CAM + CAM_ENTITY, bound);
+            let anim = pick(r, &[0, 0x0094_0000, 0x0094_0020]);
+            maybe_stale::<ScriptObjCamera>(c, r, CAM);
+            args(c, &[CAM, anim]);
+        });
     }
 }

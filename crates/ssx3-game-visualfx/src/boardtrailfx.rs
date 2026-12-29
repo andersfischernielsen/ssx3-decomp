@@ -205,7 +205,6 @@ mod tests {
     const STATE_HIDDEN: u32 = 0x30;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_game_base::vbase::adopt_vbase;
@@ -324,11 +323,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_main_state));
         }
         let idx = c.bus.read32(CFG_STATE_IDX);
         c.bus.write32(CFG_STATE_IDX, idx.wrapping_add(1));
@@ -354,11 +349,7 @@ mod tests {
 
     fn fake_anim_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_id),
-                ssx3_ee::s10::f_00312aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_id));
         }
         let at = c.bus.read32(CFG_MUT_ANIM_ADDR);
         if at != 0 {
@@ -375,11 +366,7 @@ mod tests {
 
     fn fake_anim_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_sequence),
-                ssx3_ee::s10::f_00311b20__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_sequence));
         }
         let idx = c.bus.read32(CFG_SEQ_IDX);
         c.bus.write32(CFG_SEQ_IDX, idx.wrapping_add(1));
@@ -405,11 +392,7 @@ mod tests {
 
     fn fake_event_flags(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_flags),
-                ssx3_ee::s01::f_001446a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_flags));
         }
         let first = c.g[A1][0] == 0;
         let (answer, bit) = if first {
@@ -455,12 +438,6 @@ mod tests {
         r
     }
 
-    fn old_is_active(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e87e8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_is_active(c: &mut Cpu) {
         a_c_board_trail_fx_is_active(c);
         let v = c.g[V0][0];
@@ -484,7 +461,7 @@ mod tests {
     fn c_board_trail_fx_is_active_boundary() {
         const NORMAL: u32 = 8 * 4 * 18;
         const SEEDS: u32 = NORMAL + 7 * 4;
-        fakes::boundary(old_is_active, new_is_active, SEEDS, &|c, seed| {
+        fakes::boundary(new_is_active, SEEDS, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let (p, q, s, unwind) = if seed < NORMAL {
                 (seed % 8, (seed / 8) % 4, (seed / 32) % 18, 0u32)

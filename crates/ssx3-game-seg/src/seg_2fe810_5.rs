@@ -820,7 +820,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP as TEST_SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -871,25 +870,8 @@ mod tests {
         0x0080_0000 + (h & 0x3fff0)
     }
 
-    /// Publish the function's `v0` and final `pc` for the RAM comparison.
-    fn old_form(c: &mut Cpu) {
-        ssx3_ee::s15::f_00404050__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc as u64);
-    }
-
     fn new_form(c: &mut Cpu) {
         a_lib_mpeg_form_predictions(c);
-        let v = c.g[V0][0];
-        let pc = c.pc;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc as u64);
-    }
-
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s15::f_00404758__generated(c);
         let v = c.g[V0][0];
         let pc = c.pc;
         c.bus.write64(RESULT, v);
@@ -908,11 +890,7 @@ mod tests {
 
     fn fake_setup_pred_block(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_setup_pred_block),
-                ssx3_ee::s15::f_00404758__generated,
-            );
+            return fall_back(c, prev_cell(fake_setup_pred_block));
         }
         let n = c.bus.read32(SETUP_COUNT);
         let sp = c.g[SP][0] as u32;
@@ -946,11 +924,7 @@ mod tests {
 
     fn fake_errorf(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_errorf),
-                ssx3_ee::s15::f_00403470__generated,
-            );
+            return fall_back(c, prev_cell(fake_errorf));
         }
         let n = c.bus.read32(ERR_COUNT);
         let base = ERR_JOURNAL + (n % 8) * 0x18;
@@ -1000,7 +974,6 @@ mod tests {
     #[test]
     fn lib_mpeg_setup_pred_block_boundary() {
         fakes::boundary_mapped(
-            old_setup,
             new_setup,
             256,
             &|c: &mut Cpu, seed: u32| {
@@ -1071,7 +1044,6 @@ mod tests {
     fn lib_mpeg_form_predictions_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_form,
             new_form,
             384,
             &|c: &mut Cpu, seed: u32| {

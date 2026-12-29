@@ -356,7 +356,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T3};
 
     const GATE: u32 = DATA + 0x3f078;
@@ -488,7 +487,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -496,7 +495,7 @@ mod tests {
     }
 
     fake!(visitor, ee::s13::f_003979f8__generated, |c: &mut Cpu| {
-        fall_back(c, prev_cell(visitor), ee::s13::f_003979f8__generated);
+        fall_back(c, prev_cell(visitor));
     });
 
     fake!(dirty, ee::s13::f_003a4a08__generated, |c: &mut Cpu| {
@@ -593,7 +592,7 @@ mod tests {
     });
 
     fake!(internal, ee::s13::f_003a0eb0__generated, |c: &mut Cpu| {
-        fall_back(c, prev_cell(internal), ee::s13::f_003a0eb0__generated);
+        fall_back(c, prev_cell(internal));
     });
 
     fake!(free_text, ee::s13::f_003a0b38__generated, |c: &mut Cpu| {
@@ -608,7 +607,7 @@ mod tests {
         }
         // Both setters execute the real deletion chain. Persistent frees below
         // are observed by `free`; they are not mapped out with workspace free.
-        fall_back(c, prev_cell(free_text), ee::s13::f_003a0b38__generated);
+        fall_back(c, prev_cell(free_text));
     });
 
     fake!(free, ee::s10::f_00317e98__generated, |c: &mut Cpu| {
@@ -640,16 +639,16 @@ mod tests {
     );
 
     fake!(real_copy, ee::s14::f_003dbe20__generated, |c: &mut Cpu| {
-        fall_back(c, prev_cell(real_copy), ee::s14::f_003dbe20__generated);
+        fall_back(c, prev_cell(real_copy));
     });
     fake!(real_ncopy, ee::s14::f_003dbe40__generated, |c: &mut Cpu| {
-        fall_back(c, prev_cell(real_ncopy), ee::s14::f_003dbe40__generated);
+        fall_back(c, prev_cell(real_ncopy));
     });
     fake!(
         real_length,
         ee::s14::f_003dbca0__generated,
         |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_length), ee::s14::f_003dbca0__generated);
+            fall_back(c, prev_cell(real_length));
         }
     );
 
@@ -828,39 +827,31 @@ mod tests {
         input_fake!(menu_input, 0x0039_b000, ee::s13::f_0039b000__generated);
 
         fake!(real_node, ee::s13::f_00397788__generated, |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_node), ee::s13::f_00397788__generated);
+            fall_back(c, prev_cell(real_node));
         });
         fake!(
             real_flat_group,
             ee::s13::f_003a51a0__generated,
             |c: &mut Cpu| {
-                fall_back(
-                    c,
-                    prev_cell(real_flat_group),
-                    ee::s13::f_003a51a0__generated,
-                );
+                fall_back(c, prev_cell(real_flat_group));
             }
         );
         fake!(
             real_flat_pair,
             ee::s13::f_0039bd38__generated,
             |c: &mut Cpu| {
-                fall_back(c, prev_cell(real_flat_pair), ee::s13::f_0039bd38__generated);
+                fall_back(c, prev_cell(real_flat_pair));
             }
         );
         fake!(
             real_input_visit,
             ee::s13::f_003a4d00__generated,
             |c: &mut Cpu| {
-                fall_back(
-                    c,
-                    prev_cell(real_input_visit),
-                    ee::s13::f_003a4d00__generated,
-                );
+                fall_back(c, prev_cell(real_input_visit));
             }
         );
         fake!(real_group, ee::s13::f_00398798__generated, |c: &mut Cpu| {
-            fall_back(c, prev_cell(real_group), ee::s13::f_00398798__generated);
+            fall_back(c, prev_cell(real_group));
         });
 
         fn extension(c: &mut Cpu, target: u32) {
@@ -1051,11 +1042,6 @@ mod tests {
             }
         }
 
-        fn old(c: &mut Cpu) {
-            ee::s13::f_00398798__generated(c);
-            outcome(c);
-        }
-
         fn new(c: &mut Cpu) {
             group_input_a(c);
             outcome(c);
@@ -1084,7 +1070,7 @@ mod tests {
             // short circuit, cached-next/live future tables, nested Groups,
             // sentinel mutation, unknown node/input/operator context changes,
             // post-exposure sampling, cleanup and early/deep unwind.
-            fakes::boundary_mapped(old, new, 192, &setup_group, map, &[]);
+            fakes::boundary_mapped(new, 192, &setup_group, map, &[]);
 
             let mut c = difftest::fresh();
             setup_group(&mut c, 3);
@@ -1099,11 +1085,6 @@ mod tests {
             assert_eq!(c.state::<Observed>().leaf_stack, stack);
             assert_eq!(c.state::<Observed>().visitor, 0);
         }
-    }
-
-    fn old_wrapped(c: &mut Cpu) {
-        ee::s13::f_003a0d00__generated(c);
-        c.bus.write32(RESULT, c.pc);
     }
 
     fn new_wrapped(c: &mut Cpu) {
@@ -1239,7 +1220,6 @@ mod tests {
         // packed/null/wide persistent destinations, 800/801 cutoff, line-array
         // mutations, signed-wide line counts and surviving callee unwinds.
         fakes::boundary_mapped(
-            old_wrapped,
             new_wrapped,
             192,
             &wrapped_setup,

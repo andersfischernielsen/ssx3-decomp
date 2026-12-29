@@ -792,7 +792,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_one(c, $addr);
                 }
@@ -859,10 +859,6 @@ mod tests {
         Map::As(m)
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00124788__generated(c);
-    }
-
     fn new(c: &mut Cpu) {
         a_rider_apply_script_track(c);
     }
@@ -895,7 +891,6 @@ mod tests {
     #[test]
     fn rider_apply_script_track_boundary() {
         fakes::boundary_mapped(
-            old,
             new,
             1600,
             &|c, seed| {

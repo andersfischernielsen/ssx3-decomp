@@ -3054,7 +3054,7 @@ mod tests {
         ($name:ident, $shard:ident, $addr:literal, $gen:ident, $slot:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_leaf(c, $addr);
             }
@@ -3294,43 +3294,43 @@ mod tests {
     );
 
     fn install_fakes() {
-        let slots: [(u32, fn(&mut Cpu)); 33] = [
-            (0x003b_58a0, fake_003b58a0),
-            (0x003b_58d8, fake_003b58d8),
-            (0x003b_5c60, fake_003b5c60),
-            (0x003c_1638, fake_003c1638),
-            (0x0041_6210, fake_00416210),
-            (0x003c_36c8, fake_003c36c8),
-            (0x0042_6408, fake_00426408),
-            (0x0042_ab18, fake_0042ab18),
-            (0x003c_15d8, fake_003c15d8),
-            (0x0042_ba68, fake_0042ba68),
-            (0x0042_aba0, fake_0042aba0),
-            (0x003c_35f8, fake_003c35f8),
-            (0x003c_7d00, fake_003c7d00),
-            (0x0042_5ff0, fake_00425ff0),
-            (0x0042_6020, fake_00426020),
-            (0x0042_6b48, fake_00426b48),
-            (0x003f_daa0, fake_003fdaa0),
-            (0x003c_0b10, fake_003c0b10),
-            (0x003c_7480, fake_003c7480),
-            (0x003c_60e0, fake_003c60e0),
-            (0x0042_ad08, fake_0042ad08),
-            (0x003c_bc00, fake_003cbc00),
-            (0x003b_5e98, fake_003b5e98),
-            (0x003c_8018, fake_003c8018),
-            (0x0042_4180, fake_00424180),
-            (0x0042_41b0, fake_004241b0),
-            (0x0042_41a0, fake_004241a0),
-            (0x0042_61b0, fake_004261b0),
-            (0x0042_6698, fake_00426698),
-            (0x0042_66c8, fake_004266c8),
-            (0x0042_61f0, fake_004261f0),
-            (0x003f_4f40, fake_003f4f40),
-            (0x0042_b6d0, fake_0042b6d0),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 33] = [
+            (0x003b_58a0, fake_003b58a0, prev_cell(fake_003b58a0)),
+            (0x003b_58d8, fake_003b58d8, prev_cell(fake_003b58d8)),
+            (0x003b_5c60, fake_003b5c60, prev_cell(fake_003b5c60)),
+            (0x003c_1638, fake_003c1638, prev_cell(fake_003c1638)),
+            (0x0041_6210, fake_00416210, prev_cell(fake_00416210)),
+            (0x003c_36c8, fake_003c36c8, prev_cell(fake_003c36c8)),
+            (0x0042_6408, fake_00426408, prev_cell(fake_00426408)),
+            (0x0042_ab18, fake_0042ab18, prev_cell(fake_0042ab18)),
+            (0x003c_15d8, fake_003c15d8, prev_cell(fake_003c15d8)),
+            (0x0042_ba68, fake_0042ba68, prev_cell(fake_0042ba68)),
+            (0x0042_aba0, fake_0042aba0, prev_cell(fake_0042aba0)),
+            (0x003c_35f8, fake_003c35f8, prev_cell(fake_003c35f8)),
+            (0x003c_7d00, fake_003c7d00, prev_cell(fake_003c7d00)),
+            (0x0042_5ff0, fake_00425ff0, prev_cell(fake_00425ff0)),
+            (0x0042_6020, fake_00426020, prev_cell(fake_00426020)),
+            (0x0042_6b48, fake_00426b48, prev_cell(fake_00426b48)),
+            (0x003f_daa0, fake_003fdaa0, prev_cell(fake_003fdaa0)),
+            (0x003c_0b10, fake_003c0b10, prev_cell(fake_003c0b10)),
+            (0x003c_7480, fake_003c7480, prev_cell(fake_003c7480)),
+            (0x003c_60e0, fake_003c60e0, prev_cell(fake_003c60e0)),
+            (0x0042_ad08, fake_0042ad08, prev_cell(fake_0042ad08)),
+            (0x003c_bc00, fake_003cbc00, prev_cell(fake_003cbc00)),
+            (0x003b_5e98, fake_003b5e98, prev_cell(fake_003b5e98)),
+            (0x003c_8018, fake_003c8018, prev_cell(fake_003c8018)),
+            (0x0042_4180, fake_00424180, prev_cell(fake_00424180)),
+            (0x0042_41b0, fake_004241b0, prev_cell(fake_004241b0)),
+            (0x0042_41a0, fake_004241a0, prev_cell(fake_004241a0)),
+            (0x0042_61b0, fake_004261b0, prev_cell(fake_004261b0)),
+            (0x0042_6698, fake_00426698, prev_cell(fake_00426698)),
+            (0x0042_66c8, fake_004266c8, prev_cell(fake_004266c8)),
+            (0x0042_61f0, fake_004261f0, prev_cell(fake_004261f0)),
+            (0x003f_4f40, fake_003f4f40, prev_cell(fake_003f4f40)),
+            (0x0042_b6d0, fake_0042b6d0, prev_cell(fake_0042b6d0)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -3347,7 +3347,6 @@ mod tests {
     #[test]
     fn init_alarm_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c7c8__generated,
             init_alarm_a,
             8,
             &|c, seed| {
@@ -3362,7 +3361,6 @@ mod tests {
     #[test]
     fn init_exec_ps2_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042cbd0__generated,
             init_exec_ps2_a,
             8,
             &|c, seed| {
@@ -3378,7 +3376,6 @@ mod tests {
     #[test]
     fn libkernl_init_syscall_table_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c1f0__generated,
             libkernl_init_syscall_table_a,
             8,
             &|c, seed| {
@@ -3396,7 +3393,6 @@ mod tests {
     #[test]
     fn libkernl_init_thread_helper_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424b78__generated,
             libkernl_init_thread_helper_a,
             16,
             &|c, seed| {
@@ -3413,7 +3409,6 @@ mod tests {
     #[test]
     fn libkernl_is_old_osd_config_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c3a8__generated,
             libkernl_is_old_osd_config_a,
             8,
             &|c, seed| {
@@ -3441,7 +3436,6 @@ mod tests {
     #[test]
     fn disable_intc_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424880__generated,
             disable_intc_a,
             24,
             &|c, seed| {
@@ -3456,7 +3450,6 @@ mod tests {
     #[test]
     fn enable_intc_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004248e8__generated,
             enable_intc_a,
             24,
             &|c, seed| {
@@ -3471,7 +3464,6 @@ mod tests {
     #[test]
     fn disable_dmac_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424950__generated,
             disable_dmac_a,
             24,
             &|c, seed| {
@@ -3486,7 +3478,6 @@ mod tests {
     #[test]
     fn enable_dmac_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004249b8__generated,
             enable_dmac_a,
             24,
             &|c, seed| {
@@ -3502,7 +3493,6 @@ mod tests {
     #[test]
     fn intc_table_add_handler_matches() {
         boundary_mapped(
-            ssx3_ee::s12::f_00361f98__generated,
             intc_table_add_handler_a,
             24,
             &|c, seed| {
@@ -3527,7 +3517,6 @@ mod tests {
     #[test]
     fn snd_mutex_init_matches() {
         boundary_mapped(
-            ssx3_ee::s13::f_003c3300__generated,
             snd_mutex_init_a,
             8,
             &|c, seed| {
@@ -3544,7 +3533,6 @@ mod tests {
     #[test]
     fn snd_mutex_delete_matches() {
         boundary_mapped(
-            ssx3_ee::s13::f_003c3358__generated,
             snd_mutex_delete_a,
             8,
             &|c, seed| {
@@ -3562,7 +3550,6 @@ mod tests {
     fn ssx_install_power_off_handler_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s10::f_00319930__generated,
             ssx_install_power_off_handler_a,
             8,
             &|c, seed| {
@@ -3589,11 +3576,7 @@ mod tests {
     /// answers 0, which the old body does not read. Gate off: the slot's port.
     fn fake_start_thread(c: &mut Cpu) {
         if c.bus.read32(START_THREAD_GATE) != START_THREAD_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_start_thread),
-                ssx3_ee::s15::f_00423bc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_start_thread));
         }
         c.g[V0][0] = 0;
         abi::ret(c);
@@ -3616,7 +3599,6 @@ mod tests {
         hook(0x0042_3bc0, fake_start_thread, prev_cell(fake_start_thread));
         let g = crate::difftest::GAME_GP;
         boundary_mapped(
-            ssx3_ee::s10::f_00319930__generated,
             ssx_install_power_off_handler_a,
             8,
             &|c, seed| {
@@ -3659,11 +3641,6 @@ mod tests {
         c.bus.write32(SIF_INIT_D_STAT, s);
     }
 
-    fn sif_init_old(c: &mut Cpu) {
-        ssx3_ee::s15::f_00425d38__generated(c);
-        sif_init_d_stat(c);
-    }
-
     /// The typed side, its hardware calls checked: one `AckDmac` of SIF0 when it initialises,
     /// none when the flag was already set.
     fn sif_init_typed(c: &mut Cpu) {
@@ -3685,7 +3662,6 @@ mod tests {
     fn sce_sif_init_cmd_matches() {
         install_fakes();
         boundary_mapped(
-            sif_init_old,
             sif_init_typed,
             36,
             &|c, seed| {
@@ -3700,7 +3676,6 @@ mod tests {
     #[test]
     fn sce_sif_exit_cmd_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00425fb8__generated,
             sce_sif_exit_cmd_a,
             16,
             &|c, seed| {
@@ -3745,7 +3720,6 @@ mod tests {
     fn sce_sif_rpc_retry_send_alarm_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_004267c0__generated,
             sce_sif_rpc_retry_send_alarm_a,
             8,
             &|c, seed| {
@@ -3761,7 +3735,6 @@ mod tests {
     fn sce_sif_rpc_request_rdata_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00426820__generated,
             sce_sif_rpc_request_rdata_a,
             16,
             &|c, seed| {
@@ -3788,7 +3761,6 @@ mod tests {
     fn dirty_rpc_startup_matches_when_the_iop_is_silent() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s14::f_003f5000__generated,
             dirty_rpc_startup_a,
             8,
             &|c, seed| {
@@ -3891,7 +3863,6 @@ mod tests {
     fn snd_iop_init_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s13::f_003c1b80__generated,
             snd_iop_init_a,
             64,
             &snd_init_setup,
@@ -3919,8 +3890,7 @@ mod tests {
                 c.bus.write32(crate::difftest::fakes::LOG_NEXT, 0);
             }
             _ => {
-                let generated = ssx3_ee::s13::f_003b5540__generated;
-                return fall_back(c, prev_cell(fake_service), generated);
+                return fall_back(c, prev_cell(fake_service));
             }
         }
         abi::ret(c);
@@ -4018,7 +3988,6 @@ mod tests {
     fn snd_iop_shutdown_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s13::f_003c2268__generated,
             snd_iop_shutdown_a,
             32,
             &|c, seed| {
@@ -4095,14 +4064,7 @@ mod tests {
         ($name:ident, $gen:ident, $addr:literal, $typed:ident, $map:expr) => {
             #[test]
             fn $name() {
-                boundary_mapped(
-                    ssx3_ee::s15::$gen,
-                    $typed,
-                    8,
-                    &|c, seed| stub_setup(c, seed, $addr),
-                    $map,
-                    &[],
-                );
+                boundary_mapped($typed, 8, &|c, seed| stub_setup(c, seed, $addr), $map, &[]);
             }
         };
     }
@@ -4396,7 +4358,6 @@ mod tests {
     #[test]
     fn sync_dcache_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424698__generated,
             dcache_guarded_a,
             16,
             &|c, seed| {
@@ -4411,7 +4372,6 @@ mod tests {
     #[test]
     fn invalid_dcache_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004247d8__generated,
             dcache_guarded_a,
             16,
             &|c, seed| {
@@ -4428,7 +4388,6 @@ mod tests {
     #[test]
     fn init_tlb_main_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042cd58__generated,
             init_tlb_main_a,
             16,
             &|c, seed| {
@@ -4445,7 +4404,6 @@ mod tests {
     #[test]
     fn init_tlb_forward_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c628__generated,
             init_tlb_forward_a,
             16,
             &|c, seed| {
@@ -4462,7 +4420,6 @@ mod tests {
     #[test]
     fn load_exec_ps2_kernel_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c6a0__generated,
             load_exec_ps2_kernel_a,
             12,
             &|c, seed| {
@@ -4482,7 +4439,6 @@ mod tests {
     #[test]
     fn exit_kernel_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c6e8__generated,
             exit_kernel_a,
             12,
             &|c, seed| {
@@ -4499,7 +4455,6 @@ mod tests {
     #[test]
     fn exec_osd_kernel_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c710__generated,
             exec_osd_kernel_a,
             12,
             &|c, seed| {
@@ -4518,7 +4473,6 @@ mod tests {
     #[test]
     fn crt_exit_matches() {
         boundary_mapped(
-            ssx3_ee::s00::f_001001c8__generated,
             crt_exit_a,
             12,
             &|c, seed| {
@@ -4538,7 +4492,6 @@ mod tests {
     #[test]
     fn get_syscall_handler_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_0042c1b8__generated,
             get_syscall_handler_a,
             12,
             &|c, seed| {
@@ -4571,23 +4524,23 @@ mod tests {
     fake!(fake_001001c8, s00, 0x001001c8, f_001001c8__generated, S_0);
 
     fn install_w3_fakes() {
-        let slots: [(u32, fn(&mut Cpu)); 13] = [
-            (0x0042_c3a8, fake_0042c3a8),
-            (0x0042_5c28, fake_00425c28),
-            (0x0042_c6e8, fake_0042c6e8),
-            (0x0042_c0d8, fake_0042c0d8),
-            (0x0042_c1f0, fake_0042c1f0),
-            (0x0042_c7c8, fake_0042c7c8),
-            (0x0042_4b78, fake_00424b78),
-            (0x0042_c410, fake_0042c410),
-            (0x0042_cbd0, fake_0042cbd0),
-            (0x003e_4e98, fake_003e4e98),
-            (0x0040_fb88, fake_0040fb88),
-            (0x0041_6fe0, fake_00416fe0),
-            (0x0010_01c8, fake_001001c8),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 13] = [
+            (0x0042_c3a8, fake_0042c3a8, prev_cell(fake_0042c3a8)),
+            (0x0042_5c28, fake_00425c28, prev_cell(fake_00425c28)),
+            (0x0042_c6e8, fake_0042c6e8, prev_cell(fake_0042c6e8)),
+            (0x0042_c0d8, fake_0042c0d8, prev_cell(fake_0042c0d8)),
+            (0x0042_c1f0, fake_0042c1f0, prev_cell(fake_0042c1f0)),
+            (0x0042_c7c8, fake_0042c7c8, prev_cell(fake_0042c7c8)),
+            (0x0042_4b78, fake_00424b78, prev_cell(fake_00424b78)),
+            (0x0042_c410, fake_0042c410, prev_cell(fake_0042c410)),
+            (0x0042_cbd0, fake_0042cbd0, prev_cell(fake_0042cbd0)),
+            (0x003e_4e98, fake_003e4e98, prev_cell(fake_003e4e98)),
+            (0x0040_fb88, fake_0040fb88, prev_cell(fake_0040fb88)),
+            (0x0041_6fe0, fake_00416fe0, prev_cell(fake_00416fe0)),
+            (0x0010_01c8, fake_001001c8, prev_cell(fake_001001c8)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -4631,11 +4584,7 @@ mod tests {
     }
 
     macro_rules! with_result {
-        ($old:ident, $new:ident, $gen:ident, $typed:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$gen(c);
-                store_v0(c);
-            }
+        ($new:ident, $typed:ident) => {
             fn $new(c: &mut Cpu) {
                 $typed(c);
                 store_v0(c);
@@ -4643,48 +4592,13 @@ mod tests {
         };
     }
 
-    with_result!(
-        copy_args_old,
-        copy_args_new,
-        f_0042c510__generated,
-        libkernl_copy_args_to_kernel_a
-    );
-    with_result!(
-        install_tlb_old,
-        install_tlb_new,
-        f_0042ca80__generated,
-        libkernl_install_tlb_refill_handlers_a
-    );
-    with_result!(
-        set_tlb_entry_old,
-        set_tlb_entry_new,
-        f_0042ccc8__generated,
-        set_tlb_entry_a
-    );
-    with_result!(
-        setup_tlb_old,
-        setup_tlb_new,
-        f_0042cd98__generated,
-        libkernl_setup_tlb_a
-    );
-    with_result!(
-        init_sys_old,
-        init_sys_new,
-        f_0042c300__generated,
-        init_sys_a
-    );
-    with_result!(
-        ring_init_old,
-        ring_init_new,
-        f_00424e00__generated,
-        libkernl_tty_ring_init_a
-    );
-    with_result!(
-        ring_push_old,
-        ring_push_new,
-        f_00424e28__generated,
-        libkernl_tty_ring_push_a
-    );
+    with_result!(copy_args_new, libkernl_copy_args_to_kernel_a);
+    with_result!(install_tlb_new, libkernl_install_tlb_refill_handlers_a);
+    with_result!(set_tlb_entry_new, set_tlb_entry_a);
+    with_result!(setup_tlb_new, libkernl_setup_tlb_a);
+    with_result!(init_sys_new, init_sys_a);
+    with_result!(ring_init_new, libkernl_tty_ring_init_a);
+    with_result!(ring_push_new, libkernl_tty_ring_push_a);
 
     macro_rules! w3_stub {
         ($name:ident, $gen:ident, $addr:literal, $typed:ident) => {
@@ -4753,7 +4667,6 @@ mod tests {
     fn init_osd_matches() {
         install_w3_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_0042c410__generated,
             init_osd_a,
             8,
             &|c, seed| {
@@ -4787,7 +4700,6 @@ mod tests {
     #[test]
     fn libkernl_copy_args_to_kernel_matches() {
         boundary_mapped(
-            copy_args_old,
             copy_args_new,
             20,
             &|c, seed| {
@@ -4802,7 +4714,6 @@ mod tests {
     #[test]
     fn libkernl_install_tlb_refill_handlers_matches() {
         boundary_mapped(
-            install_tlb_old,
             install_tlb_new,
             8,
             &|c, seed| {
@@ -4818,7 +4729,6 @@ mod tests {
     #[test]
     fn set_tlb_entry_matches() {
         boundary_mapped(
-            set_tlb_entry_old,
             set_tlb_entry_new,
             12,
             &|c, seed| {
@@ -4853,7 +4763,6 @@ mod tests {
     fn libkernl_setup_tlb_matches() {
         install_w3_fakes();
         boundary_mapped(
-            setup_tlb_old,
             setup_tlb_new,
             12,
             &|c, seed| {
@@ -4886,7 +4795,6 @@ mod tests {
     fn init_sys_matches() {
         install_w3_fakes();
         boundary_mapped(
-            init_sys_old,
             init_sys_new,
             4,
             &|c, seed| {
@@ -4904,7 +4812,6 @@ mod tests {
     fn rcmp_av_ms_timer_update_matches() {
         install_w3_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_0042e508__generated,
             rcmp_av_ms_timer_update_a,
             12,
             &|c, seed| {
@@ -4931,7 +4838,6 @@ mod tests {
     fn exit_3_matches() {
         install_w3_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00411310__generated,
             exit_3_a,
             6,
             &|c, seed| {
@@ -4947,7 +4853,6 @@ mod tests {
     #[test]
     fn libkernl_reset_tty_init_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424220__generated,
             libkernl_reset_tty_init_a,
             4,
             &|c, seed| {
@@ -4962,7 +4867,6 @@ mod tests {
     #[test]
     fn libkernl_tty_ring_init_matches() {
         boundary_mapped(
-            ring_init_old,
             ring_init_new,
             6,
             &|c, seed| {
@@ -4980,7 +4884,6 @@ mod tests {
     #[test]
     fn libkernl_tty_ring_push_matches() {
         boundary_mapped(
-            ring_push_old,
             ring_push_new,
             8,
             &|c, seed| {
@@ -5021,11 +4924,7 @@ mod tests {
     /// `SetVSyncFlag(flag, count)`: the flag is set and the vsync count stored at once.
     fn fake_00424110(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00424110),
-                ssx3_ee::s15::f_00424110__generated,
-            );
+            return fall_back(c, prev_cell(fake_00424110));
         }
         let (flag, count) = (abi::arg(c, 0), abi::arg(c, 1));
         c.bus.write32(flag, 1);
@@ -5035,22 +4934,22 @@ mod tests {
     }
 
     fn install_w4_fakes() {
-        let slots: [(u32, fn(&mut Cpu)); 12] = [
-            (0x0042_c8a0, fake_0042c8a0),
-            (0x0042_c910, fake_0042c910),
-            (0x0042_c940, fake_0042c940),
-            (0x0042_c968, fake_0042c968),
-            (0x0042_c9a0, fake_0042c9a0),
-            (0x0042_ca58, fake_0042ca58),
-            (0x0042_5638, fake_00425638),
-            (0x0042_54d0, fake_004254d0),
-            (0x0041_3af8, fake_00413af8),
-            (0x0042_5320, fake_00425320),
-            (0x0042_5c28, fake_00425c28),
-            (0x0042_4110, fake_00424110),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 12] = [
+            (0x0042_c8a0, fake_0042c8a0, prev_cell(fake_0042c8a0)),
+            (0x0042_c910, fake_0042c910, prev_cell(fake_0042c910)),
+            (0x0042_c940, fake_0042c940, prev_cell(fake_0042c940)),
+            (0x0042_c968, fake_0042c968, prev_cell(fake_0042c968)),
+            (0x0042_c9a0, fake_0042c9a0, prev_cell(fake_0042c9a0)),
+            (0x0042_ca58, fake_0042ca58, prev_cell(fake_0042ca58)),
+            (0x0042_5638, fake_00425638, prev_cell(fake_00425638)),
+            (0x0042_54d0, fake_004254d0, prev_cell(fake_004254d0)),
+            (0x0041_3af8, fake_00413af8, prev_cell(fake_00413af8)),
+            (0x0042_5320, fake_00425320, prev_cell(fake_00425320)),
+            (0x0042_5c28, fake_00425c28, prev_cell(fake_00425c28)),
+            (0x0042_4110, fake_00424110, prev_cell(fake_00424110)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -5096,57 +4995,21 @@ mod tests {
         c.bus.write32(TTY_STATE + TTY_INRING, TTY_RING);
     }
 
-    with_result!(
-        ring_pop_old,
-        ring_pop_new,
-        f_00424e68__generated,
-        libkernl_tty_ring_pop_a
-    );
-    with_result!(
-        tty_init_old,
-        tty_init_new,
-        f_00425260__generated,
-        libkernl_tty_init_a
-    );
-    with_result!(
-        tty_write_old,
-        tty_write_new,
-        f_00425040__generated,
-        libkernl_tty_write_a
-    );
-    with_result!(
-        tty_read_old,
-        tty_read_new,
-        f_00425190__generated,
-        libkernl_tty_read_a
-    );
-    with_result!(
-        double_to_int_old,
-        double_to_int_new,
-        f_00425440__generated,
-        libkernl_double_to_int_a
-    );
-    with_result!(
-        kcopy3_old,
-        kcopy3_new,
-        f_0042c4d0__generated,
-        kcopy_3_impl_a
-    );
-    with_result!(kcopy4_old, kcopy4_new, f_0042c780__generated, kcopy_words_a);
-    with_result!(kcopy5_old, kcopy5_new, f_0042cb78__generated, kcopy_words_a);
-    with_result!(
-        wait_flag_old,
-        wait_flag_new,
-        f_004242c0__generated,
-        libkernl_wait_vblank_or_flag_a
-    );
+    with_result!(ring_pop_new, libkernl_tty_ring_pop_a);
+    with_result!(tty_init_new, libkernl_tty_init_a);
+    with_result!(tty_write_new, libkernl_tty_write_a);
+    with_result!(tty_read_new, libkernl_tty_read_a);
+    with_result!(double_to_int_new, libkernl_double_to_int_a);
+    with_result!(kcopy3_new, kcopy_3_impl_a);
+    with_result!(kcopy4_new, kcopy_words_a);
+    with_result!(kcopy5_new, kcopy_words_a);
+    with_result!(wait_flag_new, libkernl_wait_vblank_or_flag_a);
 
     /// `libkernl_TtyRingPop`: the head at the last byte (even seeds: wraps to the start) and
     /// inside the buffer (odd seeds).
     #[test]
     fn libkernl_tty_ring_pop_matches() {
         boundary_mapped(
-            ring_pop_old,
             ring_pop_new,
             8,
             &|c, seed| {
@@ -5173,7 +5036,6 @@ mod tests {
     #[test]
     fn libkernl_sio_putc_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00425320__generated,
             libkernl_sio_putc_a,
             4,
             &|c, seed| {
@@ -5189,7 +5051,6 @@ mod tests {
     #[test]
     fn libkernl_sio_putc_crlf_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00425408__generated,
             libkernl_sio_putc_crlf_a,
             6,
             &|c, seed| {
@@ -5212,7 +5073,6 @@ mod tests {
     #[test]
     fn libkernl_printf_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00425c28__generated,
             libkernl_printf_a,
             6,
             &|c, seed| {
@@ -5283,7 +5143,6 @@ mod tests {
     #[test]
     fn kcopy_3_impl_matches() {
         boundary_mapped(
-            kcopy3_old,
             kcopy3_new,
             12,
             &|c, seed| {
@@ -5311,16 +5170,11 @@ mod tests {
     /// `kCopy_4_Impl` and `kCopy_5_Impl`: byte counts 0..80, not always a multiple of four.
     #[test]
     fn kcopy_words_match() {
-        for (old, new, addr) in [
-            (
-                kcopy4_old as fn(&mut Cpu),
-                kcopy4_new as fn(&mut Cpu),
-                0x42c780u32,
-            ),
-            (kcopy5_old, kcopy5_new, 0x42cb78),
+        for (new, addr) in [
+            (kcopy4_new as fn(&mut Cpu), 0x42c780u32),
+            (kcopy5_new, 0x42cb78),
         ] {
             boundary_mapped(
-                old,
                 new,
                 12,
                 &|c, seed| {
@@ -5346,7 +5200,6 @@ mod tests {
     #[test]
     fn libkernl_double_to_int_matches() {
         boundary_mapped(
-            double_to_int_old,
             double_to_int_new,
             48,
             &|c, seed| {
@@ -5385,7 +5238,6 @@ mod tests {
     #[test]
     fn libkernl_print_double_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_004254d0__generated,
             libkernl_print_double_a,
             14,
             &|c, seed| {
@@ -5439,7 +5291,6 @@ mod tests {
     #[test]
     fn libkernl_kputc_buffered_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00425358__generated,
             libkernl_kputc_buffered_a,
             16,
             &|c, seed| {
@@ -5465,7 +5316,6 @@ mod tests {
     #[test]
     fn libkernl_tty_init_matches() {
         boundary_mapped(
-            tty_init_old,
             tty_init_new,
             12,
             &|c, seed| {
@@ -5493,7 +5343,6 @@ mod tests {
     #[test]
     fn libkernl_tty_write_matches() {
         boundary_mapped(
-            tty_write_old,
             tty_write_new,
             24,
             &|c, seed| {
@@ -5531,7 +5380,6 @@ mod tests {
     #[test]
     fn libkernl_tty_read_matches() {
         boundary_mapped(
-            tty_read_old,
             tty_read_new,
             24,
             &|c, seed| {
@@ -5572,7 +5420,6 @@ mod tests {
     #[test]
     fn libkernl_tty_deci2_handler_matches() {
         boundary_mapped(
-            ssx3_ee::s15::f_00424ea8__generated,
             libkernl_tty_deci2_handler_a,
             36,
             &|c, seed| {
@@ -5666,7 +5513,6 @@ mod tests {
         ];
         let cases = &cases;
         boundary_mapped(
-            ssx3_ee::s15::f_00425638__generated,
             libkernl_vprintf_a,
             14,
             &move |c, seed| {
@@ -5756,7 +5602,6 @@ mod tests {
     #[test]
     fn libkernl_wait_vblank_or_flag_matches() {
         boundary_mapped(
-            wait_flag_old,
             wait_flag_new,
             4,
             &|c, seed| {

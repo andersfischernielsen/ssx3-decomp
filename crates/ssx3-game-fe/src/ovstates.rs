@@ -782,7 +782,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1228,10 +1228,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $oracle:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $oracle);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -1242,51 +1239,36 @@ mod tests {
     // the engine after its snapshot. Every external call can unwind.
     #[test]
     fn title_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194778__generated,
-            title_init_a,
-            60,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4778);
-                c.bus.write32(MODE, 1);
-                c.bus.write32(SELF + TITLE_TIMER, seed + 100);
-                let screen = match seed % 4 {
-                    0 => 0,
-                    1 => SCREEN as u64,
-                    2 => wide(seed + 1, SCREEN),
-                    _ => 1u64 << 32,
-                };
-                c.bus.write64(SCREEN_RESULT, screen);
-                unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(title_init_a, 60, &|c, seed| {
+            setup(c, seed, 0x0019_4778);
+            c.bus.write32(MODE, 1);
+            c.bus.write32(SELF + TITLE_TIMER, seed + 100);
+            let screen = match seed % 4 {
+                0 => 0,
+                1 => SCREEN as u64,
+                2 => wide(seed + 1, SCREEN),
+                _ => 1u64 << 32,
+            };
+            c.bus.write64(SCREEN_RESULT, screen);
+            unwind(c, seed, 5);
+        });
     }
 
-    result_wrappers!(
-        old_title_transition,
-        new_title_transition,
-        ssx3_ee::s02::f_001947f8__generated,
-        title_transition_in_a
-    );
+    result_wrappers!(new_title_transition, title_transition_in_a);
 
     // Waiting, first/last tick, wrapped countdown; all missing/present widget
     // combinations, changed screen/vtable, signed this deltas and unwinds.
     #[test]
     fn title_transition_in_boundary() {
-        fakes::boundary(
-            old_title_transition,
-            new_title_transition,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_47f8);
-                c.bus.write32(MODE, 2);
-                c.bus.write32(
-                    global(c, TITLE_WAIT),
-                    [0, 1, 2, u32::MAX][seed as usize % 4],
-                );
-                unwind(c, seed, 6);
-            },
-        );
+        fakes::boundary(new_title_transition, 96, &|c, seed| {
+            setup(c, seed, 0x0019_47f8);
+            c.bus.write32(MODE, 2);
+            c.bus.write32(
+                global(c, TITLE_WAIT),
+                [0, 1, 2, u32::MAX][seed as usize % 4],
+            );
+            unwind(c, seed, 6);
+        });
     }
 
     // Both sides of the idle threshold, signed overflow, zero/negative lists,
@@ -1294,101 +1276,80 @@ mod tests {
     // The base update mutates the timer and app pointer before the live reads.
     #[test]
     fn title_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001948a8__generated,
-            title_update_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_48a8);
-                c.bus.write32(MODE, 4);
-                let timer = [0, 1798, 1799, 1800, 0x7fff_fffe, u32::MAX][seed as usize % 6];
-                c.bus.write32(SELF + TITLE_TIMER, timer);
-                c.bus.write32(global(c, APP), 0);
-                c.bus.write32(global(c, ATTRACT_FLAGS), 0x8123_4000);
-                for column in 0..2 {
-                    let list = LISTS + column * 0x100 + 0x10;
-                    let count = [0, 1, 3, u32::MAX][((seed / 6 + column) % 4) as usize];
-                    c.bus.write32(list, count);
-                    for i in 0..3 {
-                        let active = u32::from((seed / 24 + column + i) % 4 == 0);
-                        c.bus
-                            .write32(list + i * LIST_ITEM_STRIDE + LIST_ITEM_ACTIVE, active);
-                    }
+        fakes::boundary(title_update_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_48a8);
+            c.bus.write32(MODE, 4);
+            let timer = [0, 1798, 1799, 1800, 0x7fff_fffe, u32::MAX][seed as usize % 6];
+            c.bus.write32(SELF + TITLE_TIMER, timer);
+            c.bus.write32(global(c, APP), 0);
+            c.bus.write32(global(c, ATTRACT_FLAGS), 0x8123_4000);
+            for column in 0..2 {
+                let list = LISTS + column * 0x100 + 0x10;
+                let count = [0, 1, 3, u32::MAX][((seed / 6 + column) % 4) as usize];
+                c.bus.write32(list, count);
+                for i in 0..3 {
+                    let active = u32::from((seed / 24 + column + i) % 4 == 0);
+                    c.bus
+                        .write32(list + i * LIST_ITEM_STRIDE + LIST_ITEM_ACTIVE, active);
                 }
-                if seed % 2 == 1 {
-                    // Live typed inputs hold the pads; the guest words are stale.
-                    for player in 0..2 {
-                        let input = LISTS + player * 0x100;
-                        c.object::<ssx3_game_base::input::Input>(input);
-                        c.bus.write32(input, 0x1357_9bdf);
-                        c.bus.write32(input + 4, 0x2468_ace0);
-                    }
+            }
+            if seed % 2 == 1 {
+                // Live typed inputs hold the pads; the guest words are stale.
+                for player in 0..2 {
+                    let input = LISTS + player * 0x100;
+                    c.object::<ssx3_game_base::input::Input>(input);
+                    c.bus.write32(input, 0x1357_9bdf);
+                    c.bus.write32(input + 4, 0x2468_ace0);
                 }
-                unwind(c, seed, 1);
-            },
-        );
+            }
+            unwind(c, seed, 1);
+        });
     }
 
     // Match/miss, noncanonical-wide hash with matching low word, name mutation
     // during hashing, user-data callback observing the store, and both unwinds.
     #[test]
     fn title_widget_created_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194988__generated,
-            title_widget_created_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4988);
-                c.bus.write32(MODE, 8);
-                c.bus.write32(
-                    WIDGET + WIDGET_HASH,
-                    if seed % 3 == 0 { 0x1234 } else { 0x8123_4000 },
-                );
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0x1234_5678);
-                if seed % 3 == 2 {
-                    c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
-                }
-                unwind(c, seed, 2);
-            },
-        );
+        fakes::boundary(title_widget_created_a, 48, &|c, seed| {
+            setup(c, seed, 0x0019_4988);
+            c.bus.write32(MODE, 8);
+            c.bus.write32(
+                WIDGET + WIDGET_HASH,
+                if seed % 3 == 0 { 0x1234 } else { 0x8123_4000 },
+            );
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0x1234_5678);
+            if seed % 3 == 2 {
+                c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
+            }
+            unwind(c, seed, 2);
+        });
     }
 
     // Ignored/wide events, null and noncanonical-wide next states. The factory
     // clobbers arguments and changes the engine before the state-stack lookup.
     #[test]
     fn title_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001949e0__generated,
-            title_widget_action_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x0019_49e0);
-                c.g[A2][0] = [5, 6, 0x1_0000_0005, u64::MAX][seed as usize % 4];
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4567);
-                let result = match seed / 4 % 4 {
-                    0 => 0,
-                    1 => POPUP as u64,
-                    2 => wide(seed + 1, POPUP),
-                    _ => 1u64 << 32,
-                };
-                c.bus.write64(NEXT_RESULT, result);
-                unwind(c, seed, 2);
-            },
-        );
+        fakes::boundary(title_widget_action_a, 64, &|c, seed| {
+            setup(c, seed, 0x0019_49e0);
+            c.g[A2][0] = [5, 6, 0x1_0000_0005, u64::MAX][seed as usize % 4];
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0x8123_4567);
+            let result = match seed / 4 % 4 {
+                0 => 0,
+                1 => POPUP as u64,
+                2 => wide(seed + 1, POPUP),
+                _ => 1u64 << 32,
+            };
+            c.bus.write64(NEXT_RESULT, result);
+            unwind(c, seed, 2);
+        });
     }
 
-    result_wrappers!(
-        old_title_notify,
-        new_title_notify,
-        ssx3_ee::s02::f_00194a48__generated,
-        title_widget_notify_a
-    );
+    result_wrappers!(new_title_notify, title_widget_notify_a);
 
     // Both results, negative and upper-only/noncanonical event values.
     #[test]
     fn title_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_title_notify,
             new_title_notify,
             24,
             &|c, seed| {
@@ -1400,18 +1361,13 @@ mod tests {
         );
     }
 
-    result_wrappers!(
-        old_menu_ctor,
-        new_menu_ctor,
-        ssx3_ee::s02::f_00194a60__generated,
-        main_menu_ctor_a
-    );
+    result_wrappers!(new_menu_ctor, main_menu_ctor_a);
 
     // Full-width this/engine, initialized base fields, override/clear writes,
     // full-width pointer result and base-constructor unwinding.
     #[test]
     fn main_menu_ctor_boundary() {
-        fakes::boundary(old_menu_ctor, new_menu_ctor, 24, &|c, seed| {
+        fakes::boundary(new_menu_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_4a60);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             unwind(c, seed, 1);
@@ -1422,29 +1378,24 @@ mod tests {
     // the widget's name, wide unequal hashes, and unwinds at each hash.
     #[test]
     fn main_menu_widget_created_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194d18__generated,
-            main_menu_widget_created_a,
-            80,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4d18);
-                let mode = seed % 8;
-                let name = if mode < 5 {
-                    0x8123_4000 + mode
-                } else {
-                    0xfeed_beef
-                };
-                c.bus.write32(WIDGET + WIDGET_HASH, name);
-                c.bus.write32(WIDGET + WIDGET_ACTION, 0xdead_beef);
-                if mode == 6 {
-                    c.bus.write32(MODE, 16);
-                } else if mode == 7 {
-                    c.bus.write32(WIDGET + WIDGET_HASH, 0x8123_4000);
-                    c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
-                }
-                unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(main_menu_widget_created_a, 80, &|c, seed| {
+            setup(c, seed, 0x0019_4d18);
+            let mode = seed % 8;
+            let name = if mode < 5 {
+                0x8123_4000 + mode
+            } else {
+                0xfeed_beef
+            };
+            c.bus.write32(WIDGET + WIDGET_HASH, name);
+            c.bus.write32(WIDGET + WIDGET_ACTION, 0xdead_beef);
+            if mode == 6 {
+                c.bus.write32(MODE, 16);
+            } else if mode == 7 {
+                c.bus.write32(WIDGET + WIDGET_HASH, 0x8123_4000);
+                c.bus.write64(HASH_RESULTS, 0x0000_0000_8123_4000);
+            }
+            unwind(c, seed, 5);
+        });
     }
 
     // Both input ports, four availability combinations, missing/present menu,
@@ -1452,34 +1403,23 @@ mod tests {
     // engine/table and can mutate the count. Every call site can unwind.
     #[test]
     fn main_menu_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194dd0__generated,
-            main_menu_update_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4dd0);
-                c.bus
-                    .write32(MODE, 4 | 32 | if seed % 7 == 0 { 64 } else { 0 });
-                c.bus.write8(SELF + MENU_PAD_COUNT, 0xff);
-                c.bus
-                    .write8(WIDGET + WIDGET_SELECTION, if seed % 2 == 0 { 2 } else { 1 });
-                unwind(c, seed, 8);
-            },
-        );
+        fakes::boundary(main_menu_update_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_4dd0);
+            c.bus
+                .write32(MODE, 4 | 32 | if seed % 7 == 0 { 64 } else { 0 });
+            c.bus.write8(SELF + MENU_PAD_COUNT, 0xff);
+            c.bus
+                .write8(WIDGET + WIDGET_SELECTION, if seed % 2 == 0 { 2 } else { 1 });
+            unwind(c, seed, 8);
+        });
     }
 
-    result_wrappers!(
-        old_menu_notify,
-        new_menu_notify,
-        ssx3_ee::s02::f_001952e8__generated,
-        main_menu_widget_notify_a
-    );
+    result_wrappers!(new_menu_notify, main_menu_widget_notify_a);
 
     // Continue/back/ignored events, null/nonzero advance word, and wide keys.
     #[test]
     fn main_menu_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_menu_notify,
             new_menu_notify,
             32,
             &|c, seed| {
@@ -1495,16 +1435,11 @@ mod tests {
         );
     }
 
-    result_wrappers!(
-        old_bonus_ctor,
-        new_bonus_ctor,
-        ssx3_ee::s02::f_00195498__generated,
-        bonus_material_ctor_a
-    );
+    result_wrappers!(new_bonus_ctor, bonus_material_ctor_a);
 
     #[test]
     fn bonus_material_ctor_boundary() {
-        fakes::boundary(old_bonus_ctor, new_bonus_ctor, 24, &|c, seed| {
+        fakes::boundary(new_bonus_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_5498);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             unwind(c, seed, 1);
@@ -1514,57 +1449,37 @@ mod tests {
     // Each destructor forwards all flag bits; the base observes the new vtable.
     #[test]
     fn title_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s04::f_001de6c8__generated,
-            title_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_e6c8);
-                c.g[A1][0] = wide(seed + 1, seed % 4);
-                unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(title_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_e6c8);
+            c.g[A1][0] = wide(seed + 1, seed % 4);
+            unwind(c, seed, 1);
+        });
     }
 
     #[test]
     fn main_menu_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s04::f_001de728__generated,
-            main_menu_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_e728);
-                c.g[A1][0] = wide(seed + 1, seed % 4);
-                unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(main_menu_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_e728);
+            c.g[A1][0] = wide(seed + 1, seed % 4);
+            unwind(c, seed, 1);
+        });
     }
 
-    result_wrappers!(
-        old_title_ctor_2,
-        new_title_ctor_2,
-        ssx3_ee::s04::f_001de690__generated,
-        title_ctor_2_a
-    );
+    result_wrappers!(new_title_ctor_2, title_ctor_2_a);
 
     #[test]
     fn title_ctor_2_boundary() {
-        fakes::boundary(old_title_ctor_2, new_title_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_title_ctor_2, 24, &|c, seed| {
             setup(c, seed, 0x001d_e690);
             unwind(c, seed, 1);
         });
     }
 
-    result_wrappers!(
-        old_menu_ctor_2,
-        new_menu_ctor_2,
-        ssx3_ee::s04::f_001de6f0__generated,
-        main_menu_ctor_2_a
-    );
+    result_wrappers!(new_menu_ctor_2, main_menu_ctor_2_a);
 
     #[test]
     fn main_menu_ctor_2_boundary() {
-        fakes::boundary(old_menu_ctor_2, new_menu_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_menu_ctor_2, 24, &|c, seed| {
             setup(c, seed, 0x001d_e6f0);
             unwind(c, seed, 1);
         });
@@ -1585,7 +1500,6 @@ mod tests {
     #[test]
     fn main_menu_render_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00194bf0__generated,
             main_menu_render_a,
             128,
             &|c, seed| {
@@ -1612,31 +1526,26 @@ mod tests {
     // their journal observes initialized fields and every call can unwind.
     #[test]
     fn main_menu_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194aa8__generated,
-            main_menu_init_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4aa8);
-                c.bus.write32(MODE, 1 | 32);
-                c.bus.write64(
-                    SCREEN_RESULT,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => SCREEN as u64,
-                        2 => wide(seed + 1, SCREEN),
-                        _ => 1u64 << 32,
-                    },
-                );
-                c.bus.write32(SELF + MENU_ADVANCE, 0xdead_beef);
-                c.bus.write8(SELF + MENU_CHEAT_COUNT, 0xff);
-                c.bus.write32(RESET_WORD, 0xdead_beef);
-                for i in 0..0x20 {
-                    c.bus.write8(RULES + i, 0xa5);
-                }
-                unwind(c, seed, 17);
-            },
-        );
+        fakes::boundary(main_menu_init_a, 100, &|c, seed| {
+            setup(c, seed, 0x0019_4aa8);
+            c.bus.write32(MODE, 1 | 32);
+            c.bus.write64(
+                SCREEN_RESULT,
+                match seed % 4 {
+                    0 => 0,
+                    1 => SCREEN as u64,
+                    2 => wide(seed + 1, SCREEN),
+                    _ => 1u64 << 32,
+                },
+            );
+            c.bus.write32(SELF + MENU_ADVANCE, 0xdead_beef);
+            c.bus.write8(SELF + MENU_CHEAT_COUNT, 0xff);
+            c.bus.write32(RESET_WORD, 0xdead_beef);
+            for i in 0..0x20 {
+                c.bus.write8(RULES + i, 0xa5);
+            }
+            unwind(c, seed, 17);
+        });
     }
 
     // Every event/action arm, online fallthrough, ignored/out-of-range/wide keys,
@@ -1644,66 +1553,61 @@ mod tests {
     // cheat thresholds/wrap, missing/present widgets and call-site unwinding.
     #[test]
     fn main_menu_widget_action_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00194ea8__generated,
-            main_menu_widget_action_a,
-            192,
-            &|c, seed| {
-                setup(c, seed, 0x0019_4ea8);
-                let case = seed % 32;
-                let event = match case {
-                    1 => 4,
-                    2 => 0x1_0000_0005,
-                    3..=5 => 6,
-                    6 | 27 => 7,
-                    7..=11 | 26 | 28..=31 => 8,
-                    _ => 5,
-                };
-                c.g[A2][0] = event;
-                if case == 0 {
-                    c.g[A1][0] = 0;
-                }
-                let action = match case {
-                    12 => 11,
-                    13 => 9,
-                    14 | 22 | 25 => 22,
-                    15 => 49,
-                    16 => 5,
-                    18 => 3,
-                    19 => 50,
-                    20 => 0x8000_0000,
-                    21 => u32::MAX,
-                    _ => 0,
-                };
-                c.bus.write32(WIDGET + WIDGET_ACTION, action);
-                c.bus.write32(SELF + MENU_ADVANCE, seed / 32 % 2);
+        fakes::boundary(main_menu_widget_action_a, 192, &|c, seed| {
+            setup(c, seed, 0x0019_4ea8);
+            let case = seed % 32;
+            let event = match case {
+                1 => 4,
+                2 => 0x1_0000_0005,
+                3..=5 => 6,
+                6 | 27 => 7,
+                7..=11 | 26 | 28..=31 => 8,
+                _ => 5,
+            };
+            c.g[A2][0] = event;
+            if case == 0 {
+                c.g[A1][0] = 0;
+            }
+            let action = match case {
+                12 => 11,
+                13 => 9,
+                14 | 22 | 25 => 22,
+                15 => 49,
+                16 => 5,
+                18 => 3,
+                19 => 50,
+                20 => 0x8000_0000,
+                21 => u32::MAX,
+                _ => 0,
+            };
+            c.bus.write32(WIDGET + WIDGET_ACTION, action);
+            c.bus.write32(SELF + MENU_ADVANCE, seed / 32 % 2);
+            c.bus
+                .write8(SELF + STATE_PLAYER, [0, 1, 0x80, 0xff][seed as usize % 4]);
+            let count = match case {
+                7 => 5,
+                8 => 6,
+                9 => 7,
+                10 => 0x7f,
+                11 => 0xff,
+                _ => 8,
+            };
+            c.bus.write8(SELF + MENU_CHEAT_COUNT, count);
+            let result = match case {
+                3 => 0,
+                5 => 1u64 << 32,
+                _ if seed / 32 % 2 == 0 => 0,
+                _ => wide(seed + 1, POPUP),
+            };
+            c.bus.write64(NEXT_RESULT, result);
+            if matches!(case, 22 | 23 | 25) {
                 c.bus
-                    .write8(SELF + STATE_PLAYER, [0, 1, 0x80, 0xff][seed as usize % 4]);
-                let count = match case {
-                    7 => 5,
-                    8 => 6,
-                    9 => 7,
-                    10 => 0x7f,
-                    11 => 0xff,
-                    _ => 8,
-                };
-                c.bus.write8(SELF + MENU_CHEAT_COUNT, count);
-                let result = match case {
-                    3 => 0,
-                    5 => 1u64 << 32,
-                    _ if seed / 32 % 2 == 0 => 0,
-                    _ => wide(seed + 1, POPUP),
-                };
-                c.bus.write64(NEXT_RESULT, result);
-                if matches!(case, 22 | 23 | 25) {
-                    c.bus
-                        .write32(MODE, 256 | 1024 | if case == 23 { 512 } else { 0 });
-                }
-                c.bus
-                    .write32(FIND_MASK, if seed / 32 % 3 == 0 { 0 } else { 0xf });
-                unwind(c, seed, 20);
-            },
-        );
+                    .write32(MODE, 256 | 1024 | if case == 23 { 512 } else { 0 });
+            }
+            c.bus
+                .write32(FIND_MASK, if seed / 32 % 3 == 0 { 0 } else { 0xf });
+            unwind(c, seed, 20);
+        });
     }
 
     // Ignored close/cancel/wide messages, absent/present/upper-only popup
@@ -1711,33 +1615,27 @@ mod tests {
     // item, player, screen and state vtable before their live reads; unwinds.
     #[test]
     fn main_menu_child_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_00195328__generated,
-            main_menu_child_event_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0019_5328);
-                c.g[A2][0] = [22, 21, 0x1_0000_0016, 22][seed as usize % 4];
-                c.bus.write64(
-                    CHILD_RESULT,
-                    match seed / 4 % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 1u64 << 32,
-                        _ => u64::MAX,
-                    },
-                );
-                c.bus.write32(FIND_MASK, seed / 4);
-                unwind(c, seed, 15);
-            },
-        );
+        fakes::boundary(main_menu_child_event_a, 96, &|c, seed| {
+            setup(c, seed, 0x0019_5328);
+            c.g[A2][0] = [22, 21, 0x1_0000_0016, 22][seed as usize % 4];
+            c.bus.write64(
+                CHILD_RESULT,
+                match seed / 4 % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 1u64 << 32,
+                    _ => u64::MAX,
+                },
+            );
+            c.bus.write32(FIND_MASK, seed / 4);
+            unwind(c, seed, 15);
+        });
     }
 
     // This leaf intentionally leaves all volatile registers and RAM untouched.
     #[test]
     fn title_child_event_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00194980__generated,
             title_child_event_a,
             12,
             &|c, seed| setup(c, seed, 0x0019_4980),

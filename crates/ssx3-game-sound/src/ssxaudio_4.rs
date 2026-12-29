@@ -416,7 +416,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -523,7 +522,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let a = ANS + 16 * $idx;
                     c.g[V0][0] = c.bus.read64(a);
@@ -566,7 +565,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $base:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32($base);
                 c.bus.write32($base, n.wrapping_add(1));
@@ -596,11 +595,7 @@ mod tests {
 
     fn fake_play_music(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_play_music),
-                ee::s07::f_0028cf98__generated,
-            );
+            return fall_back(c, prev_cell(fake_play_music));
         }
         c.bus.write64(JOURNAL_PLAY_MUSIC_T0, c.g[T0][0]);
         c.g[V0][0] = c.bus.read64(ANS + 16 * I_PLAY_MUSIC);
@@ -609,7 +604,7 @@ mod tests {
 
     fn fake_virtual(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_virtual), ee::s07::f_00289650__generated);
+            return fall_back(c, prev_cell(fake_virtual));
         }
         c.bus.write64(JOURNAL_VIRTUAL_T0, c.g[T0][0]);
         c.g[V0][0] = c.bus.read64(ANS + 16 * I_VIRTUAL);
@@ -630,13 +625,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $shard:ident, $gen:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ret = c.g[RA][0] as u32;
-                ee::$shard::$gen(c);
-                c.bus.write32(OUTCOME, if c.pc == ret { 1 } else { 2 });
-                c.bus.write64(RESULT, c.g[RA][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let ret = c.g[RA][0] as u32;
                 $adapter(c);
@@ -646,34 +635,13 @@ mod tests {
         };
     }
 
+    pair_void!(new_enter_game, a_ssx_audio_system_enter_game);
+    pair_void!(new_reset_race_sounds, a_ssx_audio_system_reset_race_sounds);
     pair_void!(
-        old_enter_game,
-        new_enter_game,
-        s07,
-        f_002867e8__generated,
-        a_ssx_audio_system_enter_game
-    );
-    pair_void!(
-        old_reset_race_sounds,
-        new_reset_race_sounds,
-        s07,
-        f_002871b0__generated,
-        a_ssx_audio_system_reset_race_sounds
-    );
-    pair_void!(
-        old_setup_channel_gains,
         new_setup_channel_gains,
-        s07,
-        f_00288d18__generated,
         a_ssx_audio_system_setup_channel_gains
     );
-    pair_void!(
-        old_rider_init_stub,
-        new_rider_init_stub,
-        s07,
-        f_00289af0__generated,
-        a_ssx_audio_system_rider_init_stub
-    );
+    pair_void!(new_rider_init_stub, a_ssx_audio_system_rider_init_stub);
 
     // --- SetupChannelGains. ----------------------------------------------------------------
 
@@ -683,7 +651,6 @@ mod tests {
         // other modes including low=0/high!=0 and low=1/high!=0 (whole-64 compares), and
         // the eleven Get/SetChannelVolume pairs with f12 copied from f0.
         fakes::boundary_mapped(
-            old_setup_channel_gains,
             new_setup_channel_gains,
             70,
             &|c, seed| {
@@ -727,7 +694,6 @@ mod tests {
         // flags) and nonzero (skip); negative/positive vtable delta; six painter queries with
         // distinct answers; T0 recorded for PlayMusic and the hidden-loop virtual call.
         fakes::boundary_mapped(
-            old_enter_game,
             new_enter_game,
             72,
             &|c, seed| {
@@ -784,7 +750,6 @@ mod tests {
         // Branches: race-manager count 0, 1..3, -1 and i32::MIN; fade count 0, 1, 5, -1 and
         // i32::MIN (positive stops the monitor handle); the structured loop back edge.
         fakes::boundary_mapped(
-            old_reset_race_sounds,
             new_reset_race_sounds,
             60,
             &|c, seed| {
@@ -816,7 +781,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_rider_init_stub_boundary() {
         fakes::boundary_mapped(
-            old_rider_init_stub,
             new_rider_init_stub,
             24,
             &|c, seed| {

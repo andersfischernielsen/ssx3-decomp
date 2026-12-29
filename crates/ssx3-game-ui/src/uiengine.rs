@@ -966,7 +966,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uiengine`).
@@ -1039,7 +1038,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.pc = c.g[RA][0] as u32;
             }
@@ -1050,7 +1049,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $offset:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $offset);
                 c.pc = c.g[RA][0] as u32;
@@ -1071,11 +1070,7 @@ mod tests {
 
     fn fake_accept_visitor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_accept_visitor),
-                ssx3_ee::s13::f_003979f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_accept_visitor));
         }
         let p = c.g[A1][0] as u32;
         let vt = c.bus.read32(p);
@@ -1160,12 +1155,7 @@ mod tests {
     }
 
     macro_rules! old_v0 {
-        ($name:ident, $f:expr) => {
-            fn $name(c: &mut Cpu) {
-                ($f)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
-        };
+        () => {};
     }
 
     macro_rules! new_v0 {
@@ -1207,13 +1197,12 @@ mod tests {
 
     // 1. UIEngine_ctor. Branches: none; the engine pointer with canonical and high-bit-set
     // 64-bit values (returned whole), dirty engine memory; real UIList_ctor on both sides.
-    old_v0!(old_ctor, ssx3_ee::s13::f_00397b08__generated);
+    old_v0!();
     new_v0!(new_ctor, a_ui_engine_ctor);
 
     #[test]
     fn ui_engine_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             32,
             &|c, seed| {
@@ -1237,13 +1226,12 @@ mod tests {
     // 2. UIEngine_LoadPackage. Branches: none; random name pointers (including high words),
     // file offsets (signed/positive) and file pointers; sprintf, FILE_load and LoadTextures are
     // gated fakes; the stack name buffer is 0x70 bytes below the frame's saved ra (mapped stackly).
-    old_v0!(old_load_package, ssx3_ee::s13::f_00397c40__generated);
+    old_v0!();
     new_v0!(new_load_package, a_ui_engine_load_package);
 
     #[test]
     fn ui_engine_load_package_boundary() {
         fakes::boundary_mapped(
-            old_load_package,
             new_load_package,
             32,
             &|c, seed| {
@@ -1287,7 +1275,6 @@ mod tests {
     #[test]
     fn ui_engine_render_state_mgr_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398018__generated,
             a_ui_engine_render_state_mgr,
             32,
             &|c, seed| {
@@ -1313,7 +1300,6 @@ mod tests {
     #[test]
     fn ui_engine_texture_set_dtor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398078__generated,
             a_ui_engine_texture_set_dtor,
             64,
             &|c, seed| {
@@ -1356,13 +1342,12 @@ mod tests {
 
     // 5. UIFontSet_FindFont. Branches: count negative/zero/positive; match at first, middle,
     // last or none; key high words matching and non-matching the sign-extended entry key.
-    old_v0!(old_find_font, ssx3_ee::s13::f_003983f0__generated);
+    old_v0!();
     new_v0!(new_find_font, a_ui_font_set_find_font);
 
     #[test]
     fn ui_font_set_find_font_boundary() {
         fakes::boundary_mapped(
-            old_find_font,
             new_find_font,
             128,
             &|c, seed| {
@@ -1429,7 +1414,6 @@ mod tests {
     #[test]
     fn ui_font_set_free_fonts_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398438__generated,
             a_ui_font_set_free_fonts,
             64,
             &|c, seed| {
@@ -1465,7 +1449,6 @@ mod tests {
     #[test]
     fn uifont_set_add_font_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003984b0__generated,
             a_uifont_set_add_font,
             120,
             &|c, seed| {
@@ -1494,7 +1477,6 @@ mod tests {
     #[test]
     fn cui_group_set_focus_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398638__generated,
             a_cui_group_set_focus,
             64,
             &|c, seed| {
@@ -1523,13 +1505,12 @@ mod tests {
     // 9. cUIGroup_FindById. Branches: base FindById hits (returns the whole incoming group
     // pointer) or misses; empty list; child chain of 0..3 nodes matching at first/middle/last or
     // none; node vtable deltas zero/positive/negative; high-bit and sign-extended ids.
-    old_v0!(old_find_by_id, ssx3_ee::s13::f_003986b0__generated);
+    old_v0!();
     new_v0!(new_find_by_id, a_c_ui_group_find_by_id);
 
     #[test]
     fn c_ui_group_find_by_id_boundary() {
         fakes::boundary_mapped(
-            old_find_by_id,
             new_find_by_id,
             96,
             &|c, seed| {
@@ -1611,7 +1592,6 @@ mod tests {
     #[test]
     fn ui_group_refresh_text_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398738__generated,
             a_ui_group_refresh_text,
             64,
             &|c, seed| {
@@ -1637,7 +1617,6 @@ mod tests {
     #[test]
     fn c_ui_group_v18_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003987f8__generated,
             a_c_ui_group_v18,
             64,
             &|c, seed| {
@@ -1665,7 +1644,6 @@ mod tests {
     #[test]
     fn c_ui_group_update_anim_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398910__generated,
             a_c_ui_group_update_anim,
             64,
             &|c, seed| {
@@ -1711,7 +1689,6 @@ mod tests {
     #[test]
     fn ui_icon_load_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398998__generated,
             a_ui_icon_load,
             64,
             &|c, seed| {
@@ -1775,7 +1752,6 @@ mod tests {
     #[test]
     fn ui_icon_set_texture_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00399730__generated,
             a_ui_icon_set_texture,
             48,
             &|c, seed| {
@@ -1809,7 +1785,6 @@ mod tests {
     #[test]
     fn uilistbox_load_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00399820__generated,
             a_uilistbox_load,
             64,
             &|c, seed| {
@@ -1859,13 +1834,12 @@ mod tests {
     // 16. UIListBox_GetModeEntry. Branches: state data null (0) and present; mode flags low 2
     // bits 0..3 with higher bits; table values random; whole group pointer passed to the real
     // leaf UIObject_GetStateData.
-    old_v0!(old_get_mode_entry, ssx3_ee::s13::f_00399920__generated);
+    old_v0!();
     new_v0!(new_get_mode_entry, a_ui_list_box_get_mode_entry);
 
     #[test]
     fn ui_list_box_get_mode_entry_boundary() {
         fakes::boundary_mapped(
-            old_get_mode_entry,
             new_get_mode_entry,
             64,
             &|c, seed| {
@@ -1907,7 +1881,6 @@ mod tests {
     #[test]
     fn ui_list_box_set_item_wide_string_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00399d80__generated,
             a_ui_list_box_set_item_wide_string,
             96,
             &|c, seed| {
@@ -1975,7 +1948,6 @@ mod tests {
     #[test]
     fn uilistbox_refresh_text_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00399e28__generated,
             a_uilistbox_refresh_text,
             96,
             &|c, seed| {
@@ -2044,7 +2016,6 @@ mod tests {
     #[test]
     fn c_ui_group_render_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_00398868__generated,
             a_c_ui_group_render,
             96,
             &|c, seed| {

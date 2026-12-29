@@ -254,7 +254,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, GAME_GP, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V1};
     use std::sync::atomic::AtomicUsize;
 
@@ -521,7 +520,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, ee::s12::$old);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -678,10 +677,6 @@ mod tests {
         }
     }
 
-    fn old(c: &mut Cpu) {
-        run(c, ee::s12::f_00379860__generated);
-    }
-
     fn typed(c: &mut Cpu) {
         run(c, draw_tri_strip_adapter);
     }
@@ -695,12 +690,12 @@ mod tests {
         // qword-overlapping input/output; unaligned-to-eight render states;
         // state/count, state/record, state/cursor aliases; last/full/overfull
         // and negative record counts. No output range is excluded.
-        fakes::boundary(old, typed, 64, &|c, seed| {
+        fakes::boundary(typed, 64, &|c, seed| {
             setup(c, seed, case(seed % 32), seed / 32 != 0, u32::MAX);
         });
         // Nine actual call sites along the three-batch, always-renew path:
         // Update, Begin, (End, Begin) x 3, final End. Every call unwinds.
-        fakes::boundary(old, typed, 18, &|c, seed| {
+        fakes::boundary(typed, 18, &|c, seed| {
             setup(
                 c,
                 seed,

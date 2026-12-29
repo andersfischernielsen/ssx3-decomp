@@ -709,7 +709,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -802,11 +801,7 @@ mod tests {
 
     fn fake_calc_total(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_calc_total),
-                ssx3_ee::s13::f_003b4478__generated,
-            );
+            return fall_back(c, prev_cell(fake_calc_total));
         }
         put64(c, REC + REC_CALC_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_CALC_RET);
@@ -815,11 +810,7 @@ mod tests {
 
     fn fake_find_long(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_find_long),
-                ssx3_ee::s13::f_003b3a10__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_long));
         }
         put64(c, REC + REC_FIND_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_FIND_RET);
@@ -828,11 +819,7 @@ mod tests {
 
     fn fake_relocate(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_relocate),
-                ssx3_ee::s13::f_003b4540__generated,
-            );
+            return fall_back(c, prev_cell(fake_relocate));
         }
         put64(c, REC + REC_RELOC_ARGS, c.g[A0][0]);
         put64(c, REC + REC_RELOC_ARGS + 8, c.g[A1][0]);
@@ -842,11 +829,7 @@ mod tests {
 
     fn fake_get_bpp(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bpp),
-                ssx3_ee::s13::f_003b39d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bpp));
         }
         put64(c, REC + REC_BPP_ARG, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_GETBPP);
@@ -855,11 +838,7 @@ mod tests {
 
     fn fake_swizzle(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_swizzle),
-                ssx3_ee::s13::f_003b4218__generated,
-            );
+            return fall_back(c, prev_cell(fake_swizzle));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -873,11 +852,7 @@ mod tests {
     /// global (so a body that hoists it shows), and answer `base + call_index * 0x40`.
     fn fake_alloc(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = c.bus.read32(REC + REC_ALLOC_COUNT);
         let base = REC + REC_ALLOC_ARGS + idx * 0x40;
@@ -896,7 +871,7 @@ mod tests {
     /// Free hook (`0x003b0720` slot): journal the whole pointer and answer the configured word.
     fn fake_free(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s13::f_003b0720__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         let idx = c.bus.read32(REC + REC_FREE_COUNT);
         put64(c, REC + REC_FREE_ARGS + 8 * idx, c.g[A0][0]);
@@ -907,11 +882,7 @@ mod tests {
 
     fn fake_free_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_free_frame),
-                ssx3_ee::s13::f_003b08e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_frame));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -919,11 +890,7 @@ mod tests {
 
     fn fake_init_buffer(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_init_buffer),
-                ssx3_ee::s13::f_003b1228__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_buffer));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -935,11 +902,7 @@ mod tests {
 
     fn fake_get_hdr(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_hdr),
-                ssx3_ee::s13::f_003b13d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_hdr));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -947,11 +910,7 @@ mod tests {
 
     fn fake_init_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_init_frame),
-                ssx3_ee::s13::f_003b07f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_frame));
         }
         let idx = c.bus.read32(REC + REC_INIT_COUNT);
         let base = REC + REC_INIT_ARGS + idx * 0x20;
@@ -970,11 +929,7 @@ mod tests {
 
     fn fake_sce_init(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_init),
-                ssx3_ee::s15::f_00402708__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_init));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -982,11 +937,7 @@ mod tests {
 
     fn fake_sce_create(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_create),
-                ssx3_ee::s15::f_004027b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_create));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -998,11 +949,7 @@ mod tests {
 
     fn fake_sce_callback(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_callback),
-                ssx3_ee::s15::f_00402c08__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_callback));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -1016,11 +963,7 @@ mod tests {
     /// argument (read at the caller's current `sp+0`).
     fn fake_av_player_init(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_av_player_init),
-                ssx3_ee::s13::f_003adec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_av_player_init));
         }
         let sp = c.g[SP][0] as u32;
         let vals = [
@@ -1067,12 +1010,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1085,16 +1023,11 @@ mod tests {
     // Straight line: CalcTotalSize -> FindLongName -> allocator hook -> Relocate; whole 64-bit
     // return and argument lanes (noncanonical high halves) are journaled by the fakes.
 
-    pair_u64!(
-        old_shp_clone,
-        new_shp_clone,
-        ssx3_ee::s13::f_003b4690__generated,
-        a_shp_clone
-    );
+    pair_u64!(new_shp_clone, a_shp_clone);
 
     #[test]
     fn shp_clone_boundary() {
-        fakes::boundary(old_shp_clone, new_shp_clone, 32, &|c, seed| {
+        fakes::boundary(new_shp_clone, 32, &|c, seed| {
             let mut r = prep(c, seed, 0x003b_4690);
             put32(c, SHP_ALLOC_HOOK, 0x0041_7828);
             put32(c, ALLOCATOR_FLAGS, r.next_u32());
@@ -1121,17 +1054,11 @@ mod tests {
     // Leaf: every format 0x18..0x3f (every jump-table index plus out-of-range), then random
     // values; the real table words are written into 0x004957c0.
 
-    pair_u64!(
-        old_shp_palette,
-        new_shp_palette,
-        ssx3_ee::s13::f_003b4708__generated,
-        a_shp_is_palette_format
-    );
+    pair_u64!(new_shp_palette, a_shp_is_palette_format);
 
     #[test]
     fn shp_is_palette_format_boundary() {
         fakes::boundary_mapped(
-            old_shp_palette,
             new_shp_palette,
             160,
             &|c, seed| {
@@ -1161,12 +1088,7 @@ mod tests {
     // full-64 values above/below -1 and noncanonical halves; level 0 (skipped), levels 1..3 with
     // w/h >= 2 and < 2 arms. Events are not due at 60 Hz in the boundary fixture.
 
-    pair_u64!(
-        old_shp_calc,
-        new_shp_calc,
-        ssx3_ee::s13::f_003b3e40__generated,
-        a_shp_calc_pixel_offset
-    );
+    pair_u64!(new_shp_calc, a_shp_calc_pixel_offset);
 
     const CALC_XS: [u64; 12] = [
         0,
@@ -1199,7 +1121,7 @@ mod tests {
 
     #[test]
     fn shp_calc_pixel_offset_boundary() {
-        fakes::boundary(old_shp_calc, new_shp_calc, 96, &|c, seed| {
+        fakes::boundary(new_shp_calc, 96, &|c, seed| {
             let mut r = prep(c, seed, 0x003b_3e40);
             let kind = seed % 8;
             let i = seed / 8;
@@ -1270,12 +1192,7 @@ mod tests {
     // a node pointer at address 8 (outside the private fixture range) and is not reached. Events
     // are not due at 60 Hz in the boundary fixture.
 
-    pair_u64!(
-        old_sony_dtor,
-        new_sony_dtor,
-        ssx3_ee::s13::f_003b09a0__generated,
-        a_ps2_sony_codec_internal_dtor
-    );
+    pair_u64!(new_sony_dtor, a_ps2_sony_codec_internal_dtor);
 
     fn make_list(c: &mut Cpu, head: u32, first: u32, n: u32) {
         let mut ring = vec![head];
@@ -1303,7 +1220,7 @@ mod tests {
 
     #[test]
     fn ps2_sony_codec_internal_dtor_boundary() {
-        fakes::boundary(old_sony_dtor, new_sony_dtor, 72, &|c, seed| {
+        fakes::boundary(new_sony_dtor, 72, &|c, seed| {
             let mut r = prep(c, seed, 0x003b_09a0);
             let this = OBJ;
             fill(c, &mut r, OBJ, 0x100 / 4);
@@ -1344,12 +1261,7 @@ mod tests {
     // flags reloaded (the fake toggles 0x00509438 after each allocation); SCE init/create/callback
     // calls with noncanonical high halves journaled. Events are not due at 60 Hz.
 
-    pair_u64!(
-        old_sony_open,
-        new_sony_open,
-        ssx3_ee::s13::f_003b0c58__generated,
-        a_ps2_sony_codec_internal_open
-    );
+    pair_u64!(new_sony_open, a_ps2_sony_codec_internal_open);
 
     const OPEN_OUT_GLOBALS: [u32; 12] = [
         0x0050_94d4,
@@ -1368,7 +1280,7 @@ mod tests {
 
     #[test]
     fn ps2_sony_codec_internal_open_boundary() {
-        fakes::boundary(old_sony_open, new_sony_open, 96, &|c, seed| {
+        fakes::boundary(new_sony_open, 96, &|c, seed| {
             let mut r = prep(c, seed, 0x003b_0c58);
             let mode = seed % 3;
             let frees = (seed / 3) % 4;
@@ -1464,16 +1376,11 @@ mod tests {
     // Straight line: streamer word cleared, AV_Player_Init called with
     // (self, a1, 0, a2, 0, 0, 0, a3) and a4 on the stack; returns whole self.
 
-    pair_u64!(
-        old_av_ctor,
-        new_av_ctor,
-        ssx3_ee::s13::f_003addc0__generated,
-        a_av_player_ctor
-    );
+    pair_u64!(new_av_ctor, a_av_player_ctor);
 
     #[test]
     fn av_player_ctor_boundary() {
-        fakes::boundary(old_av_ctor, new_av_ctor, 32, &|c, seed| {
+        fakes::boundary(new_av_ctor, 32, &|c, seed| {
             let mut r = prep(c, seed, 0x003a_ddc0);
             fill(c, &mut r, OBJ, 0x80 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1491,16 +1398,11 @@ mod tests {
     // Straight line: forwards all eight register lanes and the caller's stacked 9th argument
     // (read at the old caller's sp+0, sign-extended) to AV_Player_Init; returns whole self.
 
-    pair_u64!(
-        old_av_ctor3,
-        new_av_ctor3,
-        ssx3_ee::s13::f_003ade58__generated,
-        a_av_player_ctor_3
-    );
+    pair_u64!(new_av_ctor3, a_av_player_ctor_3);
 
     #[test]
     fn av_player_ctor_3_boundary() {
-        fakes::boundary(old_av_ctor3, new_av_ctor3, 32, &|c, seed| {
+        fakes::boundary(new_av_ctor3, 32, &|c, seed| {
             let mut r = prep(c, seed, 0x003a_de58);
             fill(c, &mut r, OBJ, 0x80 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1520,16 +1422,11 @@ mod tests {
     // Straight line: forwards incoming t3 as the stacked 9th argument and passes constant 2 in
     // t3; returns whole self.
 
-    pair_u64!(
-        old_av_ctor4,
-        new_av_ctor4,
-        ssx3_ee::s13::f_003ade90__generated,
-        a_av_player_ctor_4
-    );
+    pair_u64!(new_av_ctor4, a_av_player_ctor_4);
 
     #[test]
     fn av_player_ctor_4_boundary() {
-        fakes::boundary(old_av_ctor4, new_av_ctor4, 32, &|c, seed| {
+        fakes::boundary(new_av_ctor4, 32, &|c, seed| {
             let mut r = prep(c, seed, 0x003a_de90);
             fill(c, &mut r, OBJ, 0x80 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;

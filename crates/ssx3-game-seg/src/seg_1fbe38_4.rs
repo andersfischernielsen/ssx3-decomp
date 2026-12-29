@@ -663,7 +663,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -848,7 +847,7 @@ mod tests {
          $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 gated(c, $target, $cfg, $journal, $argc, $floats);
             }
@@ -1179,14 +1178,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1207,16 +1199,11 @@ mod tests {
     // junk returned. Unreached: event back-edge (cycles never reach next_event) and the fatal
     // out-of-record argument index (not fed).
 
-    pair!(
-        old_add_magnet,
-        new_add_magnet,
-        ssx3_ee::s10::f_00305478__generated,
-        a_wscript_fn_add_magnet_modifier
-    );
+    pair!(new_add_magnet, a_wscript_fn_add_magnet_modifier);
 
     #[test]
     fn wscript_fn_add_magnet_modifier_boundary() {
-        fakes::boundary(old_add_magnet, new_add_magnet, 256, &|c, seed| {
+        fakes::boundary(new_add_magnet, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_5478);
             seed_scene(c, &mut r, seed);
             seed_template(c, &mut r, MAGNET_TEMPLATE, 4);
@@ -1283,16 +1270,11 @@ mod tests {
     // add and remove; nil copy to every alignment with whole-64 high junk returned. Unreached:
     // event back-edge and the fatal out-of-record argument index (not fed).
 
-    pair!(
-        old_multi_particle,
-        new_multi_particle,
-        ssx3_ee::s10::f_00306cb0__generated,
-        a_wscript_fn_multi_particle_control
-    );
+    pair!(new_multi_particle, a_wscript_fn_multi_particle_control);
 
     #[test]
     fn wscript_fn_multi_particle_control_boundary() {
-        fakes::boundary(old_multi_particle, new_multi_particle, 256, &|c, seed| {
+        fakes::boundary(new_multi_particle, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_6cb0);
             seed_scene(c, &mut r, seed);
             seed_template(c, &mut r, MULTI_PARTICLE_TEMPLATE, 4);
@@ -1331,16 +1313,11 @@ mod tests {
     // whole-64 high junk returned. Unreached: event back-edge and the fatal out-of-record argument
     // index (not fed).
 
-    pair!(
-        old_add_parent_rev,
-        new_add_parent_rev,
-        ssx3_ee::s10::f_002fdc60__generated,
-        a_wscript_fn_add_parent_modifier_rev
-    );
+    pair!(new_add_parent_rev, a_wscript_fn_add_parent_modifier_rev);
 
     #[test]
     fn wscript_fn_add_parent_modifier_rev_boundary() {
-        fakes::boundary(old_add_parent_rev, new_add_parent_rev, 256, &|c, seed| {
+        fakes::boundary(new_add_parent_rev, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_dc60);
             seed_scene(c, &mut r, seed);
             seed_template(c, &mut r, PARENT_REV_TEMPLATE, 7);
@@ -1424,51 +1401,41 @@ mod tests {
     // whole-64 high junk returned. Unreached: event back-edge and the fatal out-of-record argument
     // index (not fed).
 
-    pair!(
-        old_stop_object_loop,
-        new_stop_object_loop,
-        ssx3_ee::s10::f_00300260__generated,
-        a_wscript_fn_stop_object_loop
-    );
+    pair!(new_stop_object_loop, a_wscript_fn_stop_object_loop);
 
     #[test]
     fn wscript_fn_stop_object_loop_boundary() {
-        fakes::boundary(
-            old_stop_object_loop,
-            new_stop_object_loop,
-            256,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_0260);
-                seed_scene(c, &mut r, seed);
-                seed_template(c, &mut r, STOP_LOOP_TEMPLATE, 4);
-                seed_luno(c, &mut r);
-                seed_types(c, STOP_LOOP_TYPES, 4, seed);
-                fill_entries_avoid(c, &mut r, seed, STOP_LOOP_TYPES, 4, 4, &[0]);
+        fakes::boundary(new_stop_object_loop, 256, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_0260);
+            seed_scene(c, &mut r, seed);
+            seed_template(c, &mut r, STOP_LOOP_TEMPLATE, 4);
+            seed_luno(c, &mut r);
+            seed_types(c, STOP_LOOP_TYPES, 4, seed);
+            fill_entries_avoid(c, &mut r, seed, STOP_LOOP_TYPES, 4, 4, &[0]);
 
-                let unwind_kind = (seed / 11) % 4; // 1 getInstance, 2 stop
-                let unwind = unwind_kind == 1 || unwind_kind == 2;
-                let (id, count_sel) = if unwind {
-                    (ID_INST_A, 1)
-                } else {
-                    (
-                        ID_CASES[((seed / 2) % 8) as usize],
-                        ((seed / 16) % 8) as usize,
-                    )
-                };
-                force_entry(c, STOP_LOOP_TYPES, 0, 0, id);
-                put32(c, GAME_GP.wrapping_add(STOP_LOOP_INIT_FLAG), seed % 2);
-                let audio_ptr: u64 = match (seed / 5) % 4 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_1000,
-                    2 => 0x0000_0001_0000_2000,
-                    _ => 0x0000_0000_0000_3000,
-                };
-                cfg_set(c, CFG_AUDIO_INST, audio_ptr, unwind_kind == 1, r.next_u32());
-                cfg_set(c, CFG_AUDIO_STOP, 0, unwind_kind == 2, r.next_u32());
-                seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+            let unwind_kind = (seed / 11) % 4; // 1 getInstance, 2 stop
+            let unwind = unwind_kind == 1 || unwind_kind == 2;
+            let (id, count_sel) = if unwind {
+                (ID_INST_A, 1)
+            } else {
+                (
+                    ID_CASES[((seed / 2) % 8) as usize],
+                    ((seed / 16) % 8) as usize,
+                )
+            };
+            force_entry(c, STOP_LOOP_TYPES, 0, 0, id);
+            put32(c, GAME_GP.wrapping_add(STOP_LOOP_INIT_FLAG), seed % 2);
+            let audio_ptr: u64 = match (seed / 5) % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_1000,
+                2 => 0x0000_0001_0000_2000,
+                _ => 0x0000_0000_0000_3000,
+            };
+            cfg_set(c, CFG_AUDIO_INST, audio_ptr, unwind_kind == 1, r.next_u32());
+            cfg_set(c, CFG_AUDIO_STOP, 0, unwind_kind == 2, r.next_u32());
+            seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 
     // --- WScriptFn_RandRange. ------------------------------------------------------------------
@@ -1480,16 +1447,11 @@ mod tests {
     // at LunoVMRegister_AsFloat. Unreached: event back-edge and the fatal out-of-record argument
     // index (not fed).
 
-    pair!(
-        old_rand_range,
-        new_rand_range,
-        ssx3_ee::s10::f_00303598__generated,
-        a_wscript_fn_rand_range
-    );
+    pair!(new_rand_range, a_wscript_fn_rand_range);
 
     #[test]
     fn wscript_fn_rand_range_boundary() {
-        fakes::boundary(old_rand_range, new_rand_range, 256, &|c, seed| {
+        fakes::boundary(new_rand_range, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_3598);
             seed_scene(c, &mut r, seed);
             seed_template(c, &mut r, RAND_RANGE_TEMPLATE, 3);
@@ -1535,16 +1497,11 @@ mod tests {
     // unwind at cRider_flagEventWorld; nil copy to every alignment with whole-64 high junk
     // returned. Unreached: event back-edge and the fatal out-of-record argument index (not fed).
 
-    pair!(
-        old_rider_command,
-        new_rider_command,
-        ssx3_ee::s10::f_002ff850__generated,
-        a_wscript_fn_rider_command
-    );
+    pair!(new_rider_command, a_wscript_fn_rider_command);
 
     #[test]
     fn wscript_fn_rider_command_boundary() {
-        fakes::boundary(old_rider_command, new_rider_command, 256, &|c, seed| {
+        fakes::boundary(new_rider_command, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_f850);
             seed_scene(c, &mut r, seed);
             seed_template(c, &mut r, RIDER_COMMAND_TEMPLATE, 4);

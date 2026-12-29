@@ -510,10 +510,9 @@ mod tests {
     };
     use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        BASE, Returns, Row, Script, check_folded, pick, rand64, record, run_alone, saw,
+        BASE, Row, Script, check_folded, pick, rand64, record, run_alone, saw,
     };
     use crate::guest_call::text_at;
-    use crate::ssx3_ee::s08::*;
 
     const PLAYER: u32 = BASE + 0x1000;
     /// The shared objects of a player that is a part of a larger one, two of each.
@@ -740,20 +739,9 @@ mod tests {
         OTHER_BANKS[0] + BANKS_SOUND,
     ];
 
-    /// The generated body, with the adopted words written back first (the harness's unwinding
-    /// runs do not release them).
-    fn old_ctor(c: &mut Cpu) {
-        for at in VBASES {
-            c.release_object(at);
-        }
-        f_002b28c0__generated(c);
-    }
-
     const CONSTRUCTOR: Row = Row {
         entry: 0x002b_28c0,
-        old: old_ctor,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 640,
         unwind_seeds: 30,
         fixture,

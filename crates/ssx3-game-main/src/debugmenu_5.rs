@@ -672,7 +672,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -702,7 +701,7 @@ mod tests {
         ($fake:ident, $gen:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 answer(c);
             }
@@ -1003,11 +1002,6 @@ mod tests {
         arm(c);
     }
 
-    fn old_visual_effects_menus_static_init_destroy(c: &mut Cpu) {
-        ssx3_ee::s06::f_0024e8d8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_visual_effects_menus_static_init_destroy(c: &mut Cpu) {
         a_visual_effects_menus_static_init_destroy(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1025,7 +1019,6 @@ mod tests {
     #[test]
     fn visual_effects_menus_static_init_destroy_boundary() {
         fakes::boundary_mapped(
-            old_visual_effects_menus_static_init_destroy,
             new_visual_effects_menus_static_init_destroy,
             64,
             &setup,

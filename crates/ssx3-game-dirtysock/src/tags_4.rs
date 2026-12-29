@@ -1029,7 +1029,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = next_script64(c);
                 c.g[V0][0] = v;
@@ -1053,11 +1053,7 @@ mod tests {
 
     fn fake_003ef088(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003ef088),
-                ssx3_ee::s14::f_003ef088__generated,
-            );
+            return fall_back(c, prev_cell(fake_003ef088));
         }
         log_unused(c);
         c.g[V0][0] = next_script64(c);
@@ -1068,11 +1064,7 @@ mod tests {
     /// bits set so the caller's truncation/sign extension is exercised), or find no such date.
     fn fake_003eb090(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003eb090),
-                ssx3_ee::s14::f_003eb090__generated,
-            );
+            return fall_back(c, prev_cell(fake_003eb090));
         }
         log_unused(c);
         let tm = c.g[A0][0] as u32;
@@ -1144,11 +1136,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RES, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RES, c.g[V0][0]);
@@ -1172,12 +1160,7 @@ mod tests {
 
     // --- TagField_ParseDecimal. ----------------------------------------------------------------
 
-    pair!(
-        old_parse,
-        new_parse,
-        ssx3_ee::s14::f_003eae68__generated,
-        a_tag_field_parse_decimal
-    );
+    pair!(new_parse, a_tag_field_parse_decimal);
 
     // Branches: non-digit first char (empty, ':'); one-digit and multi-digit strings;
     // stop at ':'/NUL; u32 wrap values (9999999999, 4294967295, 2^64). Event back-edge not
@@ -1185,7 +1168,6 @@ mod tests {
     #[test]
     fn tag_field_parse_decimal_boundary() {
         fakes::boundary_mapped(
-            old_parse,
             new_parse,
             48,
             &|c, seed| {
@@ -1217,12 +1199,7 @@ mod tests {
 
     // --- TagFieldGetStructure (old label TagFieldGetBinary). ------------------------------------
 
-    pair!(
-        old_binary,
-        new_binary,
-        ssx3_ee::s14::f_003ed678__generated,
-        a_tag_field_get_binary
-    );
+    pair!(new_binary, a_tag_field_get_binary);
 
     // Branches: empty template; '#' skip to '=' and to NUL; digit counts (none/zero/nonzero);
     // 'a' count 0/advanced; b/w/l/unknown sizes; '-' negation; value_end first char <'0' with
@@ -1273,7 +1250,6 @@ mod tests {
         const CROSS: u32 = 17 * 14;
         const SEEDS: u32 = CROSS + 16;
         fakes::boundary_mapped(
-            old_binary,
             new_binary,
             SEEDS,
             &|c, seed| {
@@ -1318,12 +1294,7 @@ mod tests {
 
     // --- TagFieldGetCrypt (old label TagFieldGetEncoded). ---------------------------------------
 
-    pair!(
-        old_encoded,
-        new_encoded,
-        ssx3_ee::s14::f_003ed970__generated,
-        a_tag_field_get_encoded
-    );
+    pair!(new_encoded, a_tag_field_get_encoded);
 
     // Branches: null data; non-$ plain/empty -> full-64 GetString answer (including the 5th
     // dflt argument and noncanonical values); $ with null/empty/explicit key; null buffer
@@ -1336,7 +1307,7 @@ mod tests {
         const PLAIN: &[&[u8]] = &[
             b"plain", b"", b"abc", b"x", b"123", b" ", b"P", b"a", b"longer", b"zz", b"0", b"!",
         ];
-        fakes::boundary(old_encoded, new_encoded, 120, &|c, seed| {
+        fakes::boundary(new_encoded, 120, &|c, seed| {
             base(c, seed, 0x003e_d970);
             write_tables(c);
             let ret = [0x1234_5678_9abc_def0u64, 0x0000_0001_0000_0000, u64::MAX, 0]
@@ -1433,12 +1404,7 @@ mod tests {
 
     // --- TagFieldGetTime (old label TagFieldGetDate). -------------------------------------------
 
-    pair!(
-        old_date,
-        typed_date,
-        ssx3_ee::s14::f_003edb08__generated,
-        a_tag_field_get_date
-    );
+    pair!(typed_date, a_tag_field_get_date);
 
     fn new_date(c: &mut Cpu) {
         let before = [T0, T1, T2, T3].map(|r| c.g[r][0]);
@@ -1467,7 +1433,6 @@ mod tests {
     fn tag_field_get_date_boundary() {
         const CASES: u32 = 52;
         fakes::boundary_mapped(
-            old_date,
             new_date,
             CASES * 3,
             &|c, seed| {
@@ -1548,12 +1513,7 @@ mod tests {
 
     // --- TagFieldGetDateTime (old label TagFieldGetDateYMDHMS). ---------------------------------
 
-    pair!(
-        old_ymdhms,
-        new_ymdhms,
-        ssx3_ee::s14::f_003edd70__generated,
-        a_tag_field_get_date_ymdhms
-    );
+    pair!(new_ymdhms, a_tag_field_get_date_ymdhms);
 
     // Branches: full-64 secs <2 (0,1) and >=2 including upper-word-only values
     // (0x1_00000000/1/2, max), offsets incl. -1 wrap, calendar leap/century dates, each of
@@ -1585,7 +1545,6 @@ mod tests {
         const MASKS: &[u32] = &[0x3f, 0x00, 0x3e, 0x1f, 0x2a, 0x15, 0x07, 0x38];
         const CASES: u32 = 18 * 8;
         fakes::boundary_mapped(
-            old_ymdhms,
             new_ymdhms,
             CASES,
             &|c, seed| {
@@ -1617,12 +1576,7 @@ mod tests {
 
     // --- TagFieldGetPackedDateTime (old label TagFieldGetDatePacked). ---------------------------
 
-    pair!(
-        old_packed,
-        new_packed,
-        ssx3_ee::s14::f_003ede80__generated,
-        a_tag_field_get_date_packed
-    );
+    pair!(new_packed, a_tag_field_get_date_packed);
 
     // Branches: full-64 secs <2 and >=2 (including upper-word-only values), offsets,
     // calendar conversions, date/time output pointers null vs non-null (4 masks), null vs
@@ -1651,7 +1605,6 @@ mod tests {
         ];
         const CASES: u32 = 18 * 4;
         fakes::boundary_mapped(
-            old_packed,
             new_packed,
             CASES,
             &|c, seed| {
@@ -1677,12 +1630,7 @@ mod tests {
 
     // --- ds_secstotime. ------------------------------------------------------------------------
 
-    pair!(
-        old_secstotime,
-        new_secstotime,
-        ssx3_ee::s14::f_003eaeb8__generated,
-        a_ds_secstotime
-    );
+    pair!(new_secstotime, a_ds_secstotime);
 
     // Branches: year loop zero iterations (days 0), one/many year jumps, the yg==y bump
     // (365 days), y%4 non-leap, leap y%100 != 0 (1972), leap century y%400 == 0 (2000),
@@ -1718,7 +1666,6 @@ mod tests {
             100 * 365 * 86400,
         ];
         fakes::boundary_mapped(
-            old_secstotime,
             new_secstotime,
             SECS.len() as u32 * 2,
             &|c, seed| {
@@ -1775,13 +1722,7 @@ mod tests {
             }
         };
         let all = |_: &mut Cpu, _: &[u64; 7]| fakes::Map::Keep;
-        fakes::boundary_mapped(generated, a_ds_secstotime, 104, &setup, all, &[]);
-        // The old side's resumes: a replay runs the typed side alone.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let heads: Vec<u32> = take_resumes().into_keys().collect();
-        assert_eq!(heads, [0x003e_af30, 0x003e_b058], "resumed at");
+        fakes::boundary_mapped(a_ds_secstotime, 104, &setup, all, &[]);
     }
 
     #[test]
@@ -1804,7 +1745,6 @@ mod tests {
             (b"l", b"", 4),
         ];
         fakes::boundary_mapped(
-            old_binary,
             new_binary,
             cases.len() as u32,
             &|c, seed| {
@@ -1857,7 +1797,6 @@ mod tests {
     fn calendar_at_year_and_month_edges() {
         let days = [31, 365, 366, 731, 732, 1096, 1097, 1461, 31];
         fakes::boundary_mapped(
-            old_secstotime,
             new_secstotime,
             days.len() as u32,
             &|c, seed| {

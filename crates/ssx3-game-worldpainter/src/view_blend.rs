@@ -122,7 +122,6 @@ fn a_ustr_copy(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, elf_image, fakes};
-    use ssx3_ee::s08;
     use ssx3_ee_rt::GuestObject;
     use ssx3_ee_rt::cpu::reg::A1;
 
@@ -199,14 +198,14 @@ mod tests {
 
     fn camera(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(camera), s08::f_002bda38__generated);
+            return fakes::fall_back(c, fakes::prev_cell(camera));
         }
         answer(c, 0x002b_da38);
     }
 
     fn fog(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(fog), s08::f_002bda48__generated);
+            return fakes::fall_back(c, fakes::prev_cell(fog));
         }
         answer(c, 0x002b_da48);
     }
@@ -224,10 +223,10 @@ mod tests {
 
     /// Even groups (no uncached alias) on odd seeds: the kind is a live object, and the source
     /// is the separate record: raw code does not read or write a live object's block.
-    fn check_blend<K: GuestObject>(old: GuestFn, typed: GuestFn, pc: u32, table: u32, size: u32) {
+    fn check_blend<K: GuestObject>(typed: GuestFn, pc: u32, table: u32, size: u32) {
         fakes::hook(0x002b_da38, camera, fakes::prev_cell(camera));
         fakes::hook(0x002b_da48, fog, fakes::prev_cell(fog));
-        fakes::boundary(old, typed, 56, &|c, seed| {
+        fakes::boundary(typed, 56, &|c, seed| {
             let mut r = fakes::machine(c, seed, u64::from(pc), 0);
             c.pc = pc;
             let group = seed / 7;
@@ -279,28 +278,20 @@ mod tests {
 
     #[test]
     fn camera_blend_boundary() {
-        fn old(c: &mut Cpu) {
-            s08::f_002bcea8__generated(c);
-            check_exit(c);
-        }
         fn typed(c: &mut Cpu) {
             a_camera_blend(c);
             check_exit(c);
         }
-        check_blend::<WpCamera>(old, typed, 0x002b_cea8, CAMERA, WpCamera::SIZE);
+        check_blend::<WpCamera>(typed, 0x002b_cea8, CAMERA, WpCamera::SIZE);
     }
 
     #[test]
     fn fog_blend_boundary() {
-        fn old(c: &mut Cpu) {
-            s08::f_002bcf38__generated(c);
-            check_exit(c);
-        }
         fn typed(c: &mut Cpu) {
             a_fog_blend(c);
             check_exit(c);
         }
-        check_blend::<WpFog>(old, typed, 0x002b_cf38, FOG, WpFog::SIZE);
+        check_blend::<WpFog>(typed, 0x002b_cf38, FOG, WpFog::SIZE);
     }
 
     fn copy_exit(c: &mut Cpu) {
@@ -317,16 +308,11 @@ mod tests {
     // Forward overlap into a nonempty string could overwrite its terminator.
     #[test]
     fn ustr_copy_boundary() {
-        fn old(c: &mut Cpu) {
-            s08::f_002c2508__generated(c);
-            copy_exit(c);
-        }
         fn typed(c: &mut Cpu) {
             a_ustr_copy(c);
             copy_exit(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             64,
             &|c, seed| {

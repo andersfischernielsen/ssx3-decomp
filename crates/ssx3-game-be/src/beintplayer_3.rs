@@ -533,7 +533,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -605,11 +604,7 @@ mod tests {
 
     fn fake_get_rider_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_rider_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_rider_profile));
         }
         let rider = c.g[A0][0] as u32;
         c.g[V0][0] = profile_for(rider) as u64;
@@ -618,11 +613,7 @@ mod tests {
 
     fn fake_get_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_slot),
-                ssx3_ee::s01::f_00147798__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_slot));
         }
         let rider = c.g[A0][0] as u32;
         c.g[V0][0] = slot_for(rider) as u64;
@@ -631,11 +622,7 @@ mod tests {
 
     fn fake_test_char_profile_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_test_char_profile_flag),
-                ssx3_ee::s01::f_001523e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_test_char_profile_flag));
         }
         let record = c.g[A0][0] as u32;
         let flag = c.g[A1][0] as u32;
@@ -671,12 +658,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -705,63 +687,46 @@ mod tests {
     // whole 64-bit kind reaches BE_TestCharProfileFlag; the callee's whole v0 is returned.
 
     pair!(
-        old_char_profile_call523e8,
         new_char_profile_call523e8,
-        ssx3_ee::s01::f_00145e68__generated,
         a_be_new_player_int_char_profile_call523e8
     );
 
     #[test]
     fn be_new_player_int_char_profile_call523e8_boundary() {
-        fakes::boundary(
-            old_char_profile_call523e8,
-            new_char_profile_call523e8,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_5e68);
-                let rider = (seed % 12) as u32;
-                let slot = slot_for(rider);
-                let rec = player_record(slot);
-                c.bus
-                    .write8(rec.wrapping_add(PLAYER_CHARACTER), test_byte(seed));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_char_profile_call523e8, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_5e68);
+            let rider = (seed % 12) as u32;
+            let slot = slot_for(rider);
+            let rec = player_record(slot);
+            c.bus
+                .write8(rec.wrapping_add(PLAYER_CHARACTER), test_byte(seed));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENewPlayerInt_GetAltCharacter. --------------------------------------------------------
     // Straight-line: the whole 64-bit index reaches BENewPlayerInt_GetSlot; the selected player
     // record's signed alternate-character byte (positive and negative) is returned.
 
-    pair!(
-        old_get_alt_character,
-        new_get_alt_character,
-        ssx3_ee::s01::f_00147410__generated,
-        a_be_new_player_int_get_alt_character
-    );
+    pair!(new_get_alt_character, a_be_new_player_int_get_alt_character);
 
     #[test]
     fn be_new_player_int_get_alt_character_boundary() {
-        fakes::boundary(
-            old_get_alt_character,
-            new_get_alt_character,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_7410);
-                let rider = (seed % 12) as u32;
-                let slot = slot_for(rider);
-                let rec = player_record(slot);
-                c.bus
-                    .write8(rec.wrapping_add(PLAYER_ALT_CHARACTER), r.next_u32() as u8);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_get_alt_character, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_7410);
+            let rider = (seed % 12) as u32;
+            let slot = slot_for(rider);
+            let rec = player_record(slot);
+            c.bus
+                .write8(rec.wrapping_add(PLAYER_ALT_CHARACTER), r.next_u32() as u8);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENewPlayerInt_GetEventTypeFlag. ------------------------------------------------------
@@ -770,44 +735,37 @@ mod tests {
     // body's jump table at 0x45a1f0 is supplied.
 
     pair!(
-        old_get_event_type_flag,
         new_get_event_type_flag,
-        ssx3_ee::s01::f_00146a70__generated,
         a_be_new_player_int_get_event_type_flag
     );
 
     #[test]
     fn be_new_player_int_get_event_type_flag_boundary() {
-        fakes::boundary(
-            old_get_event_type_flag,
-            new_get_event_type_flag,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_6a70);
-                let rider = (seed % 12) as u32;
-                let profile = profile_for(rider);
-                let character = ((seed / 5) % 4) as u32;
-                let kind = match (seed / 12) % 10 {
-                    0 => 0u32,
-                    1 => 5,
-                    2 => 6,
-                    3 => 7,
-                    4 => 8,
-                    5 => 9,
-                    6 => 10,
-                    7 => 11,
-                    8 => 12,
-                    _ => 0xffff_fffe,
-                };
-                let word = profile_record(profile, character).wrapping_add(CHALLENGE_WORD);
-                c.bus.write64(word, full64(&mut r));
-                put_table(c, EVENT_TYPE_FLAG_TABLE, &EVENT_TYPE_FLAG_TARGETS);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = lane_with_low(&mut r, character);
-                c.g[A3][0] = lane_with_low(&mut r, kind);
-            },
-        );
+        fakes::boundary(new_get_event_type_flag, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_6a70);
+            let rider = (seed % 12) as u32;
+            let profile = profile_for(rider);
+            let character = ((seed / 5) % 4) as u32;
+            let kind = match (seed / 12) % 10 {
+                0 => 0u32,
+                1 => 5,
+                2 => 6,
+                3 => 7,
+                4 => 8,
+                5 => 9,
+                6 => 10,
+                7 => 11,
+                8 => 12,
+                _ => 0xffff_fffe,
+            };
+            let word = profile_record(profile, character).wrapping_add(CHALLENGE_WORD);
+            c.bus.write64(word, full64(&mut r));
+            put_table(c, EVENT_TYPE_FLAG_TABLE, &EVENT_TYPE_FLAG_TARGETS);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = lane_with_low(&mut r, character);
+            c.g[A3][0] = lane_with_low(&mut r, kind);
+        });
     }
 
     // --- BENewPlayerInt_SetPeakFlag. -----------------------------------------------------------
@@ -815,16 +773,11 @@ mod tests {
     // plus invalid kinds 3, 0x1_0000_0000 (whole 64-bit compare, low word 0) and u64::MAX
     // (no store, live v0 = 2). Player character byte positive and negative; value low bit 0/1.
 
-    pair!(
-        old_set_peak_flag,
-        new_set_peak_flag,
-        ssx3_ee::s01::f_00146320__generated,
-        a_be_new_player_int_set_peak_flag
-    );
+    pair!(new_set_peak_flag, a_be_new_player_int_set_peak_flag);
 
     #[test]
     fn be_new_player_int_set_peak_flag_boundary() {
-        fakes::boundary(old_set_peak_flag, new_set_peak_flag, 108, &|c, seed| {
+        fakes::boundary(new_set_peak_flag, 108, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_6320);
             let rider = (seed % 12) as u32;
             let profile = profile_for(rider);
@@ -859,60 +812,53 @@ mod tests {
     // 9..=11), each for peak kinds 0, 1, 2 (three bits) and kinds 3, -1, 100 (return 0).
 
     pair!(
-        old_get_current_peak_flag_b,
         new_get_current_peak_flag_b,
-        ssx3_ee::s01::f_001466a0__generated,
         a_be_new_player_int_get_current_peak_flag_b
     );
 
     #[test]
     fn be_new_player_int_get_current_peak_flag_b_boundary() {
-        fakes::boundary(
-            old_get_current_peak_flag_b,
-            new_get_current_peak_flag_b,
-            144,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_66a0);
-                let rider = (seed % 12) as u32;
-                let profile = profile_for(rider);
-                let slot = slot_for(rider);
-                let rec = player_record(slot);
-                let byte = test_byte(seed);
-                c.bus.write8(rec.wrapping_add(PLAYER_CHARACTER), byte);
-                let combo = (seed / 12) % 12;
-                let mode_five = combo >= 6;
-                let kind = match combo % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    _ => 100,
-                };
-                let loc = (seed / 7) % 3;
-                c.bus.write32(RACE_LOCATION_INDEX, loc);
-                let mode = if mode_five {
-                    5u8
-                } else {
-                    match seed % 3 {
-                        0 => 0,
-                        1 => 4,
-                        _ => 0x85,
-                    }
-                };
-                c.bus.write8(RACE_MODE, mode);
-                let peak = PEAK_TABLE
-                    .wrapping_add(loc.wrapping_mul(PEAK_STRIDE))
-                    .wrapping_add(PEAK_KIND);
-                c.bus.write32(peak, kind);
-                let word = profile_record(profile, signed_byte(byte)).wrapping_add(CHALLENGE_WORD);
-                c.bus.write64(word, full64(&mut r));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_get_current_peak_flag_b, 144, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_66a0);
+            let rider = (seed % 12) as u32;
+            let profile = profile_for(rider);
+            let slot = slot_for(rider);
+            let rec = player_record(slot);
+            let byte = test_byte(seed);
+            c.bus.write8(rec.wrapping_add(PLAYER_CHARACTER), byte);
+            let combo = (seed / 12) % 12;
+            let mode_five = combo >= 6;
+            let kind = match combo % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                _ => 100,
+            };
+            let loc = (seed / 7) % 3;
+            c.bus.write32(RACE_LOCATION_INDEX, loc);
+            let mode = if mode_five {
+                5u8
+            } else {
+                match seed % 3 {
+                    0 => 0,
+                    1 => 4,
+                    _ => 0x85,
+                }
+            };
+            c.bus.write8(RACE_MODE, mode);
+            let peak = PEAK_TABLE
+                .wrapping_add(loc.wrapping_mul(PEAK_STRIDE))
+                .wrapping_add(PEAK_KIND);
+            c.bus.write32(peak, kind);
+            let word = profile_record(profile, signed_byte(byte)).wrapping_add(CHALLENGE_WORD);
+            c.bus.write64(word, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENewPlayerInt_SetPeakFlagB. -----------------------------------------------------------
@@ -920,16 +866,11 @@ mod tests {
     // kinds 3, u64::MAX (negative, live v0 = 1) and 0x1_0000_0000 (live v0 = 2) with both flag
     // values. Character low word 0..=3 with high garbage; value bit 0/1.
 
-    pair!(
-        old_set_peak_flag_b,
-        new_set_peak_flag_b,
-        ssx3_ee::s01::f_001468b0__generated,
-        a_be_new_player_int_set_peak_flag_b
-    );
+    pair!(new_set_peak_flag_b, a_be_new_player_int_set_peak_flag_b);
 
     #[test]
     fn be_new_player_int_set_peak_flag_b_boundary() {
-        fakes::boundary(old_set_peak_flag_b, new_set_peak_flag_b, 144, &|c, seed| {
+        fakes::boundary(new_set_peak_flag_b, 144, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_68b0);
             let rider = (seed % 12) as u32;
             let profile = profile_for(rider);
@@ -966,61 +907,49 @@ mod tests {
     // garbage; the old body's jump table at 0x45a210 is supplied.
 
     pair!(
-        old_set_event_type_flag,
         new_set_event_type_flag,
-        ssx3_ee::s01::f_00146c10__generated,
         a_be_new_player_int_set_event_type_flag
     );
 
     #[test]
     fn be_new_player_int_set_event_type_flag_boundary() {
-        fakes::boundary(
-            old_set_event_type_flag,
-            new_set_event_type_flag,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_6c10);
-                let rider = (seed % 12) as u32;
-                let profile = profile_for(rider);
-                let character = ((seed / 5) % 4) as u32;
-                let event = match (seed / 12) % 10 {
-                    0 => 0u32,
-                    1 => 5,
-                    2 => 6,
-                    3 => 7,
-                    4 => 8,
-                    5 => 9,
-                    6 => 10,
-                    7 => 11,
-                    8 => 12,
-                    _ => 0xffff_ffff,
-                };
-                let word = profile_record(profile, character).wrapping_add(CHALLENGE_WORD);
-                c.bus.write64(word, full64(&mut r));
-                put_table(c, SET_EVENT_TYPE_FLAG_TABLE, &SET_EVENT_TYPE_FLAG_TARGETS);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = lane_with_low(&mut r, character);
-                c.g[A3][0] = lane_with_low(&mut r, event);
-                c.g[T0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_set_event_type_flag, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_6c10);
+            let rider = (seed % 12) as u32;
+            let profile = profile_for(rider);
+            let character = ((seed / 5) % 4) as u32;
+            let event = match (seed / 12) % 10 {
+                0 => 0u32,
+                1 => 5,
+                2 => 6,
+                3 => 7,
+                4 => 8,
+                5 => 9,
+                6 => 10,
+                7 => 11,
+                8 => 12,
+                _ => 0xffff_ffff,
+            };
+            let word = profile_record(profile, character).wrapping_add(CHALLENGE_WORD);
+            c.bus.write64(word, full64(&mut r));
+            put_table(c, SET_EVENT_TYPE_FLAG_TABLE, &SET_EVENT_TYPE_FLAG_TARGETS);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = lane_with_low(&mut r, character);
+            c.g[A3][0] = lane_with_low(&mut r, event);
+            c.g[T0][0] = full64(&mut r);
+        });
     }
 
     // --- BENewPlayerInt_GetSlotField4. ---------------------------------------------------------
     // Straight-line: whole 64-bit index reaches BENewPlayerInt_GetSlot and the word at +0x14
     // (positive and negative signed values) is returned sign-extended.
 
-    pair!(
-        old_get_slot_field4,
-        new_get_slot_field4,
-        ssx3_ee::s01::f_00147698__generated,
-        a_be_new_player_int_get_slot_field4
-    );
+    pair!(new_get_slot_field4, a_be_new_player_int_get_slot_field4);
 
     #[test]
     fn be_new_player_int_get_slot_field4_boundary() {
-        fakes::boundary(old_get_slot_field4, new_get_slot_field4, 48, &|c, seed| {
+        fakes::boundary(new_get_slot_field4, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7698);
             let rider = (seed % 12) as u32;
             let slot = slot_for(rider);
@@ -1040,16 +969,11 @@ mod tests {
     // Straight-line: the whole 64-bit index reaches BENewPlayerInt_GetSlot, the low word of the
     // whole 64-bit value is stored at +0x14, and the sign-extended slot offset is left in v0.
 
-    pair!(
-        old_set_slot_field4,
-        new_set_slot_field4,
-        ssx3_ee::s01::f_001476d8__generated,
-        a_be_new_player_int_set_slot_field4
-    );
+    pair!(new_set_slot_field4, a_be_new_player_int_set_slot_field4);
 
     #[test]
     fn be_new_player_int_set_slot_field4_boundary() {
-        fakes::boundary(old_set_slot_field4, new_set_slot_field4, 48, &|c, seed| {
+        fakes::boundary(new_set_slot_field4, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_76d8);
             let rider = (seed % 12) as u32;
             let slot = slot_for(rider);
@@ -1069,16 +993,11 @@ mod tests {
     // Straight-line: whole 64-bit index reaches BENewPlayerInt_GetSlot and the word at +0x18
     // (positive and negative signed values) is returned sign-extended.
 
-    pair!(
-        old_get_slot_field8,
-        new_get_slot_field8,
-        ssx3_ee::s01::f_00147718__generated,
-        a_be_new_player_int_get_slot_field8
-    );
+    pair!(new_get_slot_field8, a_be_new_player_int_get_slot_field8);
 
     #[test]
     fn be_new_player_int_get_slot_field8_boundary() {
-        fakes::boundary(old_get_slot_field8, new_get_slot_field8, 48, &|c, seed| {
+        fakes::boundary(new_get_slot_field8, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7718);
             let rider = (seed % 12) as u32;
             let slot = slot_for(rider);
@@ -1098,16 +1017,11 @@ mod tests {
     // Straight-line: the whole 64-bit index reaches BENewPlayerInt_GetSlot, the low word of the
     // whole 64-bit value is stored at +0x18, and the sign-extended slot offset is left in v0.
 
-    pair!(
-        old_set_slot_field8,
-        new_set_slot_field8,
-        ssx3_ee::s01::f_00147758__generated,
-        a_be_new_player_int_set_slot_field8
-    );
+    pair!(new_set_slot_field8, a_be_new_player_int_set_slot_field8);
 
     #[test]
     fn be_new_player_int_set_slot_field8_boundary() {
-        fakes::boundary(old_set_slot_field8, new_set_slot_field8, 48, &|c, seed| {
+        fakes::boundary(new_set_slot_field8, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_7758);
             let rider = (seed % 12) as u32;
             let slot = slot_for(rider);
@@ -1129,45 +1043,35 @@ mod tests {
     // and 0x8000_0000_0000_0000) that exercise the old whole-64-bit sign test against the
     // low-word arithmetic; character byte positive and negative.
 
-    pair!(
-        old_set_message_flag,
-        new_set_message_flag,
-        ssx3_ee::s01::f_00147a30__generated,
-        a_be_new_player_int_set_message_flag
-    );
+    pair!(new_set_message_flag, a_be_new_player_int_set_message_flag);
 
     #[test]
     fn be_new_player_int_set_message_flag_boundary() {
-        fakes::boundary(
-            old_set_message_flag,
-            new_set_message_flag,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_7a30);
-                let rider = (seed % 12) as u32;
-                let profile = profile_for(rider);
-                let slot = slot_for(rider);
-                let rec = player_record(slot);
-                let byte = test_byte(seed);
-                c.bus.write8(rec.wrapping_add(PLAYER_CHARACTER), byte);
-                let bit = match (seed / 12) % 8 {
-                    0 => (-35i64) as u64,
-                    1 => (-1i64) as u64,
-                    2 => (-32i64) as u64,
-                    3 => 0,
-                    4 => 31,
-                    5 => 32,
-                    6 => 0x0000_0000_ffff_ffff,
-                    _ => 0x8000_0000_0000_0000,
-                };
-                let set = if seed % 2 == 0 { 0 } else { full64(&mut r) | 1 };
-                let at = message_word_addr(profile, signed_byte(byte), bit);
-                c.bus.write32(at, r.next_u32());
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = lane_with_low(&mut r, rider);
-                c.g[A2][0] = bit;
-                c.g[A3][0] = set;
-            },
-        );
+        fakes::boundary(new_set_message_flag, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_7a30);
+            let rider = (seed % 12) as u32;
+            let profile = profile_for(rider);
+            let slot = slot_for(rider);
+            let rec = player_record(slot);
+            let byte = test_byte(seed);
+            c.bus.write8(rec.wrapping_add(PLAYER_CHARACTER), byte);
+            let bit = match (seed / 12) % 8 {
+                0 => (-35i64) as u64,
+                1 => (-1i64) as u64,
+                2 => (-32i64) as u64,
+                3 => 0,
+                4 => 31,
+                5 => 32,
+                6 => 0x0000_0000_ffff_ffff,
+                _ => 0x8000_0000_0000_0000,
+            };
+            let set = if seed % 2 == 0 { 0 } else { full64(&mut r) | 1 };
+            let at = message_word_addr(profile, signed_byte(byte), bit);
+            c.bus.write32(at, r.next_u32());
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = lane_with_low(&mut r, rider);
+            c.g[A2][0] = bit;
+            c.g[A3][0] = set;
+        });
     }
 }

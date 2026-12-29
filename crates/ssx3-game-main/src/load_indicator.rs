@@ -57,7 +57,6 @@ mod tests {
     #[test]
     fn advance_boundary() {
         fakes::boundary_mapped(
-            |c| keep_return(c, ssx3_ee::s06::f_00231f80__generated),
             |c| keep_return(c, a_advance),
             600,
             &|c, seed| {

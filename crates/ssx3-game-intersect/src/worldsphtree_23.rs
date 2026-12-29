@@ -669,7 +669,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) = $body;
                     f(c)
@@ -701,7 +701,6 @@ mod tests {
     /// pokes, then `fix`; `calls` bounds the call index of the scripted unwind (one seed in five).
     fn run(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
         calls: u32,
@@ -711,7 +710,6 @@ mod tests {
         PENDING.with(|p| p.set(None));
         MODE.with(|m| m.set(0));
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1007,12 +1005,6 @@ mod tests {
         }
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s11::f_00341388__generated(c);
-        keep_result(c, ra);
-    }
-
     fn typed_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_boost_node_ctor(c);
@@ -1025,14 +1017,7 @@ mod tests {
     // compared: the callee takes two); on some seeds the call unwinds.
     #[test]
     fn collision_global_ctors_boundary() {
-        run(
-            0x0034_1368,
-            ssx3_ee::s11::f_00341368__generated,
-            a_collision_global_ctors,
-            60,
-            1,
-            &|_, _, _| {},
-        );
+        run(0x0034_1368, a_collision_global_ctors, 60, 1, &|_, _, _| {});
         covered(&[B_STATIC]);
     }
 
@@ -1050,7 +1035,7 @@ mod tests {
     // the fake after the pokes (`classify_ctor`).
     #[test]
     fn boost_node_ctor_boundary() {
-        run(0x0034_1388, old_ctor, typed_ctor, 300, 1, &ctor_fixture);
+        run(0x0034_1388, typed_ctor, 300, 1, &ctor_fixture);
         covered(&[
             B_CTOR,
             B_CTOR + 1,
@@ -1078,7 +1063,6 @@ mod tests {
     fn boost_node_apply_boost_boundary() {
         run(
             0x0034_1818,
-            ssx3_ee::s11::f_00341818__generated,
             a_boost_node_apply_boost,
             SEEDS,
             2,
@@ -1100,7 +1084,6 @@ mod tests {
     fn boost_modifier_v07_boundary() {
         run(
             0x0034_2a88,
-            ssx3_ee::s11::f_00342a88__generated,
             a_boost_modifier_v07,
             SEEDS,
             2,

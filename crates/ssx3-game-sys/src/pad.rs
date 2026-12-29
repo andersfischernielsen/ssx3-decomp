@@ -670,7 +670,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng};
-    use ssx3_ee as ee;
     use std::sync::atomic::AtomicUsize;
 
     const MB: u32 = DATA + 0x1d_0000;
@@ -689,7 +688,7 @@ mod tests {
     static PREV_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_rpc(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_RPC, ee::s15::f_00426d18__generated);
+            return fakes::fall_back(c, &PREV_RPC);
         }
         let sp = c.g[SP][0] as u32;
         let t3 = c.g[T3][0] as u32;
@@ -707,7 +706,7 @@ mod tests {
     static PREV_DMA: AtomicUsize = AtomicUsize::new(0);
     fn fake_dma(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_DMA, ee::s15::f_003ff9a8__generated);
+            return fakes::fall_back(c, &PREV_DMA);
         }
         let index = (c.g[A0][0] as u32 & 1) * 4 + (c.g[A1][0] as u32 & 3);
         fakes::fake_call(c, GET_DMA_BUFFER);
@@ -717,7 +716,7 @@ mod tests {
     static PREV_PRINTF: AtomicUsize = AtomicUsize::new(0);
     fn fake_printf(c: &mut Cpu) {
         if c.bus.read32(MB_GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_PRINTF, ee::s15::f_00425c60__generated);
+            return fakes::fall_back(c, &PREV_PRINTF);
         }
         fakes::fake_call(c, PRINTF);
     }
@@ -804,16 +803,11 @@ mod tests {
         ($test:ident, $old:ident, $typed:ident, $entry:expr, $args:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    ee::s15::$old(c);
-                    keep_result(c);
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     keep_result(c);
                 }
                 boundary_mapped(
-                    old,
                     typed,
                     32,
                     &|c, seed| {

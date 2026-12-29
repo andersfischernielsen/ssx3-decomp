@@ -286,11 +286,7 @@ mod tests {
 
     fn fake_destroy_emitter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_destroy_emitter),
-                ssx3_ee::s09::f_002f2218__generated,
-            );
+            return fall_back(c, prev_cell(fake_destroy_emitter));
         }
         // An abstract scripted DestroyEmitter contract at the real call target:
         // check the arguments the assigned caller supplies, without claiming
@@ -322,11 +318,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let index = c.bus.read32(CALLS);
         c.bus.write64(JOURNAL + index * 16 + 8, c.g[A0][0]);
@@ -347,11 +339,7 @@ mod tests {
 
     fn fake_refresh_emitters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_refresh_emitters),
-                ssx3_ee::s09::f_002eccb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_refresh_emitters));
         }
         assert_eq!(c.g[A0][0], wide(OBJECT, c.bus.read32(SEED) / 4));
         let attached = c.bus.read32(OBJECT + bolt::ATTACHED);
@@ -363,11 +351,7 @@ mod tests {
 
     fn fake_free_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_type_data),
-                ssx3_ee::s09::f_002f1810__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_type_data));
         }
         let references = (c.g[GP][0] as u32).wrapping_add(attached::TYPE_REFERENCES_GP);
         assert_eq!(c.bus.read32(references), 0);
@@ -380,11 +364,7 @@ mod tests {
 
     fn fake_emitter_release(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_release),
-                ssx3_ee::s09::f_002f17a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_release));
         }
         // The release callee gets the emitter, not the effect: it logs the call and leaves the
         // effect's words alone (the dtor clears them itself).
@@ -405,11 +385,7 @@ mod tests {
 
     fn fake_sequence_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sequence_get_at),
-                ssx3_ee::s10::f_00314760__generated,
-            );
+            return fall_back(c, prev_cell(fake_sequence_get_at));
         }
         let layer = c.bus.read32(GET_INDEX);
         assert!(layer < animation::LAYER_COUNT);
@@ -432,11 +408,7 @@ mod tests {
 
     fn fake_update_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_sequence),
-                ssx3_ee::s00::f_001036a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_sequence));
         }
         let sequence = c.g[A2][0] as u32;
         assert!(sequence >= SEQUENCES && sequence < SEQUENCES + 24 * SEQUENCE_BYTES);
@@ -471,11 +443,7 @@ mod tests {
 
     fn fake_evaluate_pose(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_evaluate_pose),
-                ssx3_ee::s10::f_00312598__generated,
-            );
+            return fall_back(c, prev_cell(fake_evaluate_pose));
         }
         let seed = c.bus.read32(SEED);
         assert_eq!(c.g[A0][0], wide(OBJECT, seed / 4));
@@ -549,10 +517,6 @@ mod tests {
         c.bus.write32(EXIT, c.pc);
     }
 
-    fn old_bolt_dtor(c: &mut Cpu) {
-        capture(c, ssx3_ee::s09::f_002ecb28__generated);
-    }
-
     fn new_bolt_dtor(c: &mut Cpu) {
         capture(c, bolt_on_fx_interface_dtor_a);
     }
@@ -564,7 +528,6 @@ mod tests {
     #[test]
     fn bolt_on_fx_interface_dtor_boundary() {
         fakes::boundary_mapped(
-            old_bolt_dtor,
             new_bolt_dtor,
             128,
             &setup_bolt_dtor,
@@ -588,10 +551,6 @@ mod tests {
             .write32(UNWIND_AT, if seed & 4 == 0 { u32::MAX } else { 0 });
     }
 
-    fn old_bolt_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s09::f_002ecf78__generated);
-    }
-
     fn new_bolt_update(c: &mut Cpu) {
         capture(c, bolt_on_fx_interface_update_a);
     }
@@ -600,7 +559,7 @@ mod tests {
     // unwind. Other lanes remain in place, including the unresolved root a2/a3.
     #[test]
     fn bolt_on_fx_interface_update_boundary() {
-        fakes::boundary(old_bolt_update, new_bolt_update, 32, &setup_bolt_update);
+        fakes::boundary(new_bolt_update, 32, &setup_bolt_update);
     }
 
     fn setup_attached_dtor(c: &mut Cpu, seed: u32) {
@@ -658,10 +617,6 @@ mod tests {
         );
     }
 
-    fn old_attached_dtor(c: &mut Cpu) {
-        capture(c, ssx3_ee::s09::f_002f1940__generated);
-    }
-
     fn new_attached_dtor(c: &mut Cpu) {
         capture(c, attached_emitter_fx_dtor_a);
     }
@@ -675,7 +630,6 @@ mod tests {
     #[test]
     fn attached_emitter_fx_dtor_boundary() {
         fakes::boundary_mapped(
-            old_attached_dtor,
             new_attached_dtor,
             128,
             &setup_attached_dtor,
@@ -761,10 +715,6 @@ mod tests {
         );
     }
 
-    fn old_animation_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s10::f_003123c0__generated);
-    }
-
     fn new_animation_update(c: &mut Cpu) {
         capture(c, anim_controller_update_a);
     }
@@ -775,11 +725,6 @@ mod tests {
     // Only the real RiderAnim slot is faked, without claiming FE provenance.
     #[test]
     fn anim_controller_update_boundary() {
-        fakes::boundary(
-            old_animation_update,
-            new_animation_update,
-            128,
-            &setup_animation_update,
-        );
+        fakes::boundary(new_animation_update, 128, &setup_animation_update);
     }
 }

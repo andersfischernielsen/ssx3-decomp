@@ -671,7 +671,6 @@ mod tests {
         self, Map, boundary_mapped, fall_back, hook, kernel_map, prev_cell,
     };
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_325220`).
@@ -712,11 +711,7 @@ mod tests {
 
     fn fake_send_cmd_inner(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_send_cmd_inner),
-                ssx3_ee::s15::f_00426078__generated,
-            );
+            return fall_back(c, prev_cell(fake_send_cmd_inner));
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2];
         let mut h = 0u32;
@@ -731,11 +726,7 @@ mod tests {
 
     fn fake_path_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_path_cmd),
-                ssx3_ee::s15::f_00428e18__generated,
-            );
+            return fall_back(c, prev_cell(fake_path_cmd));
         }
         let a0 = arg(c, 0);
         let a1 = arg(c, 1);
@@ -750,11 +741,7 @@ mod tests {
 
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bind_rpc),
-                ssx3_ee::s15::f_00426b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_bind_rpc));
         }
         let idx = c.bus.read32(SCRIPT_IDX);
         c.bus.write32(SCRIPT_IDX, idx.wrapping_add(1));
@@ -769,11 +756,7 @@ mod tests {
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_call_rpc),
-                ssx3_ee::s15::f_00426d18__generated,
-            );
+            return fall_back(c, prev_cell(fake_call_rpc));
         }
         let regs = [A0, A1, A2, A3, T0, T1, T2, T3];
         for (i, reg) in regs.into_iter().enumerate() {
@@ -790,11 +773,7 @@ mod tests {
 
     fn fake_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_callback),
-                ssx3_ee::s15::f_00426050__generated,
-            );
+            return fall_back(c, prev_cell(fake_callback));
         }
         c.bus.write32(JOURNAL_CB, arg(c, 0));
         let alt = c.bus.read32(CB_ALT);
@@ -823,12 +802,7 @@ mod tests {
     // --- Pair wrappers. -----------------------------------------------------------------------
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -838,10 +812,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -853,9 +824,7 @@ mod tests {
     // cell pointer left in v0 is compared and the table write is checked in RAM.
 
     pair_result!(
-        old_sce_sif_cmd_set_sreg_handler,
         new_sce_sif_cmd_set_sreg_handler,
-        ssx3_ee::s15::f_00425cc0__generated,
         a_sce_sif_cmd_set_sreg_handler
     );
 
@@ -863,7 +832,6 @@ mod tests {
     fn sce_sif_cmd_set_sreg_handler_boundary() {
         const ENTRY: u32 = 0x0042_5cc0;
         boundary_mapped(
-            old_sce_sif_cmd_set_sreg_handler,
             new_sce_sif_cmd_set_sreg_handler,
             16,
             &|c, seed| {
@@ -892,18 +860,12 @@ mod tests {
     // --- 2. sceSifGetSreg. --------------------------------------------------------------------
     // No branches: random register numbers (0, 63, random) over a seeded SREG table.
 
-    pair_result!(
-        old_sce_sif_get_sreg,
-        new_sce_sif_get_sreg,
-        ssx3_ee::s15::f_00425cf0__generated,
-        a_sce_sif_get_sreg
-    );
+    pair_result!(new_sce_sif_get_sreg, a_sce_sif_get_sreg);
 
     #[test]
     fn sce_sif_get_sreg_boundary() {
         const ENTRY: u32 = 0x0042_5cf0;
         boundary_mapped(
-            old_sce_sif_get_sreg,
             new_sce_sif_get_sreg,
             16,
             &|c, seed| {
@@ -928,18 +890,12 @@ mod tests {
     // No branches: random buffer and size over random command state; old buffer pointer in v0
     // and both stores compared.
 
-    pair_result!(
-        old_sce_sif_set_cmd_buffer,
-        new_sce_sif_set_cmd_buffer,
-        ssx3_ee::s15::f_00425ff0__generated,
-        a_sce_sif_set_cmd_buffer
-    );
+    pair_result!(new_sce_sif_set_cmd_buffer, a_sce_sif_set_cmd_buffer);
 
     #[test]
     fn sce_sif_set_cmd_buffer_boundary() {
         const ENTRY: u32 = 0x0042_5ff0;
         boundary_mapped(
-            old_sce_sif_set_cmd_buffer,
             new_sce_sif_set_cmd_buffer,
             16,
             &|c, seed| {
@@ -958,18 +914,12 @@ mod tests {
     // Branches: whole 64-bit cid non-negative (user table) and negative with the bit-31 low
     // word shifted out (system table); high junk and bit-31-set positive values included.
 
-    pair_void!(
-        old_sce_sif_add_cmd_handler,
-        new_sce_sif_add_cmd_handler,
-        ssx3_ee::s15::f_00426020__generated,
-        a_sce_sif_add_cmd_handler
-    );
+    pair_void!(new_sce_sif_add_cmd_handler, a_sce_sif_add_cmd_handler);
 
     #[test]
     fn sce_sif_add_cmd_handler_boundary() {
         const ENTRY: u32 = 0x0042_6020;
         boundary_mapped(
-            old_sce_sif_add_cmd_handler,
             new_sce_sif_add_cmd_handler,
             24,
             &|c, seed| {
@@ -1002,19 +952,13 @@ mod tests {
     // No branches: the seven shifted arguments reach `_sceSifSendCmd` in a0..t2 (journaled into
     // RAM, since the oracle does not see t0..t2) and its answer is returned.
 
-    pair_result!(
-        old_sce_sif_send_cmd,
-        new_sce_sif_send_cmd,
-        ssx3_ee::s15::f_004261b0__generated,
-        a_sce_sif_send_cmd
-    );
+    pair_result!(new_sce_sif_send_cmd, a_sce_sif_send_cmd);
 
     #[test]
     fn sce_sif_send_cmd_boundary() {
         const ENTRY: u32 = 0x0042_61b0;
         install_fakes();
         boundary_mapped(
-            old_sce_sif_send_cmd,
             new_sce_sif_send_cmd,
             16,
             &|c, seed| {
@@ -1049,7 +993,6 @@ mod tests {
     fn sce_sif_write_back_d_cache_boundary() {
         const ENTRY: u32 = 0x0042_6358;
         boundary_mapped(
-            ssx3_ee::s15::f_00426358__generated,
             a_sce_sif_write_back_d_cache,
             24,
             &|c, seed| {
@@ -1080,18 +1023,12 @@ mod tests {
     // EIntr/0); free slot at index 0, 1 and 2; pool total 0 (wrap stores 2, serial 1) and
     // nonzero (total+1, serial total+1, including 0xffffffff wrap). DIntr/EIntr stay calls.
 
-    pair_result!(
-        old_sce_sif_rpc_get_packet,
-        new_sce_sif_rpc_get_packet,
-        ssx3_ee::s15::f_004265d0__generated,
-        a_sce_sif_rpc_get_packet
-    );
+    pair_result!(new_sce_sif_rpc_get_packet, a_sce_sif_rpc_get_packet);
 
     #[test]
     fn sce_sif_rpc_get_packet_boundary() {
         const ENTRY: u32 = 0x0042_65d0;
         boundary_mapped(
-            old_sce_sif_rpc_get_packet,
             new_sce_sif_rpc_get_packet,
             24,
             &|c, seed| {
@@ -1143,18 +1080,12 @@ mod tests {
     // --- 8. sceSifRpc_FreePacket. -------------------------------------------------------------
     // No branches: random flag and serial words; clears the serial and the in-use bit.
 
-    pair_void!(
-        old_sce_sif_rpc_free_packet,
-        new_sce_sif_rpc_free_packet,
-        ssx3_ee::s15::f_00426678__generated,
-        a_sce_sif_rpc_free_packet
-    );
+    pair_void!(new_sce_sif_rpc_free_packet, a_sce_sif_rpc_free_packet);
 
     #[test]
     fn sce_sif_rpc_free_packet_boundary() {
         const ENTRY: u32 = 0x0042_6678;
         boundary_mapped(
-            old_sce_sif_rpc_free_packet,
             new_sce_sif_rpc_free_packet,
             16,
             &|c, seed| {
@@ -1176,19 +1107,13 @@ mod tests {
     // command ids; semaphore word negative and non-negative (the old iSignalSema is dropped by
     // the kernel map); packet freed and client packet cleared.
 
-    pair_void!(
-        old_sce_sif_rpc_request_end,
-        new_sce_sif_rpc_request_end,
-        ssx3_ee::s15::f_00426708__generated,
-        a_sce_sif_rpc_request_end
-    );
+    pair_void!(new_sce_sif_rpc_request_end, a_sce_sif_rpc_request_end);
 
     #[test]
     fn sce_sif_rpc_request_end_boundary() {
         const ENTRY: u32 = 0x0042_6708;
         install_fakes();
         boundary_mapped(
-            old_sce_sif_rpc_request_end,
             new_sce_sif_rpc_request_end,
             24,
             &|c, seed| {
@@ -1241,18 +1166,12 @@ mod tests {
     // the pointed-to stamp (two, 0); differs from both with the known stamps equal (three, 0);
     // differs from both with the known stamps different (three, 1).
 
-    pair_result!(
-        old_sce_fs_needs_rebind,
-        new_sce_fs_needs_rebind,
-        ssx3_ee::s15::f_00427c98__generated,
-        a_sce_fs_needs_rebind
-    );
+    pair_result!(new_sce_fs_needs_rebind, a_sce_fs_needs_rebind);
 
     #[test]
     fn sce_fs_needs_rebind_boundary() {
         const ENTRY: u32 = 0x0042_7c98;
         boundary_mapped(
-            old_sce_fs_needs_rebind,
             new_sce_fs_needs_rebind,
             16,
             &|c, seed| {
@@ -1293,18 +1212,12 @@ mod tests {
     // --- 11. sceFsReset. ----------------------------------------------------------------------
     // No branches: clears the init flag and memsets the 4-byte stamp; returns 0.
 
-    pair_result!(
-        old_sce_fs_reset,
-        new_sce_fs_reset,
-        ssx3_ee::s15::f_00427d28__generated,
-        a_sce_fs_reset
-    );
+    pair_result!(new_sce_fs_reset, a_sce_fs_reset);
 
     #[test]
     fn sce_fs_reset_boundary() {
         const ENTRY: u32 = 0x0042_7d28;
         boundary_mapped(
-            old_sce_fs_reset,
             new_sce_fs_reset,
             16,
             &|c, seed| {
@@ -1339,40 +1252,19 @@ mod tests {
         r
     }
 
-    pair_result!(
-        old_sce_remove,
-        new_sce_remove,
-        ssx3_ee::s15::f_00428fc0__generated,
-        a_sce_remove
-    );
+    pair_result!(new_sce_remove, a_sce_remove);
 
-    pair_result!(
-        old_sce_rmdir,
-        new_sce_rmdir,
-        ssx3_ee::s15::f_00429190__generated,
-        a_sce_rmdir
-    );
+    pair_result!(new_sce_rmdir, a_sce_rmdir);
 
-    pair_result!(
-        old_sce_del_drv,
-        new_sce_del_drv,
-        ssx3_ee::s15::f_00429540__generated,
-        a_sce_del_drv
-    );
+    pair_result!(new_sce_del_drv, a_sce_del_drv);
 
-    pair_result!(
-        old_sce_chdir,
-        new_sce_chdir,
-        ssx3_ee::s15::f_00429eb8__generated,
-        a_sce_chdir
-    );
+    pair_result!(new_sce_chdir, a_sce_chdir);
 
     #[test]
     fn sce_remove_boundary() {
         install_fakes();
         let entry = 0x0042_8fc0;
         boundary_mapped(
-            old_sce_remove,
             new_sce_remove,
             8,
             &|c, seed| {
@@ -1388,7 +1280,6 @@ mod tests {
         install_fakes();
         let entry = 0x0042_9190;
         boundary_mapped(
-            old_sce_rmdir,
             new_sce_rmdir,
             8,
             &|c, seed| {
@@ -1404,7 +1295,6 @@ mod tests {
         install_fakes();
         let entry = 0x0042_9540;
         boundary_mapped(
-            old_sce_del_drv,
             new_sce_del_drv,
             8,
             &|c, seed| {
@@ -1420,7 +1310,6 @@ mod tests {
         install_fakes();
         let entry = 0x0042_9eb8;
         boundary_mapped(
-            old_sce_chdir,
             new_sce_chdir,
             8,
             &|c, seed| {
@@ -1438,19 +1327,13 @@ mod tests {
     // set (0 after the retry). The bounded halt after a second of rounds is not reached by the
     // fixture.
 
-    pair_result!(
-        old_sce_sif_init_iop_heap,
-        new_sce_sif_init_iop_heap,
-        ssx3_ee::s15::f_0042ab18__generated,
-        a_sce_sif_init_iop_heap
-    );
+    pair_result!(new_sce_sif_init_iop_heap, a_sce_sif_init_iop_heap);
 
     #[test]
     fn sce_sif_init_iop_heap_boundary() {
         const ENTRY: u32 = 0x0042_ab18;
         install_fakes();
         boundary_mapped(
-            old_sce_sif_init_iop_heap,
             new_sce_sif_init_iop_heap,
             20,
             &|c, seed| {
@@ -1485,19 +1368,13 @@ mod tests {
     // RPC (the result word's sign-extended value); non-negative with a failed RPC (0). The
     // whole eight-register call plus the ninth stack argument are journaled.
 
-    pair_result!(
-        old_sce_sif_alloc_iop_heap,
-        new_sce_sif_alloc_iop_heap,
-        ssx3_ee::s15::f_0042aba0__generated,
-        a_sce_sif_alloc_iop_heap
-    );
+    pair_result!(new_sce_sif_alloc_iop_heap, a_sce_sif_alloc_iop_heap);
 
     #[test]
     fn sce_sif_alloc_iop_heap_boundary() {
         const ENTRY: u32 = 0x0042_aba0;
         install_fakes();
         boundary_mapped(
-            old_sce_sif_alloc_iop_heap,
             new_sce_sif_alloc_iop_heap,
             20,
             &|c, seed| {
@@ -1582,18 +1459,12 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair_result!(
-        old_i_wakeup_thread_signal,
-        new_i_wakeup_thread_signal,
-        ssx3_ee::s15::f_00424c50__generated,
-        a_i_wakeup_thread_signal
-    );
+    pair_result!(new_i_wakeup_thread_signal, a_i_wakeup_thread_signal);
 
     #[test]
     fn i_wakeup_thread_signal_boundary() {
         const ENTRY: u32 = 0x0042_4c50;
         boundary_mapped(
-            old_i_wakeup_thread_signal,
             new_i_wakeup_thread_signal,
             24,
             &|c, seed| {
@@ -1610,9 +1481,7 @@ mod tests {
     // dropped by the kernel map.
 
     pair_result!(
-        old_i_rotate_thread_ready_queue,
         new_i_rotate_thread_ready_queue,
-        ssx3_ee::s15::f_00424ce8__generated,
         a_i_rotate_thread_ready_queue
     );
 
@@ -1620,7 +1489,6 @@ mod tests {
     fn i_rotate_thread_ready_queue_boundary() {
         const ENTRY: u32 = 0x0042_4ce8;
         boundary_mapped(
-            old_i_rotate_thread_ready_queue,
             new_i_rotate_thread_ready_queue,
             24,
             &|c, seed| {
@@ -1657,18 +1525,12 @@ mod tests {
         kernel_map(c, r)
     }
 
-    pair_result!(
-        old_i_suspend_thread_checked,
-        new_i_suspend_thread_checked,
-        ssx3_ee::s15::f_00424d68__generated,
-        a_i_suspend_thread_checked
-    );
+    pair_result!(new_i_suspend_thread_checked, a_i_suspend_thread_checked);
 
     #[test]
     fn i_suspend_thread_checked_boundary() {
         const ENTRY: u32 = 0x0042_4d68;
         boundary_mapped(
-            old_i_suspend_thread_checked,
             new_i_suspend_thread_checked,
             24,
             &|c, seed| {

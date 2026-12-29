@@ -1038,7 +1038,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1139,12 +1138,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                ($oldf)(c);
-                finish(c, ra);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 let ra = c.g[RA][0];
                 $adm(c);
@@ -1172,11 +1166,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let idx = bump_call(c);
         let ctrl = c.bus.read32(ALLOC_CTRL);
@@ -1209,11 +1199,7 @@ mod tests {
 
     fn fake_upload_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_upload_texture),
-                ssx3_ee::s12::f_00391a48__generated,
-            );
+            return fall_back(c, prev_cell(fake_upload_texture));
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1221,11 +1207,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1233,11 +1215,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1245,7 +1223,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         let idx = bump_call(c);
         finish_call(c, 0, idx);
@@ -1253,11 +1231,7 @@ mod tests {
 
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sin_cos));
         }
         let idx = bump_call(c);
         let out_sin = c.g[A0][0] as u32;
@@ -1292,11 +1266,7 @@ mod tests {
 
     fn fake_light_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light_dtor),
-                ssx3_ee::s12::f_0038ae28__generated,
-            );
+            return fall_back(c, prev_cell(fake_light_dtor));
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0x5a5a_0000;
@@ -1305,11 +1275,7 @@ mod tests {
 
     fn fake_graphics_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_graphics_dtor),
-                ssx3_ee::s12::f_003695d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_graphics_dtor));
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0xa5a5_0000;
@@ -1318,11 +1284,7 @@ mod tests {
 
     fn fake_renderer_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_renderer_init),
-                ssx3_ee::s13::f_00393048__generated,
-            );
+            return fall_back(c, prev_cell(fake_renderer_init));
         }
         let idx = bump_call(c);
         let h = (c.g[A0][0] as u32) ^ (c.g[A1][0] as u32) ^ 0x1357_9bdf;
@@ -1377,48 +1339,32 @@ mod tests {
     // --- LightMan_dtor_Wrapper. -----------------------------------------------------------------
     // Branch: normal call and unwind at call 0; whole self/flags lanes forwarded to the dtor.
 
-    pair!(
-        old_light_man_dtor_wrapper,
-        new_light_man_dtor_wrapper,
-        ssx3_ee::s13::f_00394c68__generated,
-        a_light_man_dtor_wrapper
-    );
+    pair!(new_light_man_dtor_wrapper, a_light_man_dtor_wrapper);
 
     #[test]
     fn light_man_dtor_wrapper_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_light_man_dtor_wrapper,
-            new_light_man_dtor_wrapper,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_4c68);
-                put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_light_man_dtor_wrapper, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_4c68);
+            put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- LightMan_GetInstance. ------------------------------------------------------------------
     // Straight-line table lookup: base index 0..3, negative and wrap ids, high pointer/id halves
     // ignored for addressing (the old body's stale a1 scratch is not reproduced).
 
-    pair!(
-        old_light_man_get_instance,
-        new_light_man_get_instance,
-        ssx3_ee::s13::f_00394c88__generated,
-        a_light_man_get_instance
-    );
+    pair!(new_light_man_get_instance, a_light_man_get_instance);
 
     #[test]
     fn light_man_get_instance_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_get_instance,
             new_light_man_get_instance,
             48,
             &|c, seed| {
@@ -1443,18 +1389,12 @@ mod tests {
     // --- LightMan_ResetCounter. -----------------------------------------------------------------
     // Straight-line store of zero at +0xc, surrounding words random.
 
-    pair!(
-        old_light_man_reset_counter,
-        new_light_man_reset_counter,
-        ssx3_ee::s13::f_00394d10__generated,
-        a_light_man_reset_counter
-    );
+    pair!(new_light_man_reset_counter, a_light_man_reset_counter);
 
     #[test]
     fn light_man_reset_counter_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_reset_counter,
             new_light_man_reset_counter,
             24,
             &|c, seed| {
@@ -1470,18 +1410,12 @@ mod tests {
     // --- LightMan_v08 / v13 / v14 / v15. --------------------------------------------------------
     // Empty virtual methods: only the return to ra (v0 and all RAM unchanged).
 
-    pair!(
-        old_light_man_v08,
-        new_light_man_v08,
-        ssx3_ee::s13::f_00394d30__generated,
-        a_light_man_v08
-    );
+    pair!(new_light_man_v08, a_light_man_v08);
 
     #[test]
     fn light_man_v08_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_v08,
             new_light_man_v08,
             16,
             &|c, seed| {
@@ -1494,18 +1428,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_light_man_v13,
-        new_light_man_v13,
-        ssx3_ee::s13::f_00394d38__generated,
-        a_light_man_v13
-    );
+    pair!(new_light_man_v13, a_light_man_v13);
 
     #[test]
     fn light_man_v13_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_v13,
             new_light_man_v13,
             16,
             &|c, seed| {
@@ -1518,18 +1446,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_light_man_v14,
-        new_light_man_v14,
-        ssx3_ee::s13::f_00394d40__generated,
-        a_light_man_v14
-    );
+    pair!(new_light_man_v14, a_light_man_v14);
 
     #[test]
     fn light_man_v14_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_v14,
             new_light_man_v14,
             16,
             &|c, seed| {
@@ -1542,18 +1464,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_light_man_v15,
-        new_light_man_v15,
-        ssx3_ee::s13::f_00394d48__generated,
-        a_light_man_v15
-    );
+    pair!(new_light_man_v15, a_light_man_v15);
 
     #[test]
     fn light_man_v15_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_light_man_v15,
             new_light_man_v15,
             16,
             &|c, seed| {
@@ -1570,18 +1486,12 @@ mod tests {
     // Straight-line word load at +0x1c8 (positive, negative and high-bit words, high pointer halves
     // ignored for addressing).
 
-    pair!(
-        old_c_ps2_grid_mesh_is_valid,
-        new_c_ps2_grid_mesh_is_valid,
-        ssx3_ee::s13::f_00396108__generated,
-        a_c_ps2_grid_mesh_is_valid
-    );
+    pair!(new_c_ps2_grid_mesh_is_valid, a_c_ps2_grid_mesh_is_valid);
 
     #[test]
     fn c_ps2_grid_mesh_is_valid_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_c_ps2_grid_mesh_is_valid,
             new_c_ps2_grid_mesh_is_valid,
             40,
             &|c, seed| {
@@ -1599,84 +1509,54 @@ mod tests {
     // One call to Renderer_StaticInitDestroy with a0=1/0, a1=0xffff; the gated fake returns a
     // deterministic v0 and either returns or unwinds.
 
-    pair!(
-        old_renderer_global_ctors,
-        new_renderer_global_ctors,
-        ssx3_ee::s13::f_003970f8__generated,
-        a_renderer_global_ctors
-    );
+    pair!(new_renderer_global_ctors, a_renderer_global_ctors);
 
     #[test]
     fn renderer_global_ctors_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_renderer_global_ctors,
-            new_renderer_global_ctors,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_70f8);
-                put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_renderer_global_ctors, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_70f8);
+            put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
-    pair!(
-        old_renderer_global_dtors,
-        new_renderer_global_dtors,
-        ssx3_ee::s13::f_00397118__generated,
-        a_renderer_global_dtors
-    );
+    pair!(new_renderer_global_dtors, a_renderer_global_dtors);
 
     #[test]
     fn renderer_global_dtors_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_renderer_global_dtors,
-            new_renderer_global_dtors,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_7118);
-                put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_renderer_global_dtors, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_7118);
+            put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2GraphicsMan_dtor. -------------------------------------------------------------------
     // One call to GraphicsMan_dtor (0x3695d8) forwarding whole self/flags; normal return or
     // unwind at call 0.
 
-    pair!(
-        old_ps2_graphics_man_dtor,
-        new_ps2_graphics_man_dtor,
-        ssx3_ee::s13::f_00395268__generated,
-        a_ps2_graphics_man_dtor
-    );
+    pair!(new_ps2_graphics_man_dtor, a_ps2_graphics_man_dtor);
 
     #[test]
     fn ps2_graphics_man_dtor_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_ps2_graphics_man_dtor,
-            new_ps2_graphics_man_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_5268);
-                put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_graphics_man_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_5268);
+            put32(c, UNWIND_AT, if seed % 4 == 0 { 0 } else { u32::MAX });
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2GraphicsMan accessors and v98. -------------------------------------------------------
@@ -1684,9 +1564,7 @@ mod tests {
     // +0x6bb0; surrounding words random both signs, high pointer/value halves exercised.
 
     pair!(
-        old_ps2_graphics_man_get_display_mode_count,
         new_ps2_graphics_man_get_display_mode_count,
-        ssx3_ee::s13::f_00395318__generated,
         a_ps2_graphics_man_get_display_mode_count
     );
 
@@ -1694,7 +1572,6 @@ mod tests {
     fn ps2_graphics_man_get_display_mode_count_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_display_mode_count,
             new_ps2_graphics_man_get_display_mode_count,
             40,
             &|c, seed| {
@@ -1709,9 +1586,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_is_progressive,
         new_ps2_graphics_man_is_progressive,
-        ssx3_ee::s13::f_00395320__generated,
         a_ps2_graphics_man_is_progressive
     );
 
@@ -1719,7 +1594,6 @@ mod tests {
     fn ps2_graphics_man_is_progressive_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_is_progressive,
             new_ps2_graphics_man_is_progressive,
             40,
             &|c, seed| {
@@ -1734,9 +1608,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_get_display_mode_index,
         new_ps2_graphics_man_get_display_mode_index,
-        ssx3_ee::s13::f_00395328__generated,
         a_ps2_graphics_man_get_display_mode_index
     );
 
@@ -1744,7 +1616,6 @@ mod tests {
     fn ps2_graphics_man_get_display_mode_index_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_display_mode_index,
             new_ps2_graphics_man_get_display_mode_index,
             40,
             &|c, seed| {
@@ -1759,9 +1630,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_get_lighting,
         new_ps2_graphics_man_get_lighting,
-        ssx3_ee::s13::f_00395500__generated,
         a_ps2_graphics_man_get_lighting
     );
 
@@ -1769,7 +1638,6 @@ mod tests {
     fn ps2_graphics_man_get_lighting_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_lighting,
             new_ps2_graphics_man_get_lighting,
             40,
             &|c, seed| {
@@ -1782,18 +1650,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_ps2_graphics_man_v98,
-        new_ps2_graphics_man_v98,
-        ssx3_ee::s13::f_003956e0__generated,
-        a_ps2_graphics_man_v98
-    );
+    pair!(new_ps2_graphics_man_v98, a_ps2_graphics_man_v98);
 
     #[test]
     fn ps2_graphics_man_v98_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_v98,
             new_ps2_graphics_man_v98,
             40,
             &|c, seed| {
@@ -1813,11 +1675,6 @@ mod tests {
     // 1 and 2; normal completion (also with edge-case float angles/positions/axes); the returned
     // live v0, the final matrix top, stack SP/RA restoration and the VF4..VF15/ACC leftovers are
     // compared. The old initial identity copy and the four top-field stores are exercised.
-    fn old_v33(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s13::f_00395750__generated(c);
-        finish_v33(c, ra);
-    }
 
     fn new_v33(c: &mut Cpu) {
         let ra = c.g[RA][0];
@@ -1828,7 +1685,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v33_boundary() {
         install_fakes();
-        fakes::boundary(old_v33, new_v33, 160, &|c, seed| {
+        fakes::boundary(new_v33, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_5750);
             let unwind = match seed % 4 {
                 0 => 0u32,
@@ -1871,18 +1728,12 @@ mod tests {
     // v68/v110: empty virtuals. GetFogState/GetLighting: pointer sums from low word with high pointer
     // halves. ClearLights: store zero at +0x13ec. GetFlipCount: signed word at +0x5a74.
 
-    pair!(
-        old_ps2_graphics_man_v68,
-        new_ps2_graphics_man_v68,
-        ssx3_ee::s13::f_00395fa0__generated,
-        a_ps2_graphics_man_v68
-    );
+    pair!(new_ps2_graphics_man_v68, a_ps2_graphics_man_v68);
 
     #[test]
     fn ps2_graphics_man_v68_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_v68,
             new_ps2_graphics_man_v68,
             16,
             &|c, seed| {
@@ -1895,9 +1746,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_get_fog_state,
         new_ps2_graphics_man_get_fog_state,
-        ssx3_ee::s13::f_003953b0__generated,
         a_ps2_graphics_man_get_fog_state
     );
 
@@ -1905,7 +1754,6 @@ mod tests {
     fn ps2_graphics_man_get_fog_state_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_fog_state,
             new_ps2_graphics_man_get_fog_state,
             40,
             &|c, seed| {
@@ -1919,9 +1767,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_clear_lights,
         new_ps2_graphics_man_clear_lights,
-        ssx3_ee::s13::f_00395420__generated,
         a_ps2_graphics_man_clear_lights
     );
 
@@ -1929,7 +1775,6 @@ mod tests {
     fn ps2_graphics_man_clear_lights_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_clear_lights,
             new_ps2_graphics_man_clear_lights,
             40,
             &|c, seed| {
@@ -1943,18 +1788,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_ps2_graphics_man_v110,
-        new_ps2_graphics_man_v110,
-        ssx3_ee::s13::f_00395508__generated,
-        a_ps2_graphics_man_v110
-    );
+    pair!(new_ps2_graphics_man_v110, a_ps2_graphics_man_v110);
 
     #[test]
     fn ps2_graphics_man_v110_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_v110,
             new_ps2_graphics_man_v110,
             16,
             &|c, seed| {
@@ -1967,9 +1806,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_get_flip_count,
         new_ps2_graphics_man_get_flip_count,
-        ssx3_ee::s13::f_00395510__generated,
         a_ps2_graphics_man_get_flip_count
     );
 
@@ -1977,7 +1814,6 @@ mod tests {
     fn ps2_graphics_man_get_flip_count_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_flip_count,
             new_ps2_graphics_man_get_flip_count,
             40,
             &|c, seed| {
@@ -1996,9 +1832,7 @@ mod tests {
     // = new top. GetMatrix: load top pointer word from +0x13e4 with high pointer halves ignored.
 
     pair!(
-        old_ps2_graphics_man_pop_matrix,
         new_ps2_graphics_man_pop_matrix,
-        ssx3_ee::s13::f_00395730__generated,
         a_ps2_graphics_man_pop_matrix
     );
 
@@ -2006,7 +1840,6 @@ mod tests {
     fn ps2_graphics_man_pop_matrix_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_pop_matrix,
             new_ps2_graphics_man_pop_matrix,
             48,
             &|c, seed| {
@@ -2029,9 +1862,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_graphics_man_get_matrix,
         new_ps2_graphics_man_get_matrix,
-        ssx3_ee::s13::f_00395c68__generated,
         a_ps2_graphics_man_get_matrix
     );
 
@@ -2039,7 +1870,6 @@ mod tests {
     fn ps2_graphics_man_get_matrix_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ps2_graphics_man_get_matrix,
             new_ps2_graphics_man_get_matrix,
             40,
             &|c, seed| {
@@ -2062,100 +1892,90 @@ mod tests {
     // to Font_UploadTexture; table allocation pointer high halves truncated at the font field;
     // unwind at operator new (call 0), at Font_UploadTexture (call 1) and normal completion.
 
-    pair!(
-        old_font_parse_glyphs,
-        new_font_parse_glyphs,
-        ssx3_ee::s12::f_00391788__generated,
-        a_font_parse_glyphs
-    );
+    pair!(new_font_parse_glyphs, a_font_parse_glyphs);
 
     #[test]
     fn font_parse_glyphs_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_parse_glyphs,
-            new_font_parse_glyphs,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_1788);
-                put32(
-                    c,
-                    UNWIND_AT,
-                    match seed % 6 {
-                        0 => 0,
-                        1 => 1,
-                        _ => u32::MAX,
-                    },
-                );
-                put32(c, ALLOC_CTRL, 4 | if seed % 2 == 0 { 8 } else { 0 });
-                fill(c, &mut r, FONT, 0x80 / 4);
-                fill(c, &mut r, FILE, 0x40 / 4);
-                fill(c, &mut r, GLYPHS_SRC, 0x100 / 4);
-                fill(c, &mut r, TABLE, 0x100 / 4);
+        fakes::boundary(new_font_parse_glyphs, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_1788);
+            put32(
+                c,
+                UNWIND_AT,
+                match seed % 6 {
+                    0 => 0,
+                    1 => 1,
+                    _ => u32::MAX,
+                },
+            );
+            put32(c, ALLOC_CTRL, 4 | if seed % 2 == 0 { 8 } else { 0 });
+            fill(c, &mut r, FONT, 0x80 / 4);
+            fill(c, &mut r, FILE, 0x40 / 4);
+            fill(c, &mut r, GLYPHS_SRC, 0x100 / 4);
+            fill(c, &mut r, TABLE, 0x100 / 4);
 
-                const PATTERNS: [&[u16]; 8] = [
-                    &[0x20, 0xa0, 0xac, 0x20],
-                    &[0x41, 0x42, 0x43, 0xa0, 0x20],
-                    &[0x20, 0x21, 0x22, 0x23],
-                    &[0xac, 0xa0, 0x20, 0xac],
-                    &[0x10, 0x11, 0x20, 0x21, 0xa0, 0xac],
-                    &[0x20, 0x21, 0xa0, 0x22],
-                    &[0x80, 0x80, 0x20, 0xac, 0xa0],
-                    &[0x41, 0x40, 0x42],
-                ];
-                let mode = seed % 10;
-                let (count, take) = match mode {
-                    8 => (0u16, 0usize),
-                    9 => (0x8000u16, 0usize),
-                    _ => {
-                        let p = PATTERNS[(mode as usize) % 8];
-                        let take = 1 + ((seed / 10) as usize % p.len());
-                        (take as u16, take)
-                    }
-                };
-                let p = PATTERNS[(mode as usize) % 8];
-                for i in 0..6usize {
-                    let g = GLYPHS_SRC + 12 * i as u32;
-                    if i < take && i < p.len() {
-                        c.bus.write16(g, p[i]);
-                    } else if i == 0 {
-                        c.bus.write16(g, 0x20);
-                    }
-                    let h: u8 = match i {
-                        0 => 10,
-                        1 => 20,
-                        2 => 5,
-                        3 => 40,
-                        4 => 30,
-                        _ => 0,
-                    } + (seed % 3) as u8;
-                    let yoff = match i {
-                        0 => 0i8,
-                        1 => 5,
-                        2 => -50,
-                        3 => -10,
-                        4 => 100,
-                        _ => -128,
-                    };
-                    c.bus.write8(g + 3, h);
-                    c.bus.write8(g + 0xa, yoff as u8);
+            const PATTERNS: [&[u16]; 8] = [
+                &[0x20, 0xa0, 0xac, 0x20],
+                &[0x41, 0x42, 0x43, 0xa0, 0x20],
+                &[0x20, 0x21, 0x22, 0x23],
+                &[0xac, 0xa0, 0x20, 0xac],
+                &[0x10, 0x11, 0x20, 0x21, 0xa0, 0xac],
+                &[0x20, 0x21, 0xa0, 0x22],
+                &[0x80, 0x80, 0x20, 0xac, 0xa0],
+                &[0x41, 0x40, 0x42],
+            ];
+            let mode = seed % 10;
+            let (count, take) = match mode {
+                8 => (0u16, 0usize),
+                9 => (0x8000u16, 0usize),
+                _ => {
+                    let p = PATTERNS[(mode as usize) % 8];
+                    let take = 1 + ((seed / 10) as usize % p.len());
+                    (take as u16, take)
                 }
-                c.bus.write16(FILE + FILE_COUNT, count);
-                c.bus.write8(FILE + FILE_PAD_X, r.next_u32() as u8);
-                c.bus.write8(FILE + FILE_PAD_Y, r.next_u32() as u8);
-                put32(c, FILE + FILE_GLYPHS, 0x100);
-                put32(c, FILE + FILE_TEX, 0x400);
-                c.g[A0][0] = high_bits(&mut r, seed) | FONT as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | FILE as u64;
-                let flags = match seed % 3 {
-                    0 => 0u64,
-                    1 => full64(&mut r),
-                    _ => 0x0000_0001_0000_0000u64 | (r.next_u32() as u64),
+            };
+            let p = PATTERNS[(mode as usize) % 8];
+            for i in 0..6usize {
+                let g = GLYPHS_SRC + 12 * i as u32;
+                if i < take && i < p.len() {
+                    c.bus.write16(g, p[i]);
+                } else if i == 0 {
+                    c.bus.write16(g, 0x20);
+                }
+                let h: u8 = match i {
+                    0 => 10,
+                    1 => 20,
+                    2 => 5,
+                    3 => 40,
+                    4 => 30,
+                    _ => 0,
+                } + (seed % 3) as u8;
+                let yoff = match i {
+                    0 => 0i8,
+                    1 => 5,
+                    2 => -50,
+                    3 => -10,
+                    4 => 100,
+                    _ => -128,
                 };
-                c.g[A2][0] = flags;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                c.bus.write8(g + 3, h);
+                c.bus.write8(g + 0xa, yoff as u8);
+            }
+            c.bus.write16(FILE + FILE_COUNT, count);
+            c.bus.write8(FILE + FILE_PAD_X, r.next_u32() as u8);
+            c.bus.write8(FILE + FILE_PAD_Y, r.next_u32() as u8);
+            put32(c, FILE + FILE_GLYPHS, 0x100);
+            put32(c, FILE + FILE_TEX, 0x400);
+            c.g[A0][0] = high_bits(&mut r, seed) | FONT as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | FILE as u64;
+            let flags = match seed % 3 {
+                0 => 0u64,
+                1 => full64(&mut r),
+                _ => 0x0000_0001_0000_0000u64 | (r.next_u32() as u64),
+            };
+            c.g[A2][0] = flags;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Font_UploadTexture. --------------------------------------------------------------------
@@ -2167,86 +1987,75 @@ mod tests {
     // journals t0..t3 and the four stack argument words; unwind at each call index 0..7 and normal
     // completion.
 
-    pair!(
-        old_font_upload_texture,
-        new_font_upload_texture,
-        ssx3_ee::s12::f_00391a48__generated,
-        a_font_upload_texture
-    );
+    pair!(new_font_upload_texture, a_font_upload_texture);
 
     #[test]
     fn font_upload_texture_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_upload_texture,
-            new_font_upload_texture,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_1a48);
-                put32(
-                    c,
-                    UNWIND_AT,
-                    match seed % 9 {
-                        0..=7 => (seed % 9) as u32,
-                        _ => u32::MAX,
-                    },
-                );
-                let combo = seed % 4;
-                let hb = (seed / 4) % 4;
-                let mut ctrl = 0u32;
-                if combo & 1 != 0 {
-                    ctrl |= 1;
-                }
-                if combo & 2 != 0 {
-                    ctrl |= 2;
-                }
-                if hb & 1 != 0 {
-                    ctrl |= 0x10;
-                }
-                if hb & 2 != 0 {
-                    ctrl |= 0x20;
-                }
-                put32(c, ALLOC_CTRL, ctrl);
+        fakes::boundary(new_font_upload_texture, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_1a48);
+            put32(
+                c,
+                UNWIND_AT,
+                match seed % 9 {
+                    0..=7 => (seed % 9) as u32,
+                    _ => u32::MAX,
+                },
+            );
+            let combo = seed % 4;
+            let hb = (seed / 4) % 4;
+            let mut ctrl = 0u32;
+            if combo & 1 != 0 {
+                ctrl |= 1;
+            }
+            if combo & 2 != 0 {
+                ctrl |= 2;
+            }
+            if hb & 1 != 0 {
+                ctrl |= 0x10;
+            }
+            if hb & 2 != 0 {
+                ctrl |= 0x20;
+            }
+            put32(c, ALLOC_CTRL, ctrl);
 
-                fill(c, &mut r, FONT, 0x80 / 4);
-                fill(c, &mut r, IMG, 0x80 / 4);
-                fill(c, &mut r, VT, 0x200 / 4);
-                fill(c, &mut r, PIX, 0x80 / 4);
-                fill(c, &mut r, PAL, 0x80 / 4);
+            fill(c, &mut r, FONT, 0x80 / 4);
+            fill(c, &mut r, IMG, 0x80 / 4);
+            fill(c, &mut r, VT, 0x200 / 4);
+            fill(c, &mut r, PIX, 0x80 / 4);
+            fill(c, &mut r, PAL, 0x80 / 4);
 
-                const HEIGHTS: [i32; 15] =
-                    [0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 64, 100, 200, -1, 32767];
-                const WIDTHS: [i32; 8] = [2, 1, 63, 64, -1, -32768, 0, 5];
-                let h = HEIGHTS[(seed % HEIGHTS.len() as u32) as usize];
-                let w = WIDTHS[((seed / HEIGHTS.len() as u32) % WIDTHS.len() as u32) as usize];
-                c.bus.write16(IMG + TEX_WIDTH, w as u16);
-                c.bus.write16(IMG + TEX_HEIGHT, h as u16);
-                let flag_on = (seed / 13) % 2 == 0;
-                let flags = if flag_on {
-                    0x1000u32
-                } else {
-                    r.next_u32() & !0x1000
-                };
-                put32(c, IMG + TEX_FLAGS, flags);
-                let off = if flag_on {
-                    0x20 + (r.next_u32() & 0x1f)
-                } else {
-                    r.next_u32()
-                };
-                put32(c, IMG + TEX_OFFSET, off);
+            const HEIGHTS: [i32; 15] = [0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 64, 100, 200, -1, 32767];
+            const WIDTHS: [i32; 8] = [2, 1, 63, 64, -1, -32768, 0, 5];
+            let h = HEIGHTS[(seed % HEIGHTS.len() as u32) as usize];
+            let w = WIDTHS[((seed / HEIGHTS.len() as u32) % WIDTHS.len() as u32) as usize];
+            c.bus.write16(IMG + TEX_WIDTH, w as u16);
+            c.bus.write16(IMG + TEX_HEIGHT, h as u16);
+            let flag_on = (seed / 13) % 2 == 0;
+            let flags = if flag_on {
+                0x1000u32
+            } else {
+                r.next_u32() & !0x1000
+            };
+            put32(c, IMG + TEX_FLAGS, flags);
+            let off = if flag_on {
+                0x20 + (r.next_u32() & 0x1f)
+            } else {
+                r.next_u32()
+            };
+            put32(c, IMG + TEX_OFFSET, off);
 
-                put32(c, GAME_GP + GM_GP_GFX, GFX);
-                put32(c, GFX + GFX_VTABLE, VT);
-                let delta = [0i32, 4, -4, 0x7ffc, i16::MIN as i32][(seed % 5) as usize];
-                c.bus.write16(VT + VTABLE_ADD_TEX_SLOT, delta as u16);
-                put32(c, VT + VTABLE_ADD_TEX_FN, fakes::FAKE);
-                c.hooks.miss = miss_virtual;
+            put32(c, GAME_GP + GM_GP_GFX, GFX);
+            put32(c, GFX + GFX_VTABLE, VT);
+            let delta = [0i32, 4, -4, 0x7ffc, i16::MIN as i32][(seed % 5) as usize];
+            c.bus.write16(VT + VTABLE_ADD_TEX_SLOT, delta as u16);
+            put32(c, VT + VTABLE_ADD_TEX_FN, fakes::FAKE);
+            c.hooks.miss = miss_virtual;
 
-                c.g[A0][0] = high_bits(&mut r, seed) | FONT as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | IMG as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            c.g[A0][0] = high_bits(&mut r, seed) | FONT as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | IMG as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

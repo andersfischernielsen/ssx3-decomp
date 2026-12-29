@@ -1105,11 +1105,7 @@ mod tests {
 
     fn fake_play_music(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_play_music),
-                ssx3_ee::s07::f_0028cf98__generated,
-            );
+            return fall_back(c, prev_cell(fake_play_music));
         }
         c.bus.write32(REC_PLAY, c.g[T0][0] as u32);
         c.g[V0][0] = 0;
@@ -1118,11 +1114,7 @@ mod tests {
 
     fn fake_play_history_add(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_play_history_add),
-                ssx3_ee::s08::f_00295628__generated,
-            );
+            return fall_back(c, prev_cell(fake_play_history_add));
         }
         c.bus.write32(REC_HIST, c.g[T0][0] as u32);
         c.bus.write32(REC_HIST + 4, c.g[T1][0] as u32);
@@ -1132,11 +1124,7 @@ mod tests {
 
     fn fake_monitor_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_monitor_create),
-                ssx3_ee::s08::f_002adca0__generated,
-            );
+            return fall_back(c, prev_cell(fake_monitor_create));
         }
         c.bus.write64(REC_MON, c.g[A2][0]);
         for i in 0..4 {
@@ -1149,11 +1137,7 @@ mod tests {
 
     fn fake_on_end_async(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_on_end_async),
-                ssx3_ee::s07::f_0028bf38__generated,
-            );
+            return fall_back(c, prev_cell(fake_on_end_async));
         }
         for i in 0..3 {
             c.bus
@@ -1168,7 +1152,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let v = c.bus.read32(RES + 4 * $idx);
                     c.g[V0][0] = sx(v);
@@ -1834,32 +1818,14 @@ mod tests {
 
     // --- Value wrappers. ------------------------------------------------------------------------
 
-    fn old_trigger_callback(c: &mut Cpu) {
-        ssx3_ee::s07::f_00289448__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_trigger_callback(c: &mut Cpu) {
         a_ssx_audio_system_trigger_timer_callback(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_output_mode(c: &mut Cpu) {
-        ssx3_ee::s07::f_00289dc0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_output_mode(c: &mut Cpu) {
         a_ssx_audio_system_get_output_mode_option(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_boot_flag(c: &mut Cpu) {
-        ssx3_ee::s07::f_00289de0__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -1877,12 +1843,7 @@ mod tests {
     // six destructors called with flags 3; the cBankMonitor slot-2 callback.
     #[test]
     fn ssx_audio_system_exit_game_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00286a80__generated,
-            a_ssx_audio_system_exit_game,
-            300,
-            &exit_game_setup,
-        );
+        fakes::boundary(a_ssx_audio_system_exit_game, 300, &exit_game_setup);
     }
 
     // Branches: handle section matching or not; bank 0 (probe at 0x300) or other (tone stop and
@@ -1890,12 +1851,7 @@ mod tests {
     // (unattach with bank + 8 and clear both slots).
     #[test]
     fn ssx_audio_system_unload_memory_bank_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00286d18__generated,
-            a_ssx_audio_system_unload_memory_bank,
-            300,
-            &unload_setup,
-        );
+        fakes::boundary(a_ssx_audio_system_unload_memory_bank, 300, &unload_setup);
     }
 
     // Branches: IsEventMode4 nonzero (early return) or zero; then IsTrackedSoundPlaying nonzero
@@ -1903,7 +1859,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_quick_restart_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_002870a0__generated,
             a_ssx_audio_system_on_quick_restart,
             300,
             &quick_restart_setup,
@@ -1916,7 +1871,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_start_pre_race_music_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_002872a8__generated,
             a_ssx_audio_system_start_pre_race_music,
             300,
             &start_pre_race_setup,
@@ -1927,44 +1881,32 @@ mod tests {
     // constants from the image, the volume record and the f12 argument.
     #[test]
     fn ssx_audio_system_inc_channel_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002879b0__generated,
-            a_ssx_audio_system_inc_channel_volume,
-            280,
-            &|c, seed| channel_setup(c, seed, 0x2590_79b0, 0x0028_79b0),
-        );
+        fakes::boundary(a_ssx_audio_system_inc_channel_volume, 280, &|c, seed| {
+            channel_setup(c, seed, 0x2590_79b0, 0x0028_79b0)
+        });
     }
 
     #[test]
     fn ssx_audio_system_dec_channel_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002879e0__generated,
-            a_ssx_audio_system_dec_channel_volume,
-            280,
-            &|c, seed| channel_setup(c, seed, 0x2590_79e0, 0x0028_79e0),
-        );
+        fakes::boundary(a_ssx_audio_system_dec_channel_volume, 280, &|c, seed| {
+            channel_setup(c, seed, 0x2590_79e0, 0x0028_79e0)
+        });
     }
 
     // Branches: preset 0 (wrap to 5), 1..6, 100, 0xffffffff, 0x80000000 and random values; the
     // stored preset and the SetDebugMode argument.
     #[test]
     fn ssx_audio_system_prev_debug_mode_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00289398__generated,
-            a_ssx_audio_system_prev_debug_mode,
-            240,
-            &|c, seed| preset_setup(c, seed, 0x2590_9398, 0x0028_9398),
-        );
+        fakes::boundary(a_ssx_audio_system_prev_debug_mode, 240, &|c, seed| {
+            preset_setup(c, seed, 0x2590_9398, 0x0028_9398)
+        });
     }
 
     #[test]
     fn ssx_audio_system_next_debug_mode_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002893c8__generated,
-            a_ssx_audio_system_next_debug_mode,
-            240,
-            &|c, seed| preset_setup(c, seed, 0x2590_93c8, 0x0028_93c8),
-        );
+        fakes::boundary(a_ssx_audio_system_next_debug_mode, 240, &|c, seed| {
+            preset_setup(c, seed, 0x2590_93c8, 0x0028_93c8)
+        });
     }
 
     // The timer creates the callback at mgr + 0x1d8 with the 64-bit member-function pointer from
@@ -1972,7 +1914,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_schedule_trigger_timer_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_00289400__generated,
             a_ssx_audio_system_schedule_trigger_timer,
             200,
             &schedule_setup,
@@ -1982,19 +1923,13 @@ mod tests {
     // The callback calls the world-trigger monitor with (manager, 1, 0) and answers 1.
     #[test]
     fn ssx_audio_system_trigger_timer_callback_boundary() {
-        fakes::boundary(
-            old_trigger_callback,
-            new_trigger_callback,
-            200,
-            &trigger_callback_setup,
-        );
+        fakes::boundary(new_trigger_callback, 200, &trigger_callback_setup);
     }
 
     // The empty handler only returns.
     #[test]
     fn ssx_audio_system_empty_crowd_handler_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00289680__generated,
             a_ssx_audio_system_empty_crowd_handler,
             120,
             &empty_handler_setup,
@@ -2008,7 +1943,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_apply_music_trigger_paint_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_002899f8__generated,
             a_ssx_audio_system_apply_music_trigger_paint,
             300,
             &apply_paint_setup,
@@ -2019,7 +1953,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_apply_music_trigger_paint_typed_ambience_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_002899f8__generated,
             a_ssx_audio_system_apply_music_trigger_paint,
             300,
             &|c, seed| {
@@ -2032,20 +1965,13 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_output_mode_option_boundary() {
-        fakes::boundary(old_output_mode, new_output_mode, 100, &output_mode_setup);
+        fakes::boundary(new_output_mode, 100, &output_mode_setup);
     }
 
     // The flag's value (zero, small, high bit set) and the cleared word.
     #[test]
     fn ssx_audio_system_take_boot_movie_flag_boundary() {
-        fakes::boundary_mapped(
-            old_boot_flag,
-            new_boot_flag,
-            200,
-            &boot_flag_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_boot_flag, 200, &boot_flag_setup, fakes::kernel_map, &[]);
     }
 
     // Branches: each ring empty, wrapping or advancing; kind 0/1/2/completing or left alone;
@@ -2053,12 +1979,7 @@ mod tests {
     // completion callback with handle, -1, state, name pointer and the two zero arguments.
     #[test]
     fn snd_load_queue_finish_current_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00289df0__generated,
-            a_snd_load_queue_finish_current,
-            500,
-            &finish_current_setup,
-        );
+        fakes::boundary(a_snd_load_queue_finish_current, 500, &finish_current_setup);
     }
 
     // Branches: rider not the focus rider; replay or not; music on or off in race modes 2/3 with
@@ -2068,7 +1989,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_rider_finish_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_00286ea0__generated,
             a_ssx_audio_system_on_rider_finish_2,
             400,
             &on_rider_finish_setup,

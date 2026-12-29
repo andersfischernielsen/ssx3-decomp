@@ -4690,30 +4690,23 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
-        fakes::boundary_mapped(old, typed, seeds, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, seeds, &setup, fakes::kernel_map, &[]);
     }
 
     /// [`run`], and `seeds` more machines on which one of the first `calls` calls does not come
     /// back, each in turn.
     fn run_stops(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         calls: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run(old, typed, entry, seeds, fix);
+        run(typed, entry, seeds, fix);
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
-        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped_unwinding(typed, seeds, calls, &setup, fakes::kernel_map, &[]);
     }
 
     /// A scrambled machine at `entry` with the fakes armed, then `fix`.
@@ -4838,7 +4831,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -4973,27 +4966,20 @@ mod tests {
     /// Every state: playing, recording, idle, and others on both sides of the compares.
     #[test]
     fn playback_man_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cdf8__generated,
-            a_playback_man_stop,
-            0x0026_cdf8,
-            SEEDS,
-            &|c, r, _| {
-                put32(
-                    c,
-                    PM + PM_STATE,
-                    pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]),
-                );
-                args(c, &[PM]);
-            },
-        );
+        run(a_playback_man_stop, 0x0026_cdf8, SEEDS, &|c, r, _| {
+            put32(
+                c,
+                PM + PM_STATE,
+                pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]),
+            );
+            args(c, &[PM]);
+        });
     }
 
     /// With and without an owned object; the manager and the object are random pointers.
     #[test]
     fn wscript_process_terminate_boundary() {
         run(
-            ssx3_ee::s10::f_00307d78__generated,
             a_wscript_process_terminate,
             0x0030_7d78,
             SEEDS,
@@ -5012,9 +4998,8 @@ mod tests {
     /// are random pointers.
     #[test]
     fn wscript_man_create_mission_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00309568__generated);
         store_v0!(t, a_wscript_man_create_mission);
-        run(o, t, 0x0030_9568, SEEDS, &|c, r, _| {
+        run(t, 0x0030_9568, SEEDS, &|c, r, _| {
             let (mem, mission) = (r.next_u32(), r.next_u32());
             answers(c, &[sx(mem), sx(mission)]);
             let (p1, p2, p3) = (r.next_u32(), r.next_u32(), r.next_u32());
@@ -5039,7 +5024,6 @@ mod tests {
     #[test]
     fn wscript_man_start_process_boundary() {
         run(
-            ssx3_ee::s10::f_00309750__generated,
             a_wscript_man_start_process,
             0x0030_9750,
             SEEDS,
@@ -5050,7 +5034,6 @@ mod tests {
     #[test]
     fn wscript_man_stop_process_boundary() {
         run(
-            ssx3_ee::s10::f_00309798__generated,
             a_wscript_man_stop_process,
             0x0030_9798,
             SEEDS,
@@ -5066,90 +5049,59 @@ mod tests {
 
     #[test]
     fn wscript_man_post_trigger_event_boundary() {
-        run(
-            ssx3_ee::s10::f_003097e0__generated,
-            a_post_trigger_event,
-            0x0030_97e0,
-            SEEDS,
-            &|c, r, _| {
-                queue_fixture(c, r);
-                let v = r.next_u32();
-                args(c, &[MAN, v]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_post_trigger_event, 0x0030_97e0, SEEDS, &|c, r, _| {
+            queue_fixture(c, r);
+            let v = r.next_u32();
+            args(c, &[MAN, v]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     #[test]
     fn wscript_man_post_jump_event_boundary() {
-        run(
-            ssx3_ee::s10::f_00309848__generated,
-            a_post_jump_event,
-            0x0030_9848,
-            SEEDS,
-            &|c, r, _| {
-                queue_fixture(c, r);
-                args(c, &[MAN]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_post_jump_event, 0x0030_9848, SEEDS, &|c, r, _| {
+            queue_fixture(c, r);
+            args(c, &[MAN]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     /// The trick record at every alignment, random bytes.
     #[test]
     fn wscript_man_post_trick_event_boundary() {
-        run(
-            ssx3_ee::s10::f_00309918__generated,
-            a_post_trick_event,
-            0x0030_9918,
-            SEEDS,
-            &|c, r, _| {
-                queue_fixture(c, r);
-                for i in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, TRICK + 4 * i, v);
-                }
-                let trick = TRICK + pick(r, &[0, 0, 1, 2, 3]);
-                args(c, &[MAN, trick]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_post_trick_event, 0x0030_9918, SEEDS, &|c, r, _| {
+            queue_fixture(c, r);
+            for i in 0..4 {
+                let v = r.next_u32();
+                put32(c, TRICK + 4 * i, v);
+            }
+            let trick = TRICK + pick(r, &[0, 0, 1, 2, 3]);
+            args(c, &[MAN, trick]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     #[test]
     fn wscript_man_post_wipeout_event_boundary() {
-        run(
-            ssx3_ee::s10::f_00309990__generated,
-            a_post_wipeout_event,
-            0x0030_9990,
-            SEEDS,
-            &|c, r, _| {
-                queue_fixture(c, r);
-                args(c, &[MAN]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_post_wipeout_event, 0x0030_9990, SEEDS, &|c, r, _| {
+            queue_fixture(c, r);
+            args(c, &[MAN]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     #[test]
     fn wscript_man_post_reset_event_boundary() {
-        run(
-            ssx3_ee::s10::f_003099f8__generated,
-            a_post_reset_event,
-            0x0030_99f8,
-            SEEDS,
-            &|c, r, _| {
-                queue_fixture(c, r);
-                args(c, &[MAN]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_post_reset_event, 0x0030_99f8, SEEDS, &|c, r, _| {
+            queue_fixture(c, r);
+            args(c, &[MAN]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     #[test]
     fn wscript_man_activate_process_boundary() {
         run(
-            ssx3_ee::s10::f_00309a60__generated,
             a_wscript_man_activate_process,
             0x0030_9a60,
             SEEDS,
@@ -5173,7 +5125,6 @@ mod tests {
     #[test]
     fn wscript_man_deactivate_process_boundary() {
         run(
-            ssx3_ee::s10::f_00309aa0__generated,
             a_wscript_man_deactivate_process,
             0x0030_9aa0,
             SEEDS,
@@ -5184,7 +5135,6 @@ mod tests {
     #[test]
     fn wscript_man_deactivate_mission_boundary() {
         run(
-            ssx3_ee::s10::f_00309b00__generated,
             a_wscript_man_deactivate_mission,
             0x0030_9b00,
             SEEDS,
@@ -5197,9 +5147,8 @@ mod tests {
     /// negative zero and random bits; handles with several low bytes and record indices.
     #[test]
     fn wscript_man_get_hud_target_height_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00309ba8__generated);
         store_f0!(t, a_wscript_man_get_hud_target_height);
-        run(o, t, 0x0030_9ba8, 600, &|c, r, _| {
+        run(t, 0x0030_9ba8, 600, &|c, r, _| {
             put32(c, MAN + WM_HUD_TARGET, pick(r, &[0, 1, 0x1234, 1, 1]));
             put32(c, MAN + WM_CACHE, CACHE);
             let (low, rec) = (r.next_u32() % 3, r.next_u32() % 3);
@@ -5240,9 +5189,8 @@ mod tests {
     /// else; the name is random.
     #[test]
     fn wscript_man_table_has_function_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00309dd0__generated);
         store_v0!(t, a_wscript_man_table_has_function);
-        run(o, t, 0x0030_9dd0, SEEDS, &|c, r, _| {
+        run(t, 0x0030_9dd0, SEEDS, &|c, r, _| {
             let table = r.next_u32() % 3;
             put32(
                 c,
@@ -5266,7 +5214,6 @@ mod tests {
     #[test]
     fn wscript_man_call_table_function_boundary() {
         run(
-            ssx3_ee::s10::f_00309e50__generated,
             a_wscript_man_call_table_function,
             0x0030_9e50,
             SEEDS,
@@ -5303,9 +5250,8 @@ mod tests {
 
     #[test]
     fn wscript_man_has_obj_script1_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030a270__generated);
         store_v0!(t, a_wscript_man_has_obj_script1);
-        run(o, t, 0x0030_a270, SEEDS, &|c, r, _| {
+        run(t, 0x0030_a270, SEEDS, &|c, r, _| {
             lookup_fixture(c, r);
             maybe_stale::<WScriptMan>(c, r, MAN);
         });
@@ -5313,9 +5259,8 @@ mod tests {
 
     #[test]
     fn wscript_man_has_kill_script_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030a598__generated);
         store_v0!(t, a_wscript_man_has_kill_script);
-        run(o, t, 0x0030_a598, SEEDS, &|c, r, _| {
+        run(t, 0x0030_a598, SEEDS, &|c, r, _| {
             lookup_fixture(c, r);
             maybe_stale::<WScriptMan>(c, r, MAN);
         });
@@ -5325,7 +5270,6 @@ mod tests {
     #[test]
     fn wscript_man_run_obj_script0_boundary() {
         run(
-            ssx3_ee::s10::f_0030a610__generated,
             a_wscript_man_run_obj_script0,
             0x0030_a610,
             SEEDS,
@@ -5342,9 +5286,8 @@ mod tests {
     /// a value with only upper bits set.
     #[test]
     fn wscript_man_is_scripted_instance_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030a310__generated);
         store_v0!(t, a_wscript_man_is_scripted_instance);
-        run(o, t, 0x0030_a310, 600, &|c, r, _| {
+        run(t, 0x0030_a310, 600, &|c, r, _| {
             put32(c, MAN + WM_CACHE, CACHE);
             put32(c, CACHE + CACHE_TABLE, SCRIPTS);
             hold_live::<World>(c, CACHE);
@@ -5440,7 +5383,6 @@ mod tests {
     #[test]
     fn wscript_man_jump_to_task_boundary() {
         run(
-            ssx3_ee::s10::f_0030a6d8__generated,
             a_wscript_man_jump_to_task,
             0x0030_a6d8,
             SEEDS,
@@ -5455,26 +5397,19 @@ mod tests {
 
     #[test]
     fn wscript_man_goto_task_boundary() {
-        run(
-            ssx3_ee::s10::f_0030a700__generated,
-            a_wscript_man_goto_task,
-            0x0030_a700,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MAN + WM_CURRENT_PROCESS, pick(r, &[0, PROC, PROC]));
-                let task = r.next_u32();
-                args(c, &[MAN, task]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_wscript_man_goto_task, 0x0030_a700, SEEDS, &|c, r, _| {
+            put32(c, MAN + WM_CURRENT_PROCESS, pick(r, &[0, PROC, PROC]));
+            let task = r.next_u32();
+            args(c, &[MAN, task]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     /// No process; a process whose slot 3 answers 0, 1 or a value with only upper bits set.
     #[test]
     fn wscript_man_get_current_mission_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030aeb8__generated);
         store_v0!(t, a_wscript_man_get_current_mission);
-        run(o, t, 0x0030_aeb8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_aeb8, SEEDS, &|c, r, _| {
             put32(c, MAN + WM_CURRENT_PROCESS, pick(r, &[0, PROC, PROC, PROC]));
             put32(c, PROC + WP_VTABLE, VT);
             vtable_fixture(c, r);
@@ -5490,9 +5425,8 @@ mod tests {
     /// The head word is overwritten with random bits.
     #[test]
     fn wscript_process_list_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b058__generated);
         store_v0!(t, a_wscript_process_list_ctor);
-        run(o, t, 0x0030_b058, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b058, SEEDS, &|c, r, _| {
             let v = r.next_u32();
             put32(c, LIST_HEAD, v);
             args(c, &[LIST_HEAD]);
@@ -5505,7 +5439,6 @@ mod tests {
     #[test]
     fn w_script_process_list_dtor_boundary() {
         run(
-            ssx3_ee::s10::f_0030b068__generated,
             a_w_script_process_list_dtor,
             0x0030_b068,
             SEEDS,
@@ -5526,7 +5459,6 @@ mod tests {
     #[test]
     fn wscript_process_list_delete_by_section_boundary() {
         run(
-            ssx3_ee::s10::f_0030b0e8__generated,
             a_wscript_process_list_delete_by_section,
             0x0030_b0e8,
             600,
@@ -5545,7 +5477,6 @@ mod tests {
     #[test]
     fn wscript_process_list_delete_all_boundary() {
         run(
-            ssx3_ee::s10::f_0030b1b8__generated,
             a_wscript_process_list_delete_all,
             0x0030_b1b8,
             SEEDS,
@@ -5567,9 +5498,8 @@ mod tests {
     /// Empty and non-empty lists.
     #[test]
     fn wscript_process_list_pop_front_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b208__generated);
         store_v0!(t, a_wscript_process_list_pop_front);
-        run(o, t, 0x0030_b208, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b208, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 5;
             build_chain(c, r, LIST_HEAD, n);
             args(c, &[LIST_HEAD]);
@@ -5579,9 +5509,8 @@ mod tests {
 
     #[test]
     fn wscript_process_list_push_front_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b260__generated);
         store_v0!(t, a_wscript_process_list_push_front);
-        run(o, t, 0x0030_b260, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b260, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 5;
             let (_, outside) = build_chain(c, r, LIST_HEAD, n);
             args(c, &[LIST_HEAD, outside]);
@@ -5591,9 +5520,8 @@ mod tests {
 
     #[test]
     fn wscript_process_list_push_front_2_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b2c0__generated);
         store_v0!(t, a_wscript_process_list_push_front_2);
-        run(o, t, 0x0030_b2c0, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b2c0, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 5;
             let (_, outside) = build_chain(c, r, LIST_HEAD, n);
             args(c, &[LIST_HEAD, outside]);
@@ -5605,7 +5533,6 @@ mod tests {
     #[test]
     fn wscript_process_list_push_back_boundary() {
         run(
-            ssx3_ee::s10::f_0030b270__generated,
             a_wscript_process_list_push_back,
             0x0030_b270,
             SEEDS,
@@ -5622,9 +5549,8 @@ mod tests {
     /// is empty now and then.
     #[test]
     fn wscript_process_list_remove_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b2d0__generated);
         store_v0!(t, a_wscript_process_list_remove);
-        run(o, t, 0x0030_b2d0, 600, &|c, r, _| {
+        run(t, 0x0030_b2d0, 600, &|c, r, _| {
             let n = r.next_u32() % 5;
             let (chain, outside) = build_chain(c, r, LIST_HEAD, n);
             let node = some_node(r, &chain, outside);
@@ -5636,9 +5562,8 @@ mod tests {
     /// Ids from {1, 2, 3, -1} in a chain; the id asked for is one of those, 0 or absent.
     #[test]
     fn wscript_process_list_find_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b320__generated);
         store_v0!(t, a_wscript_process_list_find_by_id);
-        run(o, t, 0x0030_b320, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b320, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 6;
             build_chain(c, r, LIST_HEAD, n);
             let id = pick(r, &[1, 2, 3, 0xffff_ffff, 0, 9]);
@@ -5651,9 +5576,8 @@ mod tests {
     /// or a value with only upper bits set.
     #[test]
     fn wscript_process_list_find_mission_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b388__generated);
         store_v0!(t, a_wscript_process_list_find_mission_by_id);
-        run(o, t, 0x0030_b388, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b388, SEEDS, &|c, r, _| {
             build_chain(c, r, LIST_HEAD, 2);
             vtable_fixture(c, r);
             let found = pick(r, &[0, lnode(0), lnode(1), lnode(5)]) as u64;
@@ -5667,9 +5591,8 @@ mod tests {
 
     #[test]
     fn wscript_process_list_contains_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b428__generated);
         store_v0!(t, a_wscript_process_list_contains);
-        run(o, t, 0x0030_b428, 600, &|c, r, _| {
+        run(t, 0x0030_b428, 600, &|c, r, _| {
             let n = r.next_u32() % 5;
             let (chain, outside) = build_chain(c, r, LIST_HEAD, n);
             let node = some_node(r, &chain, outside);
@@ -5682,7 +5605,6 @@ mod tests {
     #[test]
     fn wscript_man_set_pending_rider_config_boundary() {
         run(
-            ssx3_ee::s10::f_0030b520__generated,
             a_wscript_man_set_pending_rider_config,
             0x0030_b520,
             SEEDS,
@@ -5723,7 +5645,6 @@ mod tests {
     #[test]
     fn wscript_man_request_mission_start_boundary() {
         run(
-            ssx3_ee::s10::f_0030b540__generated,
             a_wscript_man_request_mission_start,
             0x0030_b540,
             SEEDS,
@@ -5737,7 +5658,6 @@ mod tests {
     #[test]
     fn wscript_man_request_mission_cancel_boundary() {
         run(
-            ssx3_ee::s10::f_0030b658__generated,
             a_wscript_man_request_mission_cancel,
             0x0030_b658,
             SEEDS,
@@ -5751,7 +5671,6 @@ mod tests {
     #[test]
     fn w_script_man_request_mission_restart_boundary() {
         run(
-            ssx3_ee::s10::f_0030b6f8__generated,
             a_w_script_man_request_mission_restart,
             0x0030_b6f8,
             SEEDS,
@@ -5767,7 +5686,6 @@ mod tests {
     #[test]
     fn wscript_man_deactivate_all_boundary() {
         run(
-            ssx3_ee::s10::f_0030b7f8__generated,
             a_wscript_man_deactivate_all,
             0x0030_b7f8,
             SEEDS,
@@ -5875,7 +5793,6 @@ mod tests {
     #[test]
     fn wscript_man_define_collect_set_boundary() {
         run(
-            ssx3_ee::s10::f_0030b928__generated,
             a_wscript_man_define_collect_set,
             0x0030_b928,
             SEEDS,
@@ -5895,7 +5812,6 @@ mod tests {
     #[test]
     fn w_script_man_collect_item_boundary() {
         run(
-            ssx3_ee::s10::f_0030b9a0__generated,
             a_w_script_man_collect_item,
             0x0030_b9a0,
             SEEDS,
@@ -5919,9 +5835,8 @@ mod tests {
     /// The set has the id (the callee's answer is returned) or not (0).
     #[test]
     fn wscript_man_get_collected_count_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030ba80__generated);
         store_v0!(t, a_wscript_man_get_collected_count);
-        run(o, t, 0x0030_ba80, SEEDS, &|c, r, _| {
+        run(t, 0x0030_ba80, SEEDS, &|c, r, _| {
             let id = collect_fixture(c, r);
             random_words(c, r);
             args(c, &[MAN, id]);
@@ -5933,7 +5848,6 @@ mod tests {
     #[test]
     fn wscript_man_add_collect_items_boundary() {
         run(
-            ssx3_ee::s10::f_0030bac8__generated,
             a_wscript_man_add_collect_items,
             0x0030_bac8,
             SEEDS,
@@ -5964,7 +5878,6 @@ mod tests {
     #[test]
     fn wscriptman_load_process_list_boundary() {
         run(
-            ssx3_ee::s10::f_0030bee8__generated,
             a_wscriptman_load_process_list,
             0x0030_bee8,
             SEEDS,
@@ -5983,7 +5896,6 @@ mod tests {
     #[test]
     fn wscript_man_reset_collect_set_boundary() {
         run(
-            ssx3_ee::s10::f_0030c390__generated,
             a_wscript_man_reset_collect_set,
             0x0030_c390,
             SEEDS,
@@ -6000,7 +5912,6 @@ mod tests {
     #[test]
     fn wscript_man_collect_set_mark_item_boundary() {
         run(
-            ssx3_ee::s10::f_0030c3e0__generated,
             a_wscript_man_collect_set_mark_item,
             0x0030_c3e0,
             SEEDS,
@@ -6022,9 +5933,8 @@ mod tests {
 
     #[test]
     fn wscript_man_collect_set_get_count_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030c468__generated);
         store_v0!(t, a_wscript_man_collect_set_get_count);
-        run(o, t, 0x0030_c468, SEEDS, &|c, r, _| {
+        run(t, 0x0030_c468, SEEDS, &|c, r, _| {
             let id = r.next_u32();
             put32(c, SET + CS_ID, id);
             random_words(c, r);
@@ -6038,7 +5948,6 @@ mod tests {
     #[test]
     fn wscript_man_collect_set_load_boundary() {
         run(
-            ssx3_ee::s10::f_0030c700__generated,
             a_wscript_man_collect_set_load,
             0x0030_c700,
             SEEDS,
@@ -6054,9 +5963,8 @@ mod tests {
     /// Returns `this`; the reset (faked) is handed `this`.
     #[test]
     fn wscript_man_cmd_queue_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030c738__generated);
         store_v0!(t, a_wscript_man_cmd_queue_ctor);
-        run(o, t, 0x0030_c738, SEEDS, &|c, r, _| {
+        run(t, 0x0030_c738, SEEDS, &|c, r, _| {
             random_answers(c, r);
             args(c, &[QUEUE]);
         });
@@ -6075,7 +5983,6 @@ mod tests {
     #[test]
     fn wscript_man_reset_command_queue_boundary() {
         run(
-            ssx3_ee::s10::f_0030c760__generated,
             a_wscript_man_reset_command_queue,
             0x0030_c760,
             SEEDS,
@@ -6086,7 +5993,6 @@ mod tests {
     #[test]
     fn wscript_man_event_queue_reset_boundary() {
         run(
-            ssx3_ee::s10::f_0030c790__generated,
             a_wscript_man_event_queue_reset,
             0x0030_c790,
             SEEDS,
@@ -6099,7 +6005,6 @@ mod tests {
     #[test]
     fn wscript_man_event_queue_push_boundary() {
         run(
-            ssx3_ee::s10::f_0030c7c0__generated,
             a_wscript_man_event_queue_push,
             0x0030_c7c0,
             600,
@@ -6135,7 +6040,6 @@ mod tests {
     #[test]
     fn wscript_man_sub_obj_dtor_d420_boundary() {
         run(
-            ssx3_ee::s10::f_0030d420__generated,
             a_wscript_man_sub_obj_dtor_d420,
             0x0030_d420,
             SEEDS,
@@ -6152,9 +6056,8 @@ mod tests {
     /// (the typed scale sits at `+0x140`, the old quadword store ignored the low four bits).
     #[test]
     fn rider_model_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d4b8__generated);
         store_v0!(t, a_rider_model_ctor);
-        run(o, t, 0x0030_d4b8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d4b8, SEEDS, &|c, r, _| {
             fill_random(c, r, RIDER_MODEL - 0x10, 0x90);
             args(c, &[RIDER_MODEL]);
         });
@@ -6165,7 +6068,6 @@ mod tests {
     #[test]
     fn rider_model_alloc_model_refs_boundary() {
         run(
-            ssx3_ee::s10::f_0030d840__generated,
             a_rider_model_alloc_model_refs,
             0x0030_d840,
             SEEDS,
@@ -6182,9 +6084,8 @@ mod tests {
     /// The inner object's flag word is random; the constructor is faked.
     #[test]
     fn dead_node_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s11::f_003506d8__generated);
         store_v0!(t, a_dead_node_ctor);
-        run(o, t, 0x0035_06d8, SEEDS, &|c, r, _| {
+        run(t, 0x0035_06d8, SEEDS, &|c, r, _| {
             fill_random(c, r, DEAD_NODE, 0x20);
             fill_random(c, r, DEAD_INNER, 0x10);
             put32(c, DEAD_NODE + 0x18, DEAD_INNER);
@@ -6198,24 +6099,18 @@ mod tests {
     /// all callees answer random values.
     #[test]
     fn wscript_man_call_func_boundary() {
-        run(
-            ssx3_ee::s10::f_00309c88__generated,
-            a_wscript_man_call_func,
-            0x0030_9c88,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MAN + WM_CACHE, CACHE);
-                for i in 0..4 {
-                    let v = pick(r, &[0, 0x0090_0100, 0x0090_0200, 0x0090_0300]);
-                    put32(c, MAN + WM_TABLES + 4 * i, v);
-                }
-                let section = r.next_u32() % 4;
-                put32(c, HANDLE, section | (r.next_u32() << 8));
-                random_answers(c, r);
-                args(c, &[MAN, HANDLE]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-            },
-        );
+        run(a_wscript_man_call_func, 0x0030_9c88, SEEDS, &|c, r, _| {
+            put32(c, MAN + WM_CACHE, CACHE);
+            for i in 0..4 {
+                let v = pick(r, &[0, 0x0090_0100, 0x0090_0200, 0x0090_0300]);
+                put32(c, MAN + WM_TABLES + 4 * i, v);
+            }
+            let section = r.next_u32() % 4;
+            put32(c, HANDLE, section | (r.next_u32() << 8));
+            random_answers(c, r);
+            args(c, &[MAN, HANDLE]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+        });
     }
 
     /// Object, trigger, effect and controller-style fixtures for the handlers: vtable slots
@@ -6233,7 +6128,6 @@ mod tests {
     #[test]
     fn wscript_man_on_object_trigger_boundary() {
         run(
-            ssx3_ee::s10::f_0030a060__generated,
             a_wscript_man_on_object_trigger,
             0x0030_a060,
             800,
@@ -6349,70 +6243,57 @@ mod tests {
     /// (slot 21 gets the object) or not.
     #[test]
     fn wscript_man_focus_enter_boundary() {
-        run(
-            ssx3_ee::s10::f_0030a3a0__generated,
-            a_wscript_man_focus_enter,
-            0x0030_a3a0,
-            SEEDS,
-            &|c, r, _| {
-                lookup_tables(c, r);
-                c.bus
-                    .write8(FOCUS_OBJ + OBJ_SCRIPT_ID, (r.next_u32() % 3) as u8);
-                put32(
-                    c,
-                    FOCUS_OBJ + OBJ_CONTROLLER,
-                    pick(r, &[0, CONTROLLER, CONTROLLER]),
-                );
-                put32(c, CONTROLLER + CTL_VTABLE, CONTROLLER_VT);
-                slot(c, r, CONTROLLER_VT, CTL_SLOT_HANDLES_FOCUS, LUNO_TABLE_DTOR);
-                slot(
-                    c,
-                    r,
-                    CONTROLLER_VT,
-                    CTL_SLOT_FOCUS_ENTER,
-                    LUNO_REGISTER_DTOR,
-                );
-                let a: Vec<u64> = (0..8).map(|_| flag64(r)).collect();
-                answers(c, &a);
-                args(c, &[MAN, FOCUS_OBJ]);
-                stale_records(c, r);
-            },
-        );
+        run(a_wscript_man_focus_enter, 0x0030_a3a0, SEEDS, &|c, r, _| {
+            lookup_tables(c, r);
+            c.bus
+                .write8(FOCUS_OBJ + OBJ_SCRIPT_ID, (r.next_u32() % 3) as u8);
+            put32(
+                c,
+                FOCUS_OBJ + OBJ_CONTROLLER,
+                pick(r, &[0, CONTROLLER, CONTROLLER]),
+            );
+            put32(c, CONTROLLER + CTL_VTABLE, CONTROLLER_VT);
+            slot(c, r, CONTROLLER_VT, CTL_SLOT_HANDLES_FOCUS, LUNO_TABLE_DTOR);
+            slot(
+                c,
+                r,
+                CONTROLLER_VT,
+                CTL_SLOT_FOCUS_ENTER,
+                LUNO_REGISTER_DTOR,
+            );
+            let a: Vec<u64> = (0..8).map(|_| flag64(r)).collect();
+            answers(c, &a);
+            args(c, &[MAN, FOCUS_OBJ]);
+            stale_records(c, r);
+        });
     }
 
     /// Dead and live tables (none, few, all fifty); the count, the data and the writes are faked.
     #[test]
     fn wscript_man_save_state_boundary() {
-        run(
-            ssx3_ee::s10::f_0030bb10__generated,
-            a_wscript_man_save_state,
-            0x0030_bb10,
-            SEEDS,
-            &|c, r, _| {
-                zero_stack(c);
-                write_stream(c, r);
-                put32(c, MAN + WM_CACHE, CACHE);
-                let v = r.next_u32();
-                put32(c, CACHE + WORLD_CACHE, v);
-                hold_live::<World>(c, CACHE);
-                let live = pick(r, &[0, 1, 5, 50]);
-                for i in 0..50 {
-                    let t = if r.next_u32() % 50 < live { TABLE_A } else { 0 };
-                    put32(c, MAN + WM_TABLES + 4 * i, t);
-                }
-                random_answers(c, r);
-                args(c, &[MAN, STREAM]);
-                maybe_stale::<WScriptMan>(c, r, MAN);
-                maybe_stale::<MissionMenuQueue>(c, r, MAN + WScriptMan::MENU_QUEUE);
-            },
-        );
+        run(a_wscript_man_save_state, 0x0030_bb10, SEEDS, &|c, r, _| {
+            zero_stack(c);
+            write_stream(c, r);
+            put32(c, MAN + WM_CACHE, CACHE);
+            let v = r.next_u32();
+            put32(c, CACHE + WORLD_CACHE, v);
+            hold_live::<World>(c, CACHE);
+            let live = pick(r, &[0, 1, 5, 50]);
+            for i in 0..50 {
+                let t = if r.next_u32() % 50 < live { TABLE_A } else { 0 };
+                put32(c, MAN + WM_TABLES + 4 * i, t);
+            }
+            random_answers(c, r);
+            args(c, &[MAN, STREAM]);
+            maybe_stale::<WScriptMan>(c, r, MAN);
+            maybe_stale::<MissionMenuQueue>(c, r, MAN + WScriptMan::MENU_QUEUE);
+        });
     }
 
     /// Empty and longer lists.
     #[test]
     fn wscript_man_save_process_list_boundary() {
         run(
-            ssx3_ee::s10::f_0030bc80__generated,
             a_wscript_man_save_process_list,
             0x0030_bc80,
             SEEDS,
@@ -6431,7 +6312,6 @@ mod tests {
     #[test]
     fn wscript_man_run_obj_script1_boundary() {
         run(
-            ssx3_ee::s10::f_0030a298__generated,
             a_wscript_man_run_obj_script1,
             0x0030_a298,
             SEEDS,
@@ -6446,7 +6326,6 @@ mod tests {
     #[test]
     fn wscript_man_run_kill_script_boundary() {
         run(
-            ssx3_ee::s10::f_0030a5c0__generated,
             a_wscript_man_run_kill_script,
             0x0030_a5c0,
             SEEDS,
@@ -6460,9 +6339,8 @@ mod tests {
 
     #[test]
     fn wscript_man_has_obj_script5_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030a660__generated);
         store_v0!(t, a_wscript_man_has_obj_script5);
-        run(o, t, 0x0030_a660, SEEDS, &|c, r, _| {
+        run(t, 0x0030_a660, SEEDS, &|c, r, _| {
             lookup_fixture(c, r);
             maybe_stale::<WScriptMan>(c, r, MAN);
         });
@@ -6472,7 +6350,6 @@ mod tests {
     #[test]
     fn wscript_man_post_air_event_boundary() {
         run(
-            ssx3_ee::s10::f_003098b0__generated,
             a_wscript_man_post_air_event,
             0x0030_98b0,
             SEEDS,
@@ -6486,9 +6363,8 @@ mod tests {
 
     #[test]
     fn wscript_process_list_count_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b228__generated);
         store_v0!(t, a_wscript_process_list_count);
-        run(o, t, 0x0030_b228, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b228, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 7;
             build_chain(c, r, LIST_HEAD, n);
             args(c, &[LIST_HEAD]);
@@ -6499,9 +6375,8 @@ mod tests {
     /// The object's write slot with a positive, zero and negative delta; the answer comes back.
     #[test]
     fn wscript_man_collect_set_save_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030c6c8__generated);
         store_v0!(t, a_wscript_man_collect_set_save);
-        run(o, t, 0x0030_c6c8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_c6c8, SEEDS, &|c, r, _| {
             write_stream(c, r);
             random_answers(c, r);
             let stream = r.next_u32();
@@ -6511,9 +6386,8 @@ mod tests {
 
     #[test]
     fn wscript_process_list_find_by_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b350__generated);
         store_v0!(t, a_wscript_process_list_find_by_name);
-        run(o, t, 0x0030_b350, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b350, SEEDS, &|c, r, _| {
             random_answers(c, r);
             let name = r.next_u32();
             args(c, &[LIST_HEAD, name]);
@@ -6524,7 +6398,6 @@ mod tests {
     #[test]
     fn wscript_man_unlink_process_boundary() {
         run(
-            ssx3_ee::s10::f_003096f0__generated,
             a_wscript_man_unlink_process,
             0x0030_96f0,
             SEEDS,
@@ -6540,7 +6413,6 @@ mod tests {
     #[test]
     fn wscript_man_call_func_on_instance_2_boundary() {
         run(
-            ssx3_ee::s10::f_00309d20__generated,
             a_wscript_man_call_func_on_instance_2,
             0x0030_9d20,
             SEEDS,
@@ -6565,31 +6437,25 @@ mod tests {
     /// small scripted answers.
     #[test]
     fn wscript_man_shutdown_boundary() {
-        run(
-            ssx3_ee::s10::f_00309f18__generated,
-            a_wscript_man_shutdown,
-            0x0030_9f18,
-            SEEDS,
-            &|c, r, _| {
-                lookup_tables(c, r);
-                put32(c, MAN, r.next_u32());
-                let info = r.next_u32();
-                store32(c, CACHE, info);
-                for off in SHUTDOWN_CLEARED {
-                    put32(c, MAN + off, r.next_u32());
-                }
-                let a: Vec<u64> = (0..8)
-                    .map(|_| pick(r, &[0, 1, 2, 3, 3, 0xffff_ffff]) as u64)
-                    .collect();
-                let a: Vec<u64> = a
-                    .into_iter()
-                    .map(|v| if v == 0xffff_ffff { u64::MAX } else { v })
-                    .collect();
-                answers(c, &a);
-                args(c, &[MAN]);
-                stale_records(c, r);
-            },
-        );
+        run(a_wscript_man_shutdown, 0x0030_9f18, SEEDS, &|c, r, _| {
+            lookup_tables(c, r);
+            put32(c, MAN, r.next_u32());
+            let info = r.next_u32();
+            store32(c, CACHE, info);
+            for off in SHUTDOWN_CLEARED {
+                put32(c, MAN + off, r.next_u32());
+            }
+            let a: Vec<u64> = (0..8)
+                .map(|_| pick(r, &[0, 1, 2, 3, 3, 0xffff_ffff]) as u64)
+                .collect();
+            let a: Vec<u64> = a
+                .into_iter()
+                .map(|v| if v == 0xffff_ffff { u64::MAX } else { v })
+                .collect();
+            answers(c, &a);
+            args(c, &[MAN]);
+            stale_records(c, r);
+        });
     }
 
     /// Every kind (start, stop, next task, terminate, others, negative), the id -1 or an id; the
@@ -6597,7 +6463,6 @@ mod tests {
     #[test]
     fn wscript_man_process_command_boundary() {
         run(
-            ssx3_ee::s10::f_0030a728__generated,
             a_wscript_man_process_command,
             0x0030_a728,
             SEEDS,
@@ -6642,7 +6507,6 @@ mod tests {
     #[test]
     fn wscript_man_call_process_func_boundary() {
         run(
-            ssx3_ee::s10::f_0030ac98__generated,
             a_wscript_man_call_process_func,
             0x0030_ac98,
             SEEDS,
@@ -6653,7 +6517,6 @@ mod tests {
     #[test]
     fn wscript_man_call_task_func_boundary() {
         run(
-            ssx3_ee::s10::f_0030ada8__generated,
             a_wscript_man_call_task_func,
             0x0030_ada8,
             SEEDS,
@@ -6672,9 +6535,8 @@ mod tests {
     /// with random bytes or none; the high bits of the index are junk-free as sign-extended.
     #[test]
     fn wscript_man_get_event_arg_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030af08__generated);
         store_v0!(t, a_wscript_man_get_event_arg);
-        run(o, t, 0x0030_af08, 600, &|c, r, _| {
+        run(t, 0x0030_af08, 600, &|c, r, _| {
             put_words(
                 c,
                 0x0048_99d0,
@@ -6734,7 +6596,6 @@ mod tests {
         const WCACHE: u32 = W + 0xe80;
         const IDS: u32 = W + 0x1000;
         run(
-            ssx3_ee::s10::f_0030c4a8__generated,
             a_wscript_man_collect_set_add_items,
             0x0030_c4a8,
             600,
@@ -6804,57 +6665,51 @@ mod tests {
         const RM_PLAIN_BUFFERS: [u32; 10] =
             [0x30, 0x34, 0x2c, 0xc, 0x1c, 0x3c, 0x130, 0x24, 0x28, 0x20];
         let m = RIDER_MODEL;
-        run(
-            ssx3_ee::s10::f_0030d540__generated,
-            a_rider_model_dtor,
-            0x0030_d540,
-            SEEDS,
-            &|c, r, _| {
-                for off in RM_PLAIN_BUFFERS.into_iter().chain([RM_INV_MATRICES]) {
-                    put32(c, m + off, pick(r, &[0, 0x0090_a000 + off]));
-                }
-                // The parts and the refs are typed arrays of two records each.
-                c.note_block(PARTS, 2 * RM_PART_SIZE);
-                c.note_block(REFS, 2 * 16);
-                let variants = pick(r, &[0, 1, 2, 2, 0xffff_ffff]);
-                put32(c, m + RM_NUM_VARIANTS, variants);
-                put32(c, m + RM_NUM_PARTS, pick(r, &[0, 1, 2, 2, 0xffff_ffff]));
-                put32(c, m + RM_PARTS, pick(r, &[0, PARTS, PARTS]));
+        run(a_rider_model_dtor, 0x0030_d540, SEEDS, &|c, r, _| {
+            for off in RM_PLAIN_BUFFERS.into_iter().chain([RM_INV_MATRICES]) {
+                put32(c, m + off, pick(r, &[0, 0x0090_a000 + off]));
+            }
+            // The parts and the refs are typed arrays of two records each.
+            c.note_block(PARTS, 2 * RM_PART_SIZE);
+            c.note_block(REFS, 2 * 16);
+            let variants = pick(r, &[0, 1, 2, 2, 0xffff_ffff]);
+            put32(c, m + RM_NUM_VARIANTS, variants);
+            put32(c, m + RM_NUM_PARTS, pick(r, &[0, 1, 2, 2, 0xffff_ffff]));
+            put32(c, m + RM_PARTS, pick(r, &[0, PARTS, PARTS]));
+            for k in 0..4 {
+                put32(c, m + RM_LOD_TABLES + 8 * k, pick(r, &[0, 0x0090_b000 + k]));
+            }
+            put32(c, m + RM_TEXTURES, pick(r, &[0, TEXS, TEXS]));
+            put32(c, m + RM_NUM_TEXTURES, pick(r, &[0, 1, 3, 0xffff_ffff]));
+            for j in 0..2 {
                 for k in 0..4 {
-                    put32(c, m + RM_LOD_TABLES + 8 * k, pick(r, &[0, 0x0090_b000 + k]));
+                    // Variants to visit need the refs array (a null one halts).
+                    let refs = if variants as i32 > 0 {
+                        REFS
+                    } else {
+                        pick(r, &[0, REFS, REFS])
+                    };
+                    put32(c, PARTS + j * RM_PART_SIZE + 8 * k + RM_LOD_REFS, refs);
                 }
-                put32(c, m + RM_TEXTURES, pick(r, &[0, TEXS, TEXS]));
-                put32(c, m + RM_NUM_TEXTURES, pick(r, &[0, 1, 3, 0xffff_ffff]));
-                for j in 0..2 {
-                    for k in 0..4 {
-                        // Variants to visit need the refs array (a null one halts).
-                        let refs = if variants as i32 > 0 {
-                            REFS
-                        } else {
-                            pick(r, &[0, REFS, REFS])
-                        };
-                        put32(c, PARTS + j * RM_PART_SIZE + 8 * k + RM_LOD_REFS, refs);
-                    }
-                }
-                for e in 0..2 {
-                    let model = pick(r, &[0, 0x0090_c000 + e]);
-                    put32(c, REFS + 16 * e, model);
-                    let blend = pick(r, &[0, 0x0090_d000 + e]);
-                    put32(c, REFS + 16 * e + RM_REF_BLEND, blend);
-                }
-                for t in 0..3 {
-                    let id = pick(r, &[5, 0xffff_ffff, 0, 0x8000_0000]);
-                    put32(c, TEXS + RM_TEXTURE_SIZE * t, id);
-                }
-                put32(c, GFX_MAN, GFX_OBJ);
-                put32(c, GFX_OBJ + GFX_VTABLE, GFX_VT_AT);
-                slot(c, r, GFX_VT_AT, GFX_SLOT_PURGE, LUNO_TABLE_DTOR);
-                slot(c, r, GFX_VT_AT, GFX_SLOT_REMOVE_TEXTURE, LUNO_REGISTER_DTOR);
-                random_answers(c, r);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                args(c, &[m, flags]);
-            },
-        );
+            }
+            for e in 0..2 {
+                let model = pick(r, &[0, 0x0090_c000 + e]);
+                put32(c, REFS + 16 * e, model);
+                let blend = pick(r, &[0, 0x0090_d000 + e]);
+                put32(c, REFS + 16 * e + RM_REF_BLEND, blend);
+            }
+            for t in 0..3 {
+                let id = pick(r, &[5, 0xffff_ffff, 0, 0x8000_0000]);
+                put32(c, TEXS + RM_TEXTURE_SIZE * t, id);
+            }
+            put32(c, GFX_MAN, GFX_OBJ);
+            put32(c, GFX_OBJ + GFX_VTABLE, GFX_VT_AT);
+            slot(c, r, GFX_VT_AT, GFX_SLOT_PURGE, LUNO_TABLE_DTOR);
+            slot(c, r, GFX_VT_AT, GFX_SLOT_REMOVE_TEXTURE, LUNO_REGISTER_DTOR);
+            random_answers(c, r);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            args(c, &[m, flags]);
+        });
     }
 
     /// The jump tables of `MissionCommand`, from the image.
@@ -6919,7 +6774,6 @@ mod tests {
     #[test]
     fn wscript_man_mission_command_boundary() {
         run(
-            ssx3_ee::s10::f_0030a868__generated,
             a_wscript_man_mission_command,
             0x0030_a868,
             1200,
@@ -6941,7 +6795,6 @@ mod tests {
     #[test]
     fn wscript_man_mission_command_last_boundary() {
         run(
-            ssx3_ee::s10::f_0030a868__generated,
             a_wscript_man_mission_command,
             0x0030_a868,
             SEEDS,
@@ -6964,9 +6817,8 @@ mod tests {
     /// The hash and the mission lookup answer random words.
     #[test]
     fn wscript_process_list_find_mission_by_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b3f0__generated);
         store_v0!(t, a_wscript_process_list_find_mission_by_name);
-        run(o, t, 0x0030_b3f0, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b3f0, SEEDS, &|c, r, _| {
             random_answers(c, r);
             let name = r.next_u32();
             args(c, &[MAN, name]);
@@ -6977,9 +6829,8 @@ mod tests {
     /// with only upper bits set (the old body tests the whole register).
     #[test]
     fn wscript_man_find_mission_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b458__generated);
         store_v0!(t, a_wscript_man_find_mission_by_id);
-        run(o, t, 0x0030_b458, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b458, SEEDS, &|c, r, _| {
             let a: Vec<u64> = (0..3).map(|_| flag64(r)).collect();
             answers(c, &a);
             let id = r.next_u32();
@@ -6987,8 +6838,8 @@ mod tests {
         });
     }
 
-    fn pending_request_boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
-        run(old, typed, entry, SEEDS, &|c, r, _| {
+    fn pending_request_boundary(typed: fn(&mut Cpu), entry: u32) {
+        run(typed, entry, SEEDS, &|c, r, _| {
             fill_random(c, r, MAN, 0xa);
             let (a, b) = (r.next_u32(), r.next_u32());
             args(c, &[MAN, a, b]);
@@ -6998,36 +6849,23 @@ mod tests {
 
     #[test]
     fn wscript_man_set_pending_request_a_boundary() {
-        pending_request_boundary(
-            ssx3_ee::s10::f_0030b4c0__generated,
-            a_wscript_man_set_pending_request_a,
-            0x0030_b4c0,
-        );
+        pending_request_boundary(a_wscript_man_set_pending_request_a, 0x0030_b4c0);
     }
 
     #[test]
     fn wscript_man_set_pending_request_b_boundary() {
-        pending_request_boundary(
-            ssx3_ee::s10::f_0030b4d8__generated,
-            a_wscript_man_set_pending_request_b,
-            0x0030_b4d8,
-        );
+        pending_request_boundary(a_wscript_man_set_pending_request_b, 0x0030_b4d8);
     }
 
     #[test]
     fn wscript_man_set_pending_request_c_boundary() {
-        pending_request_boundary(
-            ssx3_ee::s10::f_0030b4f0__generated,
-            a_wscript_man_set_pending_request_c,
-            0x0030_b4f0,
-        );
+        pending_request_boundary(a_wscript_man_set_pending_request_c, 0x0030_b4f0);
     }
 
     /// Random old values in the manager and a random word in the HUD.
     #[test]
     fn wscript_man_set_hud_height_target_boundary() {
         run(
-            ssx3_ee::s10::f_0030b508__generated,
             a_wscript_man_set_hud_height_target,
             0x0030_b508,
             SEEDS,
@@ -7044,7 +6882,6 @@ mod tests {
     #[test]
     fn wscript_man_request_mission_abort_boundary() {
         run(
-            ssx3_ee::s10::f_0030b608__generated,
             a_wscript_man_request_mission_abort,
             0x0030_b608,
             SEEDS,
@@ -7058,7 +6895,6 @@ mod tests {
     #[test]
     fn wscript_man_request_mission_end_2_boundary() {
         run(
-            ssx3_ee::s10::f_0030b758__generated,
             a_wscript_man_request_mission_end_2,
             0x0030_b758,
             SEEDS,
@@ -7073,9 +6909,8 @@ mod tests {
     /// process's id is random.
     #[test]
     fn wscript_man_is_process_active_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b898__generated);
         store_v0!(t, a_wscript_man_is_process_active);
-        run(o, t, 0x0030_b898, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b898, SEEDS, &|c, r, _| {
             put32(c, NODE + LN_ID, r.next_u32());
             answers(c, &[flag64(r)]);
             args(c, &[MAN, NODE]);
@@ -7086,9 +6921,8 @@ mod tests {
     /// Every argument register random: `this` comes back (the variadic spills are in the frame).
     #[test]
     fn wscriptman_debugprintf_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030c898__generated);
         store_v0!(t, a_wscriptman_debugprintf);
-        run(o, t, 0x0030_c898, SEEDS, &|c, r, _| {
+        run(t, 0x0030_c898, SEEDS, &|c, r, _| {
             let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
             args(c, &a);
         });
@@ -7099,30 +6933,23 @@ mod tests {
     /// the constructor writes is compared (all of RAM).
     #[test]
     fn wscript_man_static_init_boundary() {
-        run(
-            ssx3_ee::s10::f_0030c8d8__generated,
-            a_wscript_man_static_init,
-            0x0030_c8d8,
-            SEEDS,
-            &|c, r, _| {
-                let first = GAME_GP - 0x335c;
-                for i in 0..=((0x335c - 0x3240) / 4) {
-                    let v = r.next_u32();
-                    put32(c, first + 4 * i, v);
-                }
-                let init = pick(r, &[0, 1, 1, 7, 0x8000_0000]);
-                let prio = pick(r, &[0xffff, 0xffff, 0xffff, 0, 1, 0xfffe, 0xffff_ffff]);
-                args(c, &[init, prio]);
-            },
-        );
+        run(a_wscript_man_static_init, 0x0030_c8d8, SEEDS, &|c, r, _| {
+            let first = GAME_GP - 0x335c;
+            for i in 0..=((0x335c - 0x3240) / 4) {
+                let v = r.next_u32();
+                put32(c, first + 4 * i, v);
+            }
+            let init = pick(r, &[0, 1, 1, 7, 0x8000_0000]);
+            let prio = pick(r, &[0xffff, 0xffff, 0xffff, 0, 1, 0xfffe, 0xffff_ffff]);
+            args(c, &[init, prio]);
+        });
     }
 
     /// The queue's answer comes back; the other argument registers are random.
     #[test]
     fn wscriptman_pop_event_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d348__generated);
         store_v0!(t, a_wscriptman_pop_event);
-        run(o, t, 0x0030_d348, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d348, SEEDS, &|c, r, _| {
             random_answers(c, r);
             let junk = r.next_u32();
             args(c, &[MAN, junk]);
@@ -7131,9 +6958,8 @@ mod tests {
 
     #[test]
     fn wscriptman_peek_event_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d368__generated);
         store_v0!(t, a_wscriptman_peek_event);
-        run(o, t, 0x0030_d368, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d368, SEEDS, &|c, r, _| {
             random_answers(c, r);
             let junk = r.next_u32();
             args(c, &[MAN, junk]);
@@ -7143,9 +6969,8 @@ mod tests {
     /// A random manager pointer in the process; the object and data are handed on.
     #[test]
     fn wscriptprocess_run_callback_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d3e0__generated);
         store_v0!(t, a_wscriptprocess_run_callback);
-        run(o, t, 0x0030_d3e0, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d3e0, SEEDS, &|c, r, _| {
             put32(c, PROC + WP_MAN, r.next_u32());
             random_answers(c, r);
             let (obj, data) = (r.next_u32(), r.next_u32());
@@ -7156,9 +6981,8 @@ mod tests {
 
     #[test]
     fn wscripttask_run_callback_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d400__generated);
         store_v0!(t, a_wscripttask_run_callback);
-        run(o, t, 0x0030_d400, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d400, SEEDS, &|c, r, _| {
             put32(c, PROC + WP_MAN, r.next_u32());
             random_answers(c, r);
             let (obj, data) = (r.next_u32(), r.next_u32());
@@ -7170,9 +6994,8 @@ mod tests {
     /// `StaticInit(1, 0xffff)` and its answer.
     #[test]
     fn wscriptman_global_ctors_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d498__generated);
         store_v0!(t, a_wscriptman_global_ctors);
-        run(o, t, 0x0030_d498, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d498, SEEDS, &|c, r, _| {
             random_answers(c, r);
             args(c, &[]);
         });
@@ -7182,9 +7005,8 @@ mod tests {
     /// answer random pointers.
     #[test]
     fn wscript_man_create_process_2_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003094c8__generated);
         store_v0!(t, a_wscript_man_create_process_2);
-        run(o, t, 0x0030_94c8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_94c8, SEEDS, &|c, r, _| {
             random_words(c, r);
             let (section, data) = (r.next_u32(), r.next_u32());
             args(c, &[MAN, section, data, pick(r, &[0, 1, 1, 0x40])]);
@@ -7196,9 +7018,8 @@ mod tests {
     /// positive, zero or negative delta).
     #[test]
     fn wscript_man_delete_process_by_id_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00309618__generated);
         store_v0!(t, a_wscript_man_delete_process_by_id);
-        run(o, t, 0x0030_9618, SEEDS, &|c, r, _| {
+        run(t, 0x0030_9618, SEEDS, &|c, r, _| {
             for i in 0..6 {
                 put32(c, lnode(i) + WP_VTABLE, VT);
             }
@@ -7223,9 +7044,8 @@ mod tests {
     /// current mission is random.
     #[test]
     fn wscript_man_request_mission_playback_2_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030b590__generated);
         store_v0!(t, a_wscript_man_request_mission_playback_2);
-        run(o, t, 0x0030_b590, SEEDS, &|c, r, _| {
+        run(t, 0x0030_b590, SEEDS, &|c, r, _| {
             request_fixture(c, r);
             answers(c, &[r.next_u32() as u64, r.next_u32() as u64, flag64(r)]);
             maybe_stale::<WScriptMan>(c, r, MAN);
@@ -7258,9 +7078,8 @@ mod tests {
     /// so the rider is near (0) or missed (-1) on either of the two checks.
     #[test]
     fn wscript_man_check_rider_gate_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030bfc0__generated);
         store_v0!(t, a_wscript_man_check_rider_gate);
-        run(o, t, 0x0030_bfc0, 600, &|c, r, _| {
+        run(t, 0x0030_bfc0, 600, &|c, r, _| {
             put32(c, WORLD_PTR, G_WORLD);
             put32(c, G_WORLD + WORLD_INFO, G_CACHE);
             hold_live::<World>(c, G_WORLD);
@@ -7381,7 +7200,6 @@ mod tests {
     #[test]
     fn wscript_man_load_state_boundary() {
         run_stops(
-            ssx3_ee::s10::f_0030bd20__generated,
             a_wscript_man_load_state,
             0x0030_bd20,
             600,
@@ -7418,7 +7236,6 @@ mod tests {
     #[test]
     fn wscript_man_load_state_counts_boundary() {
         run_stops(
-            ssx3_ee::s10::f_0030bd20__generated,
             a_wscript_man_load_state,
             0x0030_bd20,
             400,
@@ -7453,9 +7270,8 @@ mod tests {
     /// of the four lookups. `this` comes back.
     #[test]
     fn wscript_mission_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00307128__generated);
         store_v0!(t, a_wscript_mission_ctor);
-        run(o, t, 0x0030_7128, SEEDS, &|c, r, _| {
+        run(t, 0x0030_7128, SEEDS, &|c, r, _| {
             fill_random(c, r, MS_DEF + DEF_NAMES, 5);
             put32(c, MS + WP_MAN, MAN);
             random_answers(c, r);
@@ -7469,78 +7285,54 @@ mod tests {
     /// Any flags; the mission's vtable word and the process destructor's call.
     #[test]
     fn wscript_mission_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_003071c8__generated,
-            a_wscript_mission_dtor,
-            0x0030_71c8,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MS + WP_VTABLE, r.next_u32());
-                random_answers(c, r);
-                let flags = pick(r, &[0, 1, 3, 0xffff_ffff]);
-                args(c, &[MS, flags]);
-            },
-        );
+        run(a_wscript_mission_dtor, 0x0030_71c8, SEEDS, &|c, r, _| {
+            put32(c, MS + WP_VTABLE, r.next_u32());
+            random_answers(c, r);
+            let flags = pick(r, &[0, 1, 3, 0xffff_ffff]);
+            args(c, &[MS, flags]);
+        });
     }
 
     /// Players 0..=3, a random rider object each.
     #[test]
     fn wscript_mission_v04_boundary() {
-        run(
-            ssx3_ee::s10::f_003071f0__generated,
-            a_wscript_mission_v04,
-            0x0030_71f0,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MS + WP_MAN, MAN);
-                rider_fixture(c, r);
-                random_answers(c, r);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v04, 0x0030_71f0, SEEDS, &|c, r, _| {
+            put32(c, MS + WP_MAN, MAN);
+            rider_fixture(c, r);
+            random_answers(c, r);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// The process is in the active list or not (the answer is zero, one, -1, random or non-zero
     /// only in its upper word); the stop and complete slots and the audio hook.
     #[test]
     fn wscript_mission_v02_boundary() {
-        run(
-            ssx3_ee::s10::f_00307240__generated,
-            a_wscript_mission_v02,
-            0x0030_7240,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MS + WP_MAN, MAN);
-                mission_vtable(c, r, &[WP_SLOT_STOP, MS_SLOT_COMPLETE]);
-                let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
-                answers(c, &a);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v02, 0x0030_7240, SEEDS, &|c, r, _| {
+            put32(c, MS + WP_MAN, MAN);
+            mission_vtable(c, r, &[WP_SLOT_STOP, MS_SLOT_COMPLETE]);
+            let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
+            answers(c, &a);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// The process is in the update state (2) or another one (0, 1, 3, a large word).
     #[test]
     fn wscript_mission_v17_boundary() {
-        run(
-            ssx3_ee::s10::f_003072b0__generated,
-            a_wscript_mission_v17,
-            0x0030_72b0,
-            SEEDS,
-            &|c, r, _| {
-                put32(
-                    c,
-                    MS + WP_STATE,
-                    pick(r, &[2, 2, 0, 1, 3, 0x1_0002, 0xffff_fffe]),
-                );
-                mission_vtable(c, r, &[WP_SLOT_START, WP_SLOT_STOP]);
-                random_answers(c, r);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v17, 0x0030_72b0, SEEDS, &|c, r, _| {
+            put32(
+                c,
+                MS + WP_STATE,
+                pick(r, &[2, 2, 0, 1, 3, 0x1_0002, 0xffff_fffe]),
+            );
+            mission_vtable(c, r, &[WP_SLOT_START, WP_SLOT_STOP]);
+            random_answers(c, r);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// Complete or not (the answers at 2 decide, the later ones depend on the path: all are
@@ -7548,98 +7340,73 @@ mod tests {
     /// or none, rider objects 0..=3.
     #[test]
     fn wscript_mission_v18_boundary() {
-        run(
-            ssx3_ee::s10::f_00307308__generated,
-            a_wscript_mission_v18,
-            0x0030_7308,
-            1500,
-            &|c, r, _| {
-                put32(c, MS + WP_MAN, MAN);
-                put32(c, MS + LN_ID, pick(r, &[0, 3, 0xffff_ffff, 0x44]));
-                put32(
-                    c,
-                    ms_func(MS_FUNC_PASS),
-                    pick(r, &[0, 0, 0x30_1000, 0x30_2000]),
-                );
-                rider_fixture(c, r);
-                let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
-                answers(c, &a);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v18, 0x0030_7308, 1500, &|c, r, _| {
+            put32(c, MS + WP_MAN, MAN);
+            put32(c, MS + LN_ID, pick(r, &[0, 3, 0xffff_ffff, 0x44]));
+            put32(
+                c,
+                ms_func(MS_FUNC_PASS),
+                pick(r, &[0, 0, 0x30_1000, 0x30_2000]),
+            );
+            rider_fixture(c, r);
+            let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
+            answers(c, &a);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// Flag 2 already set or not, a complete function or none (the step slot then), the state 2
     /// (the process is terminated) or another.
     #[test]
     fn wscript_mission_v19_boundary() {
-        run(
-            ssx3_ee::s10::f_003074c0__generated,
-            a_wscript_mission_v19,
-            0x0030_74c0,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MS + WP_MAN, MAN);
-                put32(c, MS + WP_STATE, pick(r, &[2, 2, 0, 1, 3]));
-                put32(c, MS + LN_ID, pick(r, &[0, 3, 0xffff_ffff]));
-                put32(
-                    c,
-                    ms_func(MS_FUNC_COMPLETE),
-                    pick(r, &[0, 0, 0x30_1000, 0x30_2000]),
-                );
-                mission_vtable(c, r, &[MS_SLOT_STEP]);
-                let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
-                answers(c, &a);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v19, 0x0030_74c0, SEEDS, &|c, r, _| {
+            put32(c, MS + WP_MAN, MAN);
+            put32(c, MS + WP_STATE, pick(r, &[2, 2, 0, 1, 3]));
+            put32(c, MS + LN_ID, pick(r, &[0, 3, 0xffff_ffff]));
+            put32(
+                c,
+                ms_func(MS_FUNC_COMPLETE),
+                pick(r, &[0, 0, 0x30_1000, 0x30_2000]),
+            );
+            mission_vtable(c, r, &[MS_SLOT_STEP]);
+            let a: Vec<u64> = (0..8).map(|_| answer64(r)).collect();
+            answers(c, &a);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// With and without a restart function.
     #[test]
     fn wscript_mission_v20_boundary() {
-        run(
-            ssx3_ee::s10::f_00307568__generated,
-            a_wscript_mission_v20,
-            0x0030_7568,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, MS + WP_MAN, MAN);
-                put32(
-                    c,
-                    ms_func(MS_FUNC_RESTART),
-                    pick(r, &[0, 0, 0x30_1000, 0xffff_ffff]),
-                );
-                random_answers(c, r);
-                args(c, &[MS]);
-                stale_mission(c, r);
-            },
-        );
+        run(a_wscript_mission_v20, 0x0030_7568, SEEDS, &|c, r, _| {
+            put32(c, MS + WP_MAN, MAN);
+            put32(
+                c,
+                ms_func(MS_FUNC_RESTART),
+                pick(r, &[0, 0, 0x30_1000, 0xffff_ffff]),
+            );
+            random_answers(c, r);
+            args(c, &[MS]);
+            stale_mission(c, r);
+        });
     }
 
     /// Every argument register random; nothing happens.
     #[test]
     fn wscript_man_render_boundary() {
-        run(
-            ssx3_ee::s10::f_0030b4b8__generated,
-            a_wscript_man_render,
-            0x0030_b4b8,
-            SEEDS,
-            &|c, r, _| {
-                let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
-                args(c, &a);
-            },
-        );
+        run(a_wscript_man_render, 0x0030_b4b8, SEEDS, &|c, r, _| {
+            let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
+            args(c, &a);
+        });
     }
 
     /// Every argument register random; zero comes back.
     #[test]
     fn wscript_process_is_mission_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d3d8__generated);
         store_v0!(t, a_wscript_process_is_mission);
-        run(o, t, 0x0030_d3d8, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d3d8, SEEDS, &|c, r, _| {
             let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
             args(c, &a);
         });
@@ -7648,9 +7415,8 @@ mod tests {
     /// Every argument register random; one comes back.
     #[test]
     fn wscript_mission_is_mission_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_0030d480__generated);
         store_v0!(t, a_wscript_mission_is_mission);
-        run(o, t, 0x0030_d480, SEEDS, &|c, r, _| {
+        run(t, 0x0030_d480, SEEDS, &|c, r, _| {
             let a: Vec<u32> = (0..8).map(|_| r.next_u32()).collect();
             args(c, &a);
         });

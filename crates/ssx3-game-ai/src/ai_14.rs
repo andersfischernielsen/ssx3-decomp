@@ -679,7 +679,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -741,14 +741,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, the script
     /// counter reset, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -791,7 +785,6 @@ mod tests {
         }
     }
 
-    wrapped!(old_check_airborne, ssx3_ee::s01::f_00132770__generated);
     wrapped!(typed_check_airborne, a_rider_railslide_sub_check_airborne);
 
     // Branches: the main state not 1 (answer 0); the layer-2 animation 0xe with the flag test
@@ -799,39 +792,34 @@ mod tests {
     // with the constant zero: sub state 4) or not (5).
     #[test]
     fn rider_railslide_sub_check_airborne_boundary() {
-        run(
-            old_check_airborne,
-            typed_check_airborne,
-            0x0013_2770,
-            &|c, r, seed| {
-                fill(c, r, SELF, 4);
-                put32(c, SELF + RAIL_RIDER, RIDER);
-                fill(c, r, RIDER, 0x40);
-                put32(c, RIDER + R_ANIM, ANIM);
-                // The script: main state, layer animation, flag test.
-                let main = pick(r, &[1, 1, 1, 0, 2]);
-                put32(c, SCRIPT, main);
-                let entry = pick(r, &[0xe, 0xe, 0xe, 3, 0]);
-                put32(c, SCRIPT + 4, entry);
-                let flag = pick(r, &[0, 1, 1]);
-                put32(c, SCRIPT + 8, flag);
-                // The pad word: the low six bits are the stick.
-                let word = match r.next_u32() % 4 {
-                    0 => r.next_u32() & !0x3f,
-                    1 => r.next_u32() | 0x20,
-                    _ => r.next_u32(),
-                };
-                put32(c, PAD + 4, word);
-                let scale = if seed % 9 == 0 {
-                    0
-                } else {
-                    0.032258063554763794f32.to_bits()
-                };
-                put32(c, GAME_GP.wrapping_sub(0x7570), scale);
-                stale_vbase(c, r, SELF + RAIL_RIDER);
-                args(c, &[SELF, PAD]);
-            },
-        );
+        run(typed_check_airborne, 0x0013_2770, &|c, r, seed| {
+            fill(c, r, SELF, 4);
+            put32(c, SELF + RAIL_RIDER, RIDER);
+            fill(c, r, RIDER, 0x40);
+            put32(c, RIDER + R_ANIM, ANIM);
+            // The script: main state, layer animation, flag test.
+            let main = pick(r, &[1, 1, 1, 0, 2]);
+            put32(c, SCRIPT, main);
+            let entry = pick(r, &[0xe, 0xe, 0xe, 3, 0]);
+            put32(c, SCRIPT + 4, entry);
+            let flag = pick(r, &[0, 1, 1]);
+            put32(c, SCRIPT + 8, flag);
+            // The pad word: the low six bits are the stick.
+            let word = match r.next_u32() % 4 {
+                0 => r.next_u32() & !0x3f,
+                1 => r.next_u32() | 0x20,
+                _ => r.next_u32(),
+            };
+            put32(c, PAD + 4, word);
+            let scale = if seed % 9 == 0 {
+                0
+            } else {
+                0.032258063554763794f32.to_bits()
+            };
+            put32(c, GAME_GP.wrapping_sub(0x7570), scale);
+            stale_vbase(c, r, SELF + RAIL_RIDER);
+            args(c, &[SELF, PAD]);
+        });
     }
 
     // Branches: style 4, style 3 and the other styles (0, 1, 2, 5, negative), each with `alt`
@@ -839,7 +827,6 @@ mod tests {
     #[test]
     fn rider_railslide_sub_play_enter_anim_boundary() {
         run(
-            ssx3_ee::s01::f_001326c8__generated,
             a_rider_railslide_sub_play_enter_anim,
             0x0013_26c8,
             &|c, r, _seed| {
@@ -856,7 +843,6 @@ mod tests {
         );
     }
 
-    wrapped!(old_set_paths, ssx3_ee::s00::f_0012a340__generated);
     wrapped!(typed_set_paths, a_ai_set_track_paths_buffer);
 
     // Branches: the level (script word 0) outside 17..21 or inside it; the interface bytes
@@ -865,53 +851,48 @@ mod tests {
     // (zero or negative) or some (the loop re-reads the count).
     #[test]
     fn ai_set_track_paths_buffer_boundary() {
-        run(
-            old_set_paths,
-            typed_set_paths,
-            0x0012_a340,
-            &|c, r, _seed| {
-                fill(c, r, AIMAN, 0x40);
-                let level = pick(
-                    r,
-                    &[
-                        0,
-                        0x10,
-                        0x11,
-                        0x13,
-                        0x15,
-                        0x16,
-                        21,
-                        22,
-                        23,
-                        30,
-                        u32::MAX - 4,
-                    ],
-                );
-                put32(c, SCRIPT, level);
-                let ignored = r.next_u32();
-                put32(c, SCRIPT + 4, ignored);
-                let a = pick(r, &[5, 6, 0, 1, 5, 6, 0xff]);
-                c.bus.write8(BE_NEW_RACE + BE_NEW_RACE_MODE_A, a as u8);
-                let b = pick(r, &[0xb, 0, 0xb, 2]);
-                c.bus.write8(BE_NEW_RACE + BE_NEW_RACE_MODE_B, b as u8);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                put32(c, WORLD + WORLD_SECTION, SECTION);
-                let logical = r.next_u32();
-                put32(c, SECTION + SECTION_LOGICAL, logical);
-                let ai = pick(r, &[0, AIMAN, AIMAN]);
-                put32(c, SECTION + SECTION_AI, ai);
-                let count = pick(r, &[0, u32::MAX, 1, 2, 4, 3]);
-                put32(c, AIMAN + AI_NUM_RIDERS, count);
-                for i in 0..4 {
-                    let rider = RIDERS + 0x100 * i;
-                    put32(c, AIMAN + AI_RIDERS + 4 * i, rider);
-                }
-                let mode = pick(r, &[0, 1, 2, 3, u32::MAX, 1, 2]);
-                let data = DATA + 0x27000 + 0x10 * (r.next_u32() % 8);
-                let second = r.next_u32();
-                args(c, &[AIMAN, second, mode, data]);
-            },
-        );
+        run(typed_set_paths, 0x0012_a340, &|c, r, _seed| {
+            fill(c, r, AIMAN, 0x40);
+            let level = pick(
+                r,
+                &[
+                    0,
+                    0x10,
+                    0x11,
+                    0x13,
+                    0x15,
+                    0x16,
+                    21,
+                    22,
+                    23,
+                    30,
+                    u32::MAX - 4,
+                ],
+            );
+            put32(c, SCRIPT, level);
+            let ignored = r.next_u32();
+            put32(c, SCRIPT + 4, ignored);
+            let a = pick(r, &[5, 6, 0, 1, 5, 6, 0xff]);
+            c.bus.write8(BE_NEW_RACE + BE_NEW_RACE_MODE_A, a as u8);
+            let b = pick(r, &[0xb, 0, 0xb, 2]);
+            c.bus.write8(BE_NEW_RACE + BE_NEW_RACE_MODE_B, b as u8);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD + WORLD_SECTION, SECTION);
+            let logical = r.next_u32();
+            put32(c, SECTION + SECTION_LOGICAL, logical);
+            let ai = pick(r, &[0, AIMAN, AIMAN]);
+            put32(c, SECTION + SECTION_AI, ai);
+            let count = pick(r, &[0, u32::MAX, 1, 2, 4, 3]);
+            put32(c, AIMAN + AI_NUM_RIDERS, count);
+            for i in 0..4 {
+                let rider = RIDERS + 0x100 * i;
+                put32(c, AIMAN + AI_RIDERS + 4 * i, rider);
+            }
+            let mode = pick(r, &[0, 1, 2, 3, u32::MAX, 1, 2]);
+            let data = DATA + 0x27000 + 0x10 * (r.next_u32() % 8);
+            let second = r.next_u32();
+            args(c, &[AIMAN, second, mode, data]);
+        });
     }
 
     // Branches: every stance (0, 5, negative: no case; 1..4) in both directions (the plain, the
@@ -919,7 +900,6 @@ mod tests {
     #[test]
     fn rider_railslide_sub_rotate_stance_boundary() {
         run(
-            ssx3_ee::s01::f_00132060__generated,
             a_rider_railslide_sub_rotate_stance,
             0x0013_2060,
             &|c, r, seed| {
@@ -968,7 +948,6 @@ mod tests {
     #[test]
     fn rider_reset_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012f398__generated,
             a_rider_reset_sub_handle_input,
             0x0012_f398,
             &|c, r, _seed| {

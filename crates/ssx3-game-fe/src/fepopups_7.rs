@@ -2995,7 +2995,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -3620,13 +3620,12 @@ mod tests {
         fixture(c, &mut r, seed, entry);
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
-    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_leaf(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -3871,29 +3870,21 @@ mod tests {
         (calls, $name:ident, $entry:expr, $seeds:expr, $gen:path, $adapter:ident) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $gen(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                boundary(old, new, $entry, $seeds);
+                boundary(new, $entry, $seeds);
             }
         };
         (leaf, $name:ident, $entry:expr, $seeds:expr, $gen:path, $adapter:ident) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $gen(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                boundary_leaf(old, new, $entry, $seeds);
+                boundary_leaf(new, $entry, $seeds);
             }
         };
     }
@@ -4469,7 +4460,7 @@ mod tests {
             ($name:ident, $slot:ident, $addr:expr, $gen:path, |$c:ident| $body:expr) => {
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(T_GATE) != MAGIC {
-                        fakes::fall_back($c, fakes::prev_cell($name), $gen);
+                        fakes::fall_back($c, fakes::prev_cell($name));
                         return;
                     }
                     $body;

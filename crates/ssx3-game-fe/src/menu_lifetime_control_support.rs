@@ -212,7 +212,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::AtomicUsize;
@@ -371,7 +370,7 @@ mod tests {
 
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (first, index) = record(c, $target, $arguments);
                 answer(c, $target, first, index);
@@ -456,7 +455,7 @@ mod tests {
 
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back($c, &$previous, $old);
+                    return fakes::fall_back($c, &$previous);
                 }
                 let ra = $c.g[RA][0];
                 let result: Result<Option<u64>, Unwound> = $body;
@@ -606,13 +605,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident, $result:expr) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0] as u32;
-                $generated(c);
-                finish(c, ra, $result);
-            }
-
+        ($new:ident, $adapter:ident, $result:expr) => {
             fn $new(c: &mut Cpu) {
                 let ra = c.g[RA][0] as u32;
                 $adapter(c);
@@ -621,55 +614,18 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_lodge,
-        new_lodge,
-        ee::s04::f_001f3700__generated,
-        lodge_ctor_adapter,
-        true
-    );
-    oracle!(
-        old_net,
-        new_net,
-        ee::s07::f_00263678__generated,
-        net_hook_dtor_adapter,
-        false
-    );
-    oracle!(
-        old_net2,
-        new_net2,
-        ee::s07::f_002639b0__generated,
-        net_hook2_dtor_adapter,
-        false
-    );
-    oracle!(
-        old_color,
-        new_color,
-        ee::s12::f_00389098__generated,
-        clear_color_adapter,
-        false
-    );
-    oracle!(
-        old_irradiance,
-        new_irradiance,
-        ee::s12::f_0038adb0__generated,
-        irradiance_free_adapter,
-        false
-    );
-    oracle!(
-        old_event,
-        new_event,
-        ee::s13::f_0039ffa0__generated,
-        start_event_adapter,
-        true
-    );
+    oracle!(new_lodge, lodge_ctor_adapter, true);
+    oracle!(new_net, net_hook_dtor_adapter, false);
+    oracle!(new_net2, net_hook2_dtor_adapter, false);
+    oracle!(new_color, clear_color_adapter, false);
+    oracle!(new_irradiance, irradiance_free_adapter, false);
+    oracle!(new_event, start_event_adapter, true);
 
     #[test]
     fn c_fe_state_lodge_ctor_boundary() {
         // No module/module, callback-replaced engine, masked shifts, full-width
         // self/result, and unwind at each of the three external calls.
         fakes::boundary_mapped(
-            old_lodge,
             new_lodge,
             84,
             &|c, seed| {
@@ -699,7 +655,6 @@ mod tests {
     fn fe_net_hook_dtor_boundary() {
         // Flags 0..3, wide self/flags, table-before-delete, all free unwinds.
         fakes::boundary_mapped(
-            old_net,
             new_net,
             24,
             &|c, seed| {
@@ -714,7 +669,6 @@ mod tests {
     fn fe_net_hook2_dtor_boundary() {
         // Same deletion branches with the distinct +0x14 interface layout.
         fakes::boundary_mapped(
-            old_net2,
             new_net2,
             24,
             &|c, seed| {
@@ -748,7 +702,6 @@ mod tests {
             0x3f7f_ffff,
         ];
         fakes::boundary_mapped(
-            old_color,
             new_color,
             64,
             &|c, seed| {
@@ -778,7 +731,6 @@ mod tests {
         // Not loaded; every nullable buffer combination; first free changing
         // the second pointer/loaded flag; and every inner free-call unwind.
         fakes::boundary_mapped(
-            old_irradiance,
             new_irradiance,
             96,
             &|c, seed| {
@@ -808,7 +760,6 @@ mod tests {
         // No table, missing entry, no screen, signed event indices including
         // -128/-1/127, playback allocation mutation and both callback unwinds.
         fakes::boundary_mapped(
-            old_event,
             new_event,
             64,
             &|c, seed| {

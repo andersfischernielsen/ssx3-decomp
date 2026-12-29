@@ -785,7 +785,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, mix, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -827,12 +826,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -842,12 +836,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -860,7 +849,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 if $c.bus.read32(CFG + CFG_UNWIND) == $target {
                     $c.g[V0][0] = 0;
@@ -1050,17 +1039,11 @@ mod tests {
     // >= 0x10000 (0x5f); small sizes below 0x100 (first shift 8), mid sizes across the 0x1000
     // and 0x4000 shift thresholds, and random 32-bit sizes; whole-argument high garbage ignored.
 
-    pair_v0!(
-        old_large_bin,
-        new_large_bin,
-        ssx3_ee::s10::f_0031e1d8__generated,
-        a_dlheap_large_bin_index
-    );
+    pair_v0!(new_large_bin, a_dlheap_large_bin_index);
 
     #[test]
     fn dlheap_large_bin_index_boundary() {
         fakes::boundary_mapped(
-            old_large_bin,
             new_large_bin,
             160,
             &|c, seed| {
@@ -1090,17 +1073,11 @@ mod tests {
     // previous-in-use bit set or clear, including a wrapping (negative) size field; whole
     // high-bit block lanes.
 
-    pair_v0!(
-        old_usable,
-        new_usable,
-        ssx3_ee::s10::f_0031fbb8__generated,
-        a_dlheap_usable_size
-    );
+    pair_v0!(new_usable, a_dlheap_usable_size);
 
     #[test]
     fn dlheap_usable_size_boundary() {
         fakes::boundary_mapped(
-            old_usable,
             new_usable,
             160,
             &|c, seed| {
@@ -1150,17 +1127,12 @@ mod tests {
     // negative; whole high-bit heap/base lanes ignored for addresses; unwind at MEMSET.
     // Memset fake: returns zero.
 
-    pair_v0!(
-        old_init_arena,
-        new_init_arena,
-        ssx3_ee::s10::f_0031ff60__generated,
-        a_dl_heap_init_arena
-    );
+    pair_v0!(new_init_arena, a_dl_heap_init_arena);
 
     #[test]
     fn dl_heap_init_arena_boundary() {
         install();
-        fakes::boundary(old_init_arena, new_init_arena, 64, &|c, seed| {
+        fakes::boundary(new_init_arena, 64, &|c, seed| {
             let mut r = base(c, seed, 0x0031_ff60);
             let this = F + 0x3000;
             let basev = F + 0x2000 + (seed % 8);
@@ -1193,17 +1165,12 @@ mod tests {
     // both sides (hi = mid and lo = mid+1), mid == last (end-time upper), and inside bounds;
     // flags word garbage bits preserved; unwind at EvalSegment. Event due not reached at 60 Hz.
 
-    pair_f0!(
-        old_evaluate,
-        new_evaluate,
-        ssx3_ee::s10::f_0031dee0__generated,
-        a_c_csi_cubic_spline_evaluate
-    );
+    pair_f0!(new_evaluate, a_c_csi_cubic_spline_evaluate);
 
     #[test]
     fn c_csi_cubic_spline_evaluate_boundary() {
         install();
-        fakes::boundary(old_evaluate, new_evaluate, 144, &|c, seed| {
+        fakes::boundary(new_evaluate, 144, &|c, seed| {
             let mut r = base(c, seed, 0x0031_dee0);
             let spl = F + 0x4000;
             let segs = F + 0x4200;
@@ -1253,17 +1220,12 @@ mod tests {
     // lanes; pool pointers with and without sign bit; whole answers with high garbage; unwind
     // at the pool calls and at MEM_AllocInternal.
 
-    pair_v0!(
-        old_pool_alloc,
-        new_pool_alloc,
-        ssx3_ee::s10::f_00319e48__generated,
-        a_mem_pool_alloc
-    );
+    pair_v0!(new_pool_alloc, a_mem_pool_alloc);
 
     #[test]
     fn mem_pool_alloc_boundary() {
         install();
-        fakes::boundary(old_pool_alloc, new_pool_alloc, 192, &|c, seed| {
+        fakes::boundary(new_pool_alloc, 192, &|c, seed| {
             let mut r = base(c, seed, 0x0031_9e48);
             let gp = GAME_GP;
             let ready = seed % 5 != 0;
@@ -1345,17 +1307,12 @@ mod tests {
     // and leading-part free calls; whole malloc pointer forwarded to free; unwind at malloc
     // and free. The pow2 loop's event-due branch is not reached at 60 Hz.
 
-    pair_v0!(
-        old_memalign,
-        new_memalign,
-        ssx3_ee::s10::f_0031f2c8__generated,
-        a_dlheap_memalign
-    );
+    pair_v0!(new_memalign, a_dlheap_memalign);
 
     #[test]
     fn dlheap_memalign_boundary() {
         install();
-        fakes::boundary(old_memalign, new_memalign, 180, &|c, seed| {
+        fakes::boundary(new_memalign, 180, &|c, seed| {
             let mut r = base(c, seed, 0x0031_f2c8);
             let memb = F + 0x1_0000;
             let errno_cell = F + 0x3000;
@@ -1438,17 +1395,12 @@ mod tests {
     // consolidate flag clear / set and trim threshold below / above, plus SysTrim and
     // Consolidate calls and unwinds; consolidate mutating the top pointer is reloaded.
 
-    pair_v0!(
-        old_free,
-        new_free,
-        ssx3_ee::s10::f_0031ed60__generated,
-        a_dlheap_free
-    );
+    pair_v0!(new_free, a_dlheap_free);
 
     #[test]
     fn dlheap_free_boundary() {
         install();
-        fakes::boundary(old_free, new_free, 144, &|c, seed| {
+        fakes::boundary(new_free, 144, &|c, seed| {
             let mut r = base(c, seed, 0x0031_ed60);
             let h = F + 0x1000;
             let av = F + 0x1100;
@@ -1555,17 +1507,12 @@ mod tests {
     // whole return value) and full (count == capacity, capacity 0 and 1, writes the last key's
     // end tangent, calls Solve, sets solved bit and returns the flags | 4); unwind at Solve.
 
-    pair_v0!(
-        old_add_point,
-        new_add_point,
-        ssx3_ee::s10::f_0031d7e0__generated,
-        a_c_csi_cubic_spline_add_point
-    );
+    pair_v0!(new_add_point, a_c_csi_cubic_spline_add_point);
 
     #[test]
     fn c_csi_cubic_spline_add_point_boundary() {
         install();
-        fakes::boundary(old_add_point, new_add_point, 120, &|c, seed| {
+        fakes::boundary(new_add_point, 120, &|c, seed| {
             let mut r = base(c, seed, 0x0031_d7e0);
             let spl = F + 0x5000;
             let keys = F + 0x6000;
@@ -1610,17 +1557,12 @@ mod tests {
     // and empty list (MEM_PoolAlloc(0x44, a1) with whole `a1` forwarded); unwind at
     // MEM_PoolAlloc.
 
-    pair_v0!(
-        old_pool64,
-        new_pool64,
-        ssx3_ee::s10::f_00320368__generated,
-        a_mem_pool64_alloc
-    );
+    pair_v0!(new_pool64, a_mem_pool64_alloc);
 
     #[test]
     fn mem_pool64_alloc_boundary() {
         install();
-        fakes::boundary(old_pool64, new_pool64, 96, &|c, seed| {
+        fakes::boundary(new_pool64, 96, &|c, seed| {
             let mut r = base(c, seed, 0x0032_0368);
             let pool = F + 0x8000;
             let head = pool + POOL64_FREE_HEAD;
@@ -1659,17 +1601,12 @@ mod tests {
     // and empty list (MEM_PoolAlloc(0x104, a1) with whole `a1` forwarded); unwind at
     // MEM_PoolAlloc.
 
-    pair_v0!(
-        old_pool256,
-        new_pool256,
-        ssx3_ee::s10::f_00320408__generated,
-        a_mem_pool256_alloc
-    );
+    pair_v0!(new_pool256, a_mem_pool256_alloc);
 
     #[test]
     fn mem_pool256_alloc_boundary() {
         install();
-        fakes::boundary(old_pool256, new_pool256, 96, &|c, seed| {
+        fakes::boundary(new_pool256, 96, &|c, seed| {
             let mut r = base(c, seed, 0x0032_0408);
             let pool = F + 0x8000;
             let head = pool + POOL256_FREE_HEAD;

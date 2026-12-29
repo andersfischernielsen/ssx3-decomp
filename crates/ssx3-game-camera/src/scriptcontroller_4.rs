@@ -876,7 +876,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1015,7 +1015,6 @@ mod tests {
     #[test]
     fn script_cam_controller_start_script_camera_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00169190__generated,
             a_script_cam_controller_start_script_camera,
             144,
             &|c, seed| {
@@ -1057,12 +1056,6 @@ mod tests {
 
     // --- CameraTriggerList_ctor boundary. ---------------------------------------------------------
 
-    fn old_trigger_ctor(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016bee8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_trigger_ctor(c: &mut Cpu) {
         a_camera_trigger_list_ctor(c);
         let v = c.g[V0][0];
@@ -1073,7 +1066,6 @@ mod tests {
     #[test]
     fn camera_trigger_list_ctor_boundary() {
         fakes::boundary_mapped(
-            old_trigger_ctor,
             new_trigger_ctor,
             80,
             &|c, seed| {
@@ -1281,7 +1273,6 @@ mod tests {
     #[test]
     fn algorithmic_script_camera_algo_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_0016b180__generated,
             a_algorithmic_script_camera_algo_update,
             192,
             &|c, seed| {
@@ -1398,7 +1389,6 @@ mod tests {
     #[test]
     fn subject_script_camera_algo_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_0016a510__generated,
             a_subject_script_camera_algo_update,
             192,
             &|c, seed| {

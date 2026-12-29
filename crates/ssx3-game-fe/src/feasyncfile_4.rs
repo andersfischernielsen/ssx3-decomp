@@ -3495,7 +3495,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     if real_producer(c, $address) {
                         // The producers the typed side folds into Rust run for real with their
@@ -3508,7 +3508,7 @@ mod tests {
                         if private {
                             return fakes::fold(c, $old);
                         }
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -4764,14 +4764,13 @@ mod tests {
         }
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     // Functions that call nothing (the oracle demands fake calls from the others).
-    fn run_leaf(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run_leaf(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -4803,13 +4802,12 @@ mod tests {
         }
     }
 
-    fn run_folded(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        run_folded_with(entry, old, typed, seeds, folded_text);
+    fn run_folded(entry: u32, typed: GuestFn, seeds: u32) {
+        run_folded_with(entry, typed, seeds, folded_text);
     }
 
-    fn run_folded_with(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, map: fakes::MapFn) {
+    fn run_folded_with(entry: u32, typed: GuestFn, seeds: u32, map: fakes::MapFn) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4825,21 +4823,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run($entry, $old, $adapter, $seeds);
+                run($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }
@@ -4848,21 +4842,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run_leaf($entry, $old, $adapter, $seeds);
+                run_leaf($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run_leaf($entry, old, typed, $seeds);
+                run_leaf($entry, typed, $seeds);
             }
         };
     }
@@ -5059,12 +5049,7 @@ mod tests {
     // and a non-null localised name, and a callee unwinding at each external call.
     #[test]
     fn online_select_fill_player_info_boundary() {
-        run_folded(
-            0x001b_1808,
-            ssx3_ee::s03::f_001b1808__generated,
-            online_select_fill_player_info_a,
-            64,
-        );
+        run_folded(0x001b_1808, online_select_fill_player_info_a, 64);
     }
     boundary_test!(
         online_select_shift_frame_layer_boundary,
@@ -5087,12 +5072,7 @@ mod tests {
     // row pointer that is null (the STAT_ROWS table is real `.data`).
     #[test]
     fn online_select_show_char_stats_boundary() {
-        run_folded(
-            0x001b_1b98,
-            ssx3_ee::s03::f_001b1b98__generated,
-            online_select_show_char_stats_a,
-            96,
-        );
+        run_folded(0x001b_1b98, online_select_show_char_stats_a, 96);
     }
     boundary_test!(
         online_select_on_child_event_boundary,
@@ -5220,12 +5200,7 @@ mod tests {
     // of the seventeen fixed hashes, a row hash of each pattern (hit), and no match (0x77).
     #[test]
     fn stats_on_widget_created_boundary() {
-        run_folded(
-            0x001c_2f00,
-            ssx3_ee::s03::f_001c2f00__generated,
-            stats_on_widget_created_a,
-            128,
-        );
+        run_folded(0x001c_2f00, stats_on_widget_created_a, 128);
     }
     boundary_test!(
         stats_transition_in_boundary,
@@ -5244,13 +5219,7 @@ mod tests {
     // does not fill both words (the entry's text is planted).
     #[test]
     fn stats_refresh_results_boundary() {
-        run_folded_with(
-            0x001c_3310,
-            ssx3_ee::s03::f_001c3310__generated,
-            stats_refresh_results_a,
-            96,
-            rank_entry_text,
-        );
+        run_folded_with(0x001c_3310, stats_refresh_results_a, 96, rank_entry_text);
     }
     boundary_test!(
         stats_v25_boundary,
@@ -5267,12 +5236,7 @@ mod tests {
     // and a callee unwinding at each external call.
     #[test]
     fn stats_on_widget_action_boundary() {
-        run_folded(
-            0x001c_3668,
-            ssx3_ee::s03::f_001c3668__generated,
-            stats_on_widget_action_a,
-            200,
-        );
+        run_folded(0x001c_3668, stats_on_widget_action_a, 200);
     }
     // The first match's id is the stale-stack read of the old body: the fixture always plants a
     // (mode, key) pair that has table rows (the key through `FORCED_KEY`), so that path is off.

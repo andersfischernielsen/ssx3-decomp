@@ -876,7 +876,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_one(c, $addr);
                 }
@@ -1009,10 +1009,6 @@ mod tests {
 
     // --- Player_LoadState. ---------------------------------------------------------------------
 
-    fn old_load_state(c: &mut Cpu) {
-        ssx3_ee::s00::f_00128680__generated(c);
-    }
-
     fn new_load_state(c: &mut Cpu) {
         a_player_load_state(c);
     }
@@ -1023,7 +1019,6 @@ mod tests {
     #[test]
     fn player_load_state_boundary() {
         fakes::boundary_mapped(
-            old_load_state,
             new_load_state,
             120,
             &|c, seed| {
@@ -1042,12 +1037,6 @@ mod tests {
 
     // --- cRider_isIntersecting. ----------------------------------------------------------------
 
-    fn old_is_intersecting(c: &mut Cpu) {
-        ssx3_ee::s00::f_00108c28__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn new_is_intersecting(c: &mut Cpu) {
         a_rider_is_intersecting(c);
         let v = c.g[V0][0];
@@ -1061,7 +1050,6 @@ mod tests {
     #[test]
     fn rider_is_intersecting_boundary() {
         fakes::boundary_mapped(
-            old_is_intersecting,
             new_is_intersecting,
             600,
             &|c, seed| {
@@ -1100,10 +1088,6 @@ mod tests {
 
     // --- Rider_OnFinishRace. -------------------------------------------------------------------
 
-    fn old_on_finish_race(c: &mut Cpu) {
-        ssx3_ee::s00::f_00125108__generated(c);
-    }
-
     fn new_on_finish_race(c: &mut Cpu) {
         a_rider_on_finish_race(c);
     }
@@ -1118,7 +1102,6 @@ mod tests {
     #[test]
     fn rider_on_finish_race_boundary() {
         fakes::boundary_mapped(
-            old_on_finish_race,
             new_on_finish_race,
             700,
             &|c, seed| {
@@ -1180,12 +1163,6 @@ mod tests {
 
     // --- Rider_DispatchQueryTable. -------------------------------------------------------------
 
-    fn old_query(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122ee8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn new_query(c: &mut Cpu) {
         a_rider_dispatch_query_table(c);
         let v = c.g[V0][0];
@@ -1209,7 +1186,6 @@ mod tests {
     #[test]
     fn rider_dispatch_query_table_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             1100,
             &|c, seed| {
@@ -1267,10 +1243,6 @@ mod tests {
 
     // --- Rider_ResetAtMatrix. ------------------------------------------------------------------
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123210__generated(c);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_rider_reset_at_matrix(c);
     }
@@ -1287,7 +1259,6 @@ mod tests {
     #[test]
     fn rider_reset_at_matrix_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             700,
             &|c, seed| {
@@ -1333,12 +1304,6 @@ mod tests {
 
     // --- Rider_GetEventSwitchStartPos. ---------------------------------------------------------
 
-    fn old_start_pos(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123f38__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn new_start_pos(c: &mut Cpu) {
         a_rider_get_event_switch_start_pos(c);
         let v = c.g[V0][0];
@@ -1359,7 +1324,6 @@ mod tests {
     #[test]
     fn rider_get_event_switch_start_pos_boundary() {
         fakes::boundary_mapped(
-            old_start_pos,
             new_start_pos,
             900,
             &|c, seed| {

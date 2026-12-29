@@ -659,7 +659,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -747,7 +746,7 @@ mod tests {
         ($name:ident, $gen:ident, $idx:expr, $v:expr) => {
             fn $name(c: &mut Cpu) {
                 if !armed(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 if let Some(n) = tick(c, $idx) {
                     let f = $v;
@@ -759,11 +758,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s15::f_004072e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         if let Some(n) = tick(c, CTL_GET_BITS) {
             let v = if n < 16 {
@@ -777,11 +772,7 @@ mod tests {
 
     fn fake_setup_frame_buffers(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_setup_frame_buffers),
-                ssx3_ee::s15::f_004039f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_setup_frame_buffers));
         }
         if let Some(n) = tick(c, CTL_SETUP_FB) {
             for (i, reg) in [T0, T1, T2, T3].into_iter().enumerate() {
@@ -802,11 +793,7 @@ mod tests {
     /// from the call index. `FormPredictions` itself runs real code on both sides.
     fn fake_setup_pred_block(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_setup_pred_block),
-                ssx3_ee::s15::f_00404758__generated,
-            );
+            return fall_back(c, prev_cell(fake_setup_pred_block));
         }
         if let Some(n) = tick(c, CTL_FORM_PRED) {
             let sp = c.g[SP][0] as u32;
@@ -834,11 +821,7 @@ mod tests {
 
     fn fake_fetch_ref_blocks(c: &mut Cpu) {
         if !armed(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_fetch_ref_blocks),
-                ssx3_ee::s15::f_00408988__generated,
-            );
+            return fall_back(c, prev_cell(fake_fetch_ref_blocks));
         }
         if let Some(n) = tick(c, CTL_FETCH_REF) {
             let slot = c.bus.read32(CFG_FETCH_SLOT);
@@ -974,12 +957,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -998,12 +976,7 @@ mod tests {
     // Not reached: an event due inside a non-wait loop (native code charges no cycles); the
     // channel-9 wait is not part of this function.
 
-    pair_u64!(
-        old_seq_header,
-        new_seq_header,
-        ssx3_ee::s15::f_00403620__generated,
-        a_lib_mpeg_sequence_header
-    );
+    pair_u64!(new_seq_header, a_lib_mpeg_sequence_header);
 
     fn seq_header_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_SEQ);
@@ -1080,7 +1053,7 @@ mod tests {
 
     #[test]
     fn lib_mpeg_sequence_header_boundary() {
-        fakes::boundary(old_seq_header, new_seq_header, 192, &seq_header_setup);
+        fakes::boundary(new_seq_header, 192, &seq_header_setup);
     }
 
     // --- libmpeg_SequenceExtension. ------------------------------------------------------------
@@ -1089,12 +1062,7 @@ mod tests {
     // reporting the error; x/y/z/flag fields and the 16-bit w shift into +0x124/+0x128/
     // +0x134/+0x138; seeds 64..127 repeat with fake unwinds on GetBits/Error/SetIpuMpeg1Bit).
 
-    pair_u64!(
-        old_seq_extension,
-        new_seq_extension,
-        ssx3_ee::s15::f_00403bb0__generated,
-        a_libmpeg_sequence_extension
-    );
+    pair_u64!(new_seq_extension, a_libmpeg_sequence_extension);
 
     fn seq_extension_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_EXT);
@@ -1141,12 +1109,7 @@ mod tests {
 
     #[test]
     fn libmpeg_sequence_extension_boundary() {
-        fakes::boundary(
-            old_seq_extension,
-            new_seq_extension,
-            128,
-            &seq_extension_setup,
-        );
+        fakes::boundary(new_seq_extension, 128, &seq_extension_setup);
     }
 
     // --- libmpeg_SequenceDisplayExtension. -----------------------------------------------------
@@ -1155,12 +1118,7 @@ mod tests {
     // three 8-bit fields, stores the third at +0x144), then the 14-bit width/flag/14-bit height
     // stores; seeds 48..63 repeat with GetBits unwinding at a call.
 
-    pair_u64!(
-        old_seq_display,
-        new_seq_display,
-        ssx3_ee::s15::f_00403ce0__generated,
-        a_libmpeg_sequence_display_extension
-    );
+    pair_u64!(new_seq_display, a_libmpeg_sequence_display_extension);
 
     fn seq_display_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_DISP);
@@ -1183,7 +1141,7 @@ mod tests {
 
     #[test]
     fn libmpeg_sequence_display_extension_boundary() {
-        fakes::boundary(old_seq_display, new_seq_display, 64, &seq_display_setup);
+        fakes::boundary(new_seq_display, 64, &seq_display_setup);
     }
 
     // --- libmpeg_RestartDmaCallback. -----------------------------------------------------------
@@ -1191,12 +1149,7 @@ mod tests {
     // wraps and sign-extends), negative-looking, and random; whole incoming a0 with high bits;
     // restart call normal (returns 1) and unwinding (seed % 7 == 0, leaves the fake's v0).
 
-    pair_u64!(
-        old_restart_dma,
-        new_restart_dma,
-        ssx3_ee::s15::f_00403dd8__generated,
-        a_libmpeg_restart_dma_callback
-    );
+    pair_u64!(new_restart_dma, a_libmpeg_restart_dma_callback);
 
     fn restart_dma_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_RESTART);
@@ -1218,7 +1171,7 @@ mod tests {
 
     #[test]
     fn libmpeg_restart_dma_callback_boundary() {
-        fakes::boundary(old_restart_dma, new_restart_dma, 48, &restart_dma_setup);
+        fakes::boundary(new_restart_dma, 48, &restart_dma_setup);
     }
 
     // --- libmpeg_SetupMacroblock. --------------------------------------------------------------
@@ -1232,12 +1185,7 @@ mod tests {
     // proving the re-read of dec+0x810; seeds 120..159 repeat with Errorf/SetupPredBlock/
     // FetchRefBlocks unwinding at a call.
 
-    pair_u64!(
-        old_setup_mb,
-        new_setup_mb,
-        ssx3_ee::s15::f_00403e00__generated,
-        a_lib_mpeg_setup_macroblock
-    );
+    pair_u64!(new_setup_mb, a_lib_mpeg_setup_macroblock);
 
     fn setup_mb_setup(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_SETUP_MB);
@@ -1343,7 +1291,6 @@ mod tests {
     #[test]
     fn lib_mpeg_setup_macroblock_boundary() {
         fakes::boundary_mapped(
-            old_setup_mb,
             new_setup_mb,
             160,
             &setup_mb_setup,

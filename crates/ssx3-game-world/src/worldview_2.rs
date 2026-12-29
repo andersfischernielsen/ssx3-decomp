@@ -844,11 +844,7 @@ mod tests {
 
     fn fake_relocate_mesh(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_relocate_mesh),
-                ssx3_ee::s13::f_003abf20__generated,
-            );
+            return fall_back(c, prev_cell(fake_relocate_mesh));
         }
         c.g[V0][0] = 1;
         c.pc = c.g[RA][0] as u32;
@@ -856,11 +852,7 @@ mod tests {
 
     fn fake_relocate_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_relocate_instance),
-                ssx3_ee::s13::f_003ac358__generated,
-            );
+            return fall_back(c, prev_cell(fake_relocate_instance));
         }
         c.g[V0][0] = 1;
         c.pc = c.g[RA][0] as u32;
@@ -868,11 +860,7 @@ mod tests {
 
     fn fake_wscript_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_wscript_alloc),
-                ssx3_ee::s13::f_003ac800__generated,
-            );
+            return fall_back(c, prev_cell(fake_wscript_alloc));
         }
         c.g[V0][0] = 0x1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -880,11 +868,7 @@ mod tests {
 
     fn fake_patch_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_patch_instance),
-                ssx3_ee::s13::f_003ac508__generated,
-            );
+            return fall_back(c, prev_cell(fake_patch_instance));
         }
         let cur = c.g[A3][0];
         c.g[V0][0] = cur.wrapping_add(0x20);
@@ -931,12 +915,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -946,12 +925,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -962,19 +936,14 @@ mod tests {
 
     // --- 1. cPS2ChunkResolve_v05. ---------------------------------------------------------------
 
-    pair_u64!(
-        old_v05,
-        new_v05,
-        ssx3_ee::s13::f_003abe40__generated,
-        a_cps2chunkresolve_v05
-    );
+    pair_u64!(new_v05, a_cps2chunkresolve_v05);
 
     #[test]
     fn cps2chunkresolve_v05_boundary() {
         // Branches: count 0/-1/-2 (skip table loop) and 1..3 (loop); each table word takes the
         // outer-miss, inner-miss, inner-hit small and inner-hit larger lookup paths; the
         // resolver v-table delta and the following mesh relocation call.
-        fakes::boundary(old_v05, new_v05, 112, &|c, seed| {
+        fakes::boundary(new_v05, 112, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_be40);
             put32(c, SELF, P1);
             put32(c, P1, P2);
@@ -1022,19 +991,14 @@ mod tests {
 
     // --- 2. cPS2ChunkResolve_v13. ---------------------------------------------------------------
 
-    pair_u64!(
-        old_v13,
-        new_v13,
-        ssx3_ee::s13::f_003ac2a8__generated,
-        a_cps2_chunk_resolve_v13
-    );
+    pair_u64!(new_v13, a_cps2_chunk_resolve_v13);
 
     #[test]
     fn cps2_chunk_resolve_v13_boundary() {
         // Branches: outer section miss, inner table miss and inner hit; kind word with and
         // without the high bit (folded mask), zero and random; the relocate-instance-DMA call
         // forwards whole self/node lanes and the kind mask in a2/a3.
-        fakes::boundary(old_v13, new_v13, 80, &|c, seed| {
+        fakes::boundary(new_v13, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_c2a8);
             put32(c, SELF, P1);
             put32(c, P1, P2);
@@ -1074,9 +1038,7 @@ mod tests {
     // --- 3. cPS2ChunkResolve_RelocateInstanceDma. ----------------------------------------------
 
     pair_u64!(
-        old_relocate_instance,
         new_relocate_instance,
-        ssx3_ee::s13::f_003ac358__generated,
         a_cps2chunkresolve_relocate_instance_dma
     );
 
@@ -1085,74 +1047,54 @@ mod tests {
         // Branches: list count 0 and negative (skip), 1..3; entries with null object, object
         // with count 0/negative (skip inner) and count 1..2 (inner loop, threading cur through
         // a3); whole incoming self/chunk lanes are forwarded on every call.
-        fakes::boundary(
-            old_relocate_instance,
-            new_relocate_instance,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_c358);
-                put32(c, CHUNK + CHUNK_INSTANCE_LIST, LIST);
-                put32(c, CHUNK + CHUNK_INSTANCE_DMA, 0x100);
-                let n = [0i32, -1, 1, 2, 3][(seed % 5) as usize];
-                put32(c, LIST + LIST_COUNT, n as u32);
-                put32(c, LIST + LIST_ENTRIES, ENTRIES);
-                for i in 0..3u32 {
-                    let entry = ENTRIES + ENTRY_STRIDE * i;
-                    let present = (((seed / 5) >> i) & 1) == 0;
-                    let obj = OBJS + 0x40 * i;
-                    put32(c, entry + ENTRY_OBJ, if present { obj } else { 0 });
-                    let cnt = match ((seed / 40) + i) % 4 {
-                        0 => 0i32,
-                        1 => -1,
-                        2 => 1,
-                        _ => 2,
-                    };
-                    put32(c, obj + OBJ_INSTANCE_COUNT, cnt as u32);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | CHUNK as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_relocate_instance, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_c358);
+            put32(c, CHUNK + CHUNK_INSTANCE_LIST, LIST);
+            put32(c, CHUNK + CHUNK_INSTANCE_DMA, 0x100);
+            let n = [0i32, -1, 1, 2, 3][(seed % 5) as usize];
+            put32(c, LIST + LIST_COUNT, n as u32);
+            put32(c, LIST + LIST_ENTRIES, ENTRIES);
+            for i in 0..3u32 {
+                let entry = ENTRIES + ENTRY_STRIDE * i;
+                let present = (((seed / 5) >> i) & 1) == 0;
+                let obj = OBJS + 0x40 * i;
+                put32(c, entry + ENTRY_OBJ, if present { obj } else { 0 });
+                let cnt = match ((seed / 40) + i) % 4 {
+                    0 => 0i32,
+                    1 => -1,
+                    2 => 1,
+                    _ => 2,
+                };
+                put32(c, obj + OBJ_INSTANCE_COUNT, cnt as u32);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | CHUNK as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 4. cWScriptCache_ctor. -----------------------------------------------------------------
 
-    pair_u64!(
-        old_wscript_cache_ctor,
-        new_wscript_cache_ctor,
-        ssx3_ee::s13::f_003ac7c8__generated,
-        a_cw_script_cache_ctor
-    );
+    pair_u64!(new_wscript_cache_ctor, a_cw_script_cache_ctor);
 
     #[test]
     fn cw_script_cache_ctor_boundary() {
         // Straight line: world stored low at self+0, self+4 cleared, alloc called with whole
         // self and count 1, whole incoming self returned.
-        fakes::boundary(
-            old_wscript_cache_ctor,
-            new_wscript_cache_ctor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_c7c8);
-                put64(c, THIS, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_wscript_cache_ctor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_c7c8);
+            put64(c, THIS, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 5. cWorldCache_PointBoxDistance. -------------------------------------------------------
 
-    pair_f0!(
-        old_point_box,
-        new_point_box,
-        ssx3_ee::s13::f_003a9e50__generated,
-        a_world_cache_point_box_distance
-    );
+    pair_f0!(new_point_box, a_world_cache_point_box_distance);
 
     #[test]
     fn world_cache_point_box_distance_boundary() {
@@ -1161,7 +1103,6 @@ mod tests {
         // (min-pos branch) and above max (pos-max branch), one-axis plain distance, two/three
         // axis squared sum and sqrt; high pointer lanes ignored.
         fakes::boundary_mapped(
-            old_point_box,
             new_point_box,
             128,
             &|c, seed| {
@@ -1238,7 +1179,7 @@ mod tests {
         ($name:ident, $m:ident, $gen:ident, $zero:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$m::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(COUNTER) + 1;
                 c.bus.write32(COUNTER, n);
@@ -1278,7 +1219,7 @@ mod tests {
     /// `SpatialHash_Insert`: logs the root, kind, item and the key words the lent buffer holds.
     fn rs_insert(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(rs_insert), ssx3_ee::s10::f_00328c20__generated);
+            return fall_back(c, prev_cell(rs_insert));
         }
         let n = c.bus.read32(LOG_LEN);
         c.bus.write32(LOG_LEN, n + 1);
@@ -1303,7 +1244,7 @@ mod tests {
     /// frame work are not compared; the typed side computes the key in Rust).
     fn rs_key(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(rs_key), ssx3_ee::s10::f_00328f28__generated);
+            return fall_back(c, prev_cell(rs_key));
         }
         fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
     }
@@ -1360,12 +1301,7 @@ mod tests {
         }
     }
 
-    pair_u64!(
-        old_resolve,
-        new_resolve,
-        ssx3_ee::s13::f_003aae68__generated,
-        a_cps2_chunk_resolve_resolve
-    );
+    pair_u64!(new_resolve, a_cps2_chunk_resolve_resolve);
 
     #[test]
     fn cps2_chunk_resolve_resolve_boundary() {
@@ -1375,7 +1311,7 @@ mod tests {
         // eight hash roots), the patch count (0, -1, 1, 2, 3: loop entry, exit by the re-read
         // count), a rejected visible chunk (virtual answers 0), absent script resources (15, 16),
         // a rejected track-path buffer (freed; also with no data), a data/rid with high words.
-        fakes::boundary(old_resolve, new_resolve, 156, &|c, seed| {
+        fakes::boundary(new_resolve, 156, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ae68);
             arm_resolve(c);
             // The message switch's jump table is `.rodata`, zero in the test machine: without

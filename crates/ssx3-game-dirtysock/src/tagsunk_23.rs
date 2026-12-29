@@ -887,7 +887,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -961,7 +960,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1232,28 +1231,8 @@ mod tests {
         arm(c);
     }
 
-    fn old_change(c: &mut Cpu) {
-        ssx3_ee::s07::f_00261ef8__generated(c);
-    }
-
     fn new_change(c: &mut Cpu) {
         a_buddy_man_change_roster_entry(c);
-    }
-
-    /// Value mode: the old body runs on a stack word as its out-pointer; the typed side runs the
-    /// owned-status core. Both leave the final status in `C_ERR` (only when the body returned:
-    /// an unwound call leaves the status half-written on the old side and unstored on this one).
-    fn old_change_stack_err(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        let cell = (c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32).wrapping_sub(0x800);
-        let init = c.lw(C_ERR);
-        c.sw(cell, init);
-        c.g[A3][0] = sx(cell);
-        ssx3_ee::s07::f_00261ef8__generated(c);
-        if c.pc == ra {
-            let v = c.lw(cell);
-            c.sw(C_ERR, v);
-        }
     }
 
     fn new_change_value(c: &mut Cpu) {
@@ -1271,16 +1250,12 @@ mod tests {
     fn buddy_man_change_roster_entry_value_boundary() {
         // Same fixtures as the pointer form: every branch of the body, with the status word
         // owned by the core instead of the caller.
-        fakes::boundary(old_change_stack_err, new_change_value, 128, &|c, seed| {
-            change_fixture(c, seed)
-        });
+        fakes::boundary(new_change_value, 128, &|c, seed| change_fixture(c, seed));
     }
 
     #[test]
     fn buddy_man_change_roster_entry_boundary() {
-        fakes::boundary(old_change, new_change, 128, &|c, seed| {
-            change_fixture(c, seed)
-        });
+        fakes::boundary(new_change, 128, &|c, seed| change_fixture(c, seed));
     }
 
     // --- BuddyMan_FindRosterEntryNoCase boundary. ----------------------------------------------
@@ -1413,12 +1388,6 @@ mod tests {
         arm(c);
     }
 
-    fn old_find(c: &mut Cpu) {
-        ssx3_ee::s07::f_002624f8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(F_RESULT, v);
-    }
-
     fn new_find(c: &mut Cpu) {
         a_buddy_man_find_roster_entry_no_case(c);
         let v = c.g[V0][0];
@@ -1427,7 +1396,7 @@ mod tests {
 
     #[test]
     fn buddy_man_find_roster_entry_no_case_boundary() {
-        fakes::boundary(old_find, new_find, 64, &|c, seed| find_fixture(c, seed));
+        fakes::boundary(new_find, 64, &|c, seed| find_fixture(c, seed));
     }
 }
 
@@ -1437,7 +1406,6 @@ mod record_tests {
     use super::*;
     use crate::buddy_fakes::*;
     use crate::difftest::Rng;
-    use crate::ssx3_ee::{s06, s07};
 
     const MAN: u32 = OBJECT;
     const PACKET: u32 = OTHER;
@@ -1494,7 +1462,6 @@ mod record_tests {
 
     const ADD_ENTRY: Row = Row {
         entry: 0x0026_20d8,
-        old: s07::f_002620d8__generated,
         table: TYPED,
         seeds: 5 * 60,
         fixture: add_entry,
@@ -1607,7 +1574,6 @@ mod record_tests {
     fn buddy_man_add_message_boundary() {
         check(Row {
             entry: 0x0026_1cd0,
-            old: s06::f_00261cd0__generated,
             table: TYPED,
             seeds: 30,
             fixture: add_message,
@@ -1762,7 +1728,6 @@ mod record_tests {
 
     const RECEIVED: Row = Row {
         entry: 0x0026_1a28,
-        old: s06::f_00261a28__generated,
         table: TYPED,
         seeds: 120,
         fixture: received,
@@ -1886,7 +1851,6 @@ mod record_tests {
     fn buddy_man_send_message_boundary() {
         check(Row {
             entry: 0x0026_2690,
-            old: s07::f_00262690__generated,
             table: TYPED,
             seeds: 8,
             fixture: send_message,
@@ -1929,7 +1893,6 @@ mod record_tests {
     fn buddy_man_set_presence_boundary() {
         check(Row {
             entry: 0x0026_2768,
-            old: s07::f_00262768__generated,
             table: TYPED,
             seeds: 32 + 8 * 0x20,
             fixture: set_presence,

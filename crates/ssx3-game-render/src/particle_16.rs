@@ -539,7 +539,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -563,11 +562,7 @@ mod tests {
     /// the private fixture range, and unwinds at the fixture's call index when one is set.
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -589,11 +584,7 @@ mod tests {
     /// (the old body always passes 0), and unwinds at the fixture's call index when set.
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_fill),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_fill));
         }
         let n = c.bus.read32(CALLS);
         c.bus.write32(CALLS, n.wrapping_add(1));
@@ -692,14 +683,6 @@ mod tests {
         c.g[T2][0] = nn8;
     }
 
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s12::f_00372b78__generated(c);
-        if c.pc == c.g[RA][0] as u32 {
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
-    }
-
     fn new_entry(c: &mut Cpu) {
         a_bezier_patch_cache_init(c);
         if c.pc == c.g[RA][0] as u32 {
@@ -719,6 +702,6 @@ mod tests {
     #[test]
     fn bezier_patch_cache_init_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 160, &setup);
+        fakes::boundary(new_entry, 160, &setup);
     }
 }

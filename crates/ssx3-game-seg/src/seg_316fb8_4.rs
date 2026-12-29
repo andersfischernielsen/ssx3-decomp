@@ -156,7 +156,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8_4`).
@@ -224,24 +223,12 @@ mod tests {
         c.bus.write64(RESULT_PC, pc as u64);
     }
 
-    fn old_tolower(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_0041ea18__generated)
-    }
-
     fn new_tolower(c: &mut Cpu) {
         wrapped(c, a_tolower)
     }
 
-    fn old_strcasecmp(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_0041aa88__generated)
-    }
-
     fn new_strcasecmp(c: &mut Cpu) {
         wrapped(c, a_strcasecmp)
-    }
-
-    fn old_strncasecmp(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_0041ab78__generated)
     }
 
     fn new_strncasecmp(c: &mut Cpu) {
@@ -296,7 +283,6 @@ mod tests {
     #[test]
     fn tolower_boundary() {
         fakes::boundary_mapped(
-            old_tolower,
             new_tolower,
             300,
             &|c, seed| tolower_setup(c, seed),
@@ -338,9 +324,7 @@ mod tests {
     /// charges no cycles, so no event is due). Calls: only `tolower`.
     #[test]
     fn strcasecmp_boundary() {
-        fakes::boundary(old_strcasecmp, new_strcasecmp, 300, &|c, seed| {
-            strcasecmp_setup(c, seed)
-        });
+        fakes::boundary(new_strcasecmp, 300, &|c, seed| strcasecmp_setup(c, seed));
     }
 
     fn strncasecmp_setup(c: &mut Cpu, seed: u32) {
@@ -384,8 +368,6 @@ mod tests {
     /// `tolower`.
     #[test]
     fn strncasecmp_boundary() {
-        fakes::boundary(old_strncasecmp, new_strncasecmp, 300, &|c, seed| {
-            strncasecmp_setup(c, seed)
-        });
+        fakes::boundary(new_strncasecmp, 300, &|c, seed| strncasecmp_setup(c, seed));
     }
 }

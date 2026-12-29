@@ -557,7 +557,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -619,7 +619,6 @@ mod tests {
     // A scrambled machine at `entry`, the fakes armed, the game's image loaded (the item
     // v-tables), the world set up, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -627,7 +626,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -666,7 +664,6 @@ mod tests {
 
     // --- SyncProcess_dtor. -----------------------------------------------------------------------
 
-    wrapped!(old_sync_process_dtor, ssx3_ee::s11::f_00354920__generated);
     wrapped!(typed_sync_process_dtor, a_sync_process_dtor);
 
     // Branches: none (a straight line: the v-table store and the call), so the data: `this` a
@@ -677,24 +674,16 @@ mod tests {
     // restored).
     #[test]
     fn sync_process_dtor_boundary() {
-        run(
-            old_sync_process_dtor,
-            typed_sync_process_dtor,
-            0x0035_4920,
-            300,
-            1,
-            &|c, r| {
-                fill(c, r, THIS, 0x10);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_sync_process_dtor, 0x0035_4920, 300, 1, &|c, r| {
+            fill(c, r, THIS, 0x10);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 
     // --- WorldObj_dtor. --------------------------------------------------------------------------
 
-    wrapped!(old_world_obj_dtor, ssx3_ee::s11::f_0034fbf0__generated);
     wrapped!(typed_world_obj_dtor, a_world_obj_dtor);
 
     // The object, its nodes and the sink; the node reference is, in turn, a node, null, or
@@ -732,24 +721,16 @@ mod tests {
     // the unlink or in the base destructor.
     #[test]
     fn world_obj_dtor_boundary() {
-        run(
-            old_world_obj_dtor,
-            typed_world_obj_dtor,
-            0x0034_fbf0,
-            300,
-            2,
-            &|c, r| {
-                world_fixture(c, r);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_world_obj_dtor, 0x0034_fbf0, 300, 2, &|c, r| {
+            world_fixture(c, r);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 
     // --- ModObj_dtor. ----------------------------------------------------------------------------
 
-    wrapped!(old_mod_obj_dtor, ssx3_ee::s11::f_003553c0__generated);
     wrapped!(typed_mod_obj_dtor, a_mod_obj_dtor);
 
     // Branches: the modifier block null or not (a block pointer with the sign bit set is passed
@@ -760,33 +741,22 @@ mod tests {
     // hook; one seed in seven unwinds at the hook, the block's destructor or the base destructor.
     #[test]
     fn mod_obj_dtor_boundary() {
-        run(
-            old_mod_obj_dtor,
-            typed_mod_obj_dtor,
-            0x0035_53c0,
-            300,
-            3,
-            &|c, r| {
-                fill(c, r, THIS, 0x10);
-                let block = pick(
-                    r,
-                    &[0, 0, BLOCKS[0], BLOCKS[1], 0x8000_1234, 0xffff_fff0, 1],
-                );
-                put32(c, THIS + MOD_BLOCK, block);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-                maybe_stale::<ModPart>(c, r, THIS);
-            },
-        );
+        run(typed_mod_obj_dtor, 0x0035_53c0, 300, 3, &|c, r| {
+            fill(c, r, THIS, 0x10);
+            let block = pick(
+                r,
+                &[0, 0, BLOCKS[0], BLOCKS[1], 0x8000_1234, 0xffff_fff0, 1],
+            );
+            put32(c, THIS + MOD_BLOCK, block);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+            maybe_stale::<ModPart>(c, r, THIS);
+        });
     }
 
     // --- AnimObject_BaseDtor. --------------------------------------------------------------------
 
-    wrapped!(
-        old_anim_object_base_dtor,
-        ssx3_ee::s11::f_0034dba8__generated
-    );
     wrapped!(typed_anim_object_base_dtor, a_anim_object_base_dtor);
 
     // The object with its cache, item array and buffer, two item arrays (the item array a
@@ -834,18 +804,11 @@ mod tests {
     // unwinds at one of the up to nine calls.
     #[test]
     fn anim_object_base_dtor_boundary() {
-        run(
-            old_anim_object_base_dtor,
-            typed_anim_object_base_dtor,
-            0x0034_dba8,
-            600,
-            9,
-            &|c, r| {
-                anim_fixture(c, r);
-                let this = junk(r, THIS);
-                let flags = pick_flags(r);
-                args64(c, &[this, flags]);
-            },
-        );
+        run(typed_anim_object_base_dtor, 0x0034_dba8, 600, 9, &|c, r| {
+            anim_fixture(c, r);
+            let this = junk(r, THIS);
+            let flags = pick_flags(r);
+            args64(c, &[this, flags]);
+        });
     }
 }

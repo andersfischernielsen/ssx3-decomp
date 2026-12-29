@@ -1179,7 +1179,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1251,11 +1250,7 @@ mod tests {
 
     fn fake_add_light(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_light),
-                ssx3_ee::s12::f_0037d758__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_light));
         }
         c.bus.write64(LOG_T0, c.g[T0][0]);
         if c.bus.read32(CFG_ADD_UNWIND) != 0 {
@@ -1267,11 +1262,7 @@ mod tests {
 
     fn fake_ea_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_alloc_named));
         }
         if c.bus.read32(CFG_ALLOC_UNWIND) != 0 {
             unwind(c);
@@ -1283,11 +1274,7 @@ mod tests {
 
     fn fake_graphics_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_graphics_man_ctor),
-                ssx3_ee::s13::f_00395288__generated,
-            );
+            return fall_back(c, prev_cell(fake_graphics_man_ctor));
         }
         if c.bus.read32(CFG_CTOR_UNWIND) != 0 {
             unwind(c);
@@ -1299,11 +1286,7 @@ mod tests {
 
     fn fake_tex_man_unlock_vram(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_man_unlock_vram),
-                ssx3_ee::s12::f_00367b60__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_man_unlock_vram));
         }
         if c.bus.read32(CFG_TEX_UNWIND) != 0 {
             unwind(c);
@@ -1314,11 +1297,7 @@ mod tests {
 
     fn fake_free_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_texture),
-                ssx3_ee::s12::f_0037cb50__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_texture));
         }
         if c.bus.read32(CFG_FREE_UNWIND) != 0 {
             unwind(c);
@@ -1329,11 +1308,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         if c.bus.read32(CFG_DELETE_UNWIND) != 0 {
             unwind(c);
@@ -1344,11 +1319,7 @@ mod tests {
 
     fn fake_lock_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lock_texture),
-                ssx3_ee::s12::f_0037d738__generated,
-            );
+            return fall_back(c, prev_cell(fake_lock_texture));
         }
         if c.bus.read32(CFG_LOCK_UNWIND) != 0 {
             unwind(c);
@@ -1360,11 +1331,7 @@ mod tests {
 
     fn fake_select_matching_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_select_matching_display_mode),
-                ssx3_ee::s12::f_00376468__generated,
-            );
+            return fall_back(c, prev_cell(fake_select_matching_display_mode));
         }
         c.bus.write64(LOG_SMD, c.g[T0][0]);
         c.bus.write64(LOG_SMD + 8, c.g[T1][0]);
@@ -1379,11 +1346,7 @@ mod tests {
 
     fn fake_find_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_display_mode),
-                ssx3_ee::s12::f_003762f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_display_mode));
         }
         c.bus.write64(LOG_FIND, c.g[T0][0]);
         c.bus.write64(LOG_FIND + 8, c.g[T1][0]);
@@ -1398,11 +1361,7 @@ mod tests {
 
     fn fake_select_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_select_display_mode),
-                ssx3_ee::s12::f_003764c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_select_display_mode));
         }
         if c.bus.read32(CFG_SELECT_UNWIND) != 0 {
             unwind(c);
@@ -1414,11 +1373,7 @@ mod tests {
 
     fn fake_get_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_screen_height),
-                ssx3_ee::s13::f_00395350__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_screen_height));
         }
         if c.bus.read32(CFG_HEIGHT_UNWIND) != 0 {
             unwind(c);
@@ -1430,11 +1385,7 @@ mod tests {
 
     fn fake_set_scissor_clamped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_scissor_clamped),
-                ssx3_ee::s12::f_00376938__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_scissor_clamped));
         }
         c.bus.write64(LOG_SSC, c.g[T0][0]);
         c.bus.write32(LOG_SSC + 8, c.f[12]);
@@ -1450,11 +1401,7 @@ mod tests {
 
     fn fake_defer_man_set_scissor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_defer_man_set_scissor),
-                ssx3_ee::s12::f_00364b88__generated,
-            );
+            return fall_back(c, prev_cell(fake_defer_man_set_scissor));
         }
         if c.bus.read32(CFG_DEFER_UNWIND) != 0 {
             unwind(c);
@@ -1465,11 +1412,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         if c.bus.read32(CFG_UPD_UNWIND) != 0 {
             unwind(c);
@@ -1480,11 +1423,7 @@ mod tests {
 
     fn fake_copy_view_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_copy_view_state),
-                ssx3_ee::s13::f_003950c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_copy_view_state));
         }
         if c.bus.read32(CFG_COPY_UNWIND) != 0 {
             unwind(c);
@@ -1495,11 +1434,7 @@ mod tests {
 
     fn fake_is_valid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_valid),
-                ssx3_ee::s13::f_00396108__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_valid));
         }
         if c.bus.read32(CFG_VALID_UNWIND) != 0 {
             unwind(c);
@@ -1511,11 +1446,7 @@ mod tests {
 
     fn fake_grid_mesh_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_grid_mesh_ctor),
-                ssx3_ee::s12::f_00385138__generated,
-            );
+            return fall_back(c, prev_cell(fake_grid_mesh_ctor));
         }
         c.bus.write64(LOG_GRID_CTOR, c.g[T0][0]);
         if c.bus.read32(CFG_GRID_CTOR_UNWIND) != 0 {
@@ -1528,11 +1459,7 @@ mod tests {
 
     fn fake_grid_mesh_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_grid_mesh_dtor),
-                ssx3_ee::s12::f_00385290__generated,
-            );
+            return fall_back(c, prev_cell(fake_grid_mesh_dtor));
         }
         if c.bus.read32(CFG_DTOR_UNWIND) != 0 {
             unwind(c);
@@ -1643,40 +1570,31 @@ mod tests {
     // texture words varied, colour frame written, f12 = 1.0) and unwinding of the AddLight call.
     #[test]
     fn boader_shadow_submit_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00375890__generated,
-            a_boader_shadow_submit,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_5890);
-                let gfx = OBJ;
-                let shadow = OBJ2;
-                fill(c, &mut r, gfx, 0x200 / 4);
-                c.bus.write32(gfx + GM_VPTR, VT);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GM_SLOT_ADD_LIGHT, delta as u16);
-                c.bus.write32(VT + GM_SLOT_ADD_LIGHT + 4, 0x0037_d758);
-                fill(c, &mut r, shadow, 0x200 / 4);
-                c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write32(CFG_ADD_UNWIND, (seed % 7 == 0) as u32);
-                c.f[13] = r.edge_f32();
-                c.g[A0][0] = sx(shadow) as u64;
-            },
-        );
+        fakes::boundary(a_boader_shadow_submit, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_5890);
+            let gfx = OBJ;
+            let shadow = OBJ2;
+            fill(c, &mut r, gfx, 0x200 / 4);
+            c.bus.write32(gfx + GM_VPTR, VT);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GM_SLOT_ADD_LIGHT, delta as u16);
+            c.bus.write32(VT + GM_SLOT_ADD_LIGHT + 4, 0x0037_d758);
+            fill(c, &mut r, shadow, 0x200 / 4);
+            c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
+            c.bus.write32(CFG_ADD_UNWIND, (seed % 7 == 0) as u32);
+            c.f[13] = r.edge_f32();
+            c.g[A0][0] = sx(shadow) as u64;
+        });
     }
 
     // --- BoaderShadow_ctor. -------------------------------------------------------------------
     // Branches: none; stores -1/size/format and returns the whole incoming self.
-    fn old_boader_shadow_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_003758f8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_boader_shadow_ctor(c: &mut Cpu) {
         a_boader_shadow_ctor(c);
@@ -1686,7 +1604,6 @@ mod tests {
     #[test]
     fn boader_shadow_ctor_boundary() {
         fakes::boundary_mapped(
-            old_boader_shadow_ctor,
             new_boader_shadow_ctor,
             48,
             &|c, seed| {
@@ -1704,45 +1621,40 @@ mod tests {
     // FreeTexture and delete. Nonnegative handles call both the direct unlock and slot 50.
     #[test]
     fn boader_shadow_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00375918__generated,
-            a_boader_shadow_dtor,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_5918);
-                let shadow = OBJ2;
-                let gfx = OBJ;
-                fill(c, &mut r, shadow, 0x200 / 4);
-                fill(c, &mut r, gfx, 0x200 / 4);
-                let handle: u32 = match seed % 6 {
-                    0 => 0xffff_ffff,
-                    1 => 0x8000_0000,
-                    2 => 0,
-                    3 => 5,
-                    4 => 0x7fff_ffff,
-                    _ => r.next_u32() & 0x7fff_ffff,
-                };
-                c.bus.write32(shadow + SHADOW_TEXTURE, handle);
-                c.bus.write32(gfx + GM_VPTR, VT);
-                c.bus.write32(gfx + GM_TEX_MAN, OBJ3);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GM_SLOT_FREE_TEXTURE, delta as u16);
-                c.bus.write32(VT + GM_SLOT_FREE_TEXTURE + 4, 0x0037_cb50);
-                c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write32(CFG_TEX_UNWIND, (seed % 11 == 0) as u32);
-                c.bus.write32(CFG_FREE_UNWIND, (seed % 13 == 0) as u32);
-                c.bus.write32(CFG_DELETE_UNWIND, (seed % 17 == 0) as u32);
-                let flags = high64(&mut r) | ((seed % 4) as u64);
-                c.g[A0][0] = high64(&mut r) | shadow as u64;
-                c.g[A1][0] = flags;
-            },
-        );
+        fakes::boundary(a_boader_shadow_dtor, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_5918);
+            let shadow = OBJ2;
+            let gfx = OBJ;
+            fill(c, &mut r, shadow, 0x200 / 4);
+            fill(c, &mut r, gfx, 0x200 / 4);
+            let handle: u32 = match seed % 6 {
+                0 => 0xffff_ffff,
+                1 => 0x8000_0000,
+                2 => 0,
+                3 => 5,
+                4 => 0x7fff_ffff,
+                _ => r.next_u32() & 0x7fff_ffff,
+            };
+            c.bus.write32(shadow + SHADOW_TEXTURE, handle);
+            c.bus.write32(gfx + GM_VPTR, VT);
+            c.bus.write32(gfx + GM_TEX_MAN, OBJ3);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GM_SLOT_FREE_TEXTURE, delta as u16);
+            c.bus.write32(VT + GM_SLOT_FREE_TEXTURE + 4, 0x0037_cb50);
+            c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
+            c.bus.write32(CFG_TEX_UNWIND, (seed % 11 == 0) as u32);
+            c.bus.write32(CFG_FREE_UNWIND, (seed % 13 == 0) as u32);
+            c.bus.write32(CFG_DELETE_UNWIND, (seed % 17 == 0) as u32);
+            let flags = high64(&mut r) | ((seed % 4) as u64);
+            c.g[A0][0] = high64(&mut r) | shadow as u64;
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- BoaderShadow_AllocTexture. -----------------------------------------------------------
@@ -1750,49 +1662,40 @@ mod tests {
     // delta/size/format, whole lock result stored low and unwinding of the lock call.
     #[test]
     fn boader_shadow_alloc_texture_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00375990__generated,
-            a_boader_shadow_alloc_texture,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_5990);
-                let gfx = OBJ;
-                let shadow = OBJ2;
-                fill(c, &mut r, gfx, 0x200 / 4);
-                fill(c, &mut r, shadow, 0x200 / 4);
-                let handle: u32 = match seed % 4 {
-                    0 => 0xffff_ffff,
-                    1 => 0x8000_0000,
-                    2 => 0xffff_0000,
-                    _ => 0x1234,
-                };
-                c.bus.write32(shadow + SHADOW_TEXTURE, handle);
-                c.bus.write32(shadow + SHADOW_SIZE, r.next_u32());
-                c.bus.write32(shadow + SHADOW_FORMAT, r.next_u32());
-                c.bus.write32(gfx + GM_VPTR, VT);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GM_SLOT_LOCK_TEXTURE, delta as u16);
-                c.bus.write32(VT + GM_SLOT_LOCK_TEXTURE + 4, 0x0037_d738);
-                c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
-                c.bus.write64(CFG_LOCK_RET, full64(&mut r));
-                c.bus.write32(CFG_LOCK_UNWIND, (seed % 9 == 0) as u32);
-                c.g[A0][0] = sx(shadow) as u64;
-            },
-        );
+        fakes::boundary(a_boader_shadow_alloc_texture, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_5990);
+            let gfx = OBJ;
+            let shadow = OBJ2;
+            fill(c, &mut r, gfx, 0x200 / 4);
+            fill(c, &mut r, shadow, 0x200 / 4);
+            let handle: u32 = match seed % 4 {
+                0 => 0xffff_ffff,
+                1 => 0x8000_0000,
+                2 => 0xffff_0000,
+                _ => 0x1234,
+            };
+            c.bus.write32(shadow + SHADOW_TEXTURE, handle);
+            c.bus.write32(shadow + SHADOW_SIZE, r.next_u32());
+            c.bus.write32(shadow + SHADOW_FORMAT, r.next_u32());
+            c.bus.write32(gfx + GM_VPTR, VT);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GM_SLOT_LOCK_TEXTURE, delta as u16);
+            c.bus.write32(VT + GM_SLOT_LOCK_TEXTURE + 4, 0x0037_d738);
+            c.bus.write32(GAME_GP.wrapping_add(GP_GRAPHICS_MAN), gfx);
+            c.bus.write64(CFG_LOCK_RET, full64(&mut r));
+            c.bus.write32(CFG_LOCK_UNWIND, (seed % 9 == 0) as u32);
+            c.g[A0][0] = sx(shadow) as u64;
+        });
     }
 
     // --- DetailSystem_ctor. -------------------------------------------------------------------
     // Branches: none; stores vtable 0x493000 and returns whole incoming self.
-    fn old_detail_system_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_003759e8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_detail_system_ctor(c: &mut Cpu) {
         a_detail_system_ctor(c);
@@ -1802,7 +1705,6 @@ mod tests {
     #[test]
     fn detail_system_ctor_boundary() {
         fakes::boundary_mapped(
-            old_detail_system_ctor,
             new_detail_system_ctor,
             32,
             &|c, seed| {
@@ -1818,10 +1720,6 @@ mod tests {
     // --- PS2GraphicsMan_Create. --------------------------------------------------------------
     // Branches: allocation result and unwinding of either the allocator or the constructor;
     // whole 64-bit pointer returned into RESULT.
-    fn old_ps2_graphics_man_create(c: &mut Cpu) {
-        ssx3_ee::s12::f_00375a08__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_ps2_graphics_man_create(c: &mut Cpu) {
         a_ps2_graphics_man_create(c);
@@ -1830,26 +1728,17 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_create_boundary() {
-        fakes::boundary(
-            old_ps2_graphics_man_create,
-            new_ps2_graphics_man_create,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_5a08);
-                c.bus.write64(CFG_ALLOC_RET, full64(&mut r));
-                c.bus.write32(CFG_ALLOC_UNWIND, (seed % 11 == 0) as u32);
-                c.bus.write32(CFG_CTOR_UNWIND, (seed % 13 == 0) as u32);
-            },
-        );
+        fakes::boundary(new_ps2_graphics_man_create, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_5a08);
+            c.bus.write64(CFG_ALLOC_RET, full64(&mut r));
+            c.bus.write32(CFG_ALLOC_UNWIND, (seed % 11 == 0) as u32);
+            c.bus.write32(CFG_CTOR_UNWIND, (seed % 13 == 0) as u32);
+        });
     }
 
     // --- PS2GraphicsMan_SelectMatchingDisplayMode. -------------------------------------------
     // Branches: slot 123 answer negative/zero/positive (whole 64-bit compare), second slot 4
     // call, both calls unwinding, whole argument forwarding of a1..a3/t0..t2 (journaled).
-    fn old_select_matching(c: &mut Cpu) {
-        ssx3_ee::s12::f_00376468__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_select_matching(c: &mut Cpu) {
         a_ps2_graphics_man_select_matching_display_mode(c);
@@ -1858,7 +1747,7 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_select_matching_display_mode_boundary() {
-        fakes::boundary(old_select_matching, new_select_matching, 96, &|c, seed| {
+        fakes::boundary(new_select_matching, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_6468);
             let this = OBJ;
             fill(c, &mut r, this, 0x200 / 4);
@@ -1908,10 +1797,6 @@ mod tests {
 
     // --- PS2GraphicsMan_GetDisplayModeInfo. ---------------------------------------------------
     // Branches: none; table pointer sign-extension, idx products including negative/large wrap.
-    fn old_get_display_mode_info(c: &mut Cpu) {
-        ssx3_ee::s12::f_00376560__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_get_display_mode_info(c: &mut Cpu) {
         a_ps2_graphics_man_get_display_mode_info(c);
@@ -1921,7 +1806,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_get_display_mode_info_boundary() {
         fakes::boundary_mapped(
-            old_get_display_mode_info,
             new_get_display_mode_info,
             48,
             &|c, seed| {
@@ -1953,10 +1837,6 @@ mod tests {
     // --- PS2GraphicsMan_SetDefaultDisplayMode. ------------------------------------------------
     // Branches: none; slot 122 argument constants plus whole t2=mode forwarding (journaled),
     // whole v0 returned from the call, and unwinding of the call.
-    fn old_set_default_display_mode(c: &mut Cpu) {
-        ssx3_ee::s12::f_00376578__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_set_default_display_mode(c: &mut Cpu) {
         a_ps2_graphics_man_set_default_display_mode(c);
@@ -1965,37 +1845,32 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_set_default_display_mode_boundary() {
-        fakes::boundary(
-            old_set_default_display_mode,
-            new_set_default_display_mode,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_6578);
-                let this = OBJ;
-                fill(c, &mut r, this, 0x200 / 4);
-                c.bus.write32(this + GM_VPTR, VT);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GM_SLOT_SELECT_MATCHING, delta as u16);
-                c.bus.write32(VT + GM_SLOT_SELECT_MATCHING + 4, 0x0037_6468);
-                let mode = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => high64(&mut r) | 0x200,
-                    _ => full64(&mut r),
-                };
-                c.bus.write64(CFG_SMD_RET, full64(&mut r));
-                c.bus.write32(CFG_SMD_UNWIND, (seed % 13 == 0) as u32);
-                c.g[A0][0] = sx(this) as u64;
-                c.g[A1][0] = mode;
-            },
-        );
+        fakes::boundary(new_set_default_display_mode, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_6578);
+            let this = OBJ;
+            fill(c, &mut r, this, 0x200 / 4);
+            c.bus.write32(this + GM_VPTR, VT);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GM_SLOT_SELECT_MATCHING, delta as u16);
+            c.bus.write32(VT + GM_SLOT_SELECT_MATCHING + 4, 0x0037_6468);
+            let mode = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => high64(&mut r) | 0x200,
+                _ => full64(&mut r),
+            };
+            c.bus.write64(CFG_SMD_RET, full64(&mut r));
+            c.bus.write32(CFG_SMD_UNWIND, (seed % 13 == 0) as u32);
+            c.g[A0][0] = sx(this) as u64;
+            c.g[A1][0] = mode;
+        });
     }
 
     // --- PS2GraphicsMan_PushView. -------------------------------------------------------------
@@ -2003,23 +1878,18 @@ mod tests {
     // CopyViewState call. The whole copied view state is compared byte for byte.
     #[test]
     fn ps2_graphics_man_push_view_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_003765b8__generated,
-            a_ps2_graphics_man_push_view,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_65b8);
-                let gfx = OBJ;
-                fill(c, &mut r, gfx, 0x8000 / 4);
-                let cur = (seed % 3) as u32;
-                c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
-                let defer = F.wrapping_sub(DEFER_KEY_BASE);
-                c.bus.write32(gfx + GM_DEFER, defer);
-                c.bus.write32(KEY_FIELD, r.next_u32());
-                c.bus.write32(CFG_COPY_UNWIND, (seed % 11 == 0) as u32);
-                c.g[A0][0] = sx(gfx) as u64;
-            },
-        );
+        fakes::boundary(a_ps2_graphics_man_push_view, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_65b8);
+            let gfx = OBJ;
+            fill(c, &mut r, gfx, 0x8000 / 4);
+            let cur = (seed % 3) as u32;
+            c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
+            let defer = F.wrapping_sub(DEFER_KEY_BASE);
+            c.bus.write32(gfx + GM_DEFER, defer);
+            c.bus.write32(KEY_FIELD, r.next_u32());
+            c.bus.write32(CFG_COPY_UNWIND, (seed % 11 == 0) as u32);
+            c.g[A0][0] = sx(gfx) as u64;
+        });
     }
 
     // --- PS2GraphicsMan_PopView. --------------------------------------------------------------
@@ -2027,30 +1897,25 @@ mod tests {
     // curView 1..3, and unwinding of the scissor call.
     #[test]
     fn ps2_graphics_man_pop_view_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00376768__generated,
-            a_ps2_graphics_man_pop_view,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_6768);
-                let gfx = OBJ;
-                fill(c, &mut r, gfx, 0x8000 / 4);
-                let cur = 1 + (seed % 3) as u32;
-                c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
-                let view = view_at(gfx, cur - 1);
-                let key = if seed % 2 == 0 {
-                    0xffff_ffff
-                } else {
-                    r.next_u32()
-                };
-                c.bus.write32(view + VW_KEY, key);
-                let defer = F.wrapping_sub(DEFER_KEY_BASE);
-                c.bus.write32(gfx + GM_DEFER, defer);
-                c.bus.write32(KEY_FIELD, r.next_u32());
-                c.bus.write32(CFG_DEFER_UNWIND, (seed % 13 == 0) as u32);
-                c.g[A0][0] = sx(gfx) as u64;
-            },
-        );
+        fakes::boundary(a_ps2_graphics_man_pop_view, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_6768);
+            let gfx = OBJ;
+            fill(c, &mut r, gfx, 0x8000 / 4);
+            let cur = 1 + (seed % 3) as u32;
+            c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
+            let view = view_at(gfx, cur - 1);
+            let key = if seed % 2 == 0 {
+                0xffff_ffff
+            } else {
+                r.next_u32()
+            };
+            c.bus.write32(view + VW_KEY, key);
+            let defer = F.wrapping_sub(DEFER_KEY_BASE);
+            c.bus.write32(gfx + GM_DEFER, defer);
+            c.bus.write32(KEY_FIELD, r.next_u32());
+            c.bus.write32(CFG_DEFER_UNWIND, (seed % 13 == 0) as u32);
+            c.g[A0][0] = sx(gfx) as u64;
+        });
     }
 
     // --- PS2GraphicsMan_SetViewport. ----------------------------------------------------------
@@ -2059,82 +1924,73 @@ mod tests {
     // height query, SetScissorClamped and DeferMan_SetScissor calls.
     #[test]
     fn ps2_graphics_man_set_viewport_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00376a70__generated,
-            a_ps2_graphics_man_set_viewport,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_6a70);
-                let gfx = OBJ;
-                fill(c, &mut r, gfx, 0x8000 / 4);
-                c.bus.write32(gfx + GM_VPTR, VT);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GM_SLOT_SCREEN_HEIGHT, delta as u16);
-                c.bus.write32(VT + GM_SLOT_SCREEN_HEIGHT + 4, 0x0039_5350);
-                let cur = (seed % 3) as u32;
-                c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
-                let mode: u32 = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff,
-                    5 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(gfx + GM_FOG_MODE, mode);
-                let (top, bottom, y, h) = match seed % 4 {
-                    0 => (0x3f80_0000u32, 0x3e80_0000, 0x3f00_0000, 0x3f80_0000),
-                    1 => (0x3f80_0000, 0x3e80_0000, 0x4000_0000, 0x3dcc_cccd),
-                    2 => (0, 0x4000_0000, 0xbf80_0000, 0x4040_0000),
-                    _ => (0xbf80_0000, 0xbf80_0000, 0x3f00_0000, 0x3f00_0000),
-                };
-                let (top, bottom, y, h) = if seed % 5 == 0 {
-                    (r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32())
-                } else {
-                    (top, bottom, y, h)
-                };
-                c.bus.write32(gfx + GM_FOG_NEAR, top);
-                c.bus.write32(gfx + GM_FOG_FAR, bottom);
-                c.bus.write32(gfx + GM_DEFER, OBJ3);
-                let height_ret = match seed % 6 {
-                    0 => 0,
-                    1 => 448,
-                    2 => 0xffff_ffff_8000_0000,
-                    3 => high64(&mut r) | 448,
-                    4 => full64(&mut r),
-                    _ => (r.next_u32() & 0xffff) as u64,
-                };
-                c.bus.write64(CFG_HEIGHT_RET, height_ret);
-                c.bus.write32(CFG_HEIGHT_UNWIND, (seed % 17 == 0) as u32);
-                c.bus.write32(CFG_SSC_UNWIND, (seed % 19 == 0) as u32);
-                c.bus.write32(CFG_DEFER_UNWIND, (seed % 23 == 0) as u32);
-                c.g[A0][0] = high64(&mut r) | gfx as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = y;
-                c.f[14] = r.edge_f32();
-                c.f[15] = h;
-            },
-        );
+        fakes::boundary(a_ps2_graphics_man_set_viewport, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_6a70);
+            let gfx = OBJ;
+            fill(c, &mut r, gfx, 0x8000 / 4);
+            c.bus.write32(gfx + GM_VPTR, VT);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GM_SLOT_SCREEN_HEIGHT, delta as u16);
+            c.bus.write32(VT + GM_SLOT_SCREEN_HEIGHT + 4, 0x0039_5350);
+            let cur = (seed % 3) as u32;
+            c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
+            let mode: u32 = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff,
+                5 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(gfx + GM_FOG_MODE, mode);
+            let (top, bottom, y, h) = match seed % 4 {
+                0 => (0x3f80_0000u32, 0x3e80_0000, 0x3f00_0000, 0x3f80_0000),
+                1 => (0x3f80_0000, 0x3e80_0000, 0x4000_0000, 0x3dcc_cccd),
+                2 => (0, 0x4000_0000, 0xbf80_0000, 0x4040_0000),
+                _ => (0xbf80_0000, 0xbf80_0000, 0x3f00_0000, 0x3f00_0000),
+            };
+            let (top, bottom, y, h) = if seed % 5 == 0 {
+                (r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32())
+            } else {
+                (top, bottom, y, h)
+            };
+            c.bus.write32(gfx + GM_FOG_NEAR, top);
+            c.bus.write32(gfx + GM_FOG_FAR, bottom);
+            c.bus.write32(gfx + GM_DEFER, OBJ3);
+            let height_ret = match seed % 6 {
+                0 => 0,
+                1 => 448,
+                2 => 0xffff_ffff_8000_0000,
+                3 => high64(&mut r) | 448,
+                4 => full64(&mut r),
+                _ => (r.next_u32() & 0xffff) as u64,
+            };
+            c.bus.write64(CFG_HEIGHT_RET, height_ret);
+            c.bus.write32(CFG_HEIGHT_UNWIND, (seed % 17 == 0) as u32);
+            c.bus.write32(CFG_SSC_UNWIND, (seed % 19 == 0) as u32);
+            c.bus.write32(CFG_DEFER_UNWIND, (seed % 23 == 0) as u32);
+            c.g[A0][0] = high64(&mut r) | gfx as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = y;
+            c.f[14] = r.edge_f32();
+            c.f[15] = h;
+        });
     }
 
     // --- PS2GraphicsMan_GetViewport. ----------------------------------------------------------
     // Branches: none; mode 0..3, float->int->float conversion of varied edge patterns, whole
     // out pointer returned through v0.
-    fn old_get_viewport(c: &mut Cpu) {
-        ssx3_ee::s12::f_00376b90__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_get_viewport(c: &mut Cpu) {
         a_ps2_graphics_man_get_viewport(c);
@@ -2144,7 +2000,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_get_viewport_boundary() {
         fakes::boundary_mapped(
-            old_get_viewport,
             new_get_viewport,
             64,
             &|c, seed| {
@@ -2206,10 +2061,6 @@ mod tests {
 
     // --- PS2GraphicsMan_GetFov. ---------------------------------------------------------------
     // Branches: none; mode 0..3 and varied float bits returned in f0.
-    fn old_get_fov(c: &mut Cpu) {
-        ssx3_ee::s12::f_00376c10__generated(c);
-        c.bus.write64(RESULT, c.f[0] as u64);
-    }
 
     fn new_get_fov(c: &mut Cpu) {
         a_ps2_graphics_man_get_fov(c);
@@ -2219,7 +2070,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_get_fov_boundary() {
         fakes::boundary_mapped(
-            old_get_fov,
             new_get_fov,
             48,
             &|c, seed| {
@@ -2243,7 +2093,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_get_near_far_aspect_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00376c28__generated,
             a_ps2_graphics_man_get_near_far_aspect,
             64,
             &|c, seed| {
@@ -2292,168 +2141,160 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_v27_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00377278__generated,
-            a_ps2_graphics_man_v27,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_7278);
-                let gfx = OBJ;
-                fill(c, &mut r, gfx, 0x8000 / 4);
-                let cam = OBJ2;
-                fill(c, &mut r, cam, 0x100 / 4);
-                let pos = OBJ3;
-                fill(c, &mut r, pos, 0x100 / 4);
-                let class = seed % 12;
-                let cur = (seed % 3) as u32;
-                c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
-                let view = view_at(gfx, cur);
-                c.bus.write32(gfx + GM_CAMERA, cam);
-                c.bus
-                    .write32(gfx + GM_MATRICES_VALID, (seed % 2 == 0) as u32);
-                c.bus.write32(CFG_UPD_UNWIND, (seed % 11 == 0) as u32);
-                c.bus
-                    .write32(gfx + GM_MODE, if seed % 5 == 0 { 0x31 } else { 0x30 });
-                c.bus.write32(gfx + GM_F58E8, r.edge_f32());
-                c.bus.write32(gfx + GM_F58F8, r.next_u32());
-                c.bus.write32(gfx + GM_SCREEN_OFFSET, r.next_u32());
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_DEPTH_BIAS_DEFAULT), r.edge_f32());
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_DEPTH_BIAS_LARGE), r.edge_f32());
-                let dist: u32;
-                match class {
-                    0 => {
-                        dist = 0;
-                        c.bus.write32(view + VW_DEPTH, 0x3f80_0000);
-                    }
-                    1 => {
-                        dist = 0x8000_0000;
-                        c.bus.write32(view + VW_DEPTH, 0);
-                    }
-                    2 => {
-                        dist = 0x3f80_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                            c.bus.write32(pos + 4 * i as u32, 0);
-                        }
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, 0);
-                    }
-                    3 => {
-                        dist = 0x3f80_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                            c.bus.write32(pos + 4 * i as u32, 0);
-                        }
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, 0x3f80_0000);
-                    }
-                    4 => {
-                        dist = 0x3f80_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                        }
-                        c.bus.write32(pos, 0);
-                        c.bus.write32(pos + 4, 0);
-                        c.bus.write32(pos + 8, 0x4000_0000);
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    5 => {
-                        dist = 0x3f80_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                        }
-                        c.bus.write32(pos, 0);
-                        c.bus.write32(pos + 4, 0);
-                        c.bus.write32(pos + 8, 0xc000_0000);
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    6 => {
-                        dist = 0x4000_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                            c.bus.write32(pos + 4 * i as u32, 0);
-                        }
-                        c.bus.write32(cam + 0x28, 0x3f80_0000);
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    7 => {
-                        dist = 0x4000_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
-                            c.bus.write32(pos + 4 * i as u32, 0);
-                        }
-                        c.bus.write32(cam + 0x28, 0xbf80_0000);
-                        c.bus.write32(pos + 0xc, 0x3f80_0000);
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    8 => {
-                        dist = 0x3f80_0000;
-                        set_identity(c, gfx + GM_WORLD_CLIP);
-                        c.bus.write32(cam + 0x8, 0);
-                        c.bus.write32(cam + 0x18, 0);
-                        c.bus.write32(cam + 0x28, 0);
-                        c.bus.write32(pos, 0);
-                        c.bus.write32(pos + 4, 0);
-                        c.bus.write32(pos + 8, 0);
-                        c.bus.write32(pos + 0xc, 0);
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    9 => {
-                        dist = 0xff80_0000;
-                        set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
-                        c.bus.write32(cam + 0x8, r.edge_f32());
-                        c.bus.write32(cam + 0x18, r.edge_f32());
-                        c.bus.write32(cam + 0x28, r.edge_f32());
-                        for i in 0..4 {
-                            c.bus.write32(pos + 4 * i as u32, r.edge_f32());
-                        }
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    10 => {
-                        dist = r.edge_f32();
-                        set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
-                        c.bus.write32(cam + 0x8, r.edge_f32());
-                        c.bus.write32(cam + 0x18, r.edge_f32());
-                        c.bus.write32(cam + 0x28, r.edge_f32());
-                        for i in 0..4 {
-                            c.bus.write32(pos + 4 * i as u32, r.edge_f32());
-                        }
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
-                    _ => {
-                        dist = 0x0000_0001;
-                        set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
-                        for i in 0..4 {
-                            c.bus.write32(pos + 4 * i as u32, r.edge_f32());
-                        }
-                        c.bus.write32(view + VW_DEPTH, r.next_u32());
-                    }
+        fakes::boundary(a_ps2_graphics_man_v27, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_7278);
+            let gfx = OBJ;
+            fill(c, &mut r, gfx, 0x8000 / 4);
+            let cam = OBJ2;
+            fill(c, &mut r, cam, 0x100 / 4);
+            let pos = OBJ3;
+            fill(c, &mut r, pos, 0x100 / 4);
+            let class = seed % 12;
+            let cur = (seed % 3) as u32;
+            c.bus.write32(gfx + GM_VIEW_DEPTH, cur);
+            let view = view_at(gfx, cur);
+            c.bus.write32(gfx + GM_CAMERA, cam);
+            c.bus
+                .write32(gfx + GM_MATRICES_VALID, (seed % 2 == 0) as u32);
+            c.bus.write32(CFG_UPD_UNWIND, (seed % 11 == 0) as u32);
+            c.bus
+                .write32(gfx + GM_MODE, if seed % 5 == 0 { 0x31 } else { 0x30 });
+            c.bus.write32(gfx + GM_F58E8, r.edge_f32());
+            c.bus.write32(gfx + GM_F58F8, r.next_u32());
+            c.bus.write32(gfx + GM_SCREEN_OFFSET, r.next_u32());
+            c.bus
+                .write32(GAME_GP.wrapping_sub(GP_DEPTH_BIAS_DEFAULT), r.edge_f32());
+            c.bus
+                .write32(GAME_GP.wrapping_sub(GP_DEPTH_BIAS_LARGE), r.edge_f32());
+            let dist: u32;
+            match class {
+                0 => {
+                    dist = 0;
+                    c.bus.write32(view + VW_DEPTH, 0x3f80_0000);
                 }
-                c.f[12] = dist;
-                c.f[13] = r.edge_f32();
-                c.g[A0][0] = high64(&mut r) | gfx as u64;
-                c.g[A1][0] = high64(&mut r) | pos as u64;
-            },
-        );
+                1 => {
+                    dist = 0x8000_0000;
+                    c.bus.write32(view + VW_DEPTH, 0);
+                }
+                2 => {
+                    dist = 0x3f80_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                        c.bus.write32(pos + 4 * i as u32, 0);
+                    }
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, 0);
+                }
+                3 => {
+                    dist = 0x3f80_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                        c.bus.write32(pos + 4 * i as u32, 0);
+                    }
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, 0x3f80_0000);
+                }
+                4 => {
+                    dist = 0x3f80_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                    }
+                    c.bus.write32(pos, 0);
+                    c.bus.write32(pos + 4, 0);
+                    c.bus.write32(pos + 8, 0x4000_0000);
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                5 => {
+                    dist = 0x3f80_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                    }
+                    c.bus.write32(pos, 0);
+                    c.bus.write32(pos + 4, 0);
+                    c.bus.write32(pos + 8, 0xc000_0000);
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                6 => {
+                    dist = 0x4000_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                        c.bus.write32(pos + 4 * i as u32, 0);
+                    }
+                    c.bus.write32(cam + 0x28, 0x3f80_0000);
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                7 => {
+                    dist = 0x4000_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(cam + 0x8 + 0x10 * i as u32, 0);
+                        c.bus.write32(pos + 4 * i as u32, 0);
+                    }
+                    c.bus.write32(cam + 0x28, 0xbf80_0000);
+                    c.bus.write32(pos + 0xc, 0x3f80_0000);
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                8 => {
+                    dist = 0x3f80_0000;
+                    set_identity(c, gfx + GM_WORLD_CLIP);
+                    c.bus.write32(cam + 0x8, 0);
+                    c.bus.write32(cam + 0x18, 0);
+                    c.bus.write32(cam + 0x28, 0);
+                    c.bus.write32(pos, 0);
+                    c.bus.write32(pos + 4, 0);
+                    c.bus.write32(pos + 8, 0);
+                    c.bus.write32(pos + 0xc, 0);
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                9 => {
+                    dist = 0xff80_0000;
+                    set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
+                    c.bus.write32(cam + 0x8, r.edge_f32());
+                    c.bus.write32(cam + 0x18, r.edge_f32());
+                    c.bus.write32(cam + 0x28, r.edge_f32());
+                    for i in 0..4 {
+                        c.bus.write32(pos + 4 * i as u32, r.edge_f32());
+                    }
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                10 => {
+                    dist = r.edge_f32();
+                    set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
+                    c.bus.write32(cam + 0x8, r.edge_f32());
+                    c.bus.write32(cam + 0x18, r.edge_f32());
+                    c.bus.write32(cam + 0x28, r.edge_f32());
+                    for i in 0..4 {
+                        c.bus.write32(pos + 4 * i as u32, r.edge_f32());
+                    }
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+                _ => {
+                    dist = 0x0000_0001;
+                    set_mat(c, &mut r, gfx + GM_WORLD_CLIP);
+                    for i in 0..4 {
+                        c.bus.write32(pos + 4 * i as u32, r.edge_f32());
+                    }
+                    c.bus.write32(view + VW_DEPTH, r.next_u32());
+                }
+            }
+            c.f[12] = dist;
+            c.f[13] = r.edge_f32();
+            c.g[A0][0] = high64(&mut r) | gfx as u64;
+            c.g[A1][0] = high64(&mut r) | pos as u64;
+        });
     }
 
     // --- PS2GraphicsMan_SetFogMode. -----------------------------------------------------------
     // Branches: mode whole 64-bit 0, 1, 2, negative (< 2), other >= 2, high-half noncanonical; all
     // three write-order paths.
-    fn old_set_fog_mode(c: &mut Cpu) {
-        ssx3_ee::s12::f_00377950__generated(c);
-    }
 
     fn new_set_fog_mode(c: &mut Cpu) {
         a_ps2_graphics_man_set_fog_mode(c);
@@ -2462,7 +2303,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_fog_mode_boundary() {
         fakes::boundary_mapped(
-            old_set_fog_mode,
             new_set_fog_mode,
             72,
             &|c, seed| {
@@ -2493,7 +2333,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_fog_params_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_003779e0__generated,
             a_ps2_graphics_man_set_fog_params,
             64,
             &|c, seed| {
@@ -2514,10 +2353,6 @@ mod tests {
     // Branches: flags bit 0x40000000 clear (return e) vs set; e == 0 (return 0); IsValid result
     // zero/nonzero (whole compare) including high-only nonzero; dtor path with a1=3; unwinding of
     // allocator, ctor, IsValid and dtor; whole a0..a3/t0 forwarding (ctor t0 journaled).
-    fn old_create_grid_mesh(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037a540__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_create_grid_mesh(c: &mut Cpu) {
         a_ps2_graphics_man_create_grid_mesh(c);
@@ -2526,68 +2361,63 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_create_grid_mesh_boundary() {
-        fakes::boundary(
-            old_create_grid_mesh,
-            new_create_grid_mesh,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_a540);
-                let e_full = if seed % 9 == 0 {
-                    0
-                } else {
-                    high64(&mut r) | OBJ2 as u64
-                };
-                let obj_full = full64(&mut r);
-                c.bus.write64(CFG_ALLOC_RET, obj_full);
-                c.bus.write32(CFG_ALLOC_UNWIND, (seed % 17 == 0) as u32);
-                c.bus.write64(CFG_CTOR_RET, e_full);
-                c.bus.write32(CFG_GRID_CTOR_UNWIND, (seed % 19 == 0) as u32);
-                fill(c, &mut r, OBJ2, 0x100 / 4);
-                c.bus.write32(OBJ2 + GRID_MESH_VT, VT);
-                let delta_valid: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                let delta_dtor: i16 = match (seed / 2) % 5 {
-                    0 => 0,
-                    1 => -16,
-                    2 => 16,
-                    3 => 0x7fff,
-                    _ => i16::MIN,
-                };
-                c.bus.write16(VT + GRID_SLOT_IS_VALID, delta_valid as u16);
-                c.bus.write32(VT + GRID_SLOT_IS_VALID + 4, 0x0039_6108);
-                c.bus.write16(VT + GRID_SLOT_DTOR, delta_dtor as u16);
-                c.bus.write32(VT + GRID_SLOT_DTOR + 4, 0x0038_5290);
-                let valid = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_0000_0000,
-                    3 => high64(&mut r),
-                    4 => high64(&mut r) | 0,
-                    _ => full64(&mut r),
-                };
-                c.bus.write64(CFG_VALID_RET, valid);
-                c.bus.write32(CFG_VALID_UNWIND, (seed % 23 == 0) as u32);
-                c.bus.write32(CFG_DTOR_UNWIND, (seed % 29 == 0) as u32);
-                let flags = match seed % 8 {
-                    0 => 0,
-                    1 => 0x4000_0000,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    4 => high64(&mut r) | 0x4000_0000,
-                    5 => high64(&mut r),
-                    6 => high64(&mut r) | 0x4000_0000,
-                    _ => full64(&mut r),
-                };
-                c.g[A0][0] = high64(&mut r) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = flags;
-            },
-        );
+        fakes::boundary(new_create_grid_mesh, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_a540);
+            let e_full = if seed % 9 == 0 {
+                0
+            } else {
+                high64(&mut r) | OBJ2 as u64
+            };
+            let obj_full = full64(&mut r);
+            c.bus.write64(CFG_ALLOC_RET, obj_full);
+            c.bus.write32(CFG_ALLOC_UNWIND, (seed % 17 == 0) as u32);
+            c.bus.write64(CFG_CTOR_RET, e_full);
+            c.bus.write32(CFG_GRID_CTOR_UNWIND, (seed % 19 == 0) as u32);
+            fill(c, &mut r, OBJ2, 0x100 / 4);
+            c.bus.write32(OBJ2 + GRID_MESH_VT, VT);
+            let delta_valid: i16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            let delta_dtor: i16 = match (seed / 2) % 5 {
+                0 => 0,
+                1 => -16,
+                2 => 16,
+                3 => 0x7fff,
+                _ => i16::MIN,
+            };
+            c.bus.write16(VT + GRID_SLOT_IS_VALID, delta_valid as u16);
+            c.bus.write32(VT + GRID_SLOT_IS_VALID + 4, 0x0039_6108);
+            c.bus.write16(VT + GRID_SLOT_DTOR, delta_dtor as u16);
+            c.bus.write32(VT + GRID_SLOT_DTOR + 4, 0x0038_5290);
+            let valid = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_0000_0000,
+                3 => high64(&mut r),
+                4 => high64(&mut r) | 0,
+                _ => full64(&mut r),
+            };
+            c.bus.write64(CFG_VALID_RET, valid);
+            c.bus.write32(CFG_VALID_UNWIND, (seed % 23 == 0) as u32);
+            c.bus.write32(CFG_DTOR_UNWIND, (seed % 29 == 0) as u32);
+            let flags = match seed % 8 {
+                0 => 0,
+                1 => 0x4000_0000,
+                2 => 0x8000_0000,
+                3 => 0xffff_ffff,
+                4 => high64(&mut r) | 0x4000_0000,
+                5 => high64(&mut r),
+                6 => high64(&mut r) | 0x4000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = high64(&mut r) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = flags;
+        });
     }
 }

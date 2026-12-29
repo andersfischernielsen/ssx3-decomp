@@ -607,7 +607,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -718,10 +718,6 @@ mod tests {
         c.bus.write128(a, v);
     }
 
-    fn old_speed(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120378__generated(c);
-    }
-
     fn new_speed(c: &mut Cpu) {
         a_rider_update_speed_anims(c);
     }
@@ -742,7 +738,6 @@ mod tests {
     #[test]
     fn rider_update_speed_anims_boundary() {
         fakes::boundary_mapped(
-            old_speed,
             new_speed,
             1600,
             &|c, seed| {
@@ -868,10 +863,6 @@ mod tests {
         );
     }
 
-    fn old_leg(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120d90__generated(c);
-    }
-
     fn new_leg(c: &mut Cpu) {
         a_rider_update_leg_ik_blend(c);
     }
@@ -900,7 +891,6 @@ mod tests {
     #[test]
     fn rider_update_leg_ik_blend_boundary() {
         fakes::boundary_mapped(
-            old_leg,
             new_leg,
             1200,
             &|c, seed| {
@@ -974,10 +964,6 @@ mod tests {
         }
     }
 
-    fn old_overlaps(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120e50__generated(c);
-    }
-
     fn new_overlaps(c: &mut Cpu) {
         a_rider_refresh_overlaps(c);
     }
@@ -1031,7 +1017,6 @@ mod tests {
     #[test]
     fn rider_refresh_overlaps_boundary() {
         fakes::boundary_mapped(
-            old_overlaps,
             new_overlaps,
             80,
             &|c, seed| {

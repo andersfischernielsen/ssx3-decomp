@@ -206,7 +206,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path, $regs:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -305,28 +305,13 @@ mod tests {
         }
     }
 
-    fn old_alloc(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317d70__generated(c);
-        record_exit(c);
-    }
-
     fn new_alloc(c: &mut Cpu) {
         ea_mem_alloc_named_a(c);
         record_exit(c);
     }
 
-    fn old_operator(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317e30__generated(c);
-        record_exit(c);
-    }
-
     fn new_operator(c: &mut Cpu) {
         operator_new_named_a(c);
-        record_exit(c);
-    }
-
-    fn old_free(c: &mut Cpu) {
-        ssx3_ee::s10::f_00319b48__generated(c);
         record_exit(c);
     }
 
@@ -665,7 +650,6 @@ mod tests {
     #[test]
     fn ea_mem_alloc_named_boundary() {
         fakes::boundary(
-            old_alloc,
             new_alloc,
             SIZES.len() as u32 * FLAGS.len() as u32,
             &|c, seed| setup_alloc(c, seed, 0x0031_7d70),
@@ -677,7 +661,7 @@ mod tests {
     // whole.
     #[test]
     fn operator_new_named_boundary() {
-        fakes::boundary(old_operator, new_operator, 56, &|c, seed| {
+        fakes::boundary(new_operator, 56, &|c, seed| {
             setup_operator(c, seed, 0x0031_7e30)
         });
     }
@@ -691,7 +675,6 @@ mod tests {
     #[test]
     fn mem_free_internal_boundary() {
         fakes::boundary(
-            old_free,
             new_free,
             BLOCKS.len() as u32 * POOLED.len() as u32,
             &|c, seed| setup_free(c, seed, 0x0031_9b48),

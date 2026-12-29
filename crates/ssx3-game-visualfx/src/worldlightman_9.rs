@@ -430,7 +430,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -470,7 +469,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -503,11 +502,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -528,7 +523,6 @@ mod tests {
     #[test]
     fn cboard_wake_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7ab8__generated,
             a_cboard_wake_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7ab8),
@@ -541,7 +535,6 @@ mod tests {
     #[test]
     fn cboard_spark_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7ae0__generated,
             a_cboard_spark_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7ae0),
@@ -554,7 +547,6 @@ mod tests {
     #[test]
     fn cboard_trail_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7b08__generated,
             a_cboard_trail_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7b08),
@@ -567,7 +559,6 @@ mod tests {
     #[test]
     fn cang_er_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7b30__generated,
             a_cang_er_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7b30),
@@ -580,7 +571,6 @@ mod tests {
     #[test]
     fn cplayer_pulse_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7b58__generated,
             a_cplayer_pulse_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7b58),
@@ -593,7 +583,6 @@ mod tests {
     #[test]
     fn cair_streamer_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7b80__generated,
             a_cair_streamer_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7b80),
@@ -602,18 +591,12 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_vfx_avalanche_ctor,
-        new_vfx_avalanche_ctor,
-        ssx3_ee::s09::f_002f7c38__generated,
-        a_vfx_avalanche_ctor
-    );
+    pair_u64!(new_vfx_avalanche_ctor, a_vfx_avalanche_ctor);
 
     /// The v-table word is stored before `Init`, and the whole incoming `self` returns.
     #[test]
     fn vfx_avalanche_ctor_boundary() {
         fakes::boundary_mapped(
-            old_vfx_avalanche_ctor,
             new_vfx_avalanche_ctor,
             48,
             &|c, seed| {
@@ -632,7 +615,6 @@ mod tests {
     #[test]
     fn c_speed_boost_streamer_fx_reset_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7ea8__generated,
             a_c_speed_boost_streamer_fx_reset_thunk,
             32,
             &|c, seed| thunk_setup(c, seed, 0x002f_7ea8),
@@ -642,9 +624,7 @@ mod tests {
     }
 
     pair_u64!(
-        old_transition_effect_fade_ctor,
         new_transition_effect_fade_ctor,
-        ssx3_ee::s09::f_002f8060__generated,
         a_transition_effect_fade_ctor
     );
 
@@ -653,7 +633,6 @@ mod tests {
     #[test]
     fn transition_effect_fade_ctor_boundary() {
         fakes::boundary_mapped(
-            old_transition_effect_fade_ctor,
             new_transition_effect_fade_ctor,
             64,
             &|c, seed| {
@@ -681,7 +660,6 @@ mod tests {
     #[test]
     fn c_cut_scene_transition_man_dtor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f81b8__generated,
             a_c_cut_scene_transition_man_dtor,
             48,
             &|c, seed| {
@@ -710,7 +688,6 @@ mod tests {
     #[test]
     fn visual_effects_man_global_ctors_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f8370__generated,
             a_visual_effects_man_global_ctors,
             16,
             &|c, seed| {
@@ -725,7 +702,6 @@ mod tests {
     #[test]
     fn visual_effects_man_global_dtors_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f8390__generated,
             a_visual_effects_man_global_dtors,
             16,
             &|c, seed| {
@@ -741,7 +717,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_static_init1_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f9040__generated,
             a_attached_emitter_type_data_static_init1,
             64,
             &|c, seed| {
@@ -771,7 +746,6 @@ mod tests {
     #[test]
     fn attached_emitter_type_data_global_ctors1_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f9818__generated,
             a_attached_emitter_type_data_global_ctors1,
             16,
             &|c, seed| {

@@ -1361,15 +1361,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` with a zeroed stack window, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1403,7 +1396,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$m::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = next(c, CNT);
                 answer(c, 0x0080_0000 + (fakes::mix(n as u64 + 77) & 0x3fff0) as u32);
@@ -1446,7 +1439,7 @@ mod tests {
         ($(($name:ident, $gen:ident, $n:ident, $scr:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = next(c, $n);
                 let v = c.bus.read32($scr + 4 * (n % 16));
@@ -1477,7 +1470,7 @@ mod tests {
         ($(($name:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let page = c.g[A0][0] as u32;
                 let v = c.bus.read32(SEL_AFTER);
@@ -1498,7 +1491,7 @@ mod tests {
         ($(($name:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s09::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = next(c, AX_N);
                 c.f[0] = c.bus.read32(AX_SCR + 4 * (n % 16));
@@ -1547,7 +1540,7 @@ mod tests {
     /// `RenderTriStrip` stand-in: logs the four vertices (`a2`).
     fn f_tri(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_tri), ssx3_ee::s09::f_002d39f8__generated);
+            return fall_back(c, prev_cell(f_tri));
         }
         let v = c.g[A2][0] as u32;
         let words = vertex_words(4, true);
@@ -1558,7 +1551,7 @@ mod tests {
     /// The line draw stand-in: logs the two vertices (`a2`).
     fn f_line(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_line), ssx3_ee::s09::f_002cd3f0__generated);
+            return fall_back(c, prev_cell(f_line));
         }
         let v = c.g[A2][0] as u32;
         let words = vertex_words(2, false);
@@ -1570,7 +1563,7 @@ mod tests {
     /// set (it does not write the rest).
     fn f_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_quad), ssx3_ee::s09::f_002cb350__generated);
+            return fall_back(c, prev_cell(f_quad));
         }
         let (v, r, t) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         snapshot(c, 0x7175_6431, r, &[0, 4, 8, 0xc]);
@@ -1589,11 +1582,11 @@ mod tests {
     macro_rules! slots {
         ($(($m:ident, $slot:ident, $f:ident)),* $(,)?) => {
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(u32, fn(&mut Cpu))> = vec![
-                    $((ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $f as fn(&mut Cpu))),*
+                let slots: Vec<(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize)> = vec![
+                    $((ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $f as fn(&mut Cpu), prev_cell($f))),*
                 ];
-                for (slot, f) in slots {
-                    hook(slot, f, prev_cell(f));
+                for (slot, f, prev) in slots {
+                    hook(slot, f, prev);
                 }
                 c.bus.write32(GATE, MAGIC);
             }
@@ -1721,9 +1714,8 @@ mod tests {
 
     #[test]
     fn group_item_remove_item_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cf928__generated);
         store_v0!(t, a_group_item_remove_item);
-        run(o, t, 0x002c_f928, SEEDS, &|c, r, _| {
+        run(t, 0x002c_f928, SEEDS, &|c, r, _| {
             group(c, r, 3);
             let i = r.next_u32();
             args(c, &[ITEM, i]);
@@ -1733,9 +1725,8 @@ mod tests {
     /// With and without a header (zero or not).
     #[test]
     fn group_item_reset_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cf948__generated);
         store_v0!(t, a_group_item_reset);
-        run(o, t, 0x002c_f948, SEEDS, &|c, r, _| {
+        run(t, 0x002c_f948, SEEDS, &|c, r, _| {
             group(c, r, 3);
             let h = pick(r, &[0, OTHER, 0x1234]);
             put32(c, ITEM + GI_HEADER, h);
@@ -1746,9 +1737,8 @@ mod tests {
     /// The old header at each position of the page, absent, header zero, and an empty page.
     #[test]
     fn group_item_set_header_item_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cf988__generated);
         store_v0!(t, a_group_item_set_header_item);
-        run(o, t, 0x002c_f988, SEEDS, &|c, r, _| {
+        run(t, 0x002c_f988, SEEDS, &|c, r, _| {
             let n = r.next_u32() % 5;
             group(c, r, n);
             let h = match r.next_u32() % 4 {
@@ -1768,9 +1758,8 @@ mod tests {
     /// equal), a locked group or not, other keys.
     #[test]
     fn group_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cfa08__generated);
         store_v0!(t, a_group_item_handle_input);
-        run(o, t, 0x002c_fa08, SEEDS * 3, &|c, r, _| {
+        run(t, 0x002c_fa08, SEEDS * 3, &|c, r, _| {
             let n = 1 + r.next_u32() % 6;
             group(c, r, n);
             script(c, r, DIS_SCR, &[0, 0, 1]);
@@ -1783,9 +1772,8 @@ mod tests {
 
     #[test]
     fn group_item_v09_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cfaf8__generated);
         store_v0!(t, a_group_item_v09);
-        run(o, t, 0x002c_faf8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_faf8, SEEDS, &|c, r, _| {
             world(c, r);
             // `*this` is the owner (the page).
             put32(c, ITEM, PAGE);
@@ -1796,9 +1784,8 @@ mod tests {
 
     #[test]
     fn group_item_on_blur_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cfef8__generated);
         store_v0!(t, a_group_item_on_blur);
-        run(o, t, 0x002c_fef8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_fef8, SEEDS, &|c, r, _| {
             group(c, r, 2);
             args(c, &[ITEM]);
         });
@@ -1808,9 +1795,8 @@ mod tests {
 
     #[test]
     fn color_swatch_item_is_selectable_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cff80__generated);
         store_v0!(t, a_color_swatch_item_is_selectable);
-        run(o, t, 0x002c_ff80, SEEDS / 5, &|c, r, _| {
+        run(t, 0x002c_ff80, SEEDS / 5, &|c, r, _| {
             fill(c, r, ITEM, 4);
             args(c, &[ITEM]);
         });
@@ -1820,9 +1806,8 @@ mod tests {
     /// vertices handed to `RenderTriStrip` are logged.
     #[test]
     fn color_swatch_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0008__generated);
         store_v0!(t, a_color_swatch_item_draw);
-        run(o, t, 0x002d_0008, SEEDS, &|c, r, _| {
+        run(t, 0x002d_0008, SEEDS, &|c, r, _| {
             world(c, r);
             put32(c, ITEM + SW_COLOR, COLOR);
             put32(c, ITEM + SW_TEXT, 0x4444);
@@ -1856,9 +1841,8 @@ mod tests {
     /// and the adjust pointer are random.
     #[test]
     fn color_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d02b0__generated);
         store_v0!(t, a_color_item_ctor);
-        run(o, t, 0x002d_02b0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_02b0, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM, 8);
             let (name, title, adjust) = (r.next_u32(), r.next_u32(), r.next_u32());
@@ -1868,9 +1852,8 @@ mod tests {
 
     #[test]
     fn color_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d03d0__generated);
         store_v0!(t, a_color_item_handle_input);
-        run(o, t, 0x002d_03d0, SEEDS / 3, &|c, r, _| {
+        run(t, 0x002d_03d0, SEEDS / 3, &|c, r, _| {
             world(c, r);
             args(c, &[ITEM]);
         });
@@ -1880,9 +1863,8 @@ mod tests {
 
     #[test]
     fn vector_label_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d03f0__generated);
         store_v0!(t, a_vector_label_item_ctor);
-        run(o, t, 0x002d_03f0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_03f0, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM, 8);
             let (caption, vector) = (r.next_u32(), r.next_u32());
@@ -1892,9 +1874,8 @@ mod tests {
 
     #[test]
     fn vector_label_item_is_selectable_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0448__generated);
         store_v0!(t, a_vector_label_item_is_selectable);
-        run(o, t, 0x002d_0448, SEEDS / 5, &|c, r, _| {
+        run(t, 0x002d_0448, SEEDS / 5, &|c, r, _| {
             fill(c, r, ITEM, 4);
             args(c, &[ITEM]);
         });
@@ -1903,9 +1884,8 @@ mod tests {
     /// The bounds come in `f12` / `f13` (random floats); the three editors get them each time.
     #[test]
     fn vector_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d05a8__generated);
         store_v0!(t, a_vector_item_ctor);
-        run(o, t, 0x002d_05a8, SEEDS, &|c, r, _| {
+        run(t, 0x002d_05a8, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM + 0x5a0, 0x40);
             let (name, values, caption) = (r.next_u32(), r.next_u32() & !3, r.next_u32());
@@ -1919,9 +1899,8 @@ mod tests {
     /// length zero (all values zero with zero offsets) and of ordinary floats.
     #[test]
     fn vector_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d06e8__generated);
         store_v0!(t, a_vector_item_handle_input);
-        run(o, t, 0x002d_06e8, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002d_06e8, SEEDS * 2, &|c, r, _| {
             world(c, r);
             let flag = pick(r, &[0, 1, 1, 1, 5]);
             put32(c, ITEM + VI_NORMALIZE, flag);
@@ -1948,9 +1927,8 @@ mod tests {
     /// arguments random.
     #[test]
     fn point2d_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0808__generated);
         store_v0!(t, a_point2d_item_ctor);
-        run(o, t, 0x002d_0808, SEEDS, &|c, r, _| {
+        run(t, 0x002d_0808, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM, 0x20);
             fill(c, r, POINTS, 8);
@@ -1994,9 +1972,8 @@ mod tests {
     /// (the key codes, the lock answers and the axes are scripted per call).
     #[test]
     fn point2d_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0908__generated);
         store_v0!(t, a_point2d_item_handle_input);
-        run(o, t, 0x002d_0908, SEEDS * 3, &|c, r, _| {
+        run(t, 0x002d_0908, SEEDS * 3, &|c, r, _| {
             let n = 1 + r.next_u32() % 5;
             graph(c, r, n);
             script(c, r, DIS_SCR, &[0, 0, 0, 0, 0, 1]);
@@ -2020,9 +1997,8 @@ mod tests {
     /// windows handed to the callees go to the snapshot log.
     #[test]
     fn point2d_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0ef8__generated);
         store_v0!(t, a_point2d_item_draw);
-        run(o, t, 0x002d_0ef8, SEEDS * 3, &|c, r, _| {
+        run(t, 0x002d_0ef8, SEEDS * 3, &|c, r, _| {
             let n = 1 + r.next_u32() % 5;
             graph(c, r, n);
             script(c, r, SEL_SCR, &[ITEM, ITEM, 0x1111]);
@@ -2054,9 +2030,8 @@ mod tests {
 
     #[test]
     fn message_page_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1740__generated);
         store_v0!(t, a_message_page_ctor);
-        run(o, t, 0x002d_1740, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1740, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM, 8);
             args(c, &[ITEM]);
@@ -2065,9 +2040,8 @@ mod tests {
 
     #[test]
     fn message_page_ctor_2_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d17f0__generated);
         store_v0!(t, a_message_page_ctor_2);
-        run(o, t, 0x002d_17f0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_17f0, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, ITEM, 8);
             let (name, flag) = (r.next_u32(), r.next_u32());
@@ -2077,9 +2051,8 @@ mod tests {
 
     #[test]
     fn world_create_dead_node_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1cc0__generated);
         store_v0!(t, a_world_create_dead_node);
-        run(o, t, 0x002d_1cc0, SEEDS / 3, &|c, r, _| {
+        run(t, 0x002d_1cc0, SEEDS / 3, &|c, r, _| {
             world(c, r);
             let a: Vec<u32> = (0..4).map(|_| r.next_u32()).collect();
             args(c, &[a[0], a[1], a[2], a[3]]);

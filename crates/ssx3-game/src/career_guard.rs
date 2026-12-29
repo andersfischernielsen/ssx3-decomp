@@ -381,23 +381,14 @@ mod fixture {
 pub(crate) mod tests {
     use std::cell::Cell;
 
-    use ssx3_ee::s01;
-
     use super::fixture::{OC444_OBJ, OC444_OBJ2, oc444_env};
     use super::*;
-    use crate::difftest::{SP, fresh, run_generated};
+    use crate::difftest::{SP, fresh};
 
     thread_local! {
         /// Forces `guarded()` on this thread (the process-wide state belongs to
         /// the other tests).
         pub(crate) static FORCE: Cell<Option<bool>> = const { Cell::new(None) };
-    }
-
-    /// Career memory: the two profiles and the score tables.
-    const CAREER: [(u32, u32); 2] = [(0x4a_6ca8, 2 * 0x9b50), (0x53_5c18, 0xa28)];
-
-    fn in_career(a: u32) -> bool {
-        CAREER.iter().any(|(s, n)| (*s..*s + *n).contains(&a))
     }
 
     /// Addresses whose byte differs, the stack frame of the call left out.
@@ -427,104 +418,44 @@ pub(crate) mod tests {
         c
     }
 
-    /// The guarded `SubmitRaceResult` leaves the career alone, and keeps what
-    /// the results screen reads; the original (the control) does write it.
+    /// The guarded `SubmitRaceResult` writes only inside the score object and
+    /// returns to its caller.
     #[test]
     fn a_plugin_event_keeps_its_race_result_out_of_the_career() {
+        use crate::difftest::vectors::{Digest, check_outcome};
         let args = |c: &mut Cpu, r: &mut crate::difftest::Rng, seed: u32| {
             c.g[A0][0] = OC444_OBJ as u64;
             c.g[A1][0] = (r.next_u32() % 4) as u64;
             c.g[A2][0] = (OC444_OBJ2 + 4 * (seed % 2)) as u64;
             c.g[A3][0] = [1u64, 59, 600, 5000][seed as usize % 4];
         };
-        // Without the oracle (replay, record) the guarded side runs alone: what it writes (the
-        // bytes it changed, all inside the score object) and where it returns are its outcome.
-        // The live run compared the copied stats with the original's and saw the control.
-        if crate::difftest::vectors::replay() {
-            use crate::difftest::vectors::{Digest, check_outcome};
-            for seed in 0..60 {
-                let mut hook = machine(seed, 0x15_4ab8, &args);
-                let before = hook.bus.ram.clone();
-                FORCE.with(|f| f.set(Some(true)));
-                submit_race_result(&mut hook);
-                FORCE.with(|f| f.set(None));
-                let hook_changes = changed(&before, &hook);
-                assert!(
-                    hook_changes
-                        .iter()
-                        .all(|a| (OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a)),
-                    "seed {seed}: the guard wrote outside the score object: {hook_changes:x?}"
-                );
-                assert_eq!(
-                    hook.pc,
-                    crate::difftest::RA,
-                    "seed {seed}: returns to the caller"
-                );
-                let mut d = Digest::default();
-                for &a in &hook_changes {
-                    d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
-                }
-                d.u64(hook.pc as u64);
-                check_outcome(seed, &d);
-            }
-            return;
-        }
-        let (mut original_wrote, mut kept_stats) = (0, 0);
+        // What it writes (the bytes it changed, all inside the score object) and where it
+        // returns are its outcome.
         for seed in 0..60 {
-            let mut orig = machine(seed, 0x15_4ab8, &args);
-            let before = orig.bus.ram.clone();
-            FORCE.with(|f| f.set(Some(false)));
-            run_generated(&mut orig, s01::f_00154ab8__generated);
             let mut hook = machine(seed, 0x15_4ab8, &args);
+            let before = hook.bus.ram.clone();
             FORCE.with(|f| f.set(Some(true)));
             submit_race_result(&mut hook);
             FORCE.with(|f| f.set(None));
-            let orig_changes = changed(&before, &orig);
             let hook_changes = changed(&before, &hook);
-            if orig_changes.iter().any(|a| in_career(*a)) {
-                original_wrote += 1;
-            }
             assert!(
                 hook_changes
                     .iter()
                     .all(|a| (OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a)),
-                "seed {seed}: the guard wrote outside the score object: {:x?}",
-                hook_changes
-                    .iter()
-                    .filter(|a| !(OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a))
-                    .collect::<Vec<_>>()
+                "seed {seed}: the guard wrote outside the score object: {hook_changes:x?}"
             );
-            // The stats the results screen reads are what the game copies.
-            let slot = |c: &Cpu, p: u32| {
-                (0..0xac)
-                    .map(|i| c.bus.ram[(OC444_OBJ + 0x20 + p * 0xb0 + i) as usize])
-                    .collect::<Vec<_>>()
-            };
-            for p in 0..2 {
-                if orig.bus.read32(OC444_OBJ + 0x20 + p * 0xb0 + 0xac) == u32::MAX
-                    && slot(&orig, p) != slot(&before_cpu(&before), p)
-                {
-                    assert_eq!(slot(&orig, p), slot(&hook, p), "seed {seed}: slot {p}");
-                    kept_stats += 1;
-                }
-            }
             assert_eq!(
                 hook.pc,
                 crate::difftest::RA,
                 "seed {seed}: returns to the caller"
             );
+            let mut d = Digest::default();
+            for &a in &hook_changes {
+                d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
+            }
+            d.u64(hook.pc as u64);
+            check_outcome(seed, &d);
         }
-        assert!(
-            original_wrote > 0,
-            "the control: the original never wrote the career"
-        );
-        assert!(kept_stats > 0, "the stats copy was never exercised");
-    }
-
-    fn before_cpu(ram: &[u8]) -> Box<Cpu> {
-        let mut c = fresh();
-        c.bus.ram.copy_from_slice(ram);
-        c
     }
 
     /// The score object of the placement test, outside the window fake calls
@@ -532,38 +463,11 @@ pub(crate) mod tests {
     /// `fakes::fake_call`), so no fake-returned interface aliases it.
     const PLACEMENT_SELF: u32 = crate::difftest::DATA + 0xc_0000;
 
-    /// `cBE_getBE` (`BELibrary_GetInstance`): the original's first call after
-    /// it stores the place (return address 0x154f54), and a call most of its
-    /// later callees make.
-    const GET_BE: u32 = 0x0014_dc80;
-    const AFTER_STORE: u32 = 0x0015_4f54;
-
-    thread_local! {
-        /// The place words [`watch_get_be`] reads while the original runs.
-        static WATCH: Cell<Option<[u32; 2]>> = const { Cell::new(None) };
-        /// Per `cBE_getBE` call: its return address and the place words then.
-        static SEEN: std::cell::RefCell<Vec<(u32, [u32; 2])>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
-
-    /// Chained onto `cBE_getBE`: with [`WATCH`] set (only this thread, only
-    /// while the original runs) it notes the place words, then runs the port.
-    fn watch_get_be(c: &mut Cpu) {
-        if let Some(at) = WATCH.with(|w| w.get()) {
-            let v = at.map(|a| c.bus.read32(a));
-            SEEN.with(|s| s.borrow_mut().push((c.g[RA][0] as u32, v)));
-        }
-        crate::difftest::fakes::fall_back(
-            c,
-            crate::difftest::fakes::prev_cell(watch_get_be),
-            |_| panic!("cBE_getBE ({GET_BE:#x}) has no port in its slot"),
-        )
-    }
-
     /// The guarded `SubmitPlacement` stores the place for the results screen
-    /// and nothing else; the original does more (the control).
+    /// and nothing else.
     #[test]
     fn a_plugin_event_keeps_its_placement_out_of_the_career() {
+        use crate::difftest::vectors::{Digest, check_outcome};
         let args = |c: &mut Cpu, r: &mut crate::difftest::Rng, seed: u32| {
             c.g[A0][0] = PLACEMENT_SELF as u64;
             c.g[A1][0] = (r.next_u32() % 4) as u64;
@@ -572,101 +476,24 @@ pub(crate) mod tests {
         };
         let place_words = |p: u32| PLACEMENT_SELF + 0x20 + p * 0xb0 + 0xac;
         let in_place = |a: &u32| (0..2).any(|p| (place_words(p)..place_words(p) + 4).contains(a));
-        // Without the oracle (replay, record) the guarded side runs alone: the
-        // bytes it changed (only place words) and where it returns are its
-        // outcome. The live run compared the stored place with the original's
-        // and saw the control.
-        if crate::difftest::vectors::replay() {
-            use crate::difftest::vectors::{Digest, check_outcome};
-            for seed in 0..60 {
-                let mut hook = machine(seed, 0x15_4ee8, &args);
-                let before = hook.bus.ram.clone();
-                FORCE.with(|f| f.set(Some(true)));
-                submit_placement(&mut hook);
-                FORCE.with(|f| f.set(None));
-                let hook_changes = changed(&before, &hook);
-                for a in &hook_changes {
-                    assert!(in_place(a), "seed {seed}: the guard wrote {a:#x}");
-                }
-                let mut d = Digest::default();
-                for &a in &hook_changes {
-                    d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
-                }
-                d.u64(hook.pc as u64);
-                check_outcome(seed, &d);
-            }
-            return;
-        }
-        // The original is compared by what it stores as the place, read at its
-        // first call after the store: none of its later callees is given
-        // `self`, but on the fixture's data (fake interfaces, hash-word event
-        // ids) one of them can still scribble on the place word (seed 12).
-        crate::difftest::fakes::hook(
-            0x0014_dc80,
-            watch_get_be,
-            crate::difftest::fakes::prev_cell(watch_get_be),
-        );
-        let mut original_wrote_more = 0;
-        let mut stored = 0;
+        // The bytes it changed (only place words) and where it returns are its outcome.
         for seed in 0..60 {
-            let mut orig = machine(seed, 0x15_4ee8, &args);
-            let before = orig.bus.ram.clone();
-            FORCE.with(|f| f.set(Some(false)));
-            SEEN.with(|s| s.borrow_mut().clear());
-            WATCH.with(|w| w.set(Some([place_words(0), place_words(1)])));
-            run_generated(&mut orig, s01::f_00154ee8__generated);
-            WATCH.with(|w| w.set(None));
-            let seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
-            let last = [place_words(0), place_words(1)].map(|a| orig.bus.read32(a));
-            // No call: the rider has no profile slot and nothing was stored.
-            let at_store = match seen.first() {
-                Some(&(ra, v)) => {
-                    assert_eq!(ra, AFTER_STORE, "seed {seed}: the first cBE_getBE call");
-                    v
-                }
-                None => last,
-            };
-            if at_store != last {
-                let by = seen.iter().position(|(_, v)| *v != at_store);
-                let between = by.map(|i| (seen[i - 1].0, seen[i].0));
-                eprintln!(
-                    "seed {seed}: the original's later callees changed the place words \
-                     {at_store:x?} to {last:x?} (between the cBE_getBE calls returning to \
-                     {between:x?}; None: after the last one)"
-                );
-            }
             let mut hook = machine(seed, 0x15_4ee8, &args);
+            let before = hook.bus.ram.clone();
             FORCE.with(|f| f.set(Some(true)));
             submit_placement(&mut hook);
             FORCE.with(|f| f.set(None));
-            let orig_changes = changed(&before, &orig);
             let hook_changes = changed(&before, &hook);
-            if orig_changes.iter().any(|a| !in_place(a)) {
-                original_wrote_more += 1;
-            }
             for a in &hook_changes {
                 assert!(in_place(a), "seed {seed}: the guard wrote {a:#x}");
             }
-            for p in 0..2 {
-                if hook.bus.read32(place_words(p)) != orig_value(&before, place_words(p)) {
-                    assert_eq!(
-                        hook.bus.read32(place_words(p)),
-                        at_store[p as usize],
-                        "seed {seed}: place {p}"
-                    );
-                    stored += 1;
-                }
+            let mut d = Digest::default();
+            for &a in &hook_changes {
+                d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
             }
+            d.u64(hook.pc as u64);
+            check_outcome(seed, &d);
         }
-        assert!(
-            original_wrote_more > 0,
-            "the control: the original never wrote more than the place"
-        );
-        assert!(stored > 0);
-    }
-
-    fn orig_value(ram: &[u8], a: u32) -> u32 {
-        u32::from_le_bytes(ram[a as usize..a as usize + 4].try_into().unwrap())
     }
 
     #[test]

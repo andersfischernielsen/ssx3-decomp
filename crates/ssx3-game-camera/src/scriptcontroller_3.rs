@@ -581,15 +581,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then
     /// `fix`; the gated fakes answer deterministically for this machine.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -615,7 +608,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -744,9 +737,8 @@ mod tests {
     /// Branches reached: none (straight-line). Unreached: none.
     #[test]
     fn subject_script_camera_algo_get_view_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_0016a868__generated);
         store_v0!(typed, a_subject_script_camera_get_view);
-        run(old, typed, 0x0016_a868, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_a868, SEEDS, &|c, r, _| {
             view_fixture(c, r);
         });
     }
@@ -756,9 +748,8 @@ mod tests {
     /// Branches reached: none (straight-line). Unreached: none.
     #[test]
     fn algorithmic_script_camera_algo_ctor_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_0016ad38__generated);
         store_v0!(typed, a_algorithmic_script_camera_algo_ctor);
-        run(old, typed, 0x0016_ad38, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_ad38, SEEDS, &|c, r, _| {
             rq(c, r, DEFAULT_STATE_QUAD);
             fill(c, r, CTOR_THIS, 0x80 / 4);
             args(c, &[CTOR_THIS]);
@@ -771,7 +762,6 @@ mod tests {
     #[test]
     fn algorithmic_script_camera_algo_reset_boundary() {
         run(
-            ssx3_ee::s02::f_0016b150__generated,
             a_algorithmic_script_camera_algo_reset,
             0x0016_b150,
             SEEDS,
@@ -791,9 +781,8 @@ mod tests {
     /// Branches reached: none (straight-line). Unreached: none.
     #[test]
     fn algorithmic_script_camera_algo_get_view_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_0016b7b8__generated);
         store_v0!(typed, a_algorithmic_script_camera_get_view);
-        run(old, typed, 0x0016_b7b8, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_b7b8, SEEDS, &|c, r, _| {
             view_fixture(c, r);
         });
     }
@@ -803,7 +792,6 @@ mod tests {
     #[test]
     fn camera_trigger_list_dtor_boundary() {
         run(
-            ssx3_ee::s02::f_0016bef8__generated,
             a_camera_trigger_list_dtor,
             0x0016_bef8,
             SEEDS,
@@ -821,9 +809,8 @@ mod tests {
     /// real `gp - off` locations. Unreached: none.
     #[test]
     fn math_wrap_angle_clamp_half_pi_boundary() {
-        store_f0!(old, ssx3_ee::s02::f_0016bd30__generated);
         store_f0!(typed, a_math_wrap_angle_clamp_half_pi);
-        run(old, typed, 0x0016_bd30, SEEDS, &|c, r, seed| {
+        run(typed, 0x0016_bd30, SEEDS, &|c, r, seed| {
             let (scale, input) = match seed % 4 {
                 0 => (4.0f32, 0.25f32),
                 1 => (4.0, -0.25),
@@ -852,7 +839,6 @@ mod tests {
     #[test]
     fn script_cam_controller_update_boundary() {
         run(
-            ssx3_ee::s02::f_00169368__generated,
             a_script_cam_controller_update,
             0x0016_9368,
             SEEDS,

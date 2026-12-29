@@ -3267,7 +3267,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -3587,11 +3587,7 @@ mod tests {
         if target == STRCAT {
             // Text work the typed side still does through the call: the real body (the slot's
             // port, so the typed side runs no generated code in replay), compared.
-            fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_004162d0),
-                ee::s15::f_004162d0__generated,
-            );
+            fakes::fall_back(c, fakes::prev_cell(fake_004162d0));
             return;
         }
         if target == UI_TEXT_SET_STRING
@@ -4102,7 +4098,6 @@ mod tests {
             fn $name() {
                 let tweak: fn(&mut Cpu, u32) = $tweak;
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     $seeds,
                     &|c, seed| {
@@ -4120,17 +4115,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    record_return(c);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     record_return(c);
                 }
                 let tweak: fn(&mut Cpu, u32) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {

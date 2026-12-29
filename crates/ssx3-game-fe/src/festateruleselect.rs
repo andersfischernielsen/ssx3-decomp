@@ -1001,7 +1001,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $arity:expr, |$c:ident, $args:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 let $args = record($c, $target, $arity);
                 $body
@@ -1300,7 +1300,7 @@ mod tests {
     /// runs the real producer, folded out of the comparison.
     fn find_value(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(find_value), ee::s13::f_0039a768__generated);
+            return fall_back(c, prev_cell(find_value));
         }
         fakes::fold(c, ee::s13::f_0039a768__generated);
     }
@@ -1634,12 +1634,6 @@ mod tests {
          |$c:ident, $seed:ident| $setup:block) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $returns {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $returns {
@@ -1647,7 +1641,6 @@ mod tests {
                     }
                 }
                 fakes::boundary_mapped(
-                    old,
                     typed,
                     $seeds,
                     &|$c, $seed| {

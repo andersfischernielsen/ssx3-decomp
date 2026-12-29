@@ -461,7 +461,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     let $at = record($c, $target, &[$($argument),*]);
                     let result: Option<u64> = $body;
@@ -607,10 +607,10 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back(c, prev_cell($name));
                     }
                     // The port, on both sides (a replay has no generated code).
-                    fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    fall_back(c, prev_cell($name));
                 }
             )*
 
@@ -633,45 +633,29 @@ mod tests {
 
     fn real_delete_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(real_delete_all),
-                ssx3_ee::s13::f_00397948__generated,
-            );
+            return fall_back(c, prev_cell(real_delete_all));
         }
         let at = record(c, LIST_DELETE_ALL, &[0, 3]);
         let state = (c.g[A0][0] as u32) - STATE_SCREENS;
         snapshot(c, at, state, &[NODE_VTABLE, STATE_SCREENS + LIST_VTABLE]);
-        fall_back(
-            c,
-            prev_cell(real_delete_all),
-            ssx3_ee::s13::f_00397948__generated,
-        );
+        fall_back(c, prev_cell(real_delete_all));
     }
 
     fn real_node_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(real_node_dtor),
-                ssx3_ee::s13::f_003a4868__generated,
-            );
+            return fall_back(c, prev_cell(real_node_dtor));
         }
         let at = record(c, NODE_DTOR, &[0]);
         let node = c.g[A0][0] as u32;
         snapshot(c, at, node, &[NODE_PREV, NODE_NEXT, NODE_VTABLE]);
-        fall_back(
-            c,
-            prev_cell(real_node_dtor),
-            ssx3_ee::s13::f_003a4868__generated,
-        );
+        fall_back(c, prev_cell(real_node_dtor));
     }
 
     fn hash_elf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(hash_elf), ssx3_ee::s10::f_00317618__generated);
+            return fall_back(c, prev_cell(hash_elf));
         }
-        fall_back(c, prev_cell(hash_elf), ssx3_ee::s10::f_00317618__generated);
+        fall_back(c, prev_cell(hash_elf));
     }
 
     fn arm(c: &mut Cpu) {
@@ -691,11 +675,6 @@ mod tests {
         c.bus.write32(ENTRY, entry);
         c.bus.write32(COUNTER, 0);
         r
-    }
-
-    fn old_hash(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317670__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_hash(c: &mut Cpu) {
@@ -731,7 +710,6 @@ mod tests {
     fn str_hash_boundary() {
         for typed in [new_hash as GuestFn, new_hash_bytes] {
             fakes::boundary_mapped(
-                old_hash,
                 typed,
                 48,
                 &|c, seed| {
@@ -755,11 +733,6 @@ mod tests {
         }
     }
 
-    fn old_create_screen(c: &mut Cpu) {
-        ssx3_ee::s13::f_00397cc0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_create_screen(c: &mut Cpu) {
         ui_engine_create_screen_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -769,7 +742,7 @@ mod tests {
     // signed hashes and noncanonical whole-register hashes; wide allocation/owner/results.
     #[test]
     fn ui_engine_create_screen_boundary() {
-        fakes::boundary(old_create_screen, new_create_screen, 64, &|c, seed| {
+        fakes::boundary(new_create_screen, 64, &|c, seed| {
             let mut r = setup(c, seed, 0x0039_7cc0);
             c.bus.write32(ENGINE + ENGINE_BANK, BANK);
             c.bus.write32(BANK + BANK_SCREEN_TABLE, SCREEN_TABLE - BANK);
@@ -798,11 +771,6 @@ mod tests {
         });
     }
 
-    fn old_start_thread(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c870__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_start_thread(c: &mut Cpu) {
         ui_screen_start_thread_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -813,7 +781,7 @@ mod tests {
     // Deletion uses the actual UIThread destructor slot, through the real Destroy/unlink.
     #[test]
     fn ui_screen_start_thread_boundary() {
-        fakes::boundary(old_start_thread, new_start_thread, 48, &|c, seed| {
+        fakes::boundary(new_start_thread, 48, &|c, seed| {
             let mut r = setup(c, seed, 0x0039_c870);
             crate::difftest::elf_image(c);
             // The real vtable's destructor slot (delta 0, the destructor), written here: the
@@ -842,11 +810,6 @@ mod tests {
         });
     }
 
-    fn old_state_ctor(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039e2a0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_state_ctor(c: &mut Cpu) {
         ui_state_ctor_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -856,7 +819,7 @@ mod tests {
     // The list constructor clobbers volatile inputs and the two fields initialized after it.
     #[test]
     fn ui_state_ctor_boundary() {
-        fakes::boundary(old_state_ctor, new_state_ctor, 32, &|c, seed| {
+        fakes::boundary(new_state_ctor, 32, &|c, seed| {
             let mut r = setup(c, seed, 0x0039_e2a0);
             let state = STATE + 0x80 * (seed % 4);
             c.g[A0][0] = wide_pointer(state, seed / 4);
@@ -868,45 +831,40 @@ mod tests {
     // The query mutates the incoming state, which sometimes aliases the current top.
     #[test]
     fn ui_state_mgr_switch_state_boundary() {
-        fakes::boundary(
-            ssx3_ee::s13::f_0039f400__generated,
-            ui_state_mgr_switch_state_a,
-            56,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0039_f400);
-                let case = seed % 7;
-                let controlled = match case {
-                    0 | 1 => 0,
-                    2 => STATE_CAN_BE_COVERED | STATE_COVER_BLOCKED,
-                    3 => STATE_CAN_BE_COVERED,
-                    4 => STATE_CAN_BE_COVERED | 5 << 8,
-                    5 => STATE_CAN_BE_COVERED | 6 << 8,
-                    _ => STATE_CAN_BE_COVERED | 63 << 8,
-                };
-                let top_attributes = (r.next_u32()
-                    & !(STATE_CAN_BE_COVERED | STATE_COVER_BLOCKED | STATE_PHASE_MASK))
-                    | controlled;
-                let state = if seed / 7 % 2 == 0 { STATE } else { TOP };
-                let next_attributes = if state == TOP {
-                    top_attributes
+        fakes::boundary(ui_state_mgr_switch_state_a, 56, &|c, seed| {
+            let mut r = setup(c, seed, 0x0039_f400);
+            let case = seed % 7;
+            let controlled = match case {
+                0 | 1 => 0,
+                2 => STATE_CAN_BE_COVERED | STATE_COVER_BLOCKED,
+                3 => STATE_CAN_BE_COVERED,
+                4 => STATE_CAN_BE_COVERED | 5 << 8,
+                5 => STATE_CAN_BE_COVERED | 6 << 8,
+                _ => STATE_CAN_BE_COVERED | 63 << 8,
+            };
+            let top_attributes = (r.next_u32()
+                & !(STATE_CAN_BE_COVERED | STATE_COVER_BLOCKED | STATE_PHASE_MASK))
+                | controlled;
+            let state = if seed / 7 % 2 == 0 { STATE } else { TOP };
+            let next_attributes = if state == TOP {
+                top_attributes
+            } else {
+                r.next_u32()
+            };
+            c.bus.write32(TOP + STATE_ATTRIBUTES, top_attributes);
+            c.bus.write32(NEXT_ATTRIBUTES, next_attributes);
+            c.bus.write32(PUSHED_STATE, state);
+            c.bus.write64(
+                TOP_RESULT,
+                if case == 0 {
+                    0
                 } else {
-                    r.next_u32()
-                };
-                c.bus.write32(TOP + STATE_ATTRIBUTES, top_attributes);
-                c.bus.write32(NEXT_ATTRIBUTES, next_attributes);
-                c.bus.write32(PUSHED_STATE, state);
-                c.bus.write64(
-                    TOP_RESULT,
-                    if case == 0 {
-                        0
-                    } else {
-                        wide_pointer(TOP, seed / 14)
-                    },
-                );
-                c.g[A0][0] = wide_pointer(STACK, seed / 7);
-                c.g[A0 + 1][0] = wide_pointer(state, seed / 14);
-            },
-        );
+                    wide_pointer(TOP, seed / 14)
+                },
+            );
+            c.g[A0][0] = wide_pointer(STACK, seed / 7);
+            c.g[A0 + 1][0] = wide_pointer(state, seed / 14);
+        });
     }
 
     fn singleton(c: &mut Cpu, object: u32) {
@@ -948,31 +906,26 @@ mod tests {
     // The first virtual destructor changes a3, so later cleanup must retain its live value.
     #[test]
     fn ui_state_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s13::f_0039e390__generated,
-            ui_state_dtor_a,
-            48,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0039_e390);
-                crate::difftest::elf_image(c);
-                // The real vtable's destructor slot (delta 0, the destructor), written here: the
-                // synthetic image has hash words there.
-                c.bus.write16(SCREEN_VTABLE + 8, 0);
-                c.bus.write32(SCREEN_VTABLE + 0xc, SCREEN_DTOR);
-                let state = STATE + 0x100 * (seed % 4);
-                c.bus.write32(DESTRUCTED_STATE, state);
-                singleton(c, state);
-                screen_list(c, state, seed / 2 % 3);
-                c.g[A0][0] = wide_pointer(state, seed / 6);
-                c.g[A0 + 1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1u64 << 32,
-                    _ => u64::MAX,
-                };
-                c.g[A0 + 2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                c.g[A0 + 3][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(ui_state_dtor_a, 48, &|c, seed| {
+            let mut r = setup(c, seed, 0x0039_e390);
+            crate::difftest::elf_image(c);
+            // The real vtable's destructor slot (delta 0, the destructor), written here: the
+            // synthetic image has hash words there.
+            c.bus.write16(SCREEN_VTABLE + 8, 0);
+            c.bus.write32(SCREEN_VTABLE + 0xc, SCREEN_DTOR);
+            let state = STATE + 0x100 * (seed % 4);
+            c.bus.write32(DESTRUCTED_STATE, state);
+            singleton(c, state);
+            screen_list(c, state, seed / 2 % 3);
+            c.g[A0][0] = wide_pointer(state, seed / 6);
+            c.g[A0 + 1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 1u64 << 32,
+                _ => u64::MAX,
+            };
+            c.g[A0 + 2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            c.g[A0 + 3][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 }

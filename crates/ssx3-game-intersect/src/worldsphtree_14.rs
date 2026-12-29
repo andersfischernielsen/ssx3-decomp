@@ -496,7 +496,7 @@ pub(crate) mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -690,18 +690,8 @@ pub(crate) mod tests {
         }
     }
 
-    fn old_nash(c: &mut Cpu) {
-        ssx3_ee::s11::f_003369d8__generated(c);
-        keep_result(c);
-    }
-
     fn new_nash(c: &mut Cpu) {
         a_nash_probe_vertical(c);
-        keep_result(c);
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s11::f_00340970__generated(c);
         keep_result(c);
     }
 
@@ -720,7 +710,6 @@ pub(crate) mod tests {
 
     fn run_nash(o: Opts) {
         fakes::boundary_mapped(
-            old_nash,
             new_nash,
             SEEDS,
             &|c, seed| nash_setup(c, seed, o),
@@ -731,7 +720,6 @@ pub(crate) mod tests {
 
     fn run_boost(o: Opts) {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_003415a8__generated,
             a_boost_v01,
             SEEDS,
             &|c, seed| boost_setup(c, seed, o),
@@ -897,7 +885,6 @@ pub(crate) mod tests {
     #[test]
     fn ai_fwd_diff_cache_entry_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             SEEDS,
             &|c, seed| ctor_setup(c, seed),

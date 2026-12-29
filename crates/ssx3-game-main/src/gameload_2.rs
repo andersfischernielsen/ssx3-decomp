@@ -855,7 +855,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::view_man::GameViewMan;
@@ -898,95 +897,84 @@ mod tests {
     /// label (the fixture writes the real table words).
     #[test]
     fn game_module_process_state_change_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230f40__generated,
-            a_game_module_process_state_change,
-            300,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x230f, 6);
-                let (m, world, g, be, be_vt, svt, loader) =
-                    (PS_M, PS_WORLD, PS_G, PS_BE, PS_BE_VT, PS_SVT, PS_LOADER_AT);
-                fill(c, &mut r, m, 0x90);
-                c.bus.write32(gp_at(-0x848), world);
-                c.bus.write32(world + 0x78, r.next_u32());
-                c.bus.write32(gp_at(-0x1efc), 0);
-                c.bus.write32(0x0053_08a8, be);
-                c.bus.write32(be + 4, be_vt);
-                c.bus.write16(be_vt + 8, (r.next_u32() & 0x7c) as u16);
-                c.bus.write32(be_vt + 0xc, fakes::FAKE + 0x40);
-                c.bus.write32(world + 0x84, g);
-                let views = r.next_u32();
-                c.bus.write32(g + 0x214, views);
-                c.bus.write32(m + PS_LOADER, loader);
-                c.bus.write32(loader + 0xc, views);
-                for off in PS_STATES {
-                    c.bus.write32(m + off + 0xc, svt);
-                }
-                for (i, slot) in [VT_ENTER, VT_UPDATE, VT_START, VT_TICK, VT_EXIT]
-                    .into_iter()
-                    .enumerate()
-                {
-                    c.bus.write16(svt + slot, (r.next_u32() & 0x3c) as u16);
-                    c.bus
-                        .write32(svt + slot + 4, fakes::FAKE + 0x50 + 0x10 * i as u32);
-                }
-                for k in 0..16u32 {
-                    c.bus.write32(PENDING_TABLE + 4 * k, PENDING_CASE0 + 8 * k);
-                    c.bus.write32(NEXT_TABLE + 4 * k, NEXT_CASE0 + 0xc * k);
-                }
-                c.bus.write32(0x0053_4b30, (seed % 7 != 0) as u32);
+        fakes::boundary(a_game_module_process_state_change, 300, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x230f, 6);
+            let (m, world, g, be, be_vt, svt, loader) =
+                (PS_M, PS_WORLD, PS_G, PS_BE, PS_BE_VT, PS_SVT, PS_LOADER_AT);
+            fill(c, &mut r, m, 0x90);
+            c.bus.write32(gp_at(-0x848), world);
+            c.bus.write32(world + 0x78, r.next_u32());
+            c.bus.write32(gp_at(-0x1efc), 0);
+            c.bus.write32(0x0053_08a8, be);
+            c.bus.write32(be + 4, be_vt);
+            c.bus.write16(be_vt + 8, (r.next_u32() & 0x7c) as u16);
+            c.bus.write32(be_vt + 0xc, fakes::FAKE + 0x40);
+            c.bus.write32(world + 0x84, g);
+            let views = r.next_u32();
+            c.bus.write32(g + 0x214, views);
+            c.bus.write32(m + PS_LOADER, loader);
+            c.bus.write32(loader + 0xc, views);
+            for off in PS_STATES {
+                c.bus.write32(m + off + 0xc, svt);
+            }
+            for (i, slot) in [VT_ENTER, VT_UPDATE, VT_START, VT_TICK, VT_EXIT]
+                .into_iter()
+                .enumerate()
+            {
+                c.bus.write16(svt + slot, (r.next_u32() & 0x3c) as u16);
                 c.bus
-                    .write32(m + PS_HOLD, if seed % 2 == 0 { 0 } else { r.next_u32() });
-                let flags = r.next_u32() & !0x20;
-                c.bus.write32(
-                    gp_at(-0x6a0),
-                    if seed % 11 == 3 { flags | 0x20 } else { flags },
-                );
-                let state = |r: &mut Rng| {
-                    if r.next_u32() % 4 == 0 {
-                        0
-                    } else {
-                        m + PS_STATES[(r.next_u32() % 16) as usize]
-                    }
-                };
-                let cur = state(&mut r);
-                c.bus.write32(m + PS_CUR, cur);
-                let pending = state(&mut r);
-                c.bus.write32(m + PS_PENDING, pending);
-                let id = |r: &mut Rng| match r.next_u32() % 5 {
-                    0 => 0,
-                    1 => 17 + r.next_u32() % 3,
-                    _ => 1 + r.next_u32() % 16,
-                };
-                c.bus
-                    .write32(m + PS_CUR_ID, if seed % 3 == 0 { 3 } else { id(&mut r) });
-                c.bus.write32(m + PS_NEXT_ID, id(&mut r));
-                c.bus.write32(m + PS_PENDING_ID, id(&mut r));
-                c.bus.write32(
-                    m + PS_ENTERED_ID,
-                    if seed % 2 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 16
-                    },
-                );
-                c.bus.write32(m + PS_NEXT_ARG, r.next_u32());
-                c.g[A0][0] = sx(m);
-                c.pc = PS_START;
-            },
-        );
+                    .write32(svt + slot + 4, fakes::FAKE + 0x50 + 0x10 * i as u32);
+            }
+            for k in 0..16u32 {
+                c.bus.write32(PENDING_TABLE + 4 * k, PENDING_CASE0 + 8 * k);
+                c.bus.write32(NEXT_TABLE + 4 * k, NEXT_CASE0 + 0xc * k);
+            }
+            c.bus.write32(0x0053_4b30, (seed % 7 != 0) as u32);
+            c.bus
+                .write32(m + PS_HOLD, if seed % 2 == 0 { 0 } else { r.next_u32() });
+            let flags = r.next_u32() & !0x20;
+            c.bus.write32(
+                gp_at(-0x6a0),
+                if seed % 11 == 3 { flags | 0x20 } else { flags },
+            );
+            let state = |r: &mut Rng| {
+                if r.next_u32() % 4 == 0 {
+                    0
+                } else {
+                    m + PS_STATES[(r.next_u32() % 16) as usize]
+                }
+            };
+            let cur = state(&mut r);
+            c.bus.write32(m + PS_CUR, cur);
+            let pending = state(&mut r);
+            c.bus.write32(m + PS_PENDING, pending);
+            let id = |r: &mut Rng| match r.next_u32() % 5 {
+                0 => 0,
+                1 => 17 + r.next_u32() % 3,
+                _ => 1 + r.next_u32() % 16,
+            };
+            c.bus
+                .write32(m + PS_CUR_ID, if seed % 3 == 0 { 3 } else { id(&mut r) });
+            c.bus.write32(m + PS_NEXT_ID, id(&mut r));
+            c.bus.write32(m + PS_PENDING_ID, id(&mut r));
+            c.bus.write32(
+                m + PS_ENTERED_ID,
+                if seed % 2 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 16
+                },
+            );
+            c.bus.write32(m + PS_NEXT_ARG, r.next_u32());
+            c.g[A0][0] = sx(m);
+            c.pc = PS_START;
+        });
     }
 
     // --- AppModule_TryExit boundary. -----------------------------------------------------------
 
     const APP_THIS: u32 = F + 0x100;
     const RESULT: u32 = F + 0x20;
-
-    fn old_app_module_try_exit(c: &mut Cpu) {
-        ssx3_ee::s06::f_00231cf0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_app_module_try_exit(c: &mut Cpu) {
         a_app_module_try_exit(c);
@@ -1000,7 +988,6 @@ mod tests {
     #[test]
     fn app_module_try_exit_boundary() {
         fakes::boundary_mapped(
-            old_app_module_try_exit,
             new_app_module_try_exit,
             300,
             &|c, seed| {
@@ -1087,7 +1074,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GMU_CTRL) != GMU_MAGIC {
-                        return fall_back(c, &$prev, ssx3_ee::$shard::$gen);
+                        return fall_back(c, &$prev);
                     }
                     gmu_fake(c, $addr, $idx);
                 }
@@ -1254,207 +1241,196 @@ mod tests {
     /// fakes.
     #[test]
     fn game_module_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002306b8__generated,
-            a_game_module_update,
-            300,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x2306b8, 40);
-                gmu_arm(c);
-                gmu_w(c, GMU_SEED, seed);
-                gmu_w(c, GMU_CALLS, 0);
-                let unwind = c.bus.read32(fakes::LOG_UNWIND_AT);
-                gmu_w(c, GMU_UNWIND_AT, unwind);
-                for i in 0..GMU_FAKES {
-                    gmu_w(c, GMU_CODES + 4 * i, GMU_HASH);
-                }
-                gmu_code(c, GMU_I_VIEWS_READY, gmu_bool(&mut r));
-                let menu = match seed % 4 {
-                    0 | 1 => GMU_ZERO,
-                    2 => GMU_BIT,
-                    _ => GMU_ONE,
-                };
-                gmu_code(c, GMU_I_MENU, menu);
-                // Two seeds in five peek an entry of the ring (read from the typed queue),
-                // the others an event outside it.
-                let event = if seed % 5 < 2 {
-                    GMU_WSCRIPT + 0x1c4 + 8 + 0xc * (seed / 5 % 16)
-                } else {
-                    GMU_EVENT
-                };
-                gmu_code(c, GMU_I_PEEK, event);
-                gmu_code(c, GMU_I_FIND_STATE, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_CHECK_PAUSE, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_CAN_PAUSE, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_PAUSE_OPEN, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_SYNC_READY, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_SYNC_APPLY, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_REPLAY_PAUSED, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_READ_INPUT, gmu_bool(&mut r));
-                gmu_code(c, GMU_I_POP_FRONT, GMU_ZERO);
-                gmu_code(c, GMU_I_NEXT_SECTION, GMU_ZERO);
-                gmu_code(c, GMU_I_MISSION_2, GMU_BIT);
+        fakes::boundary(a_game_module_update, 300, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x2306b8, 40);
+            gmu_arm(c);
+            gmu_w(c, GMU_SEED, seed);
+            gmu_w(c, GMU_CALLS, 0);
+            let unwind = c.bus.read32(fakes::LOG_UNWIND_AT);
+            gmu_w(c, GMU_UNWIND_AT, unwind);
+            for i in 0..GMU_FAKES {
+                gmu_w(c, GMU_CODES + 4 * i, GMU_HASH);
+            }
+            gmu_code(c, GMU_I_VIEWS_READY, gmu_bool(&mut r));
+            let menu = match seed % 4 {
+                0 | 1 => GMU_ZERO,
+                2 => GMU_BIT,
+                _ => GMU_ONE,
+            };
+            gmu_code(c, GMU_I_MENU, menu);
+            // Two seeds in five peek an entry of the ring (read from the typed queue),
+            // the others an event outside it.
+            let event = if seed % 5 < 2 {
+                GMU_WSCRIPT + 0x1c4 + 8 + 0xc * (seed / 5 % 16)
+            } else {
+                GMU_EVENT
+            };
+            gmu_code(c, GMU_I_PEEK, event);
+            gmu_code(c, GMU_I_FIND_STATE, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_CHECK_PAUSE, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_CAN_PAUSE, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_PAUSE_OPEN, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_SYNC_READY, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_SYNC_APPLY, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_REPLAY_PAUSED, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_READ_INPUT, gmu_bool(&mut r));
+            gmu_code(c, GMU_I_POP_FRONT, GMU_ZERO);
+            gmu_code(c, GMU_I_NEXT_SECTION, GMU_ZERO);
+            gmu_code(c, GMU_I_MISSION_2, GMU_BIT);
 
-                let m = GMU_MODULE;
-                gmu_w(c, m + GM_HALTED, r.next_u32());
-                gmu_w(c, m + GM_RIDERS, GMU_RIDERS);
-                gmu_w(c, m + GM_WORLD_REF, GMU_WORLD_REF);
-                gmu_w(c, m + GM_RACE, GMU_RACE);
-                gmu_w(c, m + GM_WSCRIPT, GMU_WSCRIPT);
-                gmu_w(c, m + GM_PLAYBACK, GMU_PLAYBACK);
-                gmu_w(c, m + GM_CROWD_2D, r.next_u32());
-                gmu_w(c, m + GM_CROWD_3D, r.next_u32());
-                gmu_w(c, m + GM_PARTICLES, r.next_u32());
-                gmu_w(c, m + GM_UI, GMU_UI);
-                gmu_w(c, m + GM_WORLD_SOUND, r.next_u32());
-                gmu_w(c, m + GM_SECTION_MAN, GMU_SECTION_MAN);
-                let sync = if seed % 3 == 0 { 0 } else { GMU_BASE + 0x12000 };
-                gmu_w(c, m + GM_INPUT_SYNC, sync);
-                gmu_w(c, m + GM_VIEW_MAN, GMU_VIEW_MAN);
-                gmu_w(c, m + GM_LOAD_INDICATOR, r.next_u32());
-                gmu_w(c, m + GM_WAS_HELD, r.next_u32() & 1);
-                gmu_w(c, m + GM_PREFETCH, r.next_u32() & 1);
-                gmu_w(c, m + GM_MENU, r.next_u32());
-                gmu_w(c, m + GM_FRAME, r.next_u32());
-                let mode = if r.next_u32() % 3 == 0 {
-                    3
-                } else {
-                    r.next_u32() % 8
-                };
-                gmu_w(c, m + GM_MODE, mode);
-                c.bus.write8(m + GM_PAUSE_ARG, r.next_u32() as u8);
+            let m = GMU_MODULE;
+            gmu_w(c, m + GM_HALTED, r.next_u32());
+            gmu_w(c, m + GM_RIDERS, GMU_RIDERS);
+            gmu_w(c, m + GM_WORLD_REF, GMU_WORLD_REF);
+            gmu_w(c, m + GM_RACE, GMU_RACE);
+            gmu_w(c, m + GM_WSCRIPT, GMU_WSCRIPT);
+            gmu_w(c, m + GM_PLAYBACK, GMU_PLAYBACK);
+            gmu_w(c, m + GM_CROWD_2D, r.next_u32());
+            gmu_w(c, m + GM_CROWD_3D, r.next_u32());
+            gmu_w(c, m + GM_PARTICLES, r.next_u32());
+            gmu_w(c, m + GM_UI, GMU_UI);
+            gmu_w(c, m + GM_WORLD_SOUND, r.next_u32());
+            gmu_w(c, m + GM_SECTION_MAN, GMU_SECTION_MAN);
+            let sync = if seed % 3 == 0 { 0 } else { GMU_BASE + 0x12000 };
+            gmu_w(c, m + GM_INPUT_SYNC, sync);
+            gmu_w(c, m + GM_VIEW_MAN, GMU_VIEW_MAN);
+            gmu_w(c, m + GM_LOAD_INDICATOR, r.next_u32());
+            gmu_w(c, m + GM_WAS_HELD, r.next_u32() & 1);
+            gmu_w(c, m + GM_PREFETCH, r.next_u32() & 1);
+            gmu_w(c, m + GM_MENU, r.next_u32());
+            gmu_w(c, m + GM_FRAME, r.next_u32());
+            let mode = if r.next_u32() % 3 == 0 {
+                3
+            } else {
+                r.next_u32() % 8
+            };
+            gmu_w(c, m + GM_MODE, mode);
+            c.bus.write8(m + GM_PAUSE_ARG, r.next_u32() as u8);
 
-                let views = r.next_u32() % 4;
-                gmu_w(c, GMU_VIEW_MAN + 0x10, views);
-                for i in 0..3 {
-                    gmu_w(c, GMU_VIEW_MAN + 4 + 4 * i, GMU_VIEWS + 0x100 * i);
-                }
-                gmu_w(c, GMU_SECTION_MAN + 0x1d0, r.next_u32() & 1);
-                gmu_w(c, GMU_WORLD_REF, GMU_WORLD_OBJ);
-                hold_live::<World>(c, GMU_WORLD_REF);
-                // The reader's throttle, cleared while the game is held.
-                gmu_w(c, GMU_WORLD_OBJ + 0x3d4, 7);
-                let race = match r.next_u32() % 5 {
-                    0 => 0,
-                    1 => 3,
-                    2 => 1 + r.next_u32() % 9,
-                    3 => 10 + r.next_u32() % 4,
-                    _ => r.next_u32() | 0x8000_0000,
-                };
-                gmu_w(c, GMU_RACE, race);
-                if seed % 2 == 0 {
-                    ssx3_game_base::replay::adopt_replay(c, GMU_RACE);
-                }
-                let head = r.next_u32() & !3;
-                gmu_w(c, GMU_WSCRIPT + 0x1c4, head);
-                let queued = seed % 3 != 0;
-                gmu_w(
-                    c,
-                    GMU_WSCRIPT + 0x1c8,
-                    if queued { head ^ 0x10 } else { head },
-                );
-                let kind = if r.next_u32() % 2 == 0 {
-                    9
-                } else {
-                    r.next_u32() % 8
-                };
-                let kind = if kind == 8 { 7 } else { kind };
-                gmu_w(c, event, r.next_u32());
-                gmu_w(c, event + 4, kind);
-                gmu_w(c, event + 8, r.next_u32());
-                let playing = if r.next_u32() % 2 == 0 {
-                    1
-                } else {
-                    r.next_u32()
-                };
-                gmu_w(c, GMU_PLAYBACK + 0x70, playing);
-                gmu_w(c, GMU_UI + 0xc, GMU_UI_STATE);
-                gmu_w(c, GMU_UI_STATE + 8, GMU_UI_VT);
-                gmu_slot(c, &mut r, GMU_UI_VT, 0x160, fakes::FAKE + 0x50);
-                let riders = match r.next_u32() % 5 {
-                    0 => 0,
-                    1 => r.next_u32() | 0x8000_0000,
-                    _ => 1 + r.next_u32() % 3,
-                };
-                gmu_w(c, GMU_RIDERS + 0x78, riders);
-                gmu_w(c, GMU_RIDERS + 0xcc, GMU_RIDER_LIST_VT);
-                gmu_slot(c, &mut r, GMU_RIDER_LIST_VT, 0x18, fakes::FAKE + 0x30);
-                gmu_slot(c, &mut r, GMU_RIDER_VT, 0x98, fakes::FAKE + 0x10);
-                for i in 0..3 {
-                    let rider = GMU_RIDER + 0x800 * i;
-                    gmu_w(c, GMU_RIDERS + 0x28 + 4 * i, rider);
-                    gmu_w(c, rider + 0x6c0, GMU_RIDER_VT);
-                }
-                gmu_gp_w(c, GP_SCRIPT_ENGINE, GMU_SCRIPT_ENGINE);
-                gmu_w(c, GMU_SCRIPT_ENGINE + 0x2a8, GMU_SCRIPT_ENGINE_VT);
-                gmu_slot(c, &mut r, GMU_SCRIPT_ENGINE_VT, 0x28, fakes::FAKE + 0x20);
-                gmu_gp_w(c, GP_AUDIO_HOST, GMU_AUDIO_HOST);
-                gmu_w(c, GMU_AUDIO_HOST + 0x10d8, GMU_AUDIO_HOST_VT);
-                gmu_slot(c, &mut r, GMU_AUDIO_HOST_VT, 0x98, fakes::FAKE + 0x40);
-                gmu_gp_w(c, GP_WORLD, GMU_WORLD);
-                gmu_w(
-                    c,
-                    GMU_WORLD + 4,
-                    if seed % 6 == 5 { r.next_u32() | 1 } else { 0 },
-                );
-                gmu_w(c, GMU_WORLD + 0x84, GMU_MODULE);
-                gmu_w(c, GMU_WORLD + 0x78, r.next_u32());
-                let fe_async = if r.next_u32() % 2 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 1
-                };
-                gmu_w(c, GMU_WORLD + 0x11c, fe_async);
-                gmu_gp_w(c, GP_FOG, GMU_FOG);
-                gmu_gp_w(c, GP_SKY_FOG_MIN, 0x3f66_6666);
-                gmu_gp_w(c, GP_GAME_COMM, 0);
-                gmu_gp_w(c, GP_PAD_QUEUE, GMU_PAD_QUEUE);
-                gmu_gp_w(c, GP_NET_CONN, r.next_u32() & 1);
-                gmu_gp_w(c, 0x1ab0, 0);
-                gmu_gp_w(c, -0x9f4, 5 + r.next_u32() % 16);
-                gmu_gp_w(c, GP_STATE_DEPTH, r.next_u32() % 6);
-                let flags = if seed % 4 == 0 {
-                    0
-                } else {
-                    r.next_u32() & 0x1f
-                };
-                gmu_gp_w(c, GP_STATE_FLAGS, flags);
-                let pending = if r.next_u32() % 5 == 0 {
-                    r.next_u32() % 0x30
-                } else {
-                    u32::MAX
-                };
-                gmu_gp_w(c, GP_PENDING_OVERLAY, pending);
-                gmu_gp_w(c, GP_WSCRIPT, r.next_u32());
-                gmu_w(c, STATE_FLAGS_2, r.next_u32());
-                gmu_w(c, STATE_FLAGS_3, r.next_u32());
-                gmu_w(c, STATE_FLAGS_12, r.next_u32());
-                gmu_w(c, 0x0053_4b30, 0);
-                gmu_w(c, 0x0053_5c10, 0);
-                // Half of the seeds over a live typed view manager.
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<GameViewMan>(c, GMU_VIEW_MAN);
-                }
-                // Half of the seeds over a live typed menu queue.
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<MissionMenuQueue>(c, GMU_WSCRIPT + WScriptMan::MENU_QUEUE);
-                }
+            let views = r.next_u32() % 4;
+            gmu_w(c, GMU_VIEW_MAN + 0x10, views);
+            for i in 0..3 {
+                gmu_w(c, GMU_VIEW_MAN + 4 + 4 * i, GMU_VIEWS + 0x100 * i);
+            }
+            gmu_w(c, GMU_SECTION_MAN + 0x1d0, r.next_u32() & 1);
+            gmu_w(c, GMU_WORLD_REF, GMU_WORLD_OBJ);
+            hold_live::<World>(c, GMU_WORLD_REF);
+            // The reader's throttle, cleared while the game is held.
+            gmu_w(c, GMU_WORLD_OBJ + 0x3d4, 7);
+            let race = match r.next_u32() % 5 {
+                0 => 0,
+                1 => 3,
+                2 => 1 + r.next_u32() % 9,
+                3 => 10 + r.next_u32() % 4,
+                _ => r.next_u32() | 0x8000_0000,
+            };
+            gmu_w(c, GMU_RACE, race);
+            if seed % 2 == 0 {
+                ssx3_game_base::replay::adopt_replay(c, GMU_RACE);
+            }
+            let head = r.next_u32() & !3;
+            gmu_w(c, GMU_WSCRIPT + 0x1c4, head);
+            let queued = seed % 3 != 0;
+            gmu_w(
+                c,
+                GMU_WSCRIPT + 0x1c8,
+                if queued { head ^ 0x10 } else { head },
+            );
+            let kind = if r.next_u32() % 2 == 0 {
+                9
+            } else {
+                r.next_u32() % 8
+            };
+            let kind = if kind == 8 { 7 } else { kind };
+            gmu_w(c, event, r.next_u32());
+            gmu_w(c, event + 4, kind);
+            gmu_w(c, event + 8, r.next_u32());
+            let playing = if r.next_u32() % 2 == 0 {
+                1
+            } else {
+                r.next_u32()
+            };
+            gmu_w(c, GMU_PLAYBACK + 0x70, playing);
+            gmu_w(c, GMU_UI + 0xc, GMU_UI_STATE);
+            gmu_w(c, GMU_UI_STATE + 8, GMU_UI_VT);
+            gmu_slot(c, &mut r, GMU_UI_VT, 0x160, fakes::FAKE + 0x50);
+            let riders = match r.next_u32() % 5 {
+                0 => 0,
+                1 => r.next_u32() | 0x8000_0000,
+                _ => 1 + r.next_u32() % 3,
+            };
+            gmu_w(c, GMU_RIDERS + 0x78, riders);
+            gmu_w(c, GMU_RIDERS + 0xcc, GMU_RIDER_LIST_VT);
+            gmu_slot(c, &mut r, GMU_RIDER_LIST_VT, 0x18, fakes::FAKE + 0x30);
+            gmu_slot(c, &mut r, GMU_RIDER_VT, 0x98, fakes::FAKE + 0x10);
+            for i in 0..3 {
+                let rider = GMU_RIDER + 0x800 * i;
+                gmu_w(c, GMU_RIDERS + 0x28 + 4 * i, rider);
+                gmu_w(c, rider + 0x6c0, GMU_RIDER_VT);
+            }
+            gmu_gp_w(c, GP_SCRIPT_ENGINE, GMU_SCRIPT_ENGINE);
+            gmu_w(c, GMU_SCRIPT_ENGINE + 0x2a8, GMU_SCRIPT_ENGINE_VT);
+            gmu_slot(c, &mut r, GMU_SCRIPT_ENGINE_VT, 0x28, fakes::FAKE + 0x20);
+            gmu_gp_w(c, GP_AUDIO_HOST, GMU_AUDIO_HOST);
+            gmu_w(c, GMU_AUDIO_HOST + 0x10d8, GMU_AUDIO_HOST_VT);
+            gmu_slot(c, &mut r, GMU_AUDIO_HOST_VT, 0x98, fakes::FAKE + 0x40);
+            gmu_gp_w(c, GP_WORLD, GMU_WORLD);
+            gmu_w(
+                c,
+                GMU_WORLD + 4,
+                if seed % 6 == 5 { r.next_u32() | 1 } else { 0 },
+            );
+            gmu_w(c, GMU_WORLD + 0x84, GMU_MODULE);
+            gmu_w(c, GMU_WORLD + 0x78, r.next_u32());
+            let fe_async = if r.next_u32() % 2 == 0 {
+                0
+            } else {
+                r.next_u32() | 1
+            };
+            gmu_w(c, GMU_WORLD + 0x11c, fe_async);
+            gmu_gp_w(c, GP_FOG, GMU_FOG);
+            gmu_gp_w(c, GP_SKY_FOG_MIN, 0x3f66_6666);
+            gmu_gp_w(c, GP_GAME_COMM, 0);
+            gmu_gp_w(c, GP_PAD_QUEUE, GMU_PAD_QUEUE);
+            gmu_gp_w(c, GP_NET_CONN, r.next_u32() & 1);
+            gmu_gp_w(c, 0x1ab0, 0);
+            gmu_gp_w(c, -0x9f4, 5 + r.next_u32() % 16);
+            gmu_gp_w(c, GP_STATE_DEPTH, r.next_u32() % 6);
+            let flags = if seed % 4 == 0 {
+                0
+            } else {
+                r.next_u32() & 0x1f
+            };
+            gmu_gp_w(c, GP_STATE_FLAGS, flags);
+            let pending = if r.next_u32() % 5 == 0 {
+                r.next_u32() % 0x30
+            } else {
+                u32::MAX
+            };
+            gmu_gp_w(c, GP_PENDING_OVERLAY, pending);
+            gmu_gp_w(c, GP_WSCRIPT, r.next_u32());
+            gmu_w(c, STATE_FLAGS_2, r.next_u32());
+            gmu_w(c, STATE_FLAGS_3, r.next_u32());
+            gmu_w(c, STATE_FLAGS_12, r.next_u32());
+            gmu_w(c, 0x0053_4b30, 0);
+            gmu_w(c, 0x0053_5c10, 0);
+            // Half of the seeds over a live typed view manager.
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<GameViewMan>(c, GMU_VIEW_MAN);
+            }
+            // Half of the seeds over a live typed menu queue.
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<MissionMenuQueue>(c, GMU_WSCRIPT + WScriptMan::MENU_QUEUE);
+            }
 
-                c.g[A0][0] = sx(GMU_MODULE);
-                c.pc = 0x0023_06b8;
-            },
-        );
+            c.g[A0][0] = sx(GMU_MODULE);
+            c.pc = 0x0023_06b8;
+        });
     }
 
     // --- AppModule_Update boundary. ------------------------------------------------------------
 
     const APP2_OBJ: u32 = F + 0x200;
-
-    fn old_app_module_update(c: &mut Cpu) {
-        ssx3_ee::s06::f_00231cb0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_app_module_update(c: &mut Cpu) {
         a_app_module_update(c);
@@ -1468,30 +1444,25 @@ mod tests {
     /// inside the real callee.
     #[test]
     fn app_module_update_boundary() {
-        fakes::boundary(
-            old_app_module_update,
-            new_app_module_update,
-            32,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x231cb0, 0);
-                fill(c, &mut r, APP2_OBJ, 8);
-                if seed % 2 == 0 {
-                    c.bus.write32(APP2_OBJ + 8, 0);
-                } else {
-                    c.bus.write32(APP2_OBJ + 8, r.next_u32() | 1);
-                }
-                c.bus.write32(GAME_GP.wrapping_sub(0x51ac), r.edge_f32());
-                c.bus.write32(GAME_GP.wrapping_sub(0x51b0), r.edge_f32());
-                let hi = match seed % 4 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    _ => (r.next_u32() as u64) << 32,
-                };
-                c.g[A0][0] = hi | APP2_OBJ as u64;
-                c.bus.write64(RESULT, 0);
-                c.pc = 0x0023_1cb0;
-            },
-        );
+        fakes::boundary(new_app_module_update, 32, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x231cb0, 0);
+            fill(c, &mut r, APP2_OBJ, 8);
+            if seed % 2 == 0 {
+                c.bus.write32(APP2_OBJ + 8, 0);
+            } else {
+                c.bus.write32(APP2_OBJ + 8, r.next_u32() | 1);
+            }
+            c.bus.write32(GAME_GP.wrapping_sub(0x51ac), r.edge_f32());
+            c.bus.write32(GAME_GP.wrapping_sub(0x51b0), r.edge_f32());
+            let hi = match seed % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                _ => (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = hi | APP2_OBJ as u64;
+            c.bus.write64(RESULT, 0);
+            c.pc = 0x0023_1cb0;
+        });
     }
 }

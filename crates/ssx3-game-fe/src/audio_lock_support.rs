@@ -68,7 +68,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use std::sync::atomic::AtomicUsize;
 
@@ -138,14 +137,14 @@ mod tests {
 
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_LOCK, ee::s13::f_003b5860__generated);
+            return fakes::fall_back(c, &PREV_LOCK);
         }
         callback(c, DEFAULT_LOCK);
     }
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_UNLOCK, ee::s13::f_003b5880__generated);
+            return fakes::fall_back(c, &PREV_UNLOCK);
         }
         callback(c, DEFAULT_UNLOCK);
     }
@@ -238,10 +237,6 @@ mod tests {
         c.pc = caller as u32;
     }
 
-    fn old_lock(c: &mut Cpu) {
-        run(c, ee::s13::f_003b58a0__generated, true);
-    }
-
     fn new_lock(c: &mut Cpu) {
         run(c, lock_adapter, true);
     }
@@ -250,13 +245,9 @@ mod tests {
     fn snd_lock_boundary() {
         // Zero/interior/wrap depths, callbacks overwriting the live byte and
         // both hook slots, repeated target sampling, and either call unwinding.
-        fakes::boundary(old_lock, new_lock, 48, &|c, seed| {
+        fakes::boundary(new_lock, 48, &|c, seed| {
             setup(c, seed, 0x003b_58a0);
         });
-    }
-
-    fn old_unlock(c: &mut Cpu) {
-        run(c, ee::s13::f_003b58d8__generated, false);
     }
 
     fn new_unlock(c: &mut Cpu) {
@@ -267,7 +258,7 @@ mod tests {
     fn snd_unlock_boundary() {
         // Underflow/zero/interior depths; the callback sees the decrement
         // even on unwind, and its own depth/target mutations survive.
-        fakes::boundary(old_unlock, new_unlock, 48, &|c, seed| {
+        fakes::boundary(new_unlock, 48, &|c, seed| {
             setup(c, seed, 0x003b_58d8);
         });
     }

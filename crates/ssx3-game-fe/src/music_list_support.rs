@@ -513,7 +513,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     const TEXTURE_SIZE: u32 = TextureElement::STRIDE;
     const TEXTURE_HASH: u32 = 0x1c;
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -597,7 +596,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -998,11 +997,6 @@ mod tests {
         c.bus.write32(BASE + 0x12c, c.f[15]);
     }
 
-    fn old_sort(c: &mut Cpu) {
-        ee::s02::f_00197ad8__generated(c);
-        leaf_passthrough(c);
-    }
-
     fn new_sort(c: &mut Cpu) {
         sort_adapter(c);
         leaf_passthrough(c);
@@ -1013,7 +1007,6 @@ mod tests {
     #[test]
     fn sort_song_list_boundary() {
         fakes::boundary_mapped(
-            old_sort,
             new_sort,
             32,
             &|c, seed| {
@@ -1029,10 +1022,6 @@ mod tests {
         );
     }
 
-    fn old_icons(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197ca0__generated);
-    }
-
     fn new_icons(c: &mut Cpu) {
         outcome(c, icons_adapter);
     }
@@ -1041,7 +1030,7 @@ mod tests {
     // negative/wrapping indices, callback mutations and every full-list unwind.
     #[test]
     fn update_song_icons_boundary() {
-        fakes::boundary(old_icons, new_icons, 48, &|c, seed| {
+        fakes::boundary(new_icons, 48, &|c, seed| {
             setup(c, seed, 0x0019_7ca0);
             let (first, count) = if seed >= 16 {
                 (0, 8)
@@ -1078,10 +1067,6 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed - 16);
             }
         });
-    }
-
-    fn old_buttons(c: &mut Cpu) {
-        outcome(c, ee::s03::f_00198340__generated);
     }
 
     fn new_buttons(c: &mut Cpu) {
@@ -1196,11 +1181,7 @@ mod tests {
     // callback object/mask/credit mutations and every call-site unwind.
     #[test]
     fn update_buttons_boundary() {
-        fakes::boundary(old_buttons, new_buttons, 78, &setup_buttons);
-    }
-
-    fn old_mode(c: &mut Cpu) {
-        outcome(c, ee::s07::f_0028bf78__generated);
+        fakes::boundary(new_buttons, 78, &setup_buttons);
     }
 
     fn new_mode(c: &mut Cpu) {
@@ -1316,7 +1297,7 @@ mod tests {
     // live config/playlist/active mutations; all four call-chain unwind sets.
     #[test]
     fn set_music_mode_boundary() {
-        fakes::boundary(old_mode, new_mode, 112, &setup_mode);
+        fakes::boundary(new_mode, 112, &setup_mode);
     }
 
     fn texture_result(c: &mut Cpu, body: GuestFn) {
@@ -1325,10 +1306,6 @@ mod tests {
         // a3 is untouched by this leaf, including on loop and early exits.
         c.bus.write64(UNTOUCHED, c.g[A3][0]);
         leaf_passthrough(c);
-    }
-
-    fn old_texture(c: &mut Cpu) {
-        texture_result(c, ee::s13::f_00398380__generated);
     }
 
     fn new_texture(c: &mut Cpu) {
@@ -1340,7 +1317,6 @@ mod tests {
     #[test]
     fn texture_set_find_boundary() {
         fakes::boundary_mapped(
-            old_texture,
             new_texture,
             32,
             &|c, seed| {
@@ -1378,10 +1354,6 @@ mod tests {
         );
     }
 
-    fn old_scroll(c: &mut Cpu) {
-        outcome(c, ee::s13::f_0039b760__generated);
-    }
-
     fn new_scroll(c: &mut Cpu) {
         outcome(c, scroll_adapter);
     }
@@ -1390,7 +1362,7 @@ mod tests {
     // of every touched field and an unwind before either post-call byte store.
     #[test]
     fn reset_scroll_boundary() {
-        fakes::boundary(old_scroll, new_scroll, 24, &|c, seed| {
+        fakes::boundary(new_scroll, 24, &|c, seed| {
             setup(c, seed, 0x0039_b760);
             c.g[A1][0] = [0, 1, 0xff, 0x100, u64::MAX, 0x1234_5678_8000_0081][seed as usize % 6];
             c.bus
@@ -1410,10 +1382,6 @@ mod tests {
         });
     }
 
-    fn old_channel(c: &mut Cpu) {
-        outcome(c, ee::s07::f_00287558__generated);
-    }
-
     fn new_channel(c: &mut Cpu) {
         outcome(c, channel_adapter);
     }
@@ -1423,7 +1391,7 @@ mod tests {
     // and both getter/setter unwinds. The entire passthrough ABI is journaled.
     #[test]
     fn set_music_channel_enabled_boundary() {
-        fakes::boundary(old_channel, new_channel, 48, &|c, seed| {
+        fakes::boundary(new_channel, 48, &|c, seed| {
             setup(c, seed, 0x0028_7558);
             c.g[A0][0] = wide(seed, AUDIO);
             c.g[A1][0] = [0, 1, 0x1234_5678_0000_0000, u64::MAX][seed as usize % 4];
@@ -1459,10 +1427,6 @@ mod tests {
         });
     }
 
-    fn old_playlist(c: &mut Cpu) {
-        outcome(c, ee::s08::f_002b4070__generated);
-    }
-
     fn new_playlist(c: &mut Cpu) {
         outcome(c, playlist_adapter);
     }
@@ -1472,7 +1436,7 @@ mod tests {
     // every call of a four-song list, including its empty-playlist hook.
     #[test]
     fn set_playlist_mask_boundary() {
-        fakes::boundary(old_playlist, new_playlist, 48, &|c, seed| {
+        fakes::boundary(new_playlist, 48, &|c, seed| {
             setup(c, seed, 0x002b_4070);
             c.g[A0][0] = wide(seed, AUDIO + AUDIO_PLAYER);
             c.g[A1][0] =

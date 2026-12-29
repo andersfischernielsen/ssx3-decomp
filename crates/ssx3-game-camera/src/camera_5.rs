@@ -1181,15 +1181,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1225,7 +1218,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1304,7 +1297,7 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::s01::$gen, $adapter, $addr, SEEDS, &|c, r, _| {
+                run($adapter, $addr, SEEDS, &|c, r, _| {
                     arm(c);
                     fill(c, r, OBJ, 0xa0 / 4);
                     let flags = pick(r, &[0, 1, 2, 3, 0x1_0001, 0xffff_ffff]);
@@ -1315,7 +1308,7 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::$shard::$gen, $adapter, $addr, SEEDS, &|c, r, _| {
+                run($adapter, $addr, SEEDS, &|c, r, _| {
                     arm(c);
                     fill(c, r, OBJ, 0xa0 / 4);
                     let flags = pick(r, &[0, 1, 2, 3, 0x1_0001, 0xffff_ffff]);
@@ -1378,7 +1371,7 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::s02::$gen, $adapter, $addr, SEEDS, &|c, r, _| {
+                run($adapter, $addr, SEEDS, &|c, r, _| {
                     arm(c);
                     fill(c, r, OBJ, 0xa0 / 4);
                     let flags = pick(r, &[0, 1, 2, 3, 0x1_0001, 0xffff_ffff, 0xffff_fffe]);
@@ -1431,7 +1424,6 @@ mod tests {
     #[test]
     fn restore_default_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_00162290__generated,
             a_chase_cam_controller_restore_default_algorithm,
             0x0016_2290,
             SEEDS,
@@ -1448,7 +1440,6 @@ mod tests {
     #[test]
     fn end_script_camera_boundary() {
         run(
-            ssx3_ee::s01::f_00161f50__generated,
             a_chase_cam_controller_end_script_camera,
             0x0016_1f50,
             SEEDS,
@@ -1469,7 +1460,6 @@ mod tests {
     #[test]
     fn static_init_boundary() {
         run(
-            ssx3_ee::s02::f_001673f8__generated,
             a_chase_camera_algorithm_static_init,
             0x0016_73f8,
             SEEDS,
@@ -1489,7 +1479,6 @@ mod tests {
     #[test]
     fn global_ctors_boundary() {
         run(
-            ssx3_ee::s02::f_00168298__generated,
             a_chase_camera_algorithm_global_ctors,
             0x0016_8298,
             20,
@@ -1508,7 +1497,6 @@ mod tests {
     #[test]
     fn matrix_chase_camera_update_boundary() {
         run(
-            ssx3_ee::s01::f_001607e0__generated,
             a_matrix_chase_camera_update,
             0x0016_07e0,
             SEEDS,
@@ -1551,33 +1539,27 @@ mod tests {
     /// (the sample time clamped to the duration or not), random control points.
     #[test]
     fn spline_camera_ctor_boundary() {
-        run(
-            ssx3_ee::s01::f_00161060__generated,
-            a_spline_camera_ctor,
-            0x0016_1060,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, OBJ, 0x3d0 / 4);
-                for i in 0..16 {
-                    let v = r.f32(50.0);
-                    put32(c, PTS + 4 * i, v);
-                }
-                let scale = pickf(r, &[0.01, 0.5, 0.0]);
-                put_lit(c, 0x6b70, scale);
-                let first = pickf(r, &[0.3333333, 0.25]);
-                put_lit(c, 0x6b6c, first);
-                let second = pickf(r, &[0.6666667, 0.75]);
-                put_lit(c, 0x6b68, second);
-                let per_time = pickf(r, &[1.0, 2.0, 0.5]);
-                put_lit(c, 0x6b64, per_time);
-                args(c, &[OBJ, PTS, PTS + 0x10, PTS + 0x20, PTS + 0x30]);
-                c.f[12] = pickf(r, &[1.0, 2.0, 0.5, 10.0, 0.0, 3.0]);
-                c.f[13] = rf(r);
-                c.f[14] = rf(r);
-                c.f[15] = rf(r);
-            },
-        );
+        run(a_spline_camera_ctor, 0x0016_1060, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, OBJ, 0x3d0 / 4);
+            for i in 0..16 {
+                let v = r.f32(50.0);
+                put32(c, PTS + 4 * i, v);
+            }
+            let scale = pickf(r, &[0.01, 0.5, 0.0]);
+            put_lit(c, 0x6b70, scale);
+            let first = pickf(r, &[0.3333333, 0.25]);
+            put_lit(c, 0x6b6c, first);
+            let second = pickf(r, &[0.6666667, 0.75]);
+            put_lit(c, 0x6b68, second);
+            let per_time = pickf(r, &[1.0, 2.0, 0.5]);
+            put_lit(c, 0x6b64, per_time);
+            args(c, &[OBJ, PTS, PTS + 0x10, PTS + 0x20, PTS + 0x30]);
+            c.f[12] = pickf(r, &[1.0, 2.0, 0.5, 10.0, 0.0, 3.0]);
+            c.f[13] = rf(r);
+            c.f[14] = rf(r);
+            c.f[15] = rf(r);
+        });
     }
 
     /// The sample away from the eye (the time is eased and the eye replaced) and on it (nothing
@@ -1585,42 +1567,36 @@ mod tests {
     /// length; a zero speed; a rig with a nonzero `this` delta.
     #[test]
     fn spline_camera_update_boundary() {
-        run(
-            ssx3_ee::s01::f_001613f0__generated,
-            a_spline_camera_update,
-            0x0016_13f0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                fill(c, r, OBJ, 0x3d0 / 4);
-                owner(c, r);
-                let dt = pickf(r, &[0.016666668, 0.5, 0.0]);
-                put_lit(c, 0x6b60, dt);
-                let time = pickf(r, &[0.0, 0.5, 1.0, 5.0, -1.0]);
-                let end = pickf(r, &[0.5, 1.0, 10.0, 0.0]);
-                let speed = pickf(r, &[0.0, 1.0, 2.5, 60.0]);
-                put32(c, OBJ + SC_TIME, time);
-                put32(c, OBJ + SC_END, end);
-                put32(c, OBJ + SC_SPEED, speed);
-                let (lead, height) = (rf(r), rf(r));
-                put32(c, OBJ + SC_LEAD, lead);
-                put32(c, OBJ + SC_HEIGHT, height);
-                if r.next_u32() % 4 == 0 {
-                    // The eye already on the sample the update will take.
-                    let t = (FpuF32(time) + FpuF32(dt)).min(FpuF32(end));
-                    let on = [
-                        eval_value(t, OBJ + SC_SPLINE_X).0,
-                        eval_value(t, OBJ + SC_SPLINE_Y).0,
-                        eval_value(t, OBJ + SC_SPLINE_Z).0,
-                        0x3f80_0000,
-                    ];
-                    put_vec(c, OBJ + CA_EYE, on);
-                } else {
-                    rq(c, r, OBJ + CA_EYE);
-                }
-                rq(c, r, WORLD_UP);
-                args(c, &[OBJ]);
-            },
-        );
+        run(a_spline_camera_update, 0x0016_13f0, SEEDS, &|c, r, _| {
+            arm(c);
+            fill(c, r, OBJ, 0x3d0 / 4);
+            owner(c, r);
+            let dt = pickf(r, &[0.016666668, 0.5, 0.0]);
+            put_lit(c, 0x6b60, dt);
+            let time = pickf(r, &[0.0, 0.5, 1.0, 5.0, -1.0]);
+            let end = pickf(r, &[0.5, 1.0, 10.0, 0.0]);
+            let speed = pickf(r, &[0.0, 1.0, 2.5, 60.0]);
+            put32(c, OBJ + SC_TIME, time);
+            put32(c, OBJ + SC_END, end);
+            put32(c, OBJ + SC_SPEED, speed);
+            let (lead, height) = (rf(r), rf(r));
+            put32(c, OBJ + SC_LEAD, lead);
+            put32(c, OBJ + SC_HEIGHT, height);
+            if r.next_u32() % 4 == 0 {
+                // The eye already on the sample the update will take.
+                let t = (FpuF32(time) + FpuF32(dt)).min(FpuF32(end));
+                let on = [
+                    eval_value(t, OBJ + SC_SPLINE_X).0,
+                    eval_value(t, OBJ + SC_SPLINE_Y).0,
+                    eval_value(t, OBJ + SC_SPLINE_Z).0,
+                    0x3f80_0000,
+                ];
+                put_vec(c, OBJ + CA_EYE, on);
+            } else {
+                rq(c, r, OBJ + CA_EYE);
+            }
+            rq(c, r, WORLD_UP);
+            args(c, &[OBJ]);
+        });
     }
 }

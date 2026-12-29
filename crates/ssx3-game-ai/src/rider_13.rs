@@ -868,7 +868,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     if unwinds($c) {
                         return;
@@ -958,9 +958,6 @@ mod tests {
         }
     }
 
-    fn old_slew(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113f88__generated(c);
-    }
     fn new_slew(c: &mut Cpu) {
         a_rider_set_slew3_and_4_targets_wrap(c);
     }
@@ -977,7 +974,6 @@ mod tests {
     #[test]
     fn rider_set_slew3_and4_targets_boundary() {
         fakes::boundary_mapped(
-            old_slew,
             new_slew,
             2400,
             &|c, seed| {
@@ -1021,9 +1017,6 @@ mod tests {
         assert!((a - 2.0 * b).abs() < 1e-6, "{a} vs {b}");
     }
 
-    fn old_boost(c: &mut Cpu) {
-        ssx3_ee::s00::f_00114130__generated(c);
-    }
     fn new_boost(c: &mut Cpu) {
         a_rider_handle_boost_input(c);
     }
@@ -1036,7 +1029,6 @@ mod tests {
     #[test]
     fn rider_handle_boost_input_boundary() {
         fakes::boundary_mapped(
-            old_boost,
             new_boost,
             1200,
             &|c, seed| {
@@ -1114,10 +1106,6 @@ mod tests {
         }
     }
 
-    fn old_tweak(c: &mut Cpu) {
-        ssx3_ee::s00::f_001163b0__generated(c);
-        store_v0(c);
-    }
     fn new_tweak(c: &mut Cpu) {
         a_rider_update_tweak_layer_anim(c);
         store_v0(c);
@@ -1133,7 +1121,6 @@ mod tests {
     #[test]
     fn rider_update_tweak_layer_anim_boundary() {
         fakes::boundary_mapped(
-            old_tweak,
             new_tweak,
             4000,
             &|c, seed| {
@@ -1191,9 +1178,6 @@ mod tests {
         );
     }
 
-    fn old_begin(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120f20__generated(c);
-    }
     fn new_begin(c: &mut Cpu) {
         a_rider_begin_frame(c);
     }
@@ -1216,7 +1200,6 @@ mod tests {
     #[test]
     fn rider_begin_frame_boundary() {
         fakes::boundary_mapped(
-            old_begin,
             new_begin,
             1600 + 300,
             &|c, seed| {
@@ -1299,9 +1282,6 @@ mod tests {
         );
     }
 
-    fn old_impacts(c: &mut Cpu) {
-        ssx3_ee::s00::f_001210b0__generated(c);
-    }
     fn new_impacts(c: &mut Cpu) {
         a_rider_update_impacts(c);
     }
@@ -1313,7 +1293,6 @@ mod tests {
     #[test]
     fn rider_update_impacts_boundary() {
         fakes::boundary_mapped(
-            old_impacts,
             new_impacts,
             1600,
             &|c, seed| {

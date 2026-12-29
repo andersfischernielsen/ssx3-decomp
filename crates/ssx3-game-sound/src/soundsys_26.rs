@@ -955,7 +955,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1032,14 +1032,8 @@ mod tests {
         r
     }
 
-    fn run_at(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run_at(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
@@ -1047,7 +1041,6 @@ mod tests {
 
     // --- CrowdAudio_AddSource ------------------------------------------------------------------
 
-    wrapped!(old_add_source, ssx3_ee::s08::f_002a7678__generated);
     wrapped!(new_add_source, a_crowd_audio_add_source);
 
     // Branches: voice base null (return -1, no call, no decrement); owner/monitor table lookup
@@ -1059,47 +1052,40 @@ mod tests {
         let owner = DATA + 0x21000;
         let voices = DATA + 0x22000;
         let table = DATA + 0x23000;
-        run_at(
-            old_add_source,
-            new_add_source,
-            0x002a_7678,
-            80,
-            &|c, r, seed| {
-                fill(c, r, this, 0x200 / 4);
-                fill(c, r, owner, 0x240 / 4);
-                fill(c, r, voices, 0x400 / 4);
-                fill(c, r, table, 0x40 / 4);
-                put32(c, this + 0x0, owner);
-                put32(c, this + 0x18, if seed % 7 == 0 { 0 } else { voices });
-                put32(c, this + 0x1f4, r.next_u32());
-                let kind = seed % 4;
-                put32(c, owner + 0x1d8 + 0x1c, kind);
-                put32(c, owner + 0x1d8 + 0x64, table);
-                for k in 0..4u32 {
-                    put32(c, table + 4 * k, r.next_u32());
-                }
-                let handle = match seed % 6 {
-                    0 => 0xffff_ffff_8000_0000u64,
-                    1 => u64::MAX,
-                    2 => 0x8000_0000_0000_0001u64,
-                    3 => 0x0000_0001_8000_0100u64,
-                    4 => 0x0000_0000_0000_0000u64,
-                    _ => (r.next_u32() as u64) | 0x1000,
-                };
-                put64(c, CFG + CFG_RET_5D08, handle);
-                // Odd seeds: the virtual-base word typed, its block wrong.
-                if seed % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = ((seed as u64) << 32) | (0x1234_0000u64 + seed as u64);
-            },
-        );
+        run_at(new_add_source, 0x002a_7678, 80, &|c, r, seed| {
+            fill(c, r, this, 0x200 / 4);
+            fill(c, r, owner, 0x240 / 4);
+            fill(c, r, voices, 0x400 / 4);
+            fill(c, r, table, 0x40 / 4);
+            put32(c, this + 0x0, owner);
+            put32(c, this + 0x18, if seed % 7 == 0 { 0 } else { voices });
+            put32(c, this + 0x1f4, r.next_u32());
+            let kind = seed % 4;
+            put32(c, owner + 0x1d8 + 0x1c, kind);
+            put32(c, owner + 0x1d8 + 0x64, table);
+            for k in 0..4u32 {
+                put32(c, table + 4 * k, r.next_u32());
+            }
+            let handle = match seed % 6 {
+                0 => 0xffff_ffff_8000_0000u64,
+                1 => u64::MAX,
+                2 => 0x8000_0000_0000_0001u64,
+                3 => 0x0000_0001_8000_0100u64,
+                4 => 0x0000_0000_0000_0000u64,
+                _ => (r.next_u32() as u64) | 0x1000,
+            };
+            put64(c, CFG + CFG_RET_5D08, handle);
+            // Odd seeds: the virtual-base word typed, its block wrong.
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
+            }
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = ((seed as u64) << 32) | (0x1234_0000u64 + seed as u64);
+        });
     }
 
     // --- CrowdAudio_StopAll --------------------------------------------------------------------
 
-    wrapped!(old_stop_all, ssx3_ee::s08::f_002a7718__generated);
     wrapped!(new_stop_all, a_crowd_audio_stop_all);
 
     // Branches: count <= 0 (0, -1, 0x80000000) skips the removal loop; positive counts 1..6
@@ -1111,55 +1097,48 @@ mod tests {
         let voices = DATA + 0x22000;
         let owner = DATA + 0x24000;
         let vt = DATA + 0x25000;
-        run_at(
-            old_stop_all,
-            new_stop_all,
-            0x002a_7718,
-            80,
-            &|c, r, seed| {
-                fill(c, r, this, 0x40 / 4);
-                fill(c, r, voices, 0x400 / 4);
-                fill(c, r, owner, 0x1000 / 4);
-                fill(c, r, vt, 0x40 / 4);
-                put32(c, this + 0x0, owner);
-                let count = match seed % 6 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 1,
-                    4 => 2,
-                    _ => 3 + (r.next_u32() % 4),
-                };
-                put32(c, this + 0x14, count);
-                put32(c, this + 0x18, voices);
-                put32(c, owner + 0xab0, vt);
-                let delta = ((seed % 9) as i32 - 4) * 0x10;
-                c.bus.write16(vt + 0x18, delta as u16);
-                put32(c, vt + 0x1c, BANK_MONITOR_STOP_BY_CALLBACK);
-                let key = if seed % 5 == 0 {
-                    0x002a_77a8_ffff_0000u64
-                } else {
-                    ((r.next_u32() as u64) << 32) | r.next_u32() as u64
-                };
-                put64(c, KEY_CALLBACK, key);
-                put64(c, CFG + CFG_RET_D410, r.next_u32() as u64 | (1u64 << 40));
-                // Odd seeds: the virtual-base word typed, its block wrong.
-                if seed % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        run_at(new_stop_all, 0x002a_7718, 80, &|c, r, seed| {
+            fill(c, r, this, 0x40 / 4);
+            fill(c, r, voices, 0x400 / 4);
+            fill(c, r, owner, 0x1000 / 4);
+            fill(c, r, vt, 0x40 / 4);
+            put32(c, this + 0x0, owner);
+            let count = match seed % 6 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                3 => 1,
+                4 => 2,
+                _ => 3 + (r.next_u32() % 4),
+            };
+            put32(c, this + 0x14, count);
+            put32(c, this + 0x18, voices);
+            put32(c, owner + 0xab0, vt);
+            let delta = ((seed % 9) as i32 - 4) * 0x10;
+            c.bus.write16(vt + 0x18, delta as u16);
+            put32(c, vt + 0x1c, BANK_MONITOR_STOP_BY_CALLBACK);
+            let key = if seed % 5 == 0 {
+                0x002a_77a8_ffff_0000u64
+            } else {
+                ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+            };
+            put64(c, KEY_CALLBACK, key);
+            put64(c, CFG + CFG_RET_D410, r.next_u32() as u64 | (1u64 << 40));
+            // Odd seeds: the virtual-base word typed, its block wrong.
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
+            }
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- MIDIBanks_ctor -------------------------------------------------------------------------
 
-    wrapped!(old_midi_banks_ctor, ssx3_ee::s08::f_002a8140__generated);
     wrapped!(new_midi_banks_ctor, a_midi_banks_ctor);
 
     // Branches: in_charge (A1) zero (no SoundManagerRef/BankManager ctors, stack vtable copies
@@ -1171,55 +1150,48 @@ mod tests {
         let this = DATA + 0x20000;
         let owner = DATA + 0x21000;
         let sub = DATA + 0x22000;
-        run_at(
-            old_midi_banks_ctor,
-            new_midi_banks_ctor,
-            0x002a_8140,
-            80,
-            &|c, r, seed| {
-                fill(c, r, this, 0x1000 / 4);
-                fill(c, r, owner, 0x1000 / 4);
-                fill(c, r, sub, 0x100 / 4);
-                put_words(c, VT_MIDI_SOUNDREF, &VT39F0);
-                put_words(c, VT_MIDI_BANKMANAGER, &VT3A10);
-                put32(c, this, owner);
-                put32(c, owner + 0x1d8, sub);
-                put64(
-                    c,
-                    CFG + CFG_RET_NEW,
-                    0x1234_0000_0000u64 | ((seed as u64) & 0xffff),
-                );
-                let in_charge = match seed % 5 {
-                    0 => 0u64,
-                    1 => 1u64,
-                    2 => 2u64,
-                    3 => 0x0000_0001_0000_0000u64,
-                    _ => 0xffff_ffff_ffff_ffffu64,
-                };
-                let this_arg = if seed % 7 == 0 {
-                    0x0000_0002_0000_0000u64 | this as u64
-                } else {
-                    sx(this) as u64
-                };
-                let arg2 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let arg3 = ((seed as u64) << 32) | (0x8000_0000u64 + seed as u64);
-                // Odd seeds: the virtual-base words typed, their blocks wrong.
-                if seed % 2 == 1 {
-                    for at in [this, owner + 0x1d8, this + 0x1f4] {
-                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
-                    }
+        run_at(new_midi_banks_ctor, 0x002a_8140, 80, &|c, r, seed| {
+            fill(c, r, this, 0x1000 / 4);
+            fill(c, r, owner, 0x1000 / 4);
+            fill(c, r, sub, 0x100 / 4);
+            put_words(c, VT_MIDI_SOUNDREF, &VT39F0);
+            put_words(c, VT_MIDI_BANKMANAGER, &VT3A10);
+            put32(c, this, owner);
+            put32(c, owner + 0x1d8, sub);
+            put64(
+                c,
+                CFG + CFG_RET_NEW,
+                0x1234_0000_0000u64 | ((seed as u64) & 0xffff),
+            );
+            let in_charge = match seed % 5 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => 2u64,
+                3 => 0x0000_0001_0000_0000u64,
+                _ => 0xffff_ffff_ffff_ffffu64,
+            };
+            let this_arg = if seed % 7 == 0 {
+                0x0000_0002_0000_0000u64 | this as u64
+            } else {
+                sx(this) as u64
+            };
+            let arg2 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let arg3 = ((seed as u64) << 32) | (0x8000_0000u64 + seed as u64);
+            // Odd seeds: the virtual-base words typed, their blocks wrong.
+            if seed % 2 == 1 {
+                for at in [this, owner + 0x1d8, this + 0x1f4] {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
                 }
-                c.g[A0][0] = this_arg;
-                c.g[A1][0] = in_charge;
-                c.g[A2][0] = arg2;
-                c.g[A3][0] = arg3;
-            },
-        );
+            }
+            c.g[A0][0] = this_arg;
+            c.g[A1][0] = in_charge;
+            c.g[A2][0] = arg2;
+            c.g[A3][0] = arg3;
+        });
     }
 
     // --- SSXAudioSystem_PlayFESound ------------------------------------------------------------
 
-    wrapped!(old_play_fe, ssx3_ee::s08::f_00294f78__generated);
     wrapped!(new_play_fe, a_ssx_audio_system_play_fe_sound);
 
     // Branches: sound >= 16 (unsigned 64-bit, including high-word-only values -> -1, no call);
@@ -1231,7 +1203,7 @@ mod tests {
     fn ssx_audio_system_play_fe_sound_boundary() {
         let this = DATA + 0x20000;
         let vt = DATA + 0x21000;
-        run_at(old_play_fe, new_play_fe, 0x0029_4f78, 160, &|c, r, seed| {
+        run_at(new_play_fe, 0x0029_4f78, 160, &|c, r, seed| {
             fill(c, r, this, 0x100 / 4);
             fill(c, r, vt, 0x40 / 4);
             put32(c, this + 0x0c, vt);
@@ -1268,10 +1240,6 @@ mod tests {
     // --- CrowdAudio_InstanceAddSource ----------------------------------------------------------
 
     // The instance is live, as in the game.
-    wrapped!(old_instance_add_source, |c: &mut Cpu| {
-        c.release_object(DATA + 0x20000);
-        ssx3_ee::s08::f_002a5d08__generated(c);
-    });
     wrapped!(new_instance_add_source, a_crowd_audio_instance_add_source);
 
     // Branches: count >= 15 (15/16, return -1), negative count, and 0..14; descriptor kind 0..3
@@ -1293,139 +1261,133 @@ mod tests {
         let s0 = DATA + 0x21000;
         let tables = DATA + 0x30000;
         let base = |i: u32| tables + 0x400 * i;
-        run_at(
-            old_instance_add_source,
-            new_instance_add_source,
-            0x002a_5d08,
-            200,
-            &|c, r, seed| {
-                for i in 0..19u32 {
-                    fill(c, r, base(i), 0x400 / 4);
-                }
-                fill(c, r, this, 0x200 / 4);
-                fill(c, r, desc, 0x100 / 4);
-                fill(c, r, src, 0x100 / 4);
-                fill(c, r, s2, 0x40 / 4);
-                fill(c, r, s0, 0x400 / 4);
+        run_at(new_instance_add_source, 0x002a_5d08, 200, &|c, r, seed| {
+            for i in 0..19u32 {
+                fill(c, r, base(i), 0x400 / 4);
+            }
+            fill(c, r, this, 0x200 / 4);
+            fill(c, r, desc, 0x100 / 4);
+            fill(c, r, src, 0x100 / 4);
+            fill(c, r, s2, 0x40 / 4);
+            fill(c, r, s0, 0x400 / 4);
 
-                let kind = seed % 4;
-                for k in 0..4u32 {
-                    put32(c, desc + 0x24 + 4 * k, src + 16 * k);
-                }
-                if seed % 17 == 0 {
-                    put32(c, desc + 0x24 + 4 * kind, 0);
-                }
-                put32(c, desc + 0x1c, kind);
-                put32(c, desc + 0x38, base(14));
-                put32(c, desc + 0x3c, base(15));
-                put32(c, desc + 0x64, base(16));
-                // Slot+4 = DESC+0x38[kind]: negative, small, 127, >=127 across kinds.
-                let clamp_words = [0xffff_ffffu32, 0x0000_002a, 0x0000_007f, 0x0000_0200];
-                for k in 0..4u32 {
-                    put32(c, base(14) + 4 * k, clamp_words[k as usize]);
-                }
+            let kind = seed % 4;
+            for k in 0..4u32 {
+                put32(c, desc + 0x24 + 4 * k, src + 16 * k);
+            }
+            if seed % 17 == 0 {
+                put32(c, desc + 0x24 + 4 * kind, 0);
+            }
+            put32(c, desc + 0x1c, kind);
+            put32(c, desc + 0x38, base(14));
+            put32(c, desc + 0x3c, base(15));
+            put32(c, desc + 0x64, base(16));
+            // Slot+4 = DESC+0x38[kind]: negative, small, 127, >=127 across kinds.
+            let clamp_words = [0xffff_ffffu32, 0x0000_002a, 0x0000_007f, 0x0000_0200];
+            for k in 0..4u32 {
+                put32(c, base(14) + 4 * k, clamp_words[k as usize]);
+            }
 
-                let counts = [0u32, 1, 2, 3, 5, 14, 15, 16, 0xffff_ffff];
-                let count = counts[(seed % counts.len() as u32) as usize];
-                put32(c, this + 0xd4, count);
-                put32(c, this + 0x0, r.next_u32());
-                put32(c, this + 0xd8, r.next_u32());
-                put32(c, this + 0x170, r.next_u32());
-                put32(c, this + 0x17c, r.next_u32());
-                // 15 slots of 0xc bytes; one free (or none), other words varied.
-                let free = match (seed / 9) % 6 {
-                    0 => Some(0u32),
-                    1 => Some(seed % 15),
-                    2 => Some(14),
-                    3 => None,
-                    4 => Some(5),
-                    _ => Some((seed / 3) % 15),
-                };
-                for i in 0..15u32 {
-                    let slot = this + 0x20 + 12 * i;
-                    put32(c, slot + 4, r.next_u32());
-                    if free == Some(i) {
-                        put32(c, slot, 0);
-                        put32(c, slot + 8, 0);
-                    } else {
-                        put32(c, slot, 1 + (r.next_u32() % 3));
-                        put32(c, slot + 8, r.next_u32());
-                    }
-                }
-                // Three per-id records at this+0xe0.
-                let rec_case = (seed / 6) % 8;
-                let id_word = if (seed / 48) % 3 == 0 {
-                    0xffff_fff8u32
+            let counts = [0u32, 1, 2, 3, 5, 14, 15, 16, 0xffff_ffff];
+            let count = counts[(seed % counts.len() as u32) as usize];
+            put32(c, this + 0xd4, count);
+            put32(c, this + 0x0, r.next_u32());
+            put32(c, this + 0xd8, r.next_u32());
+            put32(c, this + 0x170, r.next_u32());
+            put32(c, this + 0x17c, r.next_u32());
+            // 15 slots of 0xc bytes; one free (or none), other words varied.
+            let free = match (seed / 9) % 6 {
+                0 => Some(0u32),
+                1 => Some(seed % 15),
+                2 => Some(14),
+                3 => None,
+                4 => Some(5),
+                _ => Some((seed / 3) % 15),
+            };
+            for i in 0..15u32 {
+                let slot = this + 0x20 + 12 * i;
+                put32(c, slot + 4, r.next_u32());
+                if free == Some(i) {
+                    put32(c, slot, 0);
+                    put32(c, slot + 8, 0);
                 } else {
-                    1 + ((seed / 48) % 7) as u32
+                    put32(c, slot, 1 + (r.next_u32() % 3));
+                    put32(c, slot + 8, r.next_u32());
+                }
+            }
+            // Three per-id records at this+0xe0.
+            let rec_case = (seed / 6) % 8;
+            let id_word = if (seed / 48) % 3 == 0 {
+                0xffff_fff8u32
+            } else {
+                1 + ((seed / 48) % 7) as u32
+            };
+            let s7 = sx(id_word);
+            for i in 0..3u32 {
+                let rec = this + 0xe0 + 0x30 * i;
+                let id = if rec_case < 3 && rec_case == i {
+                    id_word
+                } else {
+                    id_word.wrapping_add(10 + i)
                 };
-                let s7 = sx(id_word);
-                for i in 0..3u32 {
-                    let rec = this + 0xe0 + 0x30 * i;
-                    let id = if rec_case < 3 && rec_case == i {
-                        id_word
-                    } else {
-                        id_word.wrapping_add(10 + i)
-                    };
-                    put32(c, rec, id);
-                    let rc = if rec_case < 3 {
-                        (seed + i) % 4
-                    } else if rec_case < 6 {
-                        if rec_case == 3 + i {
-                            0
-                        } else {
-                            1 + (seed + i) % 5
-                        }
-                    } else if rec_case == 6 {
-                        1 + i
-                    } else if i == seed % 3 {
+                put32(c, rec, id);
+                let rc = if rec_case < 3 {
+                    (seed + i) % 4
+                } else if rec_case < 6 {
+                    if rec_case == 3 + i {
                         0
                     } else {
-                        1 + i
-                    };
-                    put32(c, rec + 8, rc);
-                }
-
-                let mgr_count = match (seed / 9) % 3 {
-                    0 => 0u32,
-                    1 => 1,
-                    _ => 2,
+                        1 + (seed + i) % 5
+                    }
+                } else if rec_case == 6 {
+                    1 + i
+                } else if i == seed % 3 {
+                    0
+                } else {
+                    1 + i
                 };
-                put32(c, s0 + 0x1f4, mgr_count);
-                put32(c, s0 + 0x1f8, base(0));
-                put32(c, s0 + 0x20c, base(1));
-                put32(c, s0 + 0x210, base(2));
-                put32(c, s0 + 0x214, base(3));
-                put32(c, s0 + 0x238, base(4));
-                put32(c, s0 + 0x23c, base(5));
-                put32(c, s0 + 0x240, base(6));
-                put32(c, s0 + 0x244, base(7));
-                put32(c, s0 + 0x248, base(8));
-                put32(c, s0 + 0x24c, base(9));
-                put32(c, s0 + 0x250, base(10));
-                put32(c, s0 + 0x254, base(11));
-                put32(c, s0 + 0x258, base(12));
-                put32(c, s0 + 0x25c, base(13));
-                put32(c, s2, s0);
-                put32(c, s2 + 4, base(17));
-                put32(c, s2 + 8, base(18));
-                put32(c, GAME_GP + 0x608, s2);
-                let key = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                put64(c, KEY_CALLBACK, key);
-                put64(
-                    c,
-                    CFG + CFG_RET_2906B8,
-                    0x0000_0001_0000_0000u64 | (seed as u64),
-                );
-                crate::sound_state::adopt_stale::<crate::sound_state::CrowdInstance>(c, this);
-                // Odd seeds: the virtual-base word typed, its block wrong.
-                if seed % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, s2);
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(desc);
-                c.g[A2][0] = s7;
-            },
-        );
+                put32(c, rec + 8, rc);
+            }
+
+            let mgr_count = match (seed / 9) % 3 {
+                0 => 0u32,
+                1 => 1,
+                _ => 2,
+            };
+            put32(c, s0 + 0x1f4, mgr_count);
+            put32(c, s0 + 0x1f8, base(0));
+            put32(c, s0 + 0x20c, base(1));
+            put32(c, s0 + 0x210, base(2));
+            put32(c, s0 + 0x214, base(3));
+            put32(c, s0 + 0x238, base(4));
+            put32(c, s0 + 0x23c, base(5));
+            put32(c, s0 + 0x240, base(6));
+            put32(c, s0 + 0x244, base(7));
+            put32(c, s0 + 0x248, base(8));
+            put32(c, s0 + 0x24c, base(9));
+            put32(c, s0 + 0x250, base(10));
+            put32(c, s0 + 0x254, base(11));
+            put32(c, s0 + 0x258, base(12));
+            put32(c, s0 + 0x25c, base(13));
+            put32(c, s2, s0);
+            put32(c, s2 + 4, base(17));
+            put32(c, s2 + 8, base(18));
+            put32(c, GAME_GP + 0x608, s2);
+            let key = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            put64(c, KEY_CALLBACK, key);
+            put64(
+                c,
+                CFG + CFG_RET_2906B8,
+                0x0000_0001_0000_0000u64 | (seed as u64),
+            );
+            crate::sound_state::adopt_stale::<crate::sound_state::CrowdInstance>(c, this);
+            // Odd seeds: the virtual-base word typed, its block wrong.
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, s2);
+            }
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = sx(desc);
+            c.g[A2][0] = s7;
+        });
     }
 }

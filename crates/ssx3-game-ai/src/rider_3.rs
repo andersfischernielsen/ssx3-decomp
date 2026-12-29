@@ -757,7 +757,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -865,33 +865,17 @@ mod tests {
         c.bus.write32(RES, v);
     }
 
-    fn old_find(c: &mut Cpu) {
-        ssx3_ee::s00::f_00104e70__generated(c);
-        store_f0(c);
-    }
-
     fn new_find(c: &mut Cpu) {
         a_rider_find_wall_contact(c);
         store_f0(c);
-    }
-
-    fn old_wall(c: &mut Cpu) {
-        ssx3_ee::s00::f_00105398__generated(c);
     }
 
     fn new_wall(c: &mut Cpu) {
         a_rider_handle_wall_collision(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        salt: u64,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), salt: u64, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -974,7 +958,7 @@ mod tests {
     /// Not reachable: a callee unwinding.
     #[test]
     fn rider_find_wall_contact_boundary() {
-        run(old_find, new_find, 0x104e70, 900, &|c, r, seed| {
+        run(new_find, 0x104e70, 900, &|c, r, seed| {
             c.pc = 0x0010_4e70;
             put_surfaces(c, r, &[0, 0x2000]);
             for k in 0..3u32 {
@@ -1066,7 +1050,7 @@ mod tests {
     /// unwinding.
     #[test]
     fn rider_handle_wall_collision_boundary() {
-        run(old_wall, new_wall, 0x105398, 900, &|c, r, seed| {
+        run(new_wall, 0x105398, 900, &|c, r, seed| {
             c.pc = 0x0010_5398;
             put_surfaces(c, r, &[0, 0x2000, 0, 1]);
             // The old body's frame: the impact record's tail it never writes is zero.

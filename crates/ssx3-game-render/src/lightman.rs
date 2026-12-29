@@ -967,7 +967,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1032,11 +1031,7 @@ mod tests {
 
     fn fake_rand_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rand_next),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_rand_next));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RAND_NEXT_MAIN, ra);
@@ -1048,11 +1043,7 @@ mod tests {
 
     fn fake_trigger_flash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_trigger_flash),
-                ssx3_ee::s12::f_00390ec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_trigger_flash));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, VFX_SCREEN_TINT_TRIGGER_FLASH, ra);
@@ -1060,11 +1051,7 @@ mod tests {
 
     fn fake_dma_from_scratchpad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dma_from_scratchpad),
-                ssx3_ee::s12::f_00371dd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_dma_from_scratchpad));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, DMA_FROM_SCRATCHPAD, ra);
@@ -1072,22 +1059,14 @@ mod tests {
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_cache),
-                ssx3_ee::s15::f_00424020__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_cache));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, SPRINTF, ra);
@@ -1095,11 +1074,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_load),
-                ssx3_ee::s14::f_003e18c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_load));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FILE_LOAD, ra);
@@ -1119,11 +1094,7 @@ mod tests {
 
     fn fake_font_parse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_parse),
-                ssx3_ee::s12::f_00391788__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_parse));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, FONT_PARSE_GLYPHS, ra);
@@ -1131,11 +1102,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, MEM_FREE, ra);
@@ -1143,11 +1110,7 @@ mod tests {
 
     fn fake_font_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_free),
-                ssx3_ee::s12::f_003919e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_free));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, FONT_FREE, ra);
@@ -1155,11 +1118,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let ra = c.g[RA][0] as u32;
         finish_fake(c, OPERATOR_DELETE, ra);
@@ -1167,11 +1126,7 @@ mod tests {
 
     fn fake_hook_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hook_a),
-                ssx3_ee::s12::f_0038dc50__generated,
-            );
+            return fall_back(c, prev_cell(fake_hook_a));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_A, ra);
@@ -1182,11 +1137,7 @@ mod tests {
 
     fn fake_hook_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hook_b),
-                ssx3_ee::s12::f_0038dc58__generated,
-            );
+            return fall_back(c, prev_cell(fake_hook_b));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_B, ra);
@@ -1197,11 +1148,7 @@ mod tests {
 
     fn fake_hook_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hook_c),
-                ssx3_ee::s12::f_0038dc60__generated,
-            );
+            return fall_back(c, prev_cell(fake_hook_c));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LIGHT_MAN_EMPTY_HOOK_C, ra);
@@ -1212,11 +1159,7 @@ mod tests {
 
     fn fake_hook_d(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hook_d),
-                ssx3_ee::s12::f_0038dc68__generated,
-            );
+            return fall_back(c, prev_cell(fake_hook_d));
         }
         let ra = c.g[RA][0] as u32;
         c.bus.write64(CTRL + 0x48, c.g[T0][0]);
@@ -1302,52 +1245,40 @@ mod tests {
     /// two-call path. The old event machinery is not involved (leaf wrappers).
     #[test]
     fn light_man_v09_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038dee8__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_light_man_v09(c);
         }
-        fakes::boundary(old, new, 60, &|c, seed| {
+        fakes::boundary(new, 60, &|c, seed| {
             setup_light_hook(c, seed, 0x0038_dee8);
         });
     }
 
     #[test]
     fn light_man_v10_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038df38__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_light_man_v10(c);
         }
-        fakes::boundary(old, new, 60, &|c, seed| {
+        fakes::boundary(new, 60, &|c, seed| {
             setup_light_hook(c, seed, 0x0038_df38);
         });
     }
 
     #[test]
     fn light_man_v11_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038df98__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_light_man_v11(c);
         }
-        fakes::boundary(old, new, 60, &|c, seed| {
+        fakes::boundary(new, 60, &|c, seed| {
             setup_light_hook(c, seed, 0x0038_df98);
         });
     }
 
     #[test]
     fn light_man_v12_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038e008__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_light_man_v12(c);
         }
-        fakes::boundary(old, new, 60, &|c, seed| {
+        fakes::boundary(new, 60, &|c, seed| {
             setup_light_hook(c, seed, 0x0038_e008);
         });
     }
@@ -1358,18 +1289,12 @@ mod tests {
     /// (i <= -1 arm), and random edge floats in both inputs and the GP scale.
     #[test]
     fn vfx_plants_get_sway_matrix_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f2a8__generated(c);
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
         fn new(c: &mut Cpu) {
             a_vfx_plants_get_sway_matrix(c);
             let v = c.g[V0][0];
             c.bus.write64(RESULT, v);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {
@@ -1411,13 +1336,10 @@ mod tests {
     /// reached at 60 Hz: the old event back edge at `0x38f3e8`.
     #[test]
     fn spr_stream_set_mode_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f300__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_spr_stream_set_mode(c);
         }
-        fakes::boundary(old, new, 80, &|c, seed| {
+        fakes::boundary(new, 80, &|c, seed| {
             arm();
             let mut r = prepare(c, seed, SPR_STREAM_ENTRY);
             c.pc = SPR_STREAM_ENTRY;
@@ -1524,13 +1446,10 @@ mod tests {
     /// lanes, and the callee returning or unwinding.
     #[test]
     fn spr_stream_download_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f738__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_spr_stream_download(c);
         }
-        fakes::boundary(old, new, 64, &|c, seed| {
+        fakes::boundary(new, 64, &|c, seed| {
             arm();
             let mut r = prepare(c, seed, 0x0038_f738);
             if seed % 3 == 0 {
@@ -1583,16 +1502,11 @@ mod tests {
     /// purpose (#411): no transfer leaves the channel busy any more.
     #[test]
     fn dma_wait_from_scratchpad_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f768__generated(c);
-            keep_v0(c);
-        }
         fn new(c: &mut Cpu) {
             a_dma_wait_from_scratchpad(c);
             keep_v0(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             32,
             &|c, seed| setup_dma_wait(c, seed, 0x0038_f768, 0x1000_d000),
@@ -1605,16 +1519,11 @@ mod tests {
     /// stale non-busy bits); `v0` compared. The busy loop is not reproduced on purpose.
     #[test]
     fn dma_wait_to_scratchpad_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f7b0__generated(c);
-            keep_v0(c);
-        }
         fn new(c: &mut Cpu) {
             a_dma_wait_to_scratchpad(c);
             keep_v0(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             32,
             &|c, seed| setup_dma_wait(c, seed, 0x0038_f7b0, 0x1000_d400),
@@ -1630,18 +1539,12 @@ mod tests {
     /// 60 Hz.
     #[test]
     fn tex_man_swizzle_t8_block_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038f930__generated(c);
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
         fn new(c: &mut Cpu) {
             a_tex_man_swizzle_t8_block(c);
             let v = c.g[V0][0];
             c.bus.write64(RESULT, v);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {
@@ -1671,14 +1574,10 @@ mod tests {
     /// random GP default colours.
     #[test]
     fn ps2_graphics_man_reset_color_filter_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00390458__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_ps2_graphics_man_reset_color_filter(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {
@@ -1716,13 +1615,10 @@ mod tests {
     /// at 60 Hz).
     #[test]
     fn vfx_screen_tint_update_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00390c60__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_vfx_screen_tint_update(c);
         }
-        fakes::boundary(old, new, 360, &|c, seed| {
+        fakes::boundary(new, 360, &|c, seed| {
             arm();
             let mut r = prepare(c, seed, 0x0039_0c60);
             c.g[GP][0] = GAME_GP as u64;
@@ -1829,14 +1725,10 @@ mod tests {
     /// boundary fixture runs at 60 Hz.
     #[test]
     fn vfx_screen_tint_trigger_flash_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00390ec8__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_vfx_screen_tint_trigger_flash(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             64,
             &|c, seed| {
@@ -1874,18 +1766,12 @@ mod tests {
     /// with countdown zero (true, writes -1).
     #[test]
     fn vfx_screen_tint_poll_flash_sound_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00390ef8__generated(c);
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
         fn new(c: &mut Cpu) {
             a_vfx_screen_tint_poll_flash_sound(c);
             let v = c.g[V0][0];
             c.bus.write64(RESULT, v);
         }
         fakes::boundary_mapped(
-            old,
             new,
             48,
             &|c, seed| {
@@ -1917,15 +1803,11 @@ mod tests {
     /// is dropped by `kernel_map`. The typed side asks for one `Vif0Chain` from `0x43bd00`.
     #[test]
     fn vu0_upload_microcode_a_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_003912a8__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_vu0_upload_microcode_a(c);
             assert_one_chain(VU0_CHAIN_A);
         }
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {
@@ -1941,15 +1823,11 @@ mod tests {
     /// Branches: as upload A, the chain at `0x43cca0`.
     #[test]
     fn vu0_upload_microcode_b_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00391360__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_vu0_upload_microcode_b(c);
             assert_one_chain(VU0_CHAIN_B);
         }
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {
@@ -1968,13 +1846,10 @@ mod tests {
     /// lanes; both callees returning and unwinding (at Font_Free and at the delete).
     #[test]
     fn font_dtor_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_003916c0__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_font_dtor(c);
         }
-        fakes::boundary(old, new, 40, &|c, seed| {
+        fakes::boundary(new, 40, &|c, seed| {
             arm();
             let mut r = prepare(c, seed, 0x0039_16c0);
             c.bus
@@ -2004,13 +1879,10 @@ mod tests {
     /// noncanonical input pointers, and unwinding at each of the four callees.
     #[test]
     fn font_load_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_00391708__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_font_load(c);
         }
-        fakes::boundary(old, new, 48, &|c, seed| {
+        fakes::boundary(new, 48, &|c, seed| {
             arm();
             let mut r = prepare(c, seed, 0x0039_1708);
             c.bus.write32(FAKE_UNWIND_AT, 1 + (seed % 4) as u32);

@@ -3919,7 +3919,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
@@ -4014,7 +4013,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -5189,43 +5188,21 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), map, &[]);
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, float) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write32(RESULT, c.f[0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write32(RESULT, c.f[0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), map, &[]);
             }
         };
     }

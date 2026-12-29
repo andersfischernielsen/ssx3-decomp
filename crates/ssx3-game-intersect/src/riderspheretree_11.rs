@@ -590,7 +590,6 @@ mod tests {
     #[test]
     fn coll_segment_refine_triangle_hit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_0032e9a0__generated,
             a_coll_segment_refine_triangle_hit,
             SEEDS,
             &|c, seed| setup(c, seed),
@@ -616,7 +615,6 @@ mod tests {
     #[test]
     fn coll_segment_refine_triangle_hit_aliased() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_0032e9a0__generated,
             a_coll_segment_refine_triangle_hit,
             ALIASED_SEEDS,
             &|c, seed| {
@@ -625,70 +623,6 @@ mod tests {
             },
             fakes::kernel_map,
             &[],
-        );
-    }
-
-    // The cases reach past the first step (the cost of the old body: 2 * 476 + 475 and more),
-    // else they would not tell the two orders apart; a full hit for `&u == &v` (it oscillates
-    // between `v0` and `u* + v* - v0`) and for the overlapping outputs.
-    #[test]
-    fn coll_segment_refine_triangle_hit_aliased_paths() {
-        // The old body's paths: only the oracle has it (the boundaries' digests cover replay).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let step2 = 475 + 476;
-        let hit = 2239;
-        let mut costs: Vec<Vec<u64>> = vec![vec![]; ALIASES.len()];
-        for seed in 0..ALIASED_SEEDS {
-            let (mode, alias) = aliased_case(seed);
-            let mut c = crate::difftest::fresh();
-            setup_with(&mut c, seed, mode, ALIASES[alias]);
-            let before = c.cycles;
-            ssx3_ee::s11::f_0032e9a0__generated(&mut c);
-            costs[alias].push(c.cycles - before);
-        }
-        for (alias, seen) in costs.iter().enumerate().skip(1) {
-            assert!(
-                seen.iter().any(|&p| p >= step2),
-                "{:?} never passed the first step (costs {seen:?})",
-                ALIASES[alias]
-            );
-        }
-        for alias in [Alias::SameWord, Alias::OutOverlap] {
-            let seen = &costs[ALIASES.iter().position(|&a| a == alias).unwrap()];
-            assert!(
-                seen.contains(&hit),
-                "{alias:?} never wrote the outputs (costs {seen:?})"
-            );
-        }
-    }
-
-    // The fixtures take the paths above: the total cycle cost of the old body identifies the
-    // path (298 for the entry, 172 for each step's start, 4 more for each range check passed, 292
-    // for a step that stays inside, 32 and 5 for the end).
-    #[test]
-    fn coll_segment_refine_triangle_hit_paths() {
-        // The old body's paths: only the oracle has it (the boundaries' digests cover replay).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let exit = |step: u64, check: u64| 475 + 476 * (step - 1) + 4 * check;
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..SEEDS {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            let before = c.cycles;
-            ssx3_ee::s11::f_0032e9a0__generated(&mut c);
-            seen.insert(c.cycles - before);
-        }
-        let hit = 2239;
-        for p in [exit(1, 0), exit(1, 1), exit(1, 2), exit(1, 3), hit] {
-            assert!(seen.contains(&p), "path {p} never taken (seen {seen:?})");
-        }
-        assert!(
-            seen.iter().any(|&p| p >= exit(2, 0) && p < hit),
-            "no exit after the first step (seen {seen:?})"
         );
     }
 }

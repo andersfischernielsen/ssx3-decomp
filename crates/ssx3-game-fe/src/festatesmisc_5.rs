@@ -2143,7 +2143,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
@@ -2212,7 +2211,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -3023,22 +3022,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -3141,24 +3129,12 @@ mod tests {
     #[test]
     fn race_progress_project_rider_boundary() {
         // The projection's `f0` result is compared too.
-        fn old(c: &mut Cpu) {
-            ee::s05::f_00210820__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-            c.bus.write32(RESULT + 8, c.f[0]);
-        }
         fn new(c: &mut Cpu) {
             race_progress_project_rider_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
             c.bus.write32(RESULT + 8, c.f[0]);
         }
-        fakes::boundary_mapped(
-            old,
-            new,
-            64,
-            &|c, seed| setup(c, seed, 0x0021_0820),
-            keep,
-            &[],
-        );
+        fakes::boundary_mapped(new, 64, &|c, seed| setup(c, seed, 0x0021_0820), keep, &[]);
     }
     boundary_test!(
         race_progress_reset_all_boundary,
@@ -3377,7 +3353,7 @@ mod meter_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     log_call(c, $address);
                 }
@@ -3405,11 +3381,7 @@ mod meter_tests {
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_ai),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -3418,11 +3390,7 @@ mod meter_tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_is_human),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -3434,11 +3402,7 @@ mod meter_tests {
     /// Journals the 44 words of the four vertices of every strip (u, v, 1.0, colour, position).
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_tri_strip),
-                ssx3_ee::s12::f_00379860__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
         }
         let ptr = c.g[A2][0] as u32;
         log_call(c, DRAW_TRI_STRIP);
@@ -3460,11 +3424,7 @@ mod meter_tests {
     /// nor its inner calls are recorded and its RAM effects stay in the diff.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
     }
@@ -3472,11 +3432,7 @@ mod meter_tests {
     /// Journals the text (up to 31 bytes) the draw reads at `a1`.
     fn fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_text),
-                ssx3_ee::s12::f_00392908__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_text));
         }
         let text = c.g[A1][0] as u32;
         log_call(c, 0x0039_2908);
@@ -3693,16 +3649,11 @@ mod meter_tests {
     /// Every early out, and the full meter (see [`setup_meter`]).
     #[test]
     fn hud1p_draw_progress_meter_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_0020eda0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             hud1p_draw_progress_meter_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             192,
             &|c, seed| setup_meter(c, seed),

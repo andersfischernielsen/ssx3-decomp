@@ -3227,7 +3227,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -4480,9 +4480,8 @@ mod tests {
         }
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -4491,9 +4490,8 @@ mod tests {
         );
     }
 
-    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_leaf(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -4508,15 +4506,11 @@ mod tests {
         ($test:ident, $generated:path, $adapter:ident, $entry:expr, $seeds:expr, $runner:ident) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $generated(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                $runner(old, new, $entry, $seeds);
+                $runner(new, $entry, $seeds);
             }
         };
     }
@@ -5382,18 +5376,13 @@ mod tests {
     #[test]
     fn feui_input_dtor_unwinds() {
         fakes::in_child(module_path!(), "feui_input_dtor_unwinds", || {
-            fakes::boundary_unwinding(
-                ssx3_ee::s04::f_001dd530__generated,
-                feui_input_dtor_a,
-                100,
-                &|c, seed| {
-                    c.pc = 0x001d_d530;
-                    let mut r = fakes::machine(c, seed, 0x1d_d530, 1);
-                    no_callees();
-                    c.g[A0][0] = (difftest::DATA + 0x4_0100) as u64;
-                    c.g[A1][0] = (r.next_u32() & !1 | (seed & 1)) as u64;
-                },
-            );
+            fakes::boundary_unwinding(feui_input_dtor_a, 100, &|c, seed| {
+                c.pc = 0x001d_d530;
+                let mut r = fakes::machine(c, seed, 0x1d_d530, 1);
+                no_callees();
+                c.g[A0][0] = (difftest::DATA + 0x4_0100) as u64;
+                c.g[A1][0] = (r.next_u32() & !1 | (seed & 1)) as u64;
+            });
         });
     }
 }

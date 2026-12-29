@@ -1002,7 +1002,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row
@@ -1106,11 +1105,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s13::f_003b1300__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, GB_POS, GB_SCRIPT, GB_SCRIPT_LEN);
@@ -1120,11 +1115,7 @@ mod tests {
 
     fn fake_get_bits32(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits32),
-                ssx3_ee::s13::f_003b13a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits32));
         }
         let v = script_next(c, GB32_POS, GB32_SCRIPT, GB32_SCRIPT_LEN);
         c.g[V0][0] = sx(v);
@@ -1133,11 +1124,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_show_bits),
-                ssx3_ee::s13::f_003b1258__generated,
-            );
+            return fall_back(c, prev_cell(fake_show_bits));
         }
         journal(c, &[c.g[A0][0]]);
         let v = script_next(c, SHOW_POS, SHOW_SCRIPT, SHOW_SCRIPT_LEN);
@@ -1147,11 +1134,7 @@ mod tests {
 
     fn fake_flush_buffer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_buffer),
-                ssx3_ee::s13::f_003b1290__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_buffer));
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1160,11 +1143,7 @@ mod tests {
 
     fn fake_marker_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_marker_bit),
-                ssx3_ee::s13::f_003b2360__generated,
-            );
+            return fall_back(c, prev_cell(fake_marker_bit));
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1173,11 +1152,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s13::f_003b11e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         journal(c, &[c.g[A0][0]]);
         void_return(c);
@@ -1186,11 +1161,7 @@ mod tests {
 
     fn fake_release_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_release_target),
-                ssx3_ee::s13::f_003b1228__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_target));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         void_return(c);
@@ -1201,7 +1172,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 void_return(c);
                 c.pc = c.g[RA][0] as u32;
@@ -1376,12 +1347,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1394,17 +1360,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branches: none
     // (bare return to `ra`).
 
-    pair!(
-        old_mpeg2_error,
-        new_mpeg2_error,
-        ssx3_ee::s13::f_003b11e8__generated,
-        a_mpeg2_error
-    );
+    pair!(new_mpeg2_error, a_mpeg2_error);
 
     #[test]
     fn mpeg2_error_boundary() {
         fakes::boundary_mapped(
-            old_mpeg2_error,
             new_mpeg2_error,
             8,
             &|c, seed| {
@@ -1418,16 +1378,11 @@ mod tests {
     // --- MPEG2_Get_Bits1. ----------------------------------------------------------------------
     // Branches: none (one `MPEG2_Get_Bits(1)` call; its whole sign-extended result is returned).
 
-    pair!(
-        old_mpeg2_get_bits1,
-        new_mpeg2_get_bits1,
-        ssx3_ee::s13::f_003b1270__generated,
-        a_mpeg2_get_bits1
-    );
+    pair!(new_mpeg2_get_bits1, a_mpeg2_get_bits1);
 
     #[test]
     fn mpeg2_get_bits1_boundary() {
-        fakes::boundary(old_mpeg2_get_bits1, new_mpeg2_get_bits1, 16, &|c, seed| {
+        fakes::boundary(new_mpeg2_get_bits1, 16, &|c, seed| {
             prepare(c, seed, 0x003b_1270);
             let v = match seed % 4 {
                 0 => 0,
@@ -1445,16 +1400,11 @@ mod tests {
     // rescans; an unknown code below `0x1b4` (`0x50`) rescans; an unknown code at/above `0x1b4`
     // (`0x1b4`) rescans. Loop back-edge event check is not due at 60 Hz.
 
-    pair!(
-        old_mpeg2_get_hdr,
-        new_mpeg2_get_hdr,
-        ssx3_ee::s13::f_003b13d8__generated,
-        a_mpeg2_get_hdr
-    );
+    pair!(new_mpeg2_get_hdr, a_mpeg2_get_hdr);
 
     #[test]
     fn mpeg2_get_hdr_boundary() {
-        fakes::boundary(old_mpeg2_get_hdr, new_mpeg2_get_hdr, 32, &|c, seed| {
+        fakes::boundary(new_mpeg2_get_hdr, 32, &|c, seed| {
             prepare(c, seed, 0x003b_13d8);
             let seq: &[u32] = match seed % 8 {
                 0 => &[0x1b3, 0x1b7],
@@ -1475,32 +1425,22 @@ mod tests {
     // 24-bit window != 1 (0, 2, all ones) and drops 8 bits per retry, then sees 1 and returns.
     // Loop back-edge event check is not due at 60 Hz.
 
-    pair!(
-        old_mpeg2_next_start_code,
-        new_mpeg2_next_start_code,
-        ssx3_ee::s13::f_003b1498__generated,
-        a_mpeg2_next_start_code
-    );
+    pair!(new_mpeg2_next_start_code, a_mpeg2_next_start_code);
 
     #[test]
     fn mpeg2_next_start_code_boundary() {
-        fakes::boundary(
-            old_mpeg2_next_start_code,
-            new_mpeg2_next_start_code,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1498);
-                set_ld(c, LAYER);
-                put32(c, LAYER.wrapping_add(LD_COUNT), 0x1234_5670 | (seed & 7));
-                let seq: &[u32] = match seed % 4 {
-                    0 => &[1],
-                    1 => &[0, 1],
-                    2 => &[2, 1],
-                    _ => &[0, 0xffff_ffff, 2, 1],
-                };
-                show_bits(c, seq);
-            },
-        );
+        fakes::boundary(new_mpeg2_next_start_code, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_1498);
+            set_ld(c, LAYER);
+            put32(c, LAYER.wrapping_add(LD_COUNT), 0x1234_5670 | (seed & 7));
+            let seq: &[u32] = match seed % 4 {
+                0 => &[1],
+                1 => &[0, 1],
+                2 => &[2, 1],
+                _ => &[0, 0xffff_ffff, 2, 1],
+            };
+            show_bits(c, seq);
+        });
     }
 
     // --- MPEG2_sequence_header. ----------------------------------------------------------------
@@ -1509,47 +1449,37 @@ mod tests {
     // streamed non-intra zigzag; the four-window matrix rotation; the extension tail. Loop
     // back-edge event checks are not due at 60 Hz.
 
-    pair!(
-        old_mpeg2_sequence_header,
-        new_mpeg2_sequence_header,
-        ssx3_ee::s13::f_003b14f0__generated,
-        a_mpeg2_sequence_header
-    );
+    pair!(new_mpeg2_sequence_header, a_mpeg2_sequence_header);
 
     #[test]
     fn mpeg2_sequence_header_boundary() {
-        fakes::boundary(
-            old_mpeg2_sequence_header,
-            new_mpeg2_sequence_header,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_14f0);
-                elf_image(c);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let load_intra = seed & 1;
-                let load_non_intra = (seed >> 1) & 1;
-                let h = seed.wrapping_mul(0x9e37_79b9);
-                let mut vals = vec![
-                    h >> 4 & 0xfff,
-                    h >> 12 & 0xfff,
-                    h >> 24 & 0xf,
-                    h >> 28 & 0xf,
-                    h.rotate_left(7) & 0x3ffff,
-                    h >> 9 & 0x3ff,
-                    h >> 3 & 1,
-                    load_intra,
-                ];
-                for k in 0..64 * load_intra {
-                    vals.push(((h >> (k % 24)) | 0x11 | k) & 0xff);
-                }
-                vals.push(load_non_intra);
-                for k in 0..64 * load_non_intra {
-                    vals.push(((h.rotate_left(11) >> (k % 24)) | 0x21 | (k << 1)) & 0xff);
-                }
-                gb(c, &vals);
-            },
-        );
+        fakes::boundary(new_mpeg2_sequence_header, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_14f0);
+            elf_image(c);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let load_intra = seed & 1;
+            let load_non_intra = (seed >> 1) & 1;
+            let h = seed.wrapping_mul(0x9e37_79b9);
+            let mut vals = vec![
+                h >> 4 & 0xfff,
+                h >> 12 & 0xfff,
+                h >> 24 & 0xf,
+                h >> 28 & 0xf,
+                h.rotate_left(7) & 0x3ffff,
+                h >> 9 & 0x3ff,
+                h >> 3 & 1,
+                load_intra,
+            ];
+            for k in 0..64 * load_intra {
+                vals.push(((h >> (k % 24)) | 0x11 | k) & 0xff);
+            }
+            vals.push(load_non_intra);
+            for k in 0..64 * load_non_intra {
+                vals.push(((h.rotate_left(11) >> (k % 24)) | 0x21 | (k << 1)) & 0xff);
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_picture_header. -----------------------------------------------------------------
@@ -1557,37 +1487,27 @@ mod tests {
     // backward vector fields), D (`4`) and `0`, neither vector branch; extra-bit, extension and
     // temporal-reference tail.
 
-    pair!(
-        old_mpeg2_picture_header,
-        new_mpeg2_picture_header,
-        ssx3_ee::s13::f_003b17a8__generated,
-        a_mpeg2_picture_header
-    );
+    pair!(new_mpeg2_picture_header, a_mpeg2_picture_header);
 
     #[test]
     fn mpeg2_picture_header_boundary() {
-        fakes::boundary(
-            old_mpeg2_picture_header,
-            new_mpeg2_picture_header,
-            20,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_17a8);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let pct = [1u32, 2, 3, 4, 0][seed as usize % 5];
-                let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
-                let mut vals = vec![h >> 7 & 0x3ff, pct, h >> 13 & 0xffff];
-                if pct == 2 || pct == 3 {
-                    vals.push(h >> 3 & 1);
-                    vals.push(1 + h % 7);
-                }
-                if pct == 3 {
-                    vals.push(h >> 5 & 1);
-                    vals.push(1 + (h >> 9) % 7);
-                }
-                gb(c, &vals);
-            },
-        );
+        fakes::boundary(new_mpeg2_picture_header, 20, &|c, seed| {
+            prepare(c, seed, 0x003b_17a8);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let pct = [1u32, 2, 3, 4, 0][seed as usize % 5];
+            let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
+            let mut vals = vec![h >> 7 & 0x3ff, pct, h >> 13 & 0xffff];
+            if pct == 2 || pct == 3 {
+                vals.push(h >> 3 & 1);
+                vals.push(1 + h % 7);
+            }
+            if pct == 3 {
+                vals.push(h >> 5 & 1);
+                vals.push(1 + (h >> 9) % 7);
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_slice_header. -------------------------------------------------------------------
@@ -1598,63 +1518,53 @@ mod tests {
     // D_0044C2D8 (flag 1, q_scale_type 1); extra-bit flag 0 clears intra_slice vs nonzero reads
     // intra_slice, a discarded bit, 6 discarded bits and extra_bit_information.
 
-    pair!(
-        old_mpeg2_slice_header,
-        new_mpeg2_slice_header,
-        ssx3_ee::s13::f_003b1878__generated,
-        a_mpeg2_slice_header
-    );
+    pair!(new_mpeg2_slice_header, a_mpeg2_slice_header);
 
     #[test]
     fn mpeg2_slice_header_boundary() {
-        fakes::boundary(
-            old_mpeg2_slice_header,
-            new_mpeg2_slice_header,
-            32,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1878);
-                elf_image(c);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let ld = LAYER;
-                let flag = seed & 1;
-                put32(c, ld.wrapping_add(LD_MPEG2_FLAG), flag);
-                let vertical = match (seed >> 1) % 5 {
-                    0 => 0u32,
-                    1 => 2800,
-                    2 => 0xffff_ffff,
-                    3 => 2801,
-                    _ => 3000,
-                };
-                put32(c, SEQUENCE_VERTICAL_SIZE, vertical);
-                let scalable = if (seed >> 3) & 1 == 1 {
-                    1u32
-                } else {
-                    [0u32, 2][((seed >> 3) / 2 % 2) as usize]
-                };
-                put32(c, ld.wrapping_add(LD_SCALABLE_MODE), scalable);
-                put32(c, ld.wrapping_add(LD_Q_SCALE_TYPE), (seed >> 4) & 1);
-                let extra = (seed >> 5) & 1;
-                let h = seed.wrapping_mul(0x9e37_79b9);
-                let mut vals = Vec::new();
-                if flag != 0 {
-                    if (vertical as i32 as i64) >= 2801 {
-                        vals.push(1 + h % 7);
-                    }
+        fakes::boundary(new_mpeg2_slice_header, 32, &|c, seed| {
+            prepare(c, seed, 0x003b_1878);
+            elf_image(c);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let ld = LAYER;
+            let flag = seed & 1;
+            put32(c, ld.wrapping_add(LD_MPEG2_FLAG), flag);
+            let vertical = match (seed >> 1) % 5 {
+                0 => 0u32,
+                1 => 2800,
+                2 => 0xffff_ffff,
+                3 => 2801,
+                _ => 3000,
+            };
+            put32(c, SEQUENCE_VERTICAL_SIZE, vertical);
+            let scalable = if (seed >> 3) & 1 == 1 {
+                1u32
+            } else {
+                [0u32, 2][((seed >> 3) / 2 % 2) as usize]
+            };
+            put32(c, ld.wrapping_add(LD_SCALABLE_MODE), scalable);
+            put32(c, ld.wrapping_add(LD_Q_SCALE_TYPE), (seed >> 4) & 1);
+            let extra = (seed >> 5) & 1;
+            let h = seed.wrapping_mul(0x9e37_79b9);
+            let mut vals = Vec::new();
+            if flag != 0 {
+                if (vertical as i32 as i64) >= 2801 {
+                    vals.push(1 + h % 7);
                 }
-                if scalable == 1 {
-                    vals.push(h >> 7 & 0x7f);
-                }
-                vals.push((h >> 11) % 32);
-                vals.push(extra);
-                if extra != 0 {
-                    vals.push((h >> 3) & 1);
-                    vals.push((h >> 5) & 1);
-                    vals.push((h >> 9) % 64);
-                }
-                gb(c, &vals);
-            },
-        );
+            }
+            if scalable == 1 {
+                vals.push(h >> 7 & 0x7f);
+            }
+            vals.push((h >> 11) % 32);
+            vals.push(extra);
+            if extra != 0 {
+                vals.push((h >> 3) & 1);
+                vals.push((h >> 5) & 1);
+                vals.push((h >> 9) % 64);
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_extension_and_user_data. --------------------------------------------------------
@@ -1664,25 +1574,18 @@ mod tests {
     // v0. The extension table is read from the ELF image. Loop event checks are not due at 60 Hz.
 
     pair!(
-        old_mpeg2_extension_and_user_data,
         new_mpeg2_extension_and_user_data,
-        ssx3_ee::s13::f_003b1988__generated,
         a_mpeg2_extension_and_user_data
     );
 
     #[test]
     fn mpeg2_extension_and_user_data_boundary() {
-        fakes::boundary(
-            old_mpeg2_extension_and_user_data,
-            new_mpeg2_extension_and_user_data,
-            32,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1988);
-                elf_image(c);
-                show_bits(c, &[0x1b5, 0x1b2, 0]);
-                gb(c, &[seed % 16]);
-            },
-        );
+        fakes::boundary(new_mpeg2_extension_and_user_data, 32, &|c, seed| {
+            prepare(c, seed, 0x003b_1988);
+            elf_image(c);
+            show_bits(c, &[0x1b5, 0x1b2, 0]);
+            gb(c, &[seed % 16]);
+        });
     }
 
     // --- MPEG2_sequence_display_extension. -----------------------------------------------------
@@ -1690,34 +1593,27 @@ mod tests {
     // string and the two 14-bit sizes always run.
 
     pair!(
-        old_mpeg2_sequence_display_extension,
         new_mpeg2_sequence_display_extension,
-        ssx3_ee::s13::f_003b1cc0__generated,
         a_mpeg2_sequence_display_extension
     );
 
     #[test]
     fn mpeg2_sequence_display_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_sequence_display_extension,
-            new_mpeg2_sequence_display_extension,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1cc0);
-                seed_globals(c, seed);
-                let colour = seed & 1;
-                let h = seed.wrapping_mul(0x9e37_79b9);
-                let mut vals = vec![h >> 4 & 7, colour];
-                if colour != 0 {
-                    vals.push(h >> 7 & 0xff);
-                    vals.push(h >> 11 & 0xff);
-                    vals.push(h >> 15 & 0xff);
-                }
-                vals.push(h >> 19 & 0x3fff);
-                vals.push(h.rotate_left(5) & 0x3fff);
-                gb(c, &vals);
-            },
-        );
+        fakes::boundary(new_mpeg2_sequence_display_extension, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_1cc0);
+            seed_globals(c, seed);
+            let colour = seed & 1;
+            let h = seed.wrapping_mul(0x9e37_79b9);
+            let mut vals = vec![h >> 4 & 7, colour];
+            if colour != 0 {
+                vals.push(h >> 7 & 0xff);
+                vals.push(h >> 11 & 0xff);
+                vals.push(h >> 15 & 0xff);
+            }
+            vals.push(h >> 19 & 0x3fff);
+            vals.push(h.rotate_left(5) & 0x3fff);
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_quant_matrix_extension. ---------------------------------------------------------
@@ -1726,35 +1622,28 @@ mod tests {
     // chroma-non-intra matrix. Loop event checks are not due at 60 Hz.
 
     pair!(
-        old_mpeg2_quant_matrix_extension,
         new_mpeg2_quant_matrix_extension,
-        ssx3_ee::s13::f_003b1d58__generated,
         a_mpeg2_quant_matrix_extension
     );
 
     #[test]
     fn mpeg2_quant_matrix_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_quant_matrix_extension,
-            new_mpeg2_quant_matrix_extension,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1d58);
-                elf_image(c);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let h = seed.wrapping_mul(0x27d4_eb2f);
-                let mut vals = Vec::new();
-                for m in 0..4u32 {
-                    let on = (seed >> m) & 1;
-                    vals.push(on);
-                    for k in 0..64 * on {
-                        vals.push(((h >> ((k + m) % 24)) | 0x41 | (k << 1)) & 0xff);
-                    }
+        fakes::boundary(new_mpeg2_quant_matrix_extension, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_1d58);
+            elf_image(c);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let h = seed.wrapping_mul(0x27d4_eb2f);
+            let mut vals = Vec::new();
+            for m in 0..4u32 {
+                let on = (seed >> m) & 1;
+                vals.push(on);
+                for k in 0..64 * on {
+                    vals.push(((h >> ((k + m) % 24)) | 0x41 | (k << 1)) & 0xff);
                 }
-                gb(c, &vals);
-            },
-        );
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_sequence_scalable_extension. ----------------------------------------------------
@@ -1763,36 +1652,29 @@ mod tests {
     // modes 1 and 3 take the plain tail; final v0 is the layer pointer except on the error path.
 
     pair!(
-        old_mpeg2_sequence_scalable_extension,
         new_mpeg2_sequence_scalable_extension,
-        ssx3_ee::s13::f_003b1ee0__generated,
         a_mpeg2_sequence_scalable_extension
     );
 
     #[test]
     fn mpeg2_sequence_scalable_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_sequence_scalable_extension,
-            new_mpeg2_sequence_scalable_extension,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_1ee0);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let mode_bits = seed % 4;
-                let h = seed.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995;
-                let mut vals = vec![mode_bits, h & 0xf];
-                if mode_bits == 1 {
-                    vals.push(h >> 4 & 0x3fff);
-                    vals.push(h >> 18 & 0x3fff);
-                    vals.push(h >> 7 & 0x1f);
-                    vals.push(h >> 12 & 0x1f);
-                    vals.push(h >> 17 & 0x1f);
-                    vals.push(h >> 22 & 0x1f);
-                }
-                gb(c, &vals);
-            },
-        );
+        fakes::boundary(new_mpeg2_sequence_scalable_extension, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_1ee0);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let mode_bits = seed % 4;
+            let h = seed.wrapping_mul(0x9e37_79b9) ^ 0x5bd1_e995;
+            let mut vals = vec![mode_bits, h & 0xf];
+            if mode_bits == 1 {
+                vals.push(h >> 4 & 0x3fff);
+                vals.push(h >> 18 & 0x3fff);
+                vals.push(h >> 7 & 0x1f);
+                vals.push(h >> 12 & 0x1f);
+                vals.push(h >> 17 & 0x1f);
+                vals.push(h >> 22 & 0x1f);
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_picture_coding_extension. -------------------------------------------------------
@@ -1802,88 +1684,66 @@ mod tests {
     // flags, q_scale_type/alternate_scan on the layer, repeat/chroma/progressive/composite).
 
     pair!(
-        old_mpeg2_picture_coding_extension,
         new_mpeg2_picture_coding_extension,
-        ssx3_ee::s13::f_003b20b8__generated,
         a_mpeg2_picture_coding_extension
     );
 
     #[test]
     fn mpeg2_picture_coding_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_picture_coding_extension,
-            new_mpeg2_picture_coding_extension,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_20b8);
-                seed_globals(c, seed);
-                set_ld(c, LAYER);
-                let composite = seed & 1;
-                let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
-                let widths = [4u32, 4, 4, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
-                let mut vals = Vec::new();
-                for (i, w) in widths.iter().enumerate() {
-                    let v = if i == 15 {
-                        composite
-                    } else {
-                        (h >> ((i * 3) % 24)) & ((1u32 << w) - 1)
-                    };
-                    vals.push(v);
-                }
-                if composite != 0 {
-                    vals.push(h >> 1 & 1);
-                    vals.push(h >> 3 & 7);
-                    vals.push(h >> 5 & 1);
-                    vals.push(h >> 7 & 0x7f);
-                    vals.push(h >> 11 & 0xff);
-                }
-                gb(c, &vals);
-            },
-        );
+        fakes::boundary(new_mpeg2_picture_coding_extension, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_20b8);
+            seed_globals(c, seed);
+            set_ld(c, LAYER);
+            let composite = seed & 1;
+            let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
+            let widths = [4u32, 4, 4, 4, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+            let mut vals = Vec::new();
+            for (i, w) in widths.iter().enumerate() {
+                let v = if i == 15 {
+                    composite
+                } else {
+                    (h >> ((i * 3) % 24)) & ((1u32 << w) - 1)
+                };
+                vals.push(v);
+            }
+            if composite != 0 {
+                vals.push(h >> 1 & 1);
+                vals.push(h >> 3 & 7);
+                vals.push(h >> 5 & 1);
+                vals.push(h >> 7 & 0x7f);
+                vals.push(h >> 11 & 0xff);
+            }
+            gb(c, &vals);
+        });
     }
 
     // --- MPEG2_marker_bit. ---------------------------------------------------------------------
     // Branches: none (one `MPEG2_Get_Bits(1)` call; its whole sign-extended result is returned).
 
-    pair!(
-        old_mpeg2_marker_bit,
-        new_mpeg2_marker_bit,
-        ssx3_ee::s13::f_003b2360__generated,
-        a_mpeg2_marker_bit
-    );
+    pair!(new_mpeg2_marker_bit, a_mpeg2_marker_bit);
 
     #[test]
     fn mpeg2_marker_bit_boundary() {
-        fakes::boundary(
-            old_mpeg2_marker_bit,
-            new_mpeg2_marker_bit,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_2360);
-                let v = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => 0x7fff_ffff ^ seed,
-                };
-                gb(c, &[v]);
-            },
-        );
+        fakes::boundary(new_mpeg2_marker_bit, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_2360);
+            let v = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x8000_0000,
+                _ => 0x7fff_ffff ^ seed,
+            };
+            gb(c, &[v]);
+        });
     }
 
     // --- MPEG2_user_data. ----------------------------------------------------------------------
     // Branches: none (one `MPEG2_next_start_code` call; its `v0` is left untouched).
 
-    pair!(
-        old_mpeg2_user_data,
-        new_mpeg2_user_data,
-        ssx3_ee::s13::f_003b2380__generated,
-        a_mpeg2_user_data
-    );
+    pair!(new_mpeg2_user_data, a_mpeg2_user_data);
 
     #[test]
     fn mpeg2_user_data_boundary() {
-        fakes::boundary(old_mpeg2_user_data, new_mpeg2_user_data, 8, &|c, seed| {
+        fakes::boundary(new_mpeg2_user_data, 8, &|c, seed| {
             prepare(c, seed, 0x003b_2380);
         });
     }
@@ -1892,37 +1752,27 @@ mod tests {
     // Branches: none (straight-line reads: flag 1, identifier 8, original/copy 1, discarded 7,
     // marker 1, 20-bit number, marker 2, 22-bit number, marker 3, 22-bit number).
 
-    pair!(
-        old_mpeg2_copyright_extension,
-        new_mpeg2_copyright_extension,
-        ssx3_ee::s13::f_003b23a0__generated,
-        a_mpeg2_copyright_extension
-    );
+    pair!(new_mpeg2_copyright_extension, a_mpeg2_copyright_extension);
 
     #[test]
     fn mpeg2_copyright_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_copyright_extension,
-            new_mpeg2_copyright_extension,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_23a0);
-                seed_globals(c, seed);
-                let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
-                gb(
-                    c,
-                    &[
-                        h >> 3 & 1,
-                        h >> 7 & 0xff,
-                        h >> 11 & 1,
-                        h >> 13 & 0x7f,
-                        h >> 17 & 0xfffff,
-                        h.rotate_left(3) & 0x3fffff,
-                        h.rotate_left(9) & 0x3fffff,
-                    ],
-                );
-            },
-        );
+        fakes::boundary(new_mpeg2_copyright_extension, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_23a0);
+            seed_globals(c, seed);
+            let h = seed.wrapping_mul(0x9e37_79b9) | 0x0101_0101;
+            gb(
+                c,
+                &[
+                    h >> 3 & 1,
+                    h >> 7 & 0xff,
+                    h >> 11 & 1,
+                    h >> 13 & 0x7f,
+                    h >> 17 & 0xfffff,
+                    h.rotate_left(3) & 0x3fffff,
+                    h.rotate_left(9) & 0x3fffff,
+                ],
+            );
+        });
     }
 
     // --- cPS2ChunkResolve_v08. -----------------------------------------------------------------
@@ -1930,16 +1780,13 @@ mod tests {
     // (returns 1).
 
     pair!(
-        old_c_ps2_chunk_resolve_v08,
         new_c_ps2_chunk_resolve_v08,
-        ssx3_ee::s13::f_003adc48__generated,
         a_c_ps2_chunk_resolve_v08_003adc48
     );
 
     #[test]
     fn c_ps2_chunk_resolve_v08_boundary() {
         fakes::boundary_mapped(
-            old_c_ps2_chunk_resolve_v08,
             new_c_ps2_chunk_resolve_v08,
             8,
             &|c, seed| {
@@ -1955,44 +1802,34 @@ mod tests {
     // 64-bit incoming self/blk lanes, sign-extended ctx (0, positive, negative, random), target
     // at `self + 0xc`; the gated target journals all three 64-bit argument lanes.
 
-    pair!(
-        old_rcmp_decoder_release_chunk,
-        new_rcmp_decoder_release_chunk,
-        ssx3_ee::s13::f_003b06f8__generated,
-        a_rcmp_decoder_release_chunk
-    );
+    pair!(new_rcmp_decoder_release_chunk, a_rcmp_decoder_release_chunk);
 
     #[test]
     fn rcmp_decoder_release_chunk_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_release_chunk,
-            new_rcmp_decoder_release_chunk,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_06f8);
-                let this = LAYER;
-                put32(
-                    c,
-                    this.wrapping_add(RCMP_RELEASE_FN_OFFSET),
-                    RCMP_RELEASE_TARGET,
-                );
-                let ctx = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x7fff_ffff,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, this.wrapping_add(RCMP_RELEASE_CTX_OFFSET), ctx);
-                let self_full = high_bits(&mut r, seed) | this as u64;
-                let mut blk = full64(&mut r);
-                if blk == 0 {
-                    blk = seed as u64 | 1;
-                }
-                c.g[A0][0] = self_full;
-                c.g[A1][0] = blk;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rcmp_decoder_release_chunk, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_06f8);
+            let this = LAYER;
+            put32(
+                c,
+                this.wrapping_add(RCMP_RELEASE_FN_OFFSET),
+                RCMP_RELEASE_TARGET,
+            );
+            let ctx = match seed % 4 {
+                0 => 0u32,
+                1 => 0x7fff_ffff,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, this.wrapping_add(RCMP_RELEASE_CTX_OFFSET), ctx);
+            let self_full = high_bits(&mut r, seed) | this as u64;
+            let mut blk = full64(&mut r);
+            if blk == 0 {
+                blk = seed as u64 | 1;
+            }
+            c.g[A0][0] = self_full;
+            c.g[A1][0] = blk;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

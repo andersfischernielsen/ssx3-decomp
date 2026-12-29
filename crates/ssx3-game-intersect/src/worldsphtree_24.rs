@@ -360,7 +360,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> Option<u64> = $ans;
                     if let Some(v) = f(c) {
@@ -395,11 +395,6 @@ mod tests {
         put32(c, RESULT, pc);
     }
 
-    fn old_teeter(c: &mut Cpu) {
-        ssx3_ee::s11::f_00342538__generated(c);
-        outcome(c);
-    }
-
     fn typed_teeter(c: &mut Cpu) {
         a_anim_teeter_v43(c);
         outcome(c);
@@ -407,15 +402,9 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, the counter,
     /// the unwind and the mutations reset, then `fix` (with the seed).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         SEEN.with(|s| s.set(0));
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -561,7 +550,7 @@ mod tests {
     // of the getter; the sum the only write.
     #[test]
     fn anim_teeter_v43_boundary() {
-        run(old_teeter, typed_teeter, 0x0034_2538, &teeter_world);
+        run(typed_teeter, 0x0034_2538, &teeter_world);
         let all = SEEN_MATRIX | SEEN_MUTATION | SEEN_UNWIND;
         assert_eq!(seen() & all, all, "paths seen: {:#x}", seen());
     }

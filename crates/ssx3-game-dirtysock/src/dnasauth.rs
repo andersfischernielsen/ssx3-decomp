@@ -613,7 +613,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -728,7 +727,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 $ans(c);
             }
@@ -1081,21 +1080,13 @@ mod tests {
     // Branches: leaf; every store at +0, +0x18 and +4..+0x14 on a prefilled (random) object.
     #[test]
     fn dnasauth_init_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s06::f_00256228__generated,
-            a_dnasauth_init,
-            32,
-            &setup_init,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_dnasauth_init, 32, &setup_init, fakes::kernel_map, &[]);
     }
 
     // Branches: leaf; returns to ra with no memory writes and no calls.
     #[test]
     fn dnas_auth_empty_hook_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00256250__generated,
             a_dnas_auth_empty_hook,
             32,
             &setup_empty_hook,
@@ -1111,36 +1102,21 @@ mod tests {
     // code charges no cycles).
     #[test]
     fn dnas_auth_run_blocking_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002560b0__generated,
-            a_dnas_auth_run_blocking,
-            96,
-            &setup_run_blocking,
-        );
+        fakes::boundary(a_dnas_auth_run_blocking, 96, &setup_run_blocking);
     }
 
     // Branches: EmptyHook always; delete called when bit 0 of the full 64-bit flags is set,
     // skipped otherwise (including high-word-only nonzero flags with bit 0 clear).
     #[test]
     fn dnas_auth_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002561e0__generated,
-            a_dnas_auth_dtor,
-            64,
-            &setup_dtor,
-        );
+        fakes::boundary(a_dnas_auth_dtor, 64, &setup_dtor);
     }
 
     // Branches: straight line; both calls (allocator and config load) with zero, full-width and
     // random answers, and every object field store.
     #[test]
     fn dnas_auth_start_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00256258__generated,
-            a_dnas_auth_start,
-            48,
-            &setup_start,
-        );
+        fakes::boundary(a_dnas_auth_start, 48, &setup_start);
     }
 
     // Branches: straight line; clears the request block (memset fake), copies the two header
@@ -1148,36 +1124,21 @@ mod tests {
     // (full-width answer) and the console id string from .rodata, and starts the release.
     #[test]
     fn dnas_auth_begin_auth_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002562d0__generated,
-            a_dnas_auth_begin_auth,
-            48,
-            &setup_begin_auth,
-        );
+        fakes::boundary(a_dnas_auth_begin_auth, 48, &setup_begin_auth);
     }
 
     // Branches: +0xc null/non-null and +4 null/non-null (all four combinations), each freed in
     // order and cleared.
     #[test]
     fn dnas_auth_free_buffers_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002563a8__generated,
-            a_dnas_auth_free_buffers,
-            48,
-            &setup_free_buffers,
-        );
+        fakes::boundary(a_dnas_auth_free_buffers, 48, &setup_free_buffers);
     }
 
     // Branches: state 0..5 through the jump table (0/3/5 no call, 1 overlay, 2 config, 4 auth),
     // and states >= 6 / negative / 0x80000000 skipping the dispatch.
     #[test]
     fn dnas_auth_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002563f8__generated,
-            a_dnas_auth_update,
-            96,
-            &setup_update,
-        );
+        fakes::boundary(a_dnas_auth_update, 96, &setup_update);
     }
 
     // Branches: load-not-done (0 and high-word-only value whose low word is 1), done with null
@@ -1186,7 +1147,6 @@ mod tests {
     #[test]
     fn dnas_auth_update_load_overlay_boundary() {
         fakes::boundary(
-            ssx3_ee::s06::f_00256460__generated,
             a_dnas_auth_update_load_overlay,
             80,
             &setup_update_load_overlay,
@@ -1200,7 +1160,6 @@ mod tests {
     #[test]
     fn dnas_auth_update_load_config_boundary() {
         fakes::boundary(
-            ssx3_ee::s06::f_00256510__generated,
             a_dnas_auth_update_load_config,
             64,
             &setup_update_load_config,
@@ -1212,11 +1171,6 @@ mod tests {
     // (zero, -1, high-word-only nonzero, random), then state 5.
     #[test]
     fn dnas_auth_update_auth_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002565e0__generated,
-            a_dnas_auth_update_auth,
-            64,
-            &setup_update_auth,
-        );
+        fakes::boundary(a_dnas_auth_update_auth, 64, &setup_update_auth);
     }
 }

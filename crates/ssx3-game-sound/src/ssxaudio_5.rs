@@ -475,7 +475,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -544,7 +543,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::$shard::$gen);
+                        return fall_back(c, prev_cell($fake));
                     }
                     dispatch(c, $addr);
                 }
@@ -752,12 +751,6 @@ mod tests {
         c.bus.write64(RESULT_WORD, c.g[V0][0]);
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ee::s07::f_00284c68__generated(c);
-        record(c, ra);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_ssx_audio_system_ctor(c);
@@ -849,7 +842,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| ctor_fixture(c, seed),

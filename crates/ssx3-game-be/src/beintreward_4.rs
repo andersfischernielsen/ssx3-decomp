@@ -833,7 +833,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -929,7 +928,7 @@ mod tests {
         ($name:ident, $shard:ident, $ov:ident, $gen:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let $n = $c.bus.read32(CFG_CALLS);
                 $c.bus.write32(CFG_CALLS, $n.wrapping_add(1));
@@ -1601,13 +1600,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -1669,58 +1662,37 @@ mod tests {
     // whole `self`/`profile`/`entry`/`bit`/`econ` lanes, unwind at each early call index.
     // Not reached: event back-edge delivery (60 Hz fixture never makes an event due).
 
-    pair_result!(
-        old_unlock_trading_card,
-        new_unlock_trading_card,
-        ssx3_ee::s01::f_001580f8__generated,
-        a_reward_unlock_trading_card
-    );
+    pair_result!(new_unlock_trading_card, a_reward_unlock_trading_card);
 
     #[test]
     fn reward_unlock_trading_card_boundary() {
-        fakes::boundary(
-            old_unlock_trading_card,
-            new_unlock_trading_card,
-            128,
-            &|c, seed| setup_unlock(c, seed, 0x0015_80f8, 0x18),
-        );
+        fakes::boundary(new_unlock_trading_card, 128, &|c, seed| {
+            setup_unlock(c, seed, 0x0015_80f8, 0x18)
+        });
     }
 
     // --- BERewardInt_UnlockConceptArt. --------------------------------------------------------
     // Branches reached: same shape with table 0x1c, bit offset 0xf45, concept-art count/get
     // targets and rider index 0x16; all award/count/amount/whole-lane branches and unwinds.
 
-    pair_result!(
-        old_unlock_concept_art,
-        new_unlock_concept_art,
-        ssx3_ee::s01::f_00158220__generated,
-        a_reward_unlock_concept_art
-    );
+    pair_result!(new_unlock_concept_art, a_reward_unlock_concept_art);
 
     #[test]
     fn reward_unlock_concept_art_boundary() {
-        fakes::boundary(
-            old_unlock_concept_art,
-            new_unlock_concept_art,
-            128,
-            &|c, seed| setup_unlock(c, seed, 0x0015_8220, 0x1c),
-        );
+        fakes::boundary(new_unlock_concept_art, 128, &|c, seed| {
+            setup_unlock(c, seed, 0x0015_8220, 0x1c)
+        });
     }
 
     // --- BERewardInt_UnlockToy. ---------------------------------------------------------------
     // Branches reached: same shape with table 0x20, bit offset 0xf53, toy count/get targets and
     // rider index 0x13; all award/count/amount/whole-lane branches and unwinds.
 
-    pair_result!(
-        old_unlock_toy,
-        new_unlock_toy,
-        ssx3_ee::s01::f_00158348__generated,
-        a_reward_unlock_toy
-    );
+    pair_result!(new_unlock_toy, a_reward_unlock_toy);
 
     #[test]
     fn reward_unlock_toy_boundary() {
-        fakes::boundary(old_unlock_toy, new_unlock_toy, 128, &|c, seed| {
+        fakes::boundary(new_unlock_toy, 128, &|c, seed| {
             setup_unlock(c, seed, 0x0015_8348, 0x20)
         });
     }
@@ -1731,16 +1703,11 @@ mod tests {
     // lanes, unwind at each call. The song word is written into the real profile-library record
     // at 0x4a6ca8 (cleared in the fresh test RAM). Not reached: event delivery (none in loops).
 
-    pair_result!(
-        old_unlock_song,
-        new_unlock_song,
-        ssx3_ee::s01::f_00158558__generated,
-        a_reward_unlock_song
-    );
+    pair_result!(new_unlock_song, a_reward_unlock_song);
 
     #[test]
     fn reward_unlock_song_boundary() {
-        fakes::boundary(old_unlock_song, new_unlock_song, 96, &|c, seed| {
+        fakes::boundary(new_unlock_song, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_8558);
             put_cfg64(c, CFG_INSTANCE, high_bits(&mut r, seed) | 0x5000_0001);
             put_cfg64(c, CFG_IFACE, high_bits(&mut r, seed / 2) | 0x6000_0002);
@@ -1767,17 +1734,11 @@ mod tests {
     // elf_image, tier values 0..63 with varied high halves (only the low word selects the
     // entry); the loaded word is compared through RESULT.
 
-    pair_result!(
-        old_points_threshold,
-        new_points_threshold,
-        ssx3_ee::s01::f_001588b0__generated,
-        a_be_reward_int_get_points_threshold
-    );
+    pair_result!(new_points_threshold, a_be_reward_int_get_points_threshold);
 
     #[test]
     fn be_reward_int_get_points_threshold_boundary() {
         fakes::boundary_mapped(
-            old_points_threshold,
             new_points_threshold,
             48,
             &|c, seed| {
@@ -1796,16 +1757,11 @@ mod tests {
     // (rider), GrantReward (self, whole profile, whole character, whole bit); unwind at each of
     // the three calls; the last call's whole v0 is compared through RESULT.
 
-    pair_result!(
-        old_grant_for_rider,
-        new_grant_for_rider,
-        ssx3_ee::s01::f_00159c68__generated,
-        a_reward_grant_reward_for_rider
-    );
+    pair_result!(new_grant_for_rider, a_reward_grant_reward_for_rider);
 
     #[test]
     fn reward_grant_reward_for_rider_boundary() {
-        fakes::boundary(old_grant_for_rider, new_grant_for_rider, 96, &|c, seed| {
+        fakes::boundary(new_grant_for_rider, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_9c68);
             put_cfg64(c, CFG_PROFILE, full64(&mut r));
             put_cfg64(c, CFG_CHARACTER, full64(&mut r));
@@ -1840,16 +1796,11 @@ mod tests {
     // real table has 32 valid entries) and event back-edge delivery (the 60 Hz fixture never
     // makes an event due).
 
-    pair_result!(
-        old_grant_reward,
-        new_grant_reward,
-        ssx3_ee::s01::f_00159cd0__generated,
-        a_be_reward_int_grant_reward
-    );
+    pair_result!(new_grant_reward, a_be_reward_int_grant_reward);
 
     #[test]
     fn be_reward_int_grant_reward_boundary() {
-        fakes::boundary(old_grant_reward, new_grant_reward, 360, &|c, seed| {
+        fakes::boundary(new_grant_reward, 360, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_9cd0);
             elf_image(c);
             put32(c, GATE, MAGIC);

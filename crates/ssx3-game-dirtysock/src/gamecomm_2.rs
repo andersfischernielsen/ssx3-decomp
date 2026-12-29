@@ -1135,7 +1135,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1221,11 +1221,7 @@ mod tests {
     /// `proto_ping_reply` core: the old body runs it for real, its calls are not compared.
     fn fake_3e7500(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_3e7500),
-                ssx3_ee::s14::f_003e7500__generated,
-            );
+            return fall_back(c, prev_cell(fake_3e7500));
         }
         fakes::fold(c, ssx3_ee::s14::f_003e7500__generated);
     }
@@ -1397,7 +1393,6 @@ mod tests {
     #[test]
     fn reset_race_sync_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257610__generated,
             a_reset_race_sync,
             SEEDS,
             &reset_fixture,
@@ -1466,7 +1461,6 @@ mod tests {
     #[test]
     fn latch_result_flags_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257678__generated,
             a_latch_result_flags,
             SEEDS,
             &latch_fixture,
@@ -1506,7 +1500,6 @@ mod tests {
     #[test]
     fn tick_countdowns_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00257750__generated,
             a_tick_countdowns,
             TICK_SEEDS,
             &tick_fixture,
@@ -1592,12 +1585,7 @@ mod tests {
     // latch+end).
     #[test]
     fn check_connection_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002577c8__generated,
-            a_check_connection,
-            SEEDS,
-            &check_connection_fixture,
-        );
+        fakes::boundary(a_check_connection, SEEDS, &check_connection_fixture);
     }
 
     // --- cGameComm_EndSession. -----------------------------------------------------------------
@@ -1654,12 +1642,7 @@ mod tests {
     // path storing abort reason 4 when the race manager is set; host pointer zero/nonzero.
     #[test]
     fn end_session_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002578f8__generated,
-            a_end_session,
-            SEEDS,
-            &end_session_fixture,
-        );
+        fakes::boundary(a_end_session, SEEDS, &end_session_fixture);
     }
 
     // --- cGameComm_TickQuitCountdown. ----------------------------------------------------------
@@ -1725,12 +1708,7 @@ mod tests {
     // positive (3/5) vs zero (1) opening the screen and writing the quit table / saved word.
     #[test]
     fn tick_quit_countdown_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002579c8__generated,
-            a_tick_quit_countdown,
-            SEEDS,
-            &tick_quit_fixture,
-        );
+        fakes::boundary(a_tick_quit_countdown, SEEDS, &tick_quit_fixture);
     }
 
     // --- cGameComm_PopPacket. ------------------------------------------------------------------
@@ -1801,12 +1779,7 @@ mod tests {
     // ring flag == 0 vs kept nonzero; link timeout <=0 vs positive rearm.
     #[test]
     fn pop_packet_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00257bd8__generated,
-            a_pop_packet,
-            SEEDS,
-            &pop_packet_fixture,
-        );
+        fakes::boundary(a_pop_packet, SEEDS, &pop_packet_fixture);
     }
 
     // --- cGameComm_ReceivePackets. -------------------------------------------------------------
@@ -1857,12 +1830,7 @@ mod tests {
     // normal enqueue; negative head (signed-remainder slot), one-deep ring, repeated drain.
     #[test]
     fn receive_packets_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00257cd8__generated,
-            a_receive_packets,
-            SEEDS,
-            &receive_packets_fixture,
-        );
+        fakes::boundary(a_receive_packets, SEEDS, &receive_packets_fixture);
     }
 
     // --- cGameComm_Update. ---------------------------------------------------------------------
@@ -2047,13 +2015,6 @@ mod tests {
 
     #[test]
     fn update_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s06::f_002570d8__generated,
-            a_update,
-            816,
-            &update_fixture,
-            update_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_update, 816, &update_fixture, update_map, &[]);
     }
 }

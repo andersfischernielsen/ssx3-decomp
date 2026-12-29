@@ -464,7 +464,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 file_callback(c, $target);
             }
@@ -548,7 +548,7 @@ mod tests {
 
     fn composed_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FILE_SIZE, ee::s10::f_00317f60__generated);
+            return fakes::fall_back(c, &PREV_FILE_SIZE);
         }
         let path = abi::arg(c, 0);
         let ra = c.g[RA][0];
@@ -644,10 +644,6 @@ mod tests {
         }
     }
 
-    fn old_load_slot(c: &mut Cpu) {
-        run(c, ee::s03::f_0019d8b8__generated, false);
-    }
-
     fn new_load_slot(c: &mut Cpu) {
         run(c, load_slot_adapter, false);
     }
@@ -658,14 +654,7 @@ mod tests {
         // incoming-a3 kill. Zero/one/two allocation failures, zero/high-word
         // allocation results, sync/async, wrapping sizes/counters, callback
         // mutations and an unwind at every external call are covered.
-        fakes::boundary_mapped(
-            old_load_slot,
-            new_load_slot,
-            144,
-            &setup_file,
-            call_contract,
-            &[],
-        );
+        fakes::boundary_mapped(new_load_slot, 144, &setup_file, call_contract, &[]);
     }
 
     fn timer_fixture(c: &mut Cpu, timer: u32, variant: u32) {
@@ -748,7 +737,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 movie_callback(c, $target);
             }
@@ -784,7 +773,7 @@ mod tests {
 
     fn composed_audio_pitch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_AUDIO_PITCH, ee::s13::f_003aee98__generated);
+            return fakes::fall_back(c, &PREV_AUDIO_PITCH);
         }
         ee::s13::f_003aee98__generated(c);
     }
@@ -828,10 +817,6 @@ mod tests {
         fakes::hook(0x003a_ee98, composed_audio_pitch, &PREV_AUDIO_PITCH);
     }
 
-    fn old_set_rate(c: &mut Cpu) {
-        run(c, ee::s13::f_003ae888__generated, true);
-    }
-
     fn new_set_rate(c: &mut Cpu) {
         run(c, set_rate_adapter, true);
     }
@@ -843,7 +828,6 @@ mod tests {
         // audio, absent/live streams, every timer scaling arm, u32/u64 wrap,
         // callback pointer/field mutations and all four unwinds are covered.
         fakes::boundary_mapped(
-            old_set_rate,
             new_set_rate,
             96,
             &|c, seed| {
@@ -870,10 +854,6 @@ mod tests {
         );
     }
 
-    fn old_audio_pitch(c: &mut Cpu) {
-        run(c, ee::s13::f_003aee98__generated, true);
-    }
-
     fn new_audio_pitch(c: &mut Cpu) {
         run(c, audio_pitch_adapter, true);
     }
@@ -884,7 +864,6 @@ mod tests {
         // the lock; full-width pitch forwarding and answers, unlock clobbers,
         // callback mutations and an unwind from each of the three calls.
         fakes::boundary_mapped(
-            old_audio_pitch,
             new_audio_pitch,
             96,
             &|c, seed| {
@@ -909,10 +888,6 @@ mod tests {
         );
     }
 
-    fn old_release_frame(c: &mut Cpu) {
-        run(c, ee::s13::f_003b1140__generated, false);
-    }
-
     fn new_release_frame(c: &mut Cpu) {
         run(c, release_frame_adapter, false);
     }
@@ -924,7 +899,6 @@ mod tests {
         // null and high-word-only frame values. No additional validation or
         // null shortcut is invented: even invalid inputs retain the old writes.
         fakes::boundary_mapped(
-            old_release_frame,
             new_release_frame,
             80,
             &|c, seed| {

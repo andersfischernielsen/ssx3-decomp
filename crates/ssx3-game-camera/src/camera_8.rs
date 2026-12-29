@@ -210,13 +210,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     /// The boundary oracle for functions that call nothing (no minimum call count).
     fn boundary_leaf(
-        old: fn(&mut ssx3_ee_rt::Cpu),
         typed: fn(&mut ssx3_ee_rt::Cpu),
         seeds: u32,
         setup: &dyn Fn(&mut ssx3_ee_rt::Cpu, u32),
     ) {
         crate::difftest::fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             setup,
@@ -253,8 +251,8 @@ mod tests {
         };
     }
 
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, u32)) {
-        boundary_leaf(old, typed, SEEDS, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, u32)) {
+        boundary_leaf(typed, SEEDS, &|c, seed| {
             let _r = fakes::machine(c, seed, 0xca36_0008 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -290,44 +288,22 @@ mod tests {
         c.g[A1][0] = sx(OUT);
     }
 
-    wrap!(
-        old_camera_algorithm_reset,
-        ssx3_ee::s02::f_00167e20__generated
-    );
     wrap!(new_camera_algorithm_reset, a_camera_algorithm_reset);
 
     /// `CameraAlgorithm_Reset` against the generated body.
     #[test]
     fn camera_algorithm_reset_boundary() {
-        run(
-            old_camera_algorithm_reset,
-            new_camera_algorithm_reset,
-            0x0016_7e20,
-            &none,
-        );
+        run(new_camera_algorithm_reset, 0x0016_7e20, &none);
     }
 
-    wrap!(
-        old_camera_algorithm_update,
-        ssx3_ee::s02::f_00167e28__generated
-    );
     wrap!(new_camera_algorithm_update, a_camera_algorithm_update);
 
     /// `CameraAlgorithm_Update` against the generated body.
     #[test]
     fn camera_algorithm_update_boundary() {
-        run(
-            old_camera_algorithm_update,
-            new_camera_algorithm_update,
-            0x0016_7e28,
-            &none,
-        );
+        run(new_camera_algorithm_update, 0x0016_7e28, &none);
     }
 
-    wrap!(
-        old_camera_algorithm_get_tuning,
-        ssx3_ee::s02::f_00167e58__generated
-    );
     wrap!(
         new_camera_algorithm_get_tuning,
         a_camera_algorithm_get_tuning
@@ -336,18 +312,9 @@ mod tests {
     /// `CameraAlgorithm_GetTuning` against the generated body.
     #[test]
     fn camera_algorithm_get_tuning_boundary() {
-        run(
-            old_camera_algorithm_get_tuning,
-            new_camera_algorithm_get_tuning,
-            0x0016_7e58,
-            &none,
-        );
+        run(new_camera_algorithm_get_tuning, 0x0016_7e58, &none);
     }
 
-    wrap!(
-        old_camera_algorithm_post_update,
-        ssx3_ee::s02::f_00167e60__generated
-    );
     wrap!(
         new_camera_algorithm_post_update,
         a_camera_algorithm_post_update
@@ -356,35 +323,17 @@ mod tests {
     /// `CameraAlgorithm_PostUpdate` against the generated body.
     #[test]
     fn camera_algorithm_post_update_boundary() {
-        run(
-            old_camera_algorithm_post_update,
-            new_camera_algorithm_post_update,
-            0x0016_7e60,
-            &none,
-        );
+        run(new_camera_algorithm_post_update, 0x0016_7e60, &none);
     }
 
-    wrap!(
-        old_camera_algorithm_v10_empty,
-        ssx3_ee::s02::f_00167e90__generated
-    );
     wrap!(new_camera_algorithm_v10_empty, a_camera_algorithm_v10_empty);
 
     /// `CameraAlgorithm_v10_Empty` against the generated body.
     #[test]
     fn camera_algorithm_v10_empty_boundary() {
-        run(
-            old_camera_algorithm_v10_empty,
-            new_camera_algorithm_v10_empty,
-            0x0016_7e90,
-            &none,
-        );
+        run(new_camera_algorithm_v10_empty, 0x0016_7e90, &none);
     }
 
-    wrap!(
-        old_camera_algorithm_get_reset_flag,
-        ssx3_ee::s02::f_00167e98__generated
-    );
     wrap!(
         new_camera_algorithm_get_reset_flag,
         a_camera_algorithm_get_reset_flag
@@ -393,18 +342,9 @@ mod tests {
     /// `CameraAlgorithm_GetResetFlag` against the generated body.
     #[test]
     fn camera_algorithm_get_reset_flag_boundary() {
-        run(
-            old_camera_algorithm_get_reset_flag,
-            new_camera_algorithm_get_reset_flag,
-            0x0016_7e98,
-            &none,
-        );
+        run(new_camera_algorithm_get_reset_flag, 0x0016_7e98, &none);
     }
 
-    wrap!(
-        old_chase_camera_algorithm_get_reset_flag,
-        ssx3_ee::s02::f_00167fb0__generated
-    );
     wrap!(
         new_chase_camera_algorithm_get_reset_flag,
         a_chase_camera_algorithm_get_reset_flag
@@ -414,34 +354,20 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_get_reset_flag_boundary() {
         run(
-            old_chase_camera_algorithm_get_reset_flag,
             new_chase_camera_algorithm_get_reset_flag,
             0x0016_7fb0,
             &this_with_flag,
         );
     }
 
-    wrap!(
-        old_cam_controller_update,
-        ssx3_ee::s02::f_00167fb8__generated
-    );
     wrap!(new_cam_controller_update, a_cam_controller_update);
 
     /// `CamController_Update` against the generated body.
     #[test]
     fn cam_controller_update_boundary() {
-        run(
-            old_cam_controller_update,
-            new_cam_controller_update,
-            0x0016_7fb8,
-            &none,
-        );
+        run(new_cam_controller_update, 0x0016_7fb8, &none);
     }
 
-    wrap!(
-        old_lazy_chase_camera_algorithm_get_eye_drop,
-        ssx3_ee::s02::f_00168320__generated
-    );
     wrap!(
         new_lazy_chase_camera_algorithm_get_eye_drop,
         a_lazy_chase_camera_algorithm_get_eye_drop
@@ -451,17 +377,12 @@ mod tests {
     #[test]
     fn lazy_chase_camera_algorithm_get_eye_drop_boundary() {
         run(
-            old_lazy_chase_camera_algorithm_get_eye_drop,
             new_lazy_chase_camera_algorithm_get_eye_drop,
             0x0016_8320,
             &none,
         );
     }
 
-    wrap!(
-        old_lazy_chase_camera_algorithm_get_tuning,
-        ssx3_ee::s02::f_00168330__generated
-    );
     wrap!(
         new_lazy_chase_camera_algorithm_get_tuning,
         a_lazy_chase_camera_algorithm_get_tuning
@@ -471,17 +392,12 @@ mod tests {
     #[test]
     fn lazy_chase_camera_algorithm_get_tuning_boundary() {
         run(
-            old_lazy_chase_camera_algorithm_get_tuning,
             new_lazy_chase_camera_algorithm_get_tuning,
             0x0016_8330,
             &out_block,
         );
     }
 
-    wrap!(
-        old_look_back_chase_camera_algorithm_get_eye_drop,
-        ssx3_ee::s02::f_001686b8__generated
-    );
     wrap!(
         new_look_back_chase_camera_algorithm_get_eye_drop,
         a_look_back_chase_camera_algorithm_get_eye_drop
@@ -491,17 +407,12 @@ mod tests {
     #[test]
     fn look_back_chase_camera_algorithm_get_eye_drop_boundary() {
         run(
-            old_look_back_chase_camera_algorithm_get_eye_drop,
             new_look_back_chase_camera_algorithm_get_eye_drop,
             0x0016_86b8,
             &none,
         );
     }
 
-    wrap!(
-        old_look_back_chase_camera_algorithm_get_tuning,
-        ssx3_ee::s02::f_001686c8__generated
-    );
     wrap!(
         new_look_back_chase_camera_algorithm_get_tuning,
         a_look_back_chase_camera_algorithm_get_tuning
@@ -511,7 +422,6 @@ mod tests {
     #[test]
     fn look_back_chase_camera_algorithm_get_tuning_boundary() {
         run(
-            old_look_back_chase_camera_algorithm_get_tuning,
             new_look_back_chase_camera_algorithm_get_tuning,
             0x0016_86c8,
             &out_block,

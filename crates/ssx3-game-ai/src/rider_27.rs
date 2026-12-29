@@ -379,7 +379,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -412,10 +412,6 @@ mod tests {
         fake_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| { snap(c, 15, false, false); 0 }
     }
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s00::f_00125eb8__generated(c);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_player_dtor(c);
     }
@@ -429,7 +425,6 @@ mod tests {
     #[test]
     fn player_dtor_boundary() {
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             200,
             &|c, seed| {

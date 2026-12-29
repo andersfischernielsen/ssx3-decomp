@@ -614,7 +614,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fakes::fall_back($c, fakes::prev_cell($name));
                     }
                     $body
                 }
@@ -825,12 +825,6 @@ mod tests {
         }
     }
 
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016ad98__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_reset(c: &mut Cpu) {
         a_algorithmic_script_camera_algo_reset_for_rider(c);
         let v = c.g[V0][0];
@@ -849,7 +843,6 @@ mod tests {
     #[test]
     fn algorithmic_script_camera_algo_reset_for_rider_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             192,
             &|c, seed| {
@@ -919,12 +912,6 @@ mod tests {
         }
     }
 
-    fn old_wrap_deg(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016bda0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_wrap_deg(c: &mut Cpu) {
         a_math_wrap_angle_deg(c);
         let v = c.g[V0][0];
@@ -937,7 +924,6 @@ mod tests {
     #[test]
     fn math_wrap_angle_deg_boundary() {
         fakes::boundary_mapped(
-            old_wrap_deg,
             new_wrap_deg,
             160,
             &|c, seed| {
@@ -958,12 +944,6 @@ mod tests {
         );
     }
 
-    fn old_wrap_clamp_deg(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016bde8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_wrap_clamp_deg(c: &mut Cpu) {
         a_math_wrap_angle_clamp_deg(c);
         let v = c.g[V0][0];
@@ -977,7 +957,6 @@ mod tests {
     #[test]
     fn math_wrap_angle_clamp_deg_boundary() {
         fakes::boundary_mapped(
-            old_wrap_clamp_deg,
             new_wrap_clamp_deg,
             160,
             &|c, seed| {

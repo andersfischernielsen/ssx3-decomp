@@ -1160,7 +1160,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous, ssx3_ee::$shard::$old);
+                        return fall_back(c, &$previous);
                     }
                     fake(c, $target, $arity);
                 }
@@ -1682,7 +1682,7 @@ mod tests {
     static P_CAMERA: AtomicUsize = AtomicUsize::new(0);
     fn camera_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_CAMERA, ssx3_ee::s01::f_0015e050__generated);
+            return fall_back(c, &P_CAMERA);
         }
         ssx3_ee::s01::f_0015e050__generated(c);
     }
@@ -1690,7 +1690,7 @@ mod tests {
     static P_COLOR: AtomicUsize = AtomicUsize::new(0);
     fn color_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_COLOR, ssx3_ee::s13::f_003a4af8__generated);
+            return fall_back(c, &P_COLOR);
         }
         ssx3_ee::s13::f_003a4af8__generated(c);
     }
@@ -1698,7 +1698,7 @@ mod tests {
     static P_SIN_COS: AtomicUsize = AtomicUsize::new(0);
     fn sin_cos_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_SIN_COS, ssx3_ee::s10::f_0031be50__generated);
+            return fall_back(c, &P_SIN_COS);
         }
         ssx3_ee::s10::f_0031be50__generated(c);
     }
@@ -1706,7 +1706,7 @@ mod tests {
     static P_TRANSFORM: AtomicUsize = AtomicUsize::new(0);
     fn transform_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &P_TRANSFORM, ssx3_ee::s03::f_0019f3e8__generated);
+            return fall_back(c, &P_TRANSFORM);
         }
         ssx3_ee::s03::f_0019f3e8__generated(c);
     }
@@ -1925,19 +1925,13 @@ mod tests {
         ($test:ident, $shard:ident, $old:ident, $typed:ident, $entry:expr, $seeds:expr, $returns:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    ssx3_ee::$shard::$old(c);
-                    if $returns {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn native(c: &mut Cpu) {
                     $typed(c);
                     if $returns {
                         c.bus.write64(RESULT, c.g[V0][0]);
                     }
                 }
-                fakes::boundary(old, native, $seeds, &|c, seed| setup(c, seed, $entry));
+                fakes::boundary(native, $seeds, &|c, seed| setup(c, seed, $entry));
             }
         };
     }
@@ -1985,10 +1979,6 @@ mod tests {
 
     #[test]
     fn on_widget_notify_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s02::f_001859d8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn native(c: &mut Cpu) {
             on_widget_notify_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1996,7 +1986,6 @@ mod tests {
         // The right menu consumes only 9; other menus consume exactly 8 and 9.
         // Includes noncanonical high words in both the widget and the message.
         fakes::boundary_mapped(
-            old,
             native,
             28,
             &|c, seed| {
@@ -2061,7 +2050,6 @@ mod tests {
         // The real old camera producer is composed; its external algorithm calls and vector
         // inputs remain journaled, including all their unwind continuations.
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_001849b0__generated,
             init_a,
             100,
             &|c, seed| {
@@ -2081,14 +2069,7 @@ mod tests {
         // and transform producers are composed; all external calls, flags, and eight
         // produced transform words remain journaled. Callbacks repoint the animation
         // and module and change the angle/axis/user/readiness; each external call unwinds.
-        fakes::boundary_mapped(
-            ssx3_ee::s02::f_00184c60__generated,
-            update_a,
-            80,
-            &update_setup,
-            internal_calls,
-            &[],
-        );
+        fakes::boundary_mapped(update_a, 80, &update_setup, internal_calls, &[]);
     }
 
     #[test]
@@ -2162,29 +2143,24 @@ mod tests {
     fn on_child_event_boundary() {
         // All message exits, accepted/cancelled purchase, missing/present label,
         // full-width character forwarding and unwind at every call.
-        fakes::boundary(
-            ssx3_ee::s02::f_00184f40__generated,
-            on_child_event_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x0018_4f40);
-                c.bus.write32(OBJECT + LEFT_MENU, LEFT);
-                c.bus.write32(OBJECT + RIGHT_MENU, RIGHT);
-                c.g[A1][0] = WIDGET as u64;
-                c.g[A2][0] = [0x15, 0x16, 0x100_0000_0016, 0x16][seed as usize % 4];
-                c.bus
-                    .write32(WIDGET + POPUP_ACCEPTED, u32::from(seed % 8 != 3));
-                c.bus.write32(
-                    WIDGET + POPUP_AMOUNT,
-                    [0, 150, 0xffff_ffff][seed as usize % 3],
-                );
-                if seed >= 64 {
-                    c.g[A2][0] = 0x16;
-                    c.bus.write32(WIDGET + POPUP_ACCEPTED, 1);
-                    c.bus.write32(PRESENT, 1);
-                }
-            },
-        );
+        fakes::boundary(on_child_event_a, 100, &|c, seed| {
+            setup(c, seed, 0x0018_4f40);
+            c.bus.write32(OBJECT + LEFT_MENU, LEFT);
+            c.bus.write32(OBJECT + RIGHT_MENU, RIGHT);
+            c.g[A1][0] = WIDGET as u64;
+            c.g[A2][0] = [0x15, 0x16, 0x100_0000_0016, 0x16][seed as usize % 4];
+            c.bus
+                .write32(WIDGET + POPUP_ACCEPTED, u32::from(seed % 8 != 3));
+            c.bus.write32(
+                WIDGET + POPUP_AMOUNT,
+                [0, 150, 0xffff_ffff][seed as usize % 3],
+            );
+            if seed >= 64 {
+                c.g[A2][0] = 0x16;
+                c.bus.write32(WIDGET + POPUP_ACCEPTED, 1);
+                c.bus.write32(PRESENT, 1);
+            }
+        });
     }
 
     #[test]
@@ -2203,60 +2179,55 @@ mod tests {
             0x0045_da18,
             0,
         ];
-        fakes::boundary(
-            ssx3_ee::s02::f_00185080__generated,
-            on_widget_created_a,
-            120,
-            &|c, seed| {
-                setup(c, seed, 0x0018_5080);
-                c.g[A1][0] = 0x1234_5678_0000_0000 | WIDGET as u64;
-                let name = names[seed as usize % names.len()];
+        fakes::boundary(on_widget_created_a, 120, &|c, seed| {
+            setup(c, seed, 0x0018_5080);
+            c.g[A1][0] = 0x1234_5678_0000_0000 | WIDGET as u64;
+            let name = names[seed as usize % names.len()];
+            let mut bytes = Vec::new();
+            let mut address = name;
+            if address != 0 {
+                while c.bus.read8(address) != 0 {
+                    bytes.push(c.bus.read8(address));
+                    address += 1;
+                }
+            }
+            let hash = if name == 0 {
+                0x1234_5678
+            } else {
+                crate::ui_boundaries::str_hash_bytes(&bytes)
+            };
+            c.bus.write32(WIDGET + WIDGET_HASH, hash);
+            if seed / 10 % 2 == 1 {
+                c.bus.write32(HASH_MUTATION_AT, 0);
                 let mut bytes = Vec::new();
-                let mut address = name;
-                if address != 0 {
-                    while c.bus.read8(address) != 0 {
-                        bytes.push(c.bus.read8(address));
-                        address += 1;
-                    }
+                let mut address = 0x004a_1478;
+                while c.bus.read8(address) != 0 {
+                    bytes.push(c.bus.read8(address));
+                    address += 1;
                 }
-                let hash = if name == 0 {
-                    0x1234_5678
-                } else {
-                    crate::ui_boundaries::str_hash_bytes(&bytes)
-                };
-                c.bus.write32(WIDGET + WIDGET_HASH, hash);
-                if seed / 10 % 2 == 1 {
-                    c.bus.write32(HASH_MUTATION_AT, 0);
-                    let mut bytes = Vec::new();
-                    let mut address = 0x004a_1478;
-                    while c.bus.read8(address) != 0 {
-                        bytes.push(c.bus.read8(address));
-                        address += 1;
-                    }
-                    c.bus.write32(
-                        HASH_MUTATION_VALUE,
-                        crate::ui_boundaries::str_hash_bytes(&bytes),
-                    );
+                c.bus.write32(
+                    HASH_MUTATION_VALUE,
+                    crate::ui_boundaries::str_hash_bytes(&bytes),
+                );
+            }
+            if seed >= 64 {
+                c.bus.write32(WIDGET + WIDGET_HASH, 0x1234_5678);
+                c.bus.write32(HASH_MUTATION_AT, u32::MAX);
+            }
+            if seed == 104 {
+                let mut bytes = Vec::new();
+                let mut p = 0x004a_1468;
+                while c.bus.read8(p) != 0 {
+                    bytes.push(c.bus.read8(p));
+                    p += 1;
                 }
-                if seed >= 64 {
-                    c.bus.write32(WIDGET + WIDGET_HASH, 0x1234_5678);
-                    c.bus.write32(HASH_MUTATION_AT, u32::MAX);
-                }
-                if seed == 104 {
-                    let mut bytes = Vec::new();
-                    let mut p = 0x004a_1468;
-                    while c.bus.read8(p) != 0 {
-                        bytes.push(c.bus.read8(p));
-                        p += 1;
-                    }
-                    c.bus.write32(
-                        WIDGET + WIDGET_HASH,
-                        crate::ui_boundaries::str_hash_bytes(&bytes),
-                    );
-                    c.bus.write32(UNWIND, 1);
-                }
-            },
-        );
+                c.bus.write32(
+                    WIDGET + WIDGET_HASH,
+                    crate::ui_boundaries::str_hash_bytes(&bytes),
+                );
+                c.bus.write32(UNWIND, 1);
+            }
+        });
     }
 
     // This destructor deliberately reinstalls the uber-trick vtable, not the credits one.
@@ -2279,7 +2250,6 @@ mod tests {
         // callees alter selection data, engine, user, cost and preview readiness.
         // The last cases unwind the complete purchase chain one call at a time.
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00185268__generated,
             on_widget_action_a,
             928,
             &|c, seed| {
@@ -2443,7 +2413,6 @@ mod tests {
     #[test]
     fn v13_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dd918__generated,
             v13_a,
             8,
             &|c, seed| setup(c, seed, 0x001d_d918),

@@ -1390,9 +1390,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1486,7 +1485,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1665,9 +1664,8 @@ mod tests {
     /// A random object; the word at `+0x14`, `+0x20` is the answer (the four accessors).
     #[test]
     fn data_get_info_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c070__generated);
         store_v0!(t, a_data_get_info);
-        run(o, t, 0x0027_c070, &|c, r| {
+        run(t, 0x0027_c070, &|c, r| {
             arm(c);
             noise(c, r, BASE, 16);
             args(c, &[BASE]);
@@ -1677,9 +1675,8 @@ mod tests {
 
     #[test]
     fn view_get_params_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c888__generated);
         store_v0!(t, a_view_get_params);
-        run(o, t, 0x0027_c888, &|c, r| {
+        run(t, 0x0027_c888, &|c, r| {
             arm(c);
             noise(c, r, BASE, 16);
             args(c, &[BASE]);
@@ -1689,9 +1686,8 @@ mod tests {
 
     #[test]
     fn cam_get_manual_params_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c098__generated);
         store_v0!(t, a_cam_get_manual_params);
-        run(o, t, 0x0027_c098, &|c, r| {
+        run(t, 0x0027_c098, &|c, r| {
             arm(c);
             noise(c, r, BASE, 16);
             args(c, &[BASE]);
@@ -1701,9 +1697,8 @@ mod tests {
 
     #[test]
     fn rider_get_params_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c958__generated);
         store_v0!(t, a_rider_get_params);
-        run(o, t, 0x0027_c958, &|c, r| {
+        run(t, 0x0027_c958, &|c, r| {
             arm(c);
             noise(c, r, BASE, 16);
             args(c, &[BASE]);
@@ -1714,9 +1709,8 @@ mod tests {
     /// The forwarders: the header call gets `a0` only, a random answer comes back.
     #[test]
     fn data_get_bank_list_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c078__generated);
         store_v0!(t, a_data_get_bank_list);
-        run(o, t, 0x0027_c078, &|c, r| {
+        run(t, 0x0027_c078, &|c, r| {
             arm(c);
             let a0 = r.next_u32();
             args(c, &[a0]);
@@ -1726,9 +1720,8 @@ mod tests {
     /// The sequence process script call gets the engine and the instance.
     #[test]
     fn get_instance_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027a668__generated);
         store_v0!(t, a_get_instance_script);
-        run(o, t, 0x0027_a668, &|c, r| {
+        run(t, 0x0027_a668, &|c, r| {
             arm(c);
             let (a0, a1) = (r.next_u32(), r.next_u32());
             args(c, &[a0, a1]);
@@ -1738,9 +1731,8 @@ mod tests {
     /// The anim bank manager (`engine + 0xa28`) gets the id.
     #[test]
     fn find_anim_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279ed8__generated);
         store_v0!(t, a_find_anim_bank);
-        run(o, t, 0x0027_9ed8, &|c, r| {
+        run(t, 0x0027_9ed8, &|c, r| {
             arm(c);
             let id = r.next_u32();
             args(c, &[ENGINE, id]);
@@ -1750,9 +1742,8 @@ mod tests {
     /// The sound bank manager (`engine + 0xa38`) gets the id.
     #[test]
     fn find_sound_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279ef8__generated);
         store_v0!(t, a_find_sound_bank);
-        run(o, t, 0x0027_9ef8, &|c, r| {
+        run(t, 0x0027_9ef8, &|c, r| {
             arm(c);
             let id = r.next_u32();
             args(c, &[ENGINE, id]);
@@ -1764,63 +1755,52 @@ mod tests {
     /// entry index 0, 1, 3 or 7. The count is stored before the entry is read.
     #[test]
     fn rider_get_anim_bank_entry_boundary() {
-        run(
-            ssx3_ee::s07::f_00280520__generated,
-            a_rider_get_anim_bank_entry,
-            0x0028_0520,
-            &|c, r| {
-                arm(c);
-                noise(c, r, RIDER, 16);
-                put32(c, RIDER + RIDER_BANK, RBANK);
-                noise(c, r, RBANK, 8);
-                noise(c, r, RBANK2, 8);
-                noise(c, r, ENTRIES, 16);
-                noise(c, r, OUT, 4);
-                put32(c, RBANK + BANK_ENTRIES, ENTRIES);
-                put32(c, RBANK2 + BANK_ENTRIES, ENTRIES + 0x20);
-                let aliased = pick(r, &[0, 1]);
-                if aliased != 0 {
-                    put32(c, RBANK + BANK_COUNT, RBANK2);
-                }
-                let index = pick(r, &[0, 1, 3, 7]);
-                let count = if aliased != 0 {
-                    RIDER + RIDER_BANK
-                } else {
-                    OUT + 4
-                };
-                args(c, &[RIDER, index, OUT, count]);
-            },
-        );
+        run(a_rider_get_anim_bank_entry, 0x0028_0520, &|c, r| {
+            arm(c);
+            noise(c, r, RIDER, 16);
+            put32(c, RIDER + RIDER_BANK, RBANK);
+            noise(c, r, RBANK, 8);
+            noise(c, r, RBANK2, 8);
+            noise(c, r, ENTRIES, 16);
+            noise(c, r, OUT, 4);
+            put32(c, RBANK + BANK_ENTRIES, ENTRIES);
+            put32(c, RBANK2 + BANK_ENTRIES, ENTRIES + 0x20);
+            let aliased = pick(r, &[0, 1]);
+            if aliased != 0 {
+                put32(c, RBANK + BANK_COUNT, RBANK2);
+            }
+            let index = pick(r, &[0, 1, 3, 7]);
+            let count = if aliased != 0 {
+                RIDER + RIDER_BANK
+            } else {
+                OUT + 4
+            };
+            args(c, &[RIDER, index, OUT, count]);
+        });
     }
 
     /// The list to stop (0, 1 or 2) and the playing list: the same (script mode is left), the
     /// next or a third.
     #[test]
     fn list_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_002790a0__generated,
-            a_list_stop,
-            0x0027_90a0,
-            &|c, r| {
-                arm(c);
-                noise(c, r, ENGINE, 0x300);
-                put32(c, ENGINE + E_LISTS_A, LISTS);
-                let index = pick(r, &[0, 1, 2]);
-                let playing = pick(r, &[index, index + 1, 5]);
-                put32(c, ENGINE + E_ACTIVE, playing);
-                args(c, &[ENGINE, index]);
-                maybe_stale::<ScriptEngine>(c, r, ENGINE);
-            },
-        );
+        run(a_list_stop, 0x0027_90a0, &|c, r| {
+            arm(c);
+            noise(c, r, ENGINE, 0x300);
+            put32(c, ENGINE + E_LISTS_A, LISTS);
+            let index = pick(r, &[0, 1, 2]);
+            let playing = pick(r, &[index, index + 1, 5]);
+            put32(c, ENGINE + E_ACTIVE, playing);
+            args(c, &[ENGINE, index]);
+            maybe_stale::<ScriptEngine>(c, r, ENGINE);
+        });
     }
 
     /// The constructor: the object random, the nine camera bindings' owners and the cleared
     /// words written; the base, binding, nine camera binding constructors and the reset called.
     #[test]
     fn view_obj_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281018__generated);
         store_v0!(t, a_view_obj_ctor);
-        run(o, t, 0x0028_1018, &|c, r| {
+        run(t, 0x0028_1018, &|c, r| {
             arm(c);
             noise(c, r, VIEWOBJ, 0x48);
             args(c, &[VIEWOBJ]);
@@ -1832,31 +1812,26 @@ mod tests {
     /// the player random.
     #[test]
     fn view_obj_deactivate_boundary() {
-        run(
-            ssx3_ee::s07::f_00281400__generated,
-            a_view_obj_deactivate,
-            0x0028_1400,
-            &|c, r| {
-                arm(c);
-                noise(c, r, VIEWOBJ, 0x48);
-                for k in 0..2 {
-                    let index = pick(r, &[u32::MAX, 0, 1, 2]);
-                    put32(c, VIEWOBJ + V_CAM_INDEX + 4 * k, index);
-                }
-                let fade = pick(r, &[0, FADE]);
-                put32(c, VIEWOBJ + V_FADE, fade);
-                let focus = pick(r, &[0, 1]);
-                put32(c, VIEWOBJ + V_FOCUS_ON, focus);
-                put32(c, GAME_GP - GP_WORLD, WORLD);
-                put32(c, WORLD + W_MANAGER, MANAGER);
-                put32(c, MANAGER + M_RIDERS, RIDERS);
-                let box_manager = r.next_u32();
-                put32(c, RIDERS + RIDERS_FOCUS, box_manager);
-                let player = r.next_u32();
-                args(c, &[VIEWOBJ, player]);
-                maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
-            },
-        );
+        run(a_view_obj_deactivate, 0x0028_1400, &|c, r| {
+            arm(c);
+            noise(c, r, VIEWOBJ, 0x48);
+            for k in 0..2 {
+                let index = pick(r, &[u32::MAX, 0, 1, 2]);
+                put32(c, VIEWOBJ + V_CAM_INDEX + 4 * k, index);
+            }
+            let fade = pick(r, &[0, FADE]);
+            put32(c, VIEWOBJ + V_FADE, fade);
+            let focus = pick(r, &[0, 1]);
+            put32(c, VIEWOBJ + V_FOCUS_ON, focus);
+            put32(c, GAME_GP - GP_WORLD, WORLD);
+            put32(c, WORLD + W_MANAGER, MANAGER);
+            put32(c, MANAGER + M_RIDERS, RIDERS);
+            let box_manager = r.next_u32();
+            put32(c, RIDERS + RIDERS_FOCUS, box_manager);
+            let player = r.next_u32();
+            args(c, &[VIEWOBJ, player]);
+            maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
+        });
     }
 
     /// Every branch of the shot: the track 0, 1, 2 or -1 (one or both other slots handled); the
@@ -1866,36 +1841,31 @@ mod tests {
     /// float arguments of the long and the short transition logged through RAM.
     #[test]
     fn view_obj_cut_to_shot_boundary() {
-        run(
-            ssx3_ee::s07::f_00281c68__generated,
-            a_cut_to_shot,
-            0x0028_1c68,
-            &|c, r| {
-                arm(c);
-                noise(c, r, VIEWOBJ, 0x48);
-                let fade = pick(r, &[0, FADE]);
-                put32(c, VIEWOBJ + V_FADE, fade);
-                put32(c, INFO, 2);
-                put32(c, INFO + FRAME_HEAD, NODE);
-                let track = pick(r, &[0, 1, 2, u32::MAX]);
-                let kind = pick(r, &[0xff, 0, 1, 2, 6, 7, 8, 9]);
-                node(c, r, NODE, CUSTOM, track, 0, kind);
-                let small = r.next_u32() & 0xffff;
-                let start = pick(r, &[0, 3, 100, small]);
-                put32(c, NODE + N_START, start);
-                let overlap = pick(
-                    r,
-                    &[0, 1, 7, 0x8000_0001, 0xffff_fff0, 0x7fff_ffff, 0x0100_0001],
-                );
-                put32(c, NODE + N_OVERLAP, overlap);
-                let cam = pick(r, &[0, HASHV]);
-                ans(c, GET_SLOT_CAM, cam);
-                args(c, &[VIEWOBJ, INFO]);
-                c.f[12] = float(r);
-                maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
-                maybe_stale::<BlockEntry>(c, r, NODE);
-            },
-        );
+        run(a_cut_to_shot, 0x0028_1c68, &|c, r| {
+            arm(c);
+            noise(c, r, VIEWOBJ, 0x48);
+            let fade = pick(r, &[0, FADE]);
+            put32(c, VIEWOBJ + V_FADE, fade);
+            put32(c, INFO, 2);
+            put32(c, INFO + FRAME_HEAD, NODE);
+            let track = pick(r, &[0, 1, 2, u32::MAX]);
+            let kind = pick(r, &[0xff, 0, 1, 2, 6, 7, 8, 9]);
+            node(c, r, NODE, CUSTOM, track, 0, kind);
+            let small = r.next_u32() & 0xffff;
+            let start = pick(r, &[0, 3, 100, small]);
+            put32(c, NODE + N_START, start);
+            let overlap = pick(
+                r,
+                &[0, 1, 7, 0x8000_0001, 0xffff_fff0, 0x7fff_ffff, 0x0100_0001],
+            );
+            put32(c, NODE + N_OVERLAP, overlap);
+            let cam = pick(r, &[0, HASHV]);
+            ans(c, GET_SLOT_CAM, cam);
+            args(c, &[VIEWOBJ, INFO]);
+            c.f[12] = float(r);
+            maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
+            maybe_stale::<BlockEntry>(c, r, NODE);
+        });
     }
 
     /// The flags 0, 1, 4, 8, 0xc, 0x14 or all (bit 2 cuts to the shot or, with parameters, music
@@ -1905,41 +1875,36 @@ mod tests {
     /// 3; the view's parameter byte 0, 1 or 0x80.
     #[test]
     fn view_obj_apply_boundary() {
-        run(
-            ssx3_ee::s07::f_002814f8__generated,
-            a_view_obj_apply,
-            0x0028_14f8,
-            &|c, r| {
-                arm(c);
-                noise(c, r, VIEWOBJ, 0x48);
-                let fade = pick(r, &[0, FADE]);
-                put32(c, VIEWOBJ + V_FADE, fade);
-                let (pending, sync) = (pick(r, &[0, 1]), pick(r, &[0, 1]));
-                put32(c, VIEWOBJ + V_CUT_PENDING, pending);
-                put32(c, VIEWOBJ + V_MUSIC_SYNC, sync);
-                let first_kind = pick(r, &[0, 1, 7, 8, 8]);
-                let second_kind = pick(r, &[0, 1, 7, 8]);
-                let (t0, t1) = (
-                    pick(r, &[0, 1, 2, 5, 33, u32::MAX]),
-                    pick(r, &[0, 1, 2, 5, 33]),
-                );
-                node(c, r, NODE, CUSTOM, t0, NODE2, first_kind);
-                node(c, r, NODE2, CUSTOM2, t1, 0, second_kind);
-                let params = pick(r, &[0, 1, 0x80]);
-                put32(c, PARAMS, params);
-                ans(c, VIEW_GET_PARAMS, PARAMS);
-                let count = pick(r, &[0, 1, 2, 3]);
-                put32(c, ANS_COUNT, count);
-                put32(c, ANS_HEAD, NODE);
-                let flags = pick(r, &[0, 1, 4, 8, 0xc, 0x14, 0xffff_ffff, 0x4, 0x8]);
-                let kind_arg = r.next_u32();
-                args(c, &[VIEWOBJ, VIEW, kind_arg, flags]);
-                c.f[12] = float(r);
-                maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
-                maybe_stale::<BlockEntry>(c, r, NODE);
-                maybe_stale::<BlockEntry>(c, r, NODE2);
-            },
-        );
+        run(a_view_obj_apply, 0x0028_14f8, &|c, r| {
+            arm(c);
+            noise(c, r, VIEWOBJ, 0x48);
+            let fade = pick(r, &[0, FADE]);
+            put32(c, VIEWOBJ + V_FADE, fade);
+            let (pending, sync) = (pick(r, &[0, 1]), pick(r, &[0, 1]));
+            put32(c, VIEWOBJ + V_CUT_PENDING, pending);
+            put32(c, VIEWOBJ + V_MUSIC_SYNC, sync);
+            let first_kind = pick(r, &[0, 1, 7, 8, 8]);
+            let second_kind = pick(r, &[0, 1, 7, 8]);
+            let (t0, t1) = (
+                pick(r, &[0, 1, 2, 5, 33, u32::MAX]),
+                pick(r, &[0, 1, 2, 5, 33]),
+            );
+            node(c, r, NODE, CUSTOM, t0, NODE2, first_kind);
+            node(c, r, NODE2, CUSTOM2, t1, 0, second_kind);
+            let params = pick(r, &[0, 1, 0x80]);
+            put32(c, PARAMS, params);
+            ans(c, VIEW_GET_PARAMS, PARAMS);
+            let count = pick(r, &[0, 1, 2, 3]);
+            put32(c, ANS_COUNT, count);
+            put32(c, ANS_HEAD, NODE);
+            let flags = pick(r, &[0, 1, 4, 8, 0xc, 0x14, 0xffff_ffff, 0x4, 0x8]);
+            let kind_arg = r.next_u32();
+            args(c, &[VIEWOBJ, VIEW, kind_arg, flags]);
+            c.f[12] = float(r);
+            maybe_stale::<ScriptObjCamMgr>(c, r, VIEWOBJ);
+            maybe_stale::<BlockEntry>(c, r, NODE);
+            maybe_stale::<BlockEntry>(c, r, NODE2);
+        });
     }
 
     /// The event object: the abort scripts 0, 1, 3 or a negative count; the speech flag; each
@@ -1947,37 +1912,32 @@ mod tests {
     /// audio fields flag (the global cleared or not); the player random.
     #[test]
     fn audio_obj_deactivate_boundary() {
-        run(
-            ssx3_ee::s07::f_002807b0__generated,
-            a_audio_obj_deactivate,
-            0x0028_07b0,
-            &|c, r| {
-                arm(c);
-                noise(c, r, EVENT, 0x40);
-                put32(c, EVENT + EV_AUDIO, AUDIO_OBJ);
-                let aborts = pick(r, &[0xffff_ffff, 0, 1, 3]);
-                put32(c, EVENT + EV_ABORT_COUNT, aborts);
-                let speech = pick(r, &[0, 1]);
-                put32(c, EVENT + EV_SPEECH, speech);
-                for k in 0..SOUND_SLOTS {
-                    let handle = pick(r, &[u32::MAX, 0, 5, 0x7fff_ffff]);
-                    put32(c, EVENT + EV_SOUNDS + SOUND_SLOT_SIZE * k, handle);
-                }
-                noise(c, r, AUDIO_SYS, 0x48);
-                put32(c, AUDIO_SYS + AUDIO_MONITOR, MONITOR);
-                noise(c, r, MONITOR, 4);
-                ans(c, AUDIO_INSTANCE, AUDIO_SYS);
-                let flag = pick(r, &[0, 1]);
-                put32(c, ANS_FLAG, flag);
-                let manager = r.next_u32();
-                put32(c, GAME_GP + GP_WSCRIPT_MAN, manager);
-                let global = r.next_u32() | 1;
-                put32(c, GAME_GP + GP_EVENT_FLAG, global);
-                let player = r.next_u32();
-                args(c, &[EVENT, player]);
-                maybe_stale::<ScriptObjEvent>(c, r, EVENT);
-            },
-        );
+        run(a_audio_obj_deactivate, 0x0028_07b0, &|c, r| {
+            arm(c);
+            noise(c, r, EVENT, 0x40);
+            put32(c, EVENT + EV_AUDIO, AUDIO_OBJ);
+            let aborts = pick(r, &[0xffff_ffff, 0, 1, 3]);
+            put32(c, EVENT + EV_ABORT_COUNT, aborts);
+            let speech = pick(r, &[0, 1]);
+            put32(c, EVENT + EV_SPEECH, speech);
+            for k in 0..SOUND_SLOTS {
+                let handle = pick(r, &[u32::MAX, 0, 5, 0x7fff_ffff]);
+                put32(c, EVENT + EV_SOUNDS + SOUND_SLOT_SIZE * k, handle);
+            }
+            noise(c, r, AUDIO_SYS, 0x48);
+            put32(c, AUDIO_SYS + AUDIO_MONITOR, MONITOR);
+            noise(c, r, MONITOR, 4);
+            ans(c, AUDIO_INSTANCE, AUDIO_SYS);
+            let flag = pick(r, &[0, 1]);
+            put32(c, ANS_FLAG, flag);
+            let manager = r.next_u32();
+            put32(c, GAME_GP + GP_WSCRIPT_MAN, manager);
+            let global = r.next_u32() | 1;
+            put32(c, GAME_GP + GP_EVENT_FLAG, global);
+            let player = r.next_u32();
+            args(c, &[EVENT, player]);
+            maybe_stale::<ScriptObjEvent>(c, r, EVENT);
+        });
     }
 
     /// The kinds 0 to 8 (every table entry: none, fade, four wipes, the random wipe, the white
@@ -1986,9 +1946,8 @@ mod tests {
     /// table holds the game's arms.
     #[test]
     fn get_transition_target_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027a4a0__generated);
         store_v0!(t, a_get_transition_target);
-        run(o, t, 0x0027_a4a0, &|c, r| {
+        run(t, 0x0027_a4a0, &|c, r| {
             crate::difftest::elf_image(c);
             let arms = [
                 TRANSITION_NONE,
@@ -2019,9 +1978,8 @@ mod tests {
     /// disqualifies); the random pick answered 0, 5 or a pointer (modulo the candidates).
     #[test]
     fn choose_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027b0c0__generated);
         store_v0!(t, a_choose_script);
-        run(o, t, 0x0027_b0c0, &|c, r| {
+        run(t, 0x0027_b0c0, &|c, r| {
             arm(c);
             noise(c, r, ENGINE, 0x300);
             let header = pick(r, &[0, 1, 1, 1]);
@@ -2067,52 +2025,42 @@ mod tests {
     /// the size is asked); `a3`, the key and the name random (the file calls get `a3`).
     #[test]
     fn load_bank_sync_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b268__generated,
-            a_load_bank_sync,
-            0x0027_b268,
-            &|c, r| {
-                arm(c);
-                noise(c, r, ENGINE, 0x2c0);
-                let bank = pick(r, &[0, 1, 2, 3]);
-                let slot = ENGINE + E_BANK_SLOTS + (bank << SLOT_SHIFT);
-                let taken = pick(r, &[0, 0, 7]);
-                put32(c, slot + SLOT_DATA, taken);
-                let mem = pick(r, &[0, MEM]);
-                let exists = pick(r, &[0, HASHV]);
-                ans(c, FILE_LOAD_INTO, exists);
-                let loadz = pick(r, &[0, HASHV]);
-                ans(c, FILE_LOADZ, loadz);
-                let name = r.next_u32();
-                let (a3, key) = (r.next_u32(), r.next_u32());
-                args(c, &[ENGINE, bank, name, a3, key, mem]);
-                if r.next_u32() % 2 == 0 {
-                    adopt_stale::<ScriptEngine>(c, ENGINE);
-                    for i in 0..10 {
-                        adopt_stale::<ScriptBankInfo>(c, bank_slot_at(ENGINE, i));
-                    }
+        run(a_load_bank_sync, 0x0027_b268, &|c, r| {
+            arm(c);
+            noise(c, r, ENGINE, 0x2c0);
+            let bank = pick(r, &[0, 1, 2, 3]);
+            let slot = ENGINE + E_BANK_SLOTS + (bank << SLOT_SHIFT);
+            let taken = pick(r, &[0, 0, 7]);
+            put32(c, slot + SLOT_DATA, taken);
+            let mem = pick(r, &[0, MEM]);
+            let exists = pick(r, &[0, HASHV]);
+            ans(c, FILE_LOAD_INTO, exists);
+            let loadz = pick(r, &[0, HASHV]);
+            ans(c, FILE_LOADZ, loadz);
+            let name = r.next_u32();
+            let (a3, key) = (r.next_u32(), r.next_u32());
+            args(c, &[ENGINE, bank, name, a3, key, mem]);
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<ScriptEngine>(c, ENGINE);
+                for i in 0..10 {
+                    adopt_stale::<ScriptBankInfo>(c, bank_slot_at(ENGINE, i));
                 }
-            },
-        );
+            }
+        });
     }
 
     /// The world scripts: the filter file's async load answered 0 (not counted) or a handle
     /// (counted in `+0x620`); the string library's results written through the temporaries.
     #[test]
     fn load_world_scripts_boundary() {
-        run(
-            ssx3_ee::s07::f_00278b98__generated,
-            a_load_world_scripts,
-            0x0027_8b98,
-            &|c, r| {
-                arm(c);
-                noise(c, r, ENGINE + 0x500, 0x50);
-                let file = pick(r, &[0, HASHV]);
-                ans(c, FILE_LOAD, file);
-                args(c, &[ENGINE]);
-                maybe_stale::<ScriptEngine>(c, r, ENGINE);
-            },
-        );
+        run(a_load_world_scripts, 0x0027_8b98, &|c, r| {
+            arm(c);
+            noise(c, r, ENGINE + 0x500, 0x50);
+            let file = pick(r, &[0, HASHV]);
+            ans(c, FILE_LOAD, file);
+            args(c, &[ENGINE]);
+            maybe_stale::<ScriptEngine>(c, r, ENGINE);
+        });
     }
 
     /// The engine start: the pool and the lists come from the allocator's own area; the bank
@@ -2120,18 +2068,13 @@ mod tests {
     /// (logged through RAM); the link pool, the lists' back pointers and indexes are compared.
     #[test]
     fn load_main_scripts_boundary() {
-        run(
-            ssx3_ee::s07::f_00278358__generated,
-            a_load_main_scripts,
-            0x0027_8358,
-            &|c, r| {
-                arm(c);
-                noise(c, r, ENGINE, 0x2c0);
-                let name = r.next_u32();
-                put32(c, GAME_GP + GP_MAIN_BANK_NAME, name);
-                args(c, &[ENGINE]);
-                maybe_stale::<ScriptEngine>(c, r, ENGINE);
-            },
-        );
+        run(a_load_main_scripts, 0x0027_8358, &|c, r| {
+            arm(c);
+            noise(c, r, ENGINE, 0x2c0);
+            let name = r.next_u32();
+            put32(c, GAME_GP + GP_MAIN_BANK_NAME, name);
+            args(c, &[ENGINE]);
+            maybe_stale::<ScriptEngine>(c, r, ENGINE);
+        });
     }
 }

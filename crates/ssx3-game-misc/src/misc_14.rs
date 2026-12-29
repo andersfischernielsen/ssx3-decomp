@@ -494,7 +494,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_14`).
@@ -525,11 +524,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = c.bus.read32(ALLOC_RET) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -537,11 +532,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -572,14 +563,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -590,12 +574,7 @@ mod tests {
         };
     }
 
-    pair!(
-        old_libc_qsort,
-        new_libc_qsort,
-        ssx3_ee::s15::f_00418ef8__generated,
-        a_libc_qsort
-    );
+    pair!(new_libc_qsort, a_libc_qsort);
 
     // --- qsort. --------------------------------------------------------------------------------
     // Branches reached: element sizes 8, 16, 24 (8-aligned: inline es==8 and dword loops),
@@ -611,7 +590,7 @@ mod tests {
     #[test]
     fn libc_qsort_boundary() {
         arm();
-        fakes::boundary(old_libc_qsort, new_libc_qsort, 280, &|c, seed| {
+        fakes::boundary(new_libc_qsort, 280, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_QSORT);
             for i in 0..128u32 {
                 c.bus.write32(
@@ -682,12 +661,7 @@ mod tests {
         }
     }
 
-    pair!(
-        old_huff_about,
-        new_huff_about,
-        ssx3_ee::s09::f_002c8348__generated,
-        a_huff_about
-    );
+    pair!(new_huff_about, a_huff_about);
 
     // --- HUFF_about. ---------------------------------------------------------------------------
     // Branches reached: allocation failure (seed even: only the alloc call, no memset or field
@@ -700,7 +674,7 @@ mod tests {
     #[test]
     fn huff_about_boundary() {
         arm();
-        fakes::boundary(old_huff_about, new_huff_about, 48, &|c, seed| {
+        fakes::boundary(new_huff_about, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HUFF_ABOUT);
             for i in 0..18u32 {
                 c.bus.write8(
@@ -744,12 +718,7 @@ mod tests {
         });
     }
 
-    pair!(
-        old_huff_get_big_endian,
-        new_huff_get_big_endian,
-        ssx3_ee::s09::f_002c8468__generated,
-        a_huff_get_big_endian
-    );
+    pair!(new_huff_get_big_endian, a_huff_get_big_endian);
 
     // --- HUFF_GetBigEndian. --------------------------------------------------------------------
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branches: n = 0
@@ -761,7 +730,6 @@ mod tests {
     #[test]
     fn huff_get_big_endian_boundary() {
         fakes::boundary_mapped(
-            old_huff_get_big_endian,
             new_huff_get_big_endian,
             64,
             &|c, seed| {

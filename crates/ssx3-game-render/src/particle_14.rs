@@ -883,7 +883,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1036,11 +1035,7 @@ mod tests {
 
     fn fake_gs_valid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gs_valid),
-                ssx3_ee::s12::f_0037bd38__generated,
-            );
+            return fall_back(c, prev_cell(fake_gs_valid));
         }
         let v = if c.bus.read32(CFG_VALID) != 0 { 1 } else { 0 };
         finish_override(c, v);
@@ -1048,22 +1043,14 @@ mod tests {
 
     fn fake_tex_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_reset),
-                ssx3_ee::s12::f_00367078__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_reset));
         }
         finish_override(c, 0);
     }
 
     fn fake_tex_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_alloc),
-                ssx3_ee::s12::f_003673d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_alloc));
         }
         let n = c.bus.read32(CFG_ALLOC_N);
         c.bus.write32(CFG_ALLOC_N, n.wrapping_add(1));
@@ -1074,66 +1061,42 @@ mod tests {
 
     fn fake_tex_tempheap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_tempheap),
-                ssx3_ee::s12::f_00367340__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_tempheap));
         }
         finish_override(c, 0);
     }
 
     fn fake_sce_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_reset),
-                ssx3_ee::s15::f_003fd910__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_reset));
         }
         finish_override(c, 0);
     }
 
     fn fake_timer_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_timer_mode),
-                ssx3_ee::s14::f_003e6690__generated,
-            );
+            return fall_back(c, prev_cell(fake_timer_mode));
         }
         finish_override(c, 0);
     }
 
     fn fake_display_regs(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_display_regs),
-                ssx3_ee::s12::f_00382af0__generated,
-            );
+            return fall_back(c, prev_cell(fake_display_regs));
         }
         finish_override(c, 0);
     }
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_cache),
-                ssx3_ee::s15::f_00424020__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_cache));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let v = c.bus.read64(CFG_TMP_RET);
         finish_override(c, v);
@@ -1141,44 +1104,28 @@ mod tests {
 
     fn fake_ea_mem_move(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_move),
-                ssx3_ee::s14::f_003e6188__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_move));
         }
         finish_override(c, 0);
     }
 
     fn fake_eac_unpack(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eac_unpack),
-                ssx3_ee::s13::f_003b47f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_eac_unpack));
         }
         finish_override(c, 0);
     }
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         finish_override(c, 0);
     }
 
     fn fake_tex_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_update),
-                ssx3_ee::s12::f_00367d20__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_update));
         }
         let sp = c.g[SP][0] as u32;
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -1259,12 +1206,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1282,17 +1224,11 @@ mod tests {
     // wait with a fixture event setting VSINT; callee unwinds at every call index; and the
     // invalid-mode early exit. Not reached: the stuck-CSR fatal arm (halts after a second).
 
-    pair!(
-        old_set_display_mode,
-        new_set_display_mode,
-        ssx3_ee::s12::f_0037bd98__generated,
-        a_renderer_set_display_mode
-    );
+    pair!(new_set_display_mode, a_renderer_set_display_mode);
 
     #[test]
     fn renderer_set_display_mode_boundary() {
         fakes::boundary_mapped(
-            old_set_display_mode,
             new_set_display_mode,
             192,
             &|c, seed| {
@@ -1422,16 +1358,11 @@ mod tests {
     // register lanes (a0..a3, t0..t3), outgoing stack CLUT/a3 arguments, caller unwind at each
     // call index (0..4), and the upload/journal paths. Not reached: none in the caller.
 
-    pair!(
-        old_v48,
-        new_v48,
-        ssx3_ee::s12::f_0037d0b0__generated,
-        a_ps2_graphics_man_v48
-    );
+    pair!(new_v48, a_ps2_graphics_man_v48);
 
     #[test]
     fn ps2_graphics_man_v48_boundary() {
-        fakes::boundary(old_v48, new_v48, 160, &|c, seed| {
+        fakes::boundary(new_v48, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_d0b0);
             c.hooks.miss = virtual_miss;
             fill(c, &mut r, V48_GM, 0x1100 / 4);
@@ -1529,16 +1460,11 @@ mod tests {
     // texture manager loaded from `this+0x18f4`, full 64-bit callee v0 passed through, and a
     // caller unwind at the call.
 
-    pair!(
-        old_v49,
-        new_v49,
-        ssx3_ee::s12::f_0037d318__generated,
-        a_ps2_graphics_man_v49
-    );
+    pair!(new_v49, a_ps2_graphics_man_v49);
 
     #[test]
     fn ps2_graphics_man_v49_boundary() {
-        fakes::boundary(old_v49, new_v49, 48, &|c, seed| {
+        fakes::boundary(new_v49, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_d318);
             fill(c, &mut r, V49_GM, 0x400 / 4);
             put32(c, V49_GM.wrapping_add(GM_TEXTURES), V49_TEXMAN);
@@ -1573,16 +1499,11 @@ mod tests {
     // unwinds at every v-table call index (0..4). Not reached: the VU/FPU scratch leftovers and
     // event back edges at 60 Hz.
 
-    pair!(
-        old_v87,
-        new_v87,
-        ssx3_ee::s12::f_00382170__generated,
-        a_ps2_graphics_man_v87
-    );
+    pair!(new_v87, a_ps2_graphics_man_v87);
 
     #[test]
     fn ps2_graphics_man_v87_boundary() {
-        fakes::boundary(old_v87, new_v87, 240, &|c, seed| {
+        fakes::boundary(new_v87, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_2170);
             c.hooks.miss = virtual_miss;
             // The draw journal copies whole vertices, including the S/T/Q words neither body

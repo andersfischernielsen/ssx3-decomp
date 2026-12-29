@@ -4419,15 +4419,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4457,7 +4450,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -4553,7 +4546,6 @@ mod tests {
     #[test]
     fn select_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_0015cf80__generated,
             a_manual_cam_controller_select_algorithm,
             0x0015_cf80,
             SEEDS,
@@ -4572,7 +4564,6 @@ mod tests {
     #[test]
     fn reset_all_chase_controllers_boundary() {
         run(
-            ssx3_ee::s01::f_0015dc18__generated,
             a_game_camera_reset_all_chase_controllers,
             0x0015_dc18,
             SEEDS,
@@ -4599,29 +4590,23 @@ mod tests {
     /// The three controllers present or absent (null), the free flag set or not.
     #[test]
     fn dtor_boundary() {
-        run(
-            ssx3_ee::s01::f_0015dd88__generated,
-            a_game_camera_dtor,
-            0x0015_dd88,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(VT + 8, delta as u16);
-                put32(c, VT + 0xc, fakes::FAKE);
-                for (i, off) in [CAM_CONTROLLER_A, CAM_CONTROLLER_B, CAM_CONTROLLER_C]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let obj = SUB + 0x40 * i as u32;
-                    put32(c, obj + 0x14, VT);
-                    let p = pick(r, &[obj, obj, 0]);
-                    put32(c, OBJ + off, p);
-                }
-                let flags = pick(r, &[0, 1, 2, 3, 0x1_0000, 0x1_0001]);
-                args(c, &[OBJ, flags]);
-            },
-        );
+        run(a_game_camera_dtor, 0x0015_dd88, SEEDS, &|c, r, _| {
+            arm(c);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(VT + 8, delta as u16);
+            put32(c, VT + 0xc, fakes::FAKE);
+            for (i, off) in [CAM_CONTROLLER_A, CAM_CONTROLLER_B, CAM_CONTROLLER_C]
+                .into_iter()
+                .enumerate()
+            {
+                let obj = SUB + 0x40 * i as u32;
+                put32(c, obj + 0x14, VT);
+                let p = pick(r, &[obj, obj, 0]);
+                put32(c, OBJ + off, p);
+            }
+            let flags = pick(r, &[0, 1, 2, 3, 0x1_0000, 0x1_0001]);
+            args(c, &[OBJ, flags]);
+        });
     }
 
     // --- The rider camera target's getters. -------------------------------------------------------
@@ -4636,9 +4621,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, $off:expr) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s01::$gen);
                 store_v0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| {
+                run(t, $addr, SEEDS, &|c, r, _| {
                     put32(c, TARGET + TARGET_RIDER, RIDER);
                     rq(c, r, RIDER + $off);
                     rq(c, r, OUT);
@@ -4708,24 +4692,21 @@ mod tests {
 
     #[test]
     fn get_air_time_remaining_boundary() {
-        store_f0!(o, ssx3_ee::s01::f_0015f6b0__generated);
         store_f0!(t, a_rider_camera_target_get_air_time_remaining);
-        run(o, t, 0x0015_f6b0, SEEDS, &|c, r, _| state_chain(c, r));
+        run(t, 0x0015_f6b0, SEEDS, &|c, r, _| state_chain(c, r));
     }
 
     #[test]
     fn get_air_time_9c_remaining_boundary() {
-        store_f0!(o, ssx3_ee::s01::f_0015f6c8__generated);
         store_f0!(t, a_rider_camera_target_get_air_time_9c_remaining);
-        run(o, t, 0x0015_f6c8, SEEDS, &|c, r, _| state_chain(c, r));
+        run(t, 0x0015_f6c8, SEEDS, &|c, r, _| state_chain(c, r));
     }
 
     /// The surface state 1, 3 (landing) and others.
     #[test]
     fn is_landing_predicted_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0015f720__generated);
         store_v0!(t, a_rider_camera_target_is_landing_predicted);
-        run(o, t, 0x0015_f720, SEEDS, &|c, r, _| state_chain(c, r));
+        run(t, 0x0015_f720, SEEDS, &|c, r, _| state_chain(c, r));
     }
 
     // --- The constructors. -----------------------------------------------------------------------
@@ -4734,9 +4715,8 @@ mod tests {
     /// from the faked `CameraAlgorithm_DefaultFov`.
     #[test]
     fn manual_cam_algo_base_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0015f938__generated);
         store_v0!(t, a_manual_cam_algo_base_ctor);
-        run(o, t, 0x0015_f938, SEEDS, &|c, r, _| {
+        run(t, 0x0015_f938, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, OBJ, 0x20);
             let (fov, third) = (rf(r), rf(r));
@@ -4751,9 +4731,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s01::$gen);
                 store_v0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| {
+                run(t, $addr, SEEDS, &|c, r, _| {
                     arm(c);
                     fill(c, r, OBJ, 0x20);
                     args(c, &[OBJ]);
@@ -4789,7 +4768,6 @@ mod tests {
     #[test]
     fn wobble_update_roll_boundary() {
         run(
-            ssx3_ee::s01::f_00160130__generated,
             a_camera_wobble_update_roll,
             0x0016_0130,
             SEEDS,
@@ -4834,9 +4812,8 @@ mod tests {
     /// argument; the object's float fields are ordinary and edge values.
     #[test]
     fn wobble_get_offset_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_00160228__generated);
         store_v0!(t, a_camera_wobble_get_offset);
-        run(o, t, 0x0016_0228, SEEDS, &|c, r, _| {
+        run(t, 0x0016_0228, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, OBJ, 0x20);
             for off in [0x0, 0x4, 0xc, 0x10, 0x20] {
@@ -4940,7 +4917,6 @@ mod tests {
     #[test]
     fn avoid_collision_boundary() {
         run(
-            ssx3_ee::s01::f_0015ee00__generated,
             a_game_camera_avoid_collision,
             0x0015_ee00,
             SEEDS * 2,
@@ -5086,7 +5062,6 @@ mod tests {
     #[test]
     fn apply_jump_curves_boundary() {
         run(
-            ssx3_ee::s01::f_001635f8__generated,
             a_chase_camera_algorithm_apply_jump_curves,
             0x0016_35f8,
             SEEDS * 3,
@@ -5140,7 +5115,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -5228,7 +5203,6 @@ mod tests {
     #[test]
     fn matrix_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_00160ae8__generated,
             a_matrix_chase_camera_algorithm_reset_for_rider,
             0x0016_0ae8,
             SEEDS,
@@ -5240,7 +5214,6 @@ mod tests {
     #[test]
     fn relative_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_00160fd0__generated,
             a_relative_chase_camera_algorithm_reset_for_rider,
             0x0016_0fd0,
             SEEDS,
@@ -5252,7 +5225,6 @@ mod tests {
     #[test]
     fn spline_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_00161630__generated,
             a_spline_camera_algorithm_reset_for_rider,
             0x0016_1630,
             SEEDS,
@@ -5263,9 +5235,8 @@ mod tests {
     /// The object is pre-filled with garbage so that every store shows (`+0x390` included).
     #[test]
     fn matrix_chase_camera_algorithm_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_00160760__generated);
         store_v0!(t, a_matrix_chase_camera_algorithm_ctor);
-        run(o, t, 0x0016_0760, SEEDS, &|c, r, _| {
+        run(t, 0x0016_0760, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, OBJ, 0x100);
             args(c, &[OBJ]);
@@ -5282,9 +5253,8 @@ mod tests {
     /// The tuning argument in `f12` (ordinary and edge values) is stored at `+0x390`.
     #[test]
     fn relative_chase_camera_algorithm_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_00160b70__generated);
         store_v0!(t, a_relative_chase_camera_algorithm_ctor);
-        run(o, t, 0x0016_0b70, SEEDS, &|c, r, _| {
+        run(t, 0x0016_0b70, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, OBJ, 0x100);
             c.f[12] = rf(r);
@@ -5296,7 +5266,6 @@ mod tests {
     #[test]
     fn spline_camera_algorithm_dtor_boundary() {
         run(
-            ssx3_ee::s01::f_00161370__generated,
             a_spline_camera_algorithm_dtor,
             0x0016_1370,
             SEEDS,
@@ -5364,7 +5333,6 @@ mod tests {
     #[test]
     fn relative_update_boundary() {
         run(
-            ssx3_ee::s01::f_00160bf8__generated,
             a_relative_chase_camera_algorithm_update,
             0x0016_0bf8,
             SEEDS * 3,
@@ -5384,7 +5352,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_init_state_boundary() {
         run(
-            ssx3_ee::s01::f_00161950__generated,
             a_chase_cam_controller_init_state,
             0x0016_1950,
             SEEDS,
@@ -5402,9 +5369,8 @@ mod tests {
     /// `a1` as the index.
     #[test]
     fn chase_cam_controller_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_001619a8__generated);
         store_v0!(t, a_chase_cam_controller_ctor);
-        run(o, t, 0x0016_19a8, SEEDS, &|c, r, _| {
+        run(t, 0x0016_19a8, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, P_THIS, 0x50 / 4);
             algorithm_table(c, r);
@@ -5418,7 +5384,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_dtor_boundary() {
         run(
-            ssx3_ee::s01::f_00161a10__generated,
             a_chase_cam_controller_dtor,
             0x0016_1a10,
             SEEDS,
@@ -5437,7 +5402,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_set_target_boundary() {
         run(
-            ssx3_ee::s01::f_00161a60__generated,
             a_chase_cam_controller_set_target,
             0x0016_1a60,
             SEEDS,
@@ -5458,7 +5422,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_push_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_00161e58__generated,
             a_chase_cam_controller_push_algorithm,
             0x0016_1e58,
             SEEDS,
@@ -5483,7 +5446,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_set_default_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_00161ef0__generated,
             a_chase_cam_controller_set_default_algorithm,
             0x0016_1ef0,
             SEEDS,
@@ -5511,7 +5473,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_begin_script_camera_boundary() {
         run(
-            ssx3_ee::s01::f_00161fa0__generated,
             a_chase_cam_controller_begin_script_camera,
             0x0016_1fa0,
             SEEDS,
@@ -5530,7 +5491,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_clear_override_boundary() {
         run(
-            ssx3_ee::s01::f_001620d0__generated,
             a_chase_cam_controller_clear_override,
             0x0016_20d0,
             SEEDS,
@@ -5549,7 +5509,6 @@ mod tests {
     #[test]
     fn chase_cam_reset_to_default_boundary() {
         run(
-            ssx3_ee::s01::f_00162170__generated,
             a_chase_cam_reset_to_default,
             0x0016_2170,
             SEEDS,
@@ -5566,7 +5525,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_enter_spoke_mode_boundary() {
         run(
-            ssx3_ee::s01::f_001621a8__generated,
             a_chase_cam_controller_enter_spoke_mode,
             0x0016_21a8,
             SEEDS,
@@ -5594,7 +5552,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_exit_spoke_mode_boundary() {
         run(
-            ssx3_ee::s01::f_00162218__generated,
             a_chase_cam_controller_exit_spoke_mode,
             0x0016_2218,
             SEEDS,
@@ -5614,7 +5571,6 @@ mod tests {
     #[test]
     fn chase_cam_start_post_race_camera_boundary() {
         run(
-            ssx3_ee::s01::f_00162258__generated,
             a_chase_cam_start_post_race_camera,
             0x0016_2258,
             SEEDS,
@@ -5669,7 +5625,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -5737,9 +5693,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s02::$gen);
                 store_v0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| {
+                run(t, $addr, SEEDS, &|c, r, _| {
                     arm3(c);
                     fill(c, r, OBJ, 0x20);
                     args(c, &[OBJ]);
@@ -5752,9 +5707,8 @@ mod tests {
     /// store; the constants at `gp - 0x6b0c` are arbitrary.
     #[test]
     fn rider_camera_algorithm_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_001622b0__generated);
         store_v0!(t, a_rider_camera_algorithm_ctor);
-        run(o, t, 0x0016_22b0, SEEDS, &|c, r, _| {
+        run(t, 0x0016_22b0, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, OBJ, 0x20);
             let (fov, third) = (rf(r), rf(r));
@@ -5795,7 +5749,6 @@ mod tests {
     #[test]
     fn chase_camera_start_shake_boundary() {
         run(
-            ssx3_ee::s01::f_001656b0__generated,
             a_chase_camera_start_shake,
             0x0016_56b0,
             SEEDS,
@@ -5860,7 +5813,6 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_smooth_pitch_boundary() {
         run(
-            ssx3_ee::s02::f_001662a0__generated,
             a_chase_camera_algorithm_smooth_pitch,
             0x0016_62a0,
             SEEDS * 3,
@@ -5872,9 +5824,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, $off:expr) => {
             #[test]
             fn $test() {
-                store_f0!(o, ssx3_ee::s02::$gen);
                 store_f0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| {
+                run(t, $addr, SEEDS, &|c, r, _| {
                     let v = rf(r);
                     put32(c, GAME_GP - $off, v);
                 });
@@ -5930,7 +5881,6 @@ mod tests {
     #[test]
     fn clear_heading_ring_boundary() {
         run(
-            ssx3_ee::s02::f_00167db8__generated,
             a_chase_camera_algorithm_clear_heading_ring,
             0x0016_7db8,
             SEEDS,
@@ -5948,9 +5898,8 @@ mod tests {
     /// The returned `out` and the copied quad (the vector at `0x4ff120` random).
     #[test]
     fn camera_algorithm_get_look_at_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00167e40__generated);
         store_v0!(t, a_camera_algorithm_get_look_at);
-        run(o, t, 0x0016_7e40, SEEDS, &|c, r, _| {
+        run(t, 0x0016_7e40, SEEDS, &|c, r, _| {
             rq(c, r, DEFAULT_LOOK_AT);
             fill(c, r, S3_OUT, 8);
             args(c, &[S3_OUT]);
@@ -5959,9 +5908,8 @@ mod tests {
 
     #[test]
     fn rider_camera_algorithm_get_look_at_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00167fa0__generated);
         store_v0!(t, a_rider_camera_algorithm_get_look_at);
-        run(o, t, 0x0016_7fa0, SEEDS, &|c, r, _| {
+        run(t, 0x0016_7fa0, SEEDS, &|c, r, _| {
             rq(c, r, OBJ + 0x20);
             fill(c, r, S3_OUT, 8);
             args(c, &[S3_OUT, OBJ]);
@@ -5972,21 +5920,15 @@ mod tests {
     /// (negative too): the call's `this` is `algorithm + delta`.
     #[test]
     fn camera_algorithm_tick_boundary() {
-        run(
-            ssx3_ee::s02::f_00167e68__generated,
-            a_camera_algorithm_tick,
-            0x0016_7e68,
-            SEEDS,
-            &|c, r, _| {
-                arm3(c);
-                fill(c, r, S3_THIS, 0x20 / 4);
-                put32(c, S3_THIS + 0x10, S3_VT);
-                let d = delta(r);
-                c.bus.write16(S3_VT + 0x28, d);
-                put32(c, S3_VT + 0x2c, 0x0015_f700);
-                args(c, &[S3_THIS]);
-            },
-        );
+        run(a_camera_algorithm_tick, 0x0016_7e68, SEEDS, &|c, r, _| {
+            arm3(c);
+            fill(c, r, S3_THIS, 0x20 / 4);
+            put32(c, S3_THIS + 0x10, S3_VT);
+            let d = delta(r);
+            c.bus.write16(S3_VT + 0x28, d);
+            put32(c, S3_VT + 0x2c, 0x0015_f700);
+            args(c, &[S3_THIS]);
+        });
     }
 
     /// The rider matches (the reset, the initialisation with `f12 = gp - off` / `f13 = 300.0`
@@ -5994,7 +5936,6 @@ mod tests {
     #[test]
     fn look_back_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00168940__generated,
             a_look_back_chase_camera_algorithm_reset_for_rider,
             0x0016_8940,
             SEEDS,
@@ -6010,7 +5951,6 @@ mod tests {
     #[test]
     fn mid_right_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00168c50__generated,
             a_mid_right_chase_camera_algorithm_reset_for_rider,
             0x0016_8c50,
             SEEDS,
@@ -6027,7 +5967,6 @@ mod tests {
     #[test]
     fn mid_right_get_tuning_boundary() {
         run(
-            ssx3_ee::s02::f_00168a40__generated,
             a_mid_right_chase_camera_algorithm_get_tuning,
             0x0016_8a40,
             SEEDS,
@@ -6048,7 +5987,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -6277,9 +6216,8 @@ mod tests {
     /// its float comes back.
     #[test]
     fn input_binding_eval_float_boundary() {
-        store_f0!(o, ssx3_ee::s10::f_00320bf0__generated);
         store_f0!(t, a_input_binding_eval_float);
-        run(o, t, 0x0032_0bf0, SEEDS, &|c, r, seed| {
+        run(t, 0x0032_0bf0, SEEDS, &|c, r, seed| {
             arm4(c);
             let (code, map) = (r.next_u32(), r.next_u32());
             if seed % 2 == 1 {
@@ -6303,7 +6241,6 @@ mod tests {
     #[test]
     fn mid_left_get_tuning_boundary() {
         run(
-            ssx3_ee::s02::f_00168d50__generated,
             a_mid_left_chase_camera_algorithm_get_tuning,
             0x0016_8d50,
             SEEDS,
@@ -6323,7 +6260,6 @@ mod tests {
     #[test]
     fn mid_left_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00168f60__generated,
             a_mid_left_chase_camera_reset_for_rider,
             0x0016_8f60,
             SEEDS,
@@ -6339,9 +6275,8 @@ mod tests {
     /// The wrapper hands its argument on and returns the callee's result.
     #[test]
     fn check_distance_reset_wrapper_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00166530__generated);
         store_v0!(t, a_chase_camera_check_distance_reset_wrapper);
-        run(o, t, 0x0016_6530, SEEDS, &|c, r, _| {
+        run(t, 0x0016_6530, SEEDS, &|c, r, _| {
             arm4(c);
             fill(c, r, K_THIS, 8);
             args(c, &[K_THIS]);
@@ -6353,7 +6288,6 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_dtor_boundary() {
         run(
-            ssx3_ee::s01::f_00162458__generated,
             a_chase_camera_algorithm_dtor,
             0x0016_2458,
             SEEDS,
@@ -6370,7 +6304,6 @@ mod tests {
     #[test]
     fn manual_chase_camera_algorithm_dtor_boundary() {
         run(
-            ssx3_ee::s01::f_00160478__generated,
             a_manual_chase_camera_algorithm_dtor,
             0x0016_0478,
             SEEDS,
@@ -6387,9 +6320,8 @@ mod tests {
     /// entry is the function's own.
     #[test]
     fn camera_wobble_init_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0015fff0__generated);
         store_v0!(t, a_camera_wobble_init);
-        run(o, t, 0x0015_fff0, SEEDS, &|c, r, _| {
+        run(t, 0x0015_fff0, SEEDS, &|c, r, _| {
             fill(c, r, K_THIS, 0x40 / 4);
             let (a, b) = (rf(r), rf(r));
             put32(c, GAME_GP - 0x6c2c, a);
@@ -6403,7 +6335,6 @@ mod tests {
     #[test]
     fn camera_wobble_update_target_boundary() {
         run(
-            ssx3_ee::s01::f_00160028__generated,
             a_camera_wobble_update_target,
             0x0016_0028,
             SEEDS,
@@ -6435,7 +6366,6 @@ mod tests {
     #[test]
     fn world_cache_streamer_set_view_boundary() {
         run(
-            ssx3_ee::s13::f_003a9658__generated,
             a_world_cache_streamer_set_view,
             0x003a_9658,
             SEEDS,
@@ -6458,7 +6388,6 @@ mod tests {
     #[test]
     fn game_camera_update_stream_view_boundary() {
         run(
-            ssx3_ee::s01::f_0015ec98__generated,
             a_game_camera_update_stream_view,
             0x0015_ec98,
             SEEDS * 2,
@@ -6512,9 +6441,8 @@ mod tests {
     /// the range, the root below and above its floor.
     #[test]
     fn rider_camera_target_v23_boundary() {
-        store_f0!(o, ssx3_ee::s01::f_0015f780__generated);
         store_f0!(t, a_rider_camera_target_v23);
-        run(o, t, 0x0015_f780, SEEDS * 2, &|c, r, _| {
+        run(t, 0x0015_f780, SEEDS * 2, &|c, r, _| {
             arm4(c);
             put32(c, TARGET + TARGET_RIDER, RIDER);
             put32(c, RIDER + RIDER_STATE, STATE);
@@ -6559,7 +6487,6 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_rotate_by_pitch_boundary() {
         run(
-            ssx3_ee::s02::f_001668b8__generated,
             a_chase_camera_algorithm_rotate_by_pitch,
             0x0016_68b8,
             SEEDS,
@@ -6575,7 +6502,6 @@ mod tests {
     #[test]
     fn chase_camera_build_output_view_boundary() {
         run(
-            ssx3_ee::s02::f_00166f90__generated,
             a_chase_camera_build_output_view,
             0x0016_6f90,
             SEEDS,
@@ -6620,27 +6546,21 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            run(
-                ssx3_ee::s01::f_0015e050__generated,
-                typed,
-                0x0015_e050,
-                SEEDS,
-                &|c, r, seed| {
-                    arm4(c);
-                    fill(c, r, K_THIS, 0x100 / 4);
-                    k4_view_matrix_fixture(c, r);
-                    k4_q(c, r, K_POS);
-                    k4_q(c, r, K_LOOK);
-                    put32(
-                        c,
-                        SNAP_MUTATE_INPUTS,
-                        if case == 2 { SNAP_MUTATION_MAGIC } else { 0 },
-                    );
-                    c.f[13] = rf(r);
-                    let position = if seed % 3 == 0 { K_LOOK } else { K_POS };
-                    args(c, &[K_THIS, position, K_LOOK]);
-                },
-            );
+            run(typed, 0x0015_e050, SEEDS, &|c, r, seed| {
+                arm4(c);
+                fill(c, r, K_THIS, 0x100 / 4);
+                k4_view_matrix_fixture(c, r);
+                k4_q(c, r, K_POS);
+                k4_q(c, r, K_LOOK);
+                put32(
+                    c,
+                    SNAP_MUTATE_INPUTS,
+                    if case == 2 { SNAP_MUTATION_MAGIC } else { 0 },
+                );
+                c.f[13] = rf(r);
+                let position = if seed % 3 == 0 { K_LOOK } else { K_POS };
+                args(c, &[K_THIS, position, K_LOOK]);
+            });
         }
     }
 
@@ -6702,7 +6622,6 @@ mod tests {
     #[test]
     fn chase_camera_update_chase_heading_boundary() {
         run(
-            ssx3_ee::s01::f_00162c78__generated,
             a_chase_camera_update_chase_heading,
             0x0016_2c78,
             SEEDS * 3,
@@ -6841,7 +6760,6 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_apply_shake_boundary() {
         run(
-            ssx3_ee::s01::f_00165938__generated,
             a_chase_camera_algorithm_apply_shake,
             0x0016_5938,
             SEEDS * 4,
@@ -6857,7 +6775,6 @@ mod tests {
     #[test]
     fn chase_camera_algorithm_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00166c60__generated,
             a_chase_camera_algorithm_reset_for_rider,
             0x0016_6c60,
             SEEDS,
@@ -6896,9 +6813,8 @@ mod tests {
     /// manual axis copied.
     #[test]
     fn game_camera_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0015dc70__generated);
         store_v0!(t, a_game_camera_ctor);
-        run(o, t, 0x0015_dc70, SEEDS, &|c, r, _| {
+        run(t, 0x0015_dc70, SEEDS, &|c, r, _| {
             arm4(c);
             fill(c, r, K_THIS, 0x4c0 / 4);
             put32(c, K_ALLOC_N, 0);
@@ -6915,35 +6831,29 @@ mod tests {
     /// view parameters.
     #[test]
     fn game_camera_init_boundary() {
-        run(
-            ssx3_ee::s01::f_0015de60__generated,
-            a_game_camera_init,
-            0x0015_de60,
-            SEEDS,
-            &|c, r, _| {
-                arm4(c);
-                app_chain(c, CAMS);
-                fill(c, r, K_THIS, 0x4c0 / 4);
-                fill(c, r, APP + 0xb0, 8);
-                put32(c, GAME + 0xc, K_INFO);
-                fill(c, r, K_INFO + 0x20, 0x20 / 4);
-                put32(c, K_ALLOC_N, 0);
-                put32(c, K_THIS + CAM_CONTROLLER_A, K_CTLA);
-                put32(c, K_THIS + CAM_CONTROLLER_B, K_CTLB);
-                put32(c, K_THIS + CAM_CONTROLLER_C, K_RIG);
-                fill(c, r, K_CTLA, 8);
-                fill(c, r, K_CTLB, 8);
-                fill(c, r, K_RIG, 8);
-                // The chase controller's old target (nothing, or an object to delete).
-                let old = pick(r, &[0, K_OWN]);
-                put32(c, K_CTLB + CC_TARGET, old);
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                for i in 0..3 {
-                    c.f[12 + i] = k4_f(r);
-                }
-                args(c, &[K_THIS, index]);
-            },
-        );
+        run(a_game_camera_init, 0x0015_de60, SEEDS, &|c, r, _| {
+            arm4(c);
+            app_chain(c, CAMS);
+            fill(c, r, K_THIS, 0x4c0 / 4);
+            fill(c, r, APP + 0xb0, 8);
+            put32(c, GAME + 0xc, K_INFO);
+            fill(c, r, K_INFO + 0x20, 0x20 / 4);
+            put32(c, K_ALLOC_N, 0);
+            put32(c, K_THIS + CAM_CONTROLLER_A, K_CTLA);
+            put32(c, K_THIS + CAM_CONTROLLER_B, K_CTLB);
+            put32(c, K_THIS + CAM_CONTROLLER_C, K_RIG);
+            fill(c, r, K_CTLA, 8);
+            fill(c, r, K_CTLB, 8);
+            fill(c, r, K_RIG, 8);
+            // The chase controller's old target (nothing, or an object to delete).
+            let old = pick(r, &[0, K_OWN]);
+            put32(c, K_CTLB + CC_TARGET, old);
+            let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            for i in 0..3 {
+                c.f[12 + i] = k4_f(r);
+            }
+            args(c, &[K_THIS, index]);
+        });
     }
 
     // --- The camera's view. ------------------------------------------------------------------------------
@@ -7022,7 +6932,6 @@ mod tests {
     #[test]
     fn game_camera_compute_view_boundary() {
         run(
-            ssx3_ee::s01::f_0015e668__generated,
             a_game_camera_compute_view,
             0x0015_e668,
             SEEDS * 5,

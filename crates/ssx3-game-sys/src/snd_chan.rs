@@ -1043,15 +1043,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1072,7 +1065,7 @@ mod tests {
         ($name:ident, $gen:path, $idx:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(c.bus.read32(ANS + 4 * $idx));
                 c.pc = c.g[RA][0] as u32;
@@ -1094,7 +1087,7 @@ mod tests {
     /// `SND_Sinf` / `SND_Cosf`: the result in `f0` is a function of the argument `f12`.
     fn f_sinf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_sinf), ssx3_ee::s13::f_003bc770__generated);
+            return fall_back(c, prev_cell(f_sinf));
         }
         c.f[0] = c.f[12] ^ 0x1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -1102,7 +1095,7 @@ mod tests {
 
     fn f_cosf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_cosf), ssx3_ee::s13::f_003bc840__generated);
+            return fall_back(c, prev_cell(f_cosf));
         }
         c.f[0] = c.f[12].wrapping_add(0x0f0f_0f0f);
         c.pc = c.g[RA][0] as u32;
@@ -1132,7 +1125,7 @@ mod tests {
     /// the script into `*cursor` and answer 1, then 0 (the cursor is left as it was).
     fn f_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_next), ssx3_ee::s13::f_003baa00__generated);
+            return fall_back(c, prev_cell(f_next));
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1151,11 +1144,7 @@ mod tests {
     /// of the script at `record + 4` and answer 1, then 0.
     fn f_parse_tag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(f_parse_tag),
-                ssx3_ee::s13::f_003c7388__generated,
-            );
+            return fall_back(c, prev_cell(f_parse_tag));
         }
         let n = c.bus.read32(TAG_N);
         c.bus.write32(TAG_N, n + 1);
@@ -1175,11 +1164,7 @@ mod tests {
     /// `SND_GetConfig(cfg)`: the word at `+0x28` and the halfword at `+0x46` get answers.
     fn f_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(f_get_config),
-                ssx3_ee::s13::f_003b4dd8__generated,
-            );
+            return fall_back(c, prev_cell(f_get_config));
         }
         let cfg = c.g[A0][0] as u32;
         let a = c.bus.read32(ANS + 0x40);
@@ -1193,11 +1178,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: records the halfword at `+0x28` and the byte at `+0x46`.
     fn f_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(f_set_config),
-                ssx3_ee::s13::f_003b4fc0__generated,
-            );
+            return fall_back(c, prev_cell(f_set_config));
         }
         let cfg = c.g[A0][0] as u32;
         let a = c.bus.read16(cfg + 0x28) as u32;
@@ -1212,7 +1193,7 @@ mod tests {
     /// limit `ANS[6]`.
     fn f_clamp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(f_clamp), ssx3_ee::s13::f_003c4af8__generated);
+            return fall_back(c, prev_cell(f_clamp));
         }
         let size = c.g[A1][0] as u32;
         let s = c.bus.read32(size) as i32;
@@ -1230,10 +1211,11 @@ mod tests {
                 (
                     ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $fake,
+                    prev_cell($fake),
                 )
             };
         }
-        let slots: [(u32, fn(&mut Cpu)); 36] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 36] = [
             slot!(s13, OVERRIDE_003BA6E8, f_htc),
             slot!(s13, OVERRIDE_003BAA00, f_next),
             slot!(s13, OVERRIDE_003C3010, f_time_stretch),
@@ -1271,8 +1253,8 @@ mod tests {
             slot!(s13, OVERRIDE_003B4FC0, f_set_config),
             slot!(s13, OVERRIDE_003C4AF8, f_clamp),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(ANS + 4 * 6, 0x7fff_ffff);
@@ -1302,9 +1284,8 @@ mod tests {
     /// halfword and passed whole.
     #[test]
     fn set_channel_param6a_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8838__generated);
         store_v0!(t, a_set_channel_param6a);
-        run(o, t, 0x003b_8838, SEEDS, &|c, r, seed| {
+        run(t, 0x003b_8838, SEEDS, &|c, r, seed| {
             channels(c);
             let lookup = pick(r, &[0xffff_ffff, 0x8000_0000, 0, 3, 7]);
             answer(c, 1, lookup);
@@ -1317,9 +1298,8 @@ mod tests {
     /// the lookup, negative or not.
     #[test]
     fn apply_channel_params_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8cc8__generated);
         store_v0!(t, a_apply_channel_params);
-        run(o, t, 0x003b_8cc8, SEEDS, &|c, r, seed| {
+        run(t, 0x003b_8cc8, SEEDS, &|c, r, seed| {
             channels(c);
             let lookup = pick(r, &[0xffff_ffff, 0x8000_0001, 0, 5, 0x7fff_ffff]);
             answer(c, 1, lookup);
@@ -1330,9 +1310,8 @@ mod tests {
 
     #[test]
     fn remove_dsp_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b8d30__generated);
         store_v0!(t, a_remove_dsp);
-        run(o, t, 0x003b_8d30, SEEDS, &|c, r, seed| {
+        run(t, 0x003b_8d30, SEEDS, &|c, r, seed| {
             channels(c);
             let lookup = pick(r, &[0xffff_ffff, 0x8000_0001, 0, 5, 0x7fff_ffff]);
             answer(c, 1, lookup);
@@ -1346,9 +1325,8 @@ mod tests {
     /// recalculated and applied); the new bend is an `s8` range value, also out of byte range.
     #[test]
     fn set_pitch_bend_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003bc6b8__generated);
         store_v0!(t, a_set_pitch_bend);
-        run(o, t, 0x003b_c6b8, 600, &|c, r, seed| {
+        run(t, 0x003b_c6b8, 600, &|c, r, seed| {
             channels(c);
             let lookup = pick(r, &[0xffff_ffff, 0, 2, 9]);
             answer(c, 1, lookup);
@@ -1370,9 +1348,8 @@ mod tests {
     /// gain/IOP tables are random.
     #[test]
     fn channel_get_position_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c4318__generated);
         store_v0!(t, a_channel_get_position);
-        run(o, t, 0x003c_4318, 600, &|c, r, _| {
+        run(t, 0x003c_4318, 600, &|c, r, _| {
             channels(c);
             for i in 0..0x400 {
                 put32(c, GAINS - 0x700 + 4 * i, r.next_u32());
@@ -1420,16 +1397,14 @@ mod tests {
 
     #[test]
     fn channel_add_dsp_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5068__generated);
         store_v0!(t, a_channel_add_dsp);
-        run(o, t, 0x003c_5068, 600, &|c, r, _| dsp_fixture(c, r));
+        run(t, 0x003c_5068, 600, &|c, r, _| dsp_fixture(c, r));
     }
 
     #[test]
     fn channel_remove_dsp_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5128__generated);
         store_v0!(t, a_channel_remove_dsp);
-        run(o, t, 0x003c_5128, 600, &|c, r, _| dsp_fixture(c, r));
+        run(t, 0x003c_5128, 600, &|c, r, _| dsp_fixture(c, r));
     }
 
     // --- SPU memory. --------------------------------------------------------------------------
@@ -1439,9 +1414,8 @@ mod tests {
     /// and not); `*out` starts random.
     #[test]
     fn spu_mem_get_free_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c4ec8__generated);
         store_v0!(t, a_spu_mem_get_free);
-        run(o, t, 0x003c_4ec8, 900, &|c, r, seed| {
+        run(t, 0x003c_4ec8, 900, &|c, r, seed| {
             let list = DATA + 0x2c00;
             let out = DATA + 0x2e00;
             put16(c, SYNC + SY_BLOCK_COUNT, seed % 5);
@@ -1472,37 +1446,25 @@ mod tests {
     /// the sine and cosine calls are faked (the blend is their `f12`).
     #[test]
     fn calc_pan_gains_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc000__generated,
-            a_calc_pan_gains,
-            0x003b_c000,
-            SEEDS,
-            &|c, r, _| {
-                let out = DATA + 0x2000;
-                put32(c, out, r.next_u32());
-                put32(c, out + 4, r.next_u32());
-                let to = pick(
-                    r,
-                    &[0, 1, 0x3fff, 0x7fff, 0xffff, 0x1_0000, 0xffff_ffff, 100],
-                );
-                let from = pick(r, &[0, to, 0x4000, 0xffff, 0x8000, 0xffff_fffe, 7]);
-                let angle = pick(r, &[0, 0x2000, 0xffff, 0x12345, 0xffff_ff00, 5]);
-                args(c, &[out, to, from, angle]);
-            },
-        );
+        run(a_calc_pan_gains, 0x003b_c000, SEEDS, &|c, r, _| {
+            let out = DATA + 0x2000;
+            put32(c, out, r.next_u32());
+            put32(c, out + 4, r.next_u32());
+            let to = pick(
+                r,
+                &[0, 1, 0x3fff, 0x7fff, 0xffff, 0x1_0000, 0xffff_ffff, 100],
+            );
+            let from = pick(r, &[0, to, 0x4000, 0xffff, 0x8000, 0xffff_fffe, 7]);
+            let angle = pick(r, &[0, 0x2000, 0xffff, 0x12345, 0xffff_ff00, 5]);
+            args(c, &[out, to, from, angle]);
+        });
     }
 
     #[test]
     fn free_pan_tables_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc530__generated,
-            a_free_pan_tables,
-            0x003b_c530,
-            8,
-            &|c, r, _| {
-                put32(c, PAN_TABLE_PTR, r.next_u32());
-            },
-        );
+        run(a_free_pan_tables, 0x003b_c530, 8, &|c, r, _| {
+            put32(c, PAN_TABLE_PTR, r.next_u32());
+        });
     }
 
     // --- MIDI events. -------------------------------------------------------------------------
@@ -1514,50 +1476,43 @@ mod tests {
     /// peek at the cursor.
     #[test]
     fn midi_process_event_boundary() {
-        run(
-            ssx3_ee::s13::f_003b94b0__generated,
-            a_midi_process_event,
-            0x003b_94b0,
-            1500,
-            &|c, r, _| {
-                let seq = r.next_u32() % 4;
-                let sq = SEQS + seq * 0x70;
-                let stream = DATA + 0x2000;
-                const STATUS: [u32; 14] = [
-                    0x80, 0x90, 0xb0, 0xc0, 0xe0, 0xf0, 0xa0, 0xd0, 0x00, 0xf0, 0x9f, 0xbf, 0xc5,
-                    0xe3,
-                ];
-                for e in 0..8 {
-                    let delta = if e == 7 {
-                        pick(r, &[1, 5, 0xff])
-                    } else {
-                        pick(r, &[0, 0, 0, 1, 7])
-                    };
-                    put8(c, stream + 3 * e, delta);
-                    let status = pick(r, &STATUS);
-                    let low = (r.next_u32() & 0xf) * (r.next_u32() & 1);
-                    put8(c, stream + 3 * e + 1, status | low);
-                    let rnd = r.next_u32() & 0xff;
-                    let data = pick(r, &[0x2f, 0x2f, 0x10, 0x7f, 0, rnd]);
-                    put8(c, stream + 3 * e + 2, data);
-                }
-                // Start at an event other than the first now and then.
-                let start = stream + 3 * (r.next_u32() % 3);
-                put32(c, sq + SQ_PTR, start);
-                put32(c, sq + SQ_STOP_ARG, r.next_u32());
-                let counter = pick(r, &[1, 1, 0, 2, 0xff]);
-                put8(c, sq + SQ_COUNTER, counter);
-                let kind = pick(r, &[3, 3, 0, 1, 0x83]);
-                put8(c, sq + SQ_TYPE, kind);
-                // The slot bytes the program change overwrites start random.
-                for ch in 0..16 {
-                    put32(c, sq + SQ_SLOTS + 4 * ch, r.next_u32());
-                }
-                let finished = pick(r, &[0, 1]);
-                answer(c, 2, finished);
-                args(c, &[seq]);
-            },
-        );
+        run(a_midi_process_event, 0x003b_94b0, 1500, &|c, r, _| {
+            let seq = r.next_u32() % 4;
+            let sq = SEQS + seq * 0x70;
+            let stream = DATA + 0x2000;
+            const STATUS: [u32; 14] = [
+                0x80, 0x90, 0xb0, 0xc0, 0xe0, 0xf0, 0xa0, 0xd0, 0x00, 0xf0, 0x9f, 0xbf, 0xc5, 0xe3,
+            ];
+            for e in 0..8 {
+                let delta = if e == 7 {
+                    pick(r, &[1, 5, 0xff])
+                } else {
+                    pick(r, &[0, 0, 0, 1, 7])
+                };
+                put8(c, stream + 3 * e, delta);
+                let status = pick(r, &STATUS);
+                let low = (r.next_u32() & 0xf) * (r.next_u32() & 1);
+                put8(c, stream + 3 * e + 1, status | low);
+                let rnd = r.next_u32() & 0xff;
+                let data = pick(r, &[0x2f, 0x2f, 0x10, 0x7f, 0, rnd]);
+                put8(c, stream + 3 * e + 2, data);
+            }
+            // Start at an event other than the first now and then.
+            let start = stream + 3 * (r.next_u32() % 3);
+            put32(c, sq + SQ_PTR, start);
+            put32(c, sq + SQ_STOP_ARG, r.next_u32());
+            let counter = pick(r, &[1, 1, 0, 2, 0xff]);
+            put8(c, sq + SQ_COUNTER, counter);
+            let kind = pick(r, &[3, 3, 0, 1, 0x83]);
+            put8(c, sq + SQ_TYPE, kind);
+            // The slot bytes the program change overwrites start random.
+            for ch in 0..16 {
+                put32(c, sq + SQ_SLOTS + 4 * ch, r.next_u32());
+            }
+            let finished = pick(r, &[0, 1]);
+            answer(c, 2, finished);
+            args(c, &[seq]);
+        });
     }
 
     // --- Patch header. ------------------------------------------------------------------------
@@ -1568,52 +1523,46 @@ mod tests {
     /// the copy past the row).
     #[test]
     fn parse_pt_header_boundary() {
-        run(
-            ssx3_ee::s13::f_003bbda0__generated,
-            a_parse_pt_header,
-            0x003b_bda0,
-            1200,
-            &|c, r, seed| {
-                let (hdr, out, extra) = (DATA + 0x2000, DATA + 0x2100, DATA + 0x2800);
-                let src = DATA + 0x2900;
-                // Dirty destinations: the clears are compared.
-                for i in 0..0x30 {
-                    put32(c, out + 4 * i, r.next_u32());
-                }
-                put32(c, hdr, r.next_u32());
-                for i in 0..8 {
-                    put32(c, extra + 4 * i, r.next_u32());
-                }
-                for i in 0..0x100 {
-                    put16(c, CHAN_ROWS + 2 * i, r.next_u32());
-                }
-                let k = seed % 10;
-                put32(c, TAG_K, k);
-                for t in 0..k {
-                    let kind = r.next_u32() % 8;
-                    let a = pick(r, &[0x82, 0x84, 0x85, 0xa0]);
-                    let b = pick(r, &[0xfe, 0x80, 0xad, 0xae, 0x7f, 42, 43, 0x7fff_ffff]);
-                    let common = r.next_u32() % 43;
-                    let platform = 0x80 + r.next_u32() % 0x2e;
-                    let d = pick(r, &[0x82, 0x85, 20, 0x84]);
-                    let tag = match kind {
-                        0 => 20,
-                        1 => a,
-                        2 => b,
-                        3 => common,
-                        4 => platform,
-                        _ => d,
-                    };
-                    let count = pick(r, &[1, 2, 3, 4, 6, 8, 0, 0x100, 0x101, 0xff]);
-                    let v1 = if tag == 0x82 { count } else { r.next_u32() };
-                    put32(c, TAGS + 16 * t, tag);
-                    put32(c, TAGS + 16 * t + 4, v1);
-                    put32(c, TAGS + 16 * t + 8, r.next_u32());
-                    put32(c, TAGS + 16 * t + 12, r.next_u32());
-                }
-                args(c, &[r.next_u32(), src, hdr, out, extra]);
-            },
-        );
+        run(a_parse_pt_header, 0x003b_bda0, 1200, &|c, r, seed| {
+            let (hdr, out, extra) = (DATA + 0x2000, DATA + 0x2100, DATA + 0x2800);
+            let src = DATA + 0x2900;
+            // Dirty destinations: the clears are compared.
+            for i in 0..0x30 {
+                put32(c, out + 4 * i, r.next_u32());
+            }
+            put32(c, hdr, r.next_u32());
+            for i in 0..8 {
+                put32(c, extra + 4 * i, r.next_u32());
+            }
+            for i in 0..0x100 {
+                put16(c, CHAN_ROWS + 2 * i, r.next_u32());
+            }
+            let k = seed % 10;
+            put32(c, TAG_K, k);
+            for t in 0..k {
+                let kind = r.next_u32() % 8;
+                let a = pick(r, &[0x82, 0x84, 0x85, 0xa0]);
+                let b = pick(r, &[0xfe, 0x80, 0xad, 0xae, 0x7f, 42, 43, 0x7fff_ffff]);
+                let common = r.next_u32() % 43;
+                let platform = 0x80 + r.next_u32() % 0x2e;
+                let d = pick(r, &[0x82, 0x85, 20, 0x84]);
+                let tag = match kind {
+                    0 => 20,
+                    1 => a,
+                    2 => b,
+                    3 => common,
+                    4 => platform,
+                    _ => d,
+                };
+                let count = pick(r, &[1, 2, 3, 4, 6, 8, 0, 0x100, 0x101, 0xff]);
+                let v1 = if tag == 0x82 { count } else { r.next_u32() };
+                put32(c, TAGS + 16 * t, tag);
+                put32(c, TAGS + 16 * t + 4, v1);
+                put32(c, TAGS + 16 * t + 8, r.next_u32());
+                put32(c, TAGS + 16 * t + 12, r.next_u32());
+            }
+            args(c, &[r.next_u32(), src, hdr, out, extra]);
+        });
     }
 
     // --- Shutdown and small wrappers. ---------------------------------------------------------
@@ -1622,9 +1571,8 @@ mod tests {
     /// restore hooks, stream and MIDI restores), the free percentage handed back.
     #[test]
     fn shutdown_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5320__generated);
         store_v0!(t, a_shutdown);
-        run(o, t, 0x003b_5320, 600, &|c, r, _| {
+        run(t, 0x003b_5320, 600, &|c, r, _| {
             let initialised = pick(r, &[0, 1, 0xff, 0xffff_ff00]);
             answer(c, 3, initialised);
             answer(c, 5, r.next_u32());
@@ -1654,17 +1602,15 @@ mod tests {
 
     #[test]
     fn mem_check_free_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5c40__generated);
         store_v0!(t, a_mem_check_free);
-        run(o, t, 0x003b_5c40, 8, &|c, r, _| answer(c, 4, r.next_u32()));
+        run(t, 0x003b_5c40, 8, &|c, r, _| answer(c, 4, r.next_u32()));
     }
 
     /// Installed (also a negative byte) and not.
     #[test]
     fn get_output_latency_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003b5f60__generated);
         store_v0!(t, a_get_output_latency);
-        run(o, t, 0x003b_5f60, 40, &|c, r, _| {
+        run(t, 0x003b_5f60, 40, &|c, r, _| {
             let installed = pick(r, &[0, 1, 0xff, 0x80]);
             put8(c, STATE + ST_INSTALLED, installed);
             answer(c, 0, r.next_u32());
@@ -1673,11 +1619,9 @@ mod tests {
 
     #[test]
     fn get_output_latency_impl_return_zero_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c51e0__generated);
         store_v0!(t, a_get_output_latency_impl_return_zero);
         // The fakes stay off: the real leaf runs on both sides.
         fakes::boundary_mapped(
-            o,
             t,
             8,
             &|c, seed| {
@@ -1691,22 +1635,15 @@ mod tests {
 
     #[test]
     fn timer_shutdown_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003bc910__generated,
-            a_timer_shutdown_callback,
-            0x003b_c910,
-            8,
-            &|_, _, _| {},
-        );
+        run(a_timer_shutdown_callback, 0x003b_c910, 8, &|_, _, _| {});
     }
 
     /// The settings copy: the halfword at `+0x28` becomes the argument's low half (what
     /// `SND_SetConfig` saw is recorded), the byte at `+0x46` of the copy passes through.
     #[test]
     fn set_config28_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c52f8__generated);
         store_v0!(t, a_set_config28);
-        run(o, t, 0x003c_52f8, 60, &|c, r, _| {
+        run(t, 0x003c_52f8, 60, &|c, r, _| {
             answer(c, 0x10, r.next_u32());
             answer(c, 0x11, r.next_u32());
             args(c, &[r.next_u32()]);
@@ -1715,9 +1652,8 @@ mod tests {
 
     #[test]
     fn get_config28_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5330__generated);
         store_v0!(t, a_get_config28);
-        run(o, t, 0x003c_5330, 60, &|c, r, _| {
+        run(t, 0x003c_5330, 60, &|c, r, _| {
             answer(c, 0x10, r.next_u32());
             let out = DATA + 0x2000;
             put32(c, out, r.next_u32());
@@ -1727,9 +1663,8 @@ mod tests {
 
     #[test]
     fn set_config46_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5368__generated);
         store_v0!(t, a_set_config46);
-        run(o, t, 0x003c_5368, 60, &|c, r, _| {
+        run(t, 0x003c_5368, 60, &|c, r, _| {
             answer(c, 0x10, r.next_u32());
             answer(c, 0x11, r.next_u32());
             args(c, &[r.next_u32()]);

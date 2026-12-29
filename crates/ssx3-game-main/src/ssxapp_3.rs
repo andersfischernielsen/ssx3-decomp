@@ -705,7 +705,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -751,58 +751,45 @@ mod tests {
     // reached: the unaligned copy loops (the options record at 0x535610 is always 8-aligned) and
     // unwind returns (`fake_det` always returns to `ra`).
 
-    fn old_apply_display_options(c: &mut Cpu) {
-        ssx3_ee::s05::f_00228c08__generated(c);
-    }
-
     fn new_apply_display_options(c: &mut Cpu) {
         a_ssx_app_apply_display_options(c);
     }
 
     #[test]
     fn ssx_app_apply_display_options_boundary() {
-        fakes::boundary(
-            old_apply_display_options,
-            new_apply_display_options,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_APPLY_DISPLAY_OPTIONS);
-                fill(c, &mut r, VT, 0x180 / 4);
-                let d1 = ((seed % 9) as i32 - 4) * 4;
-                let d2 = ((seed / 3) as i32 % 9 - 4) * 4;
-                put16(c, VT.wrapping_add(GFX_SET_MODE_SLOT), d1 as i16 as u16);
-                put32(c, VT.wrapping_add(GFX_SET_MODE_SLOT + 4), fakes::FAKE);
-                put16(c, VT.wrapping_add(GFX_SET_PARAMS_SLOT), d2 as i16 as u16);
-                put32(c, VT.wrapping_add(GFX_SET_PARAMS_SLOT + 4), fakes::FAKE);
-                put32(c, GFX.wrapping_add(GFX_VTABLE), VT);
-                put32(c, GAME_GP.wrapping_add(GP_GRAPHICS_MAN), GFX);
+        fakes::boundary(new_apply_display_options, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_APPLY_DISPLAY_OPTIONS);
+            fill(c, &mut r, VT, 0x180 / 4);
+            let d1 = ((seed % 9) as i32 - 4) * 4;
+            let d2 = ((seed / 3) as i32 % 9 - 4) * 4;
+            put16(c, VT.wrapping_add(GFX_SET_MODE_SLOT), d1 as i16 as u16);
+            put32(c, VT.wrapping_add(GFX_SET_MODE_SLOT + 4), fakes::FAKE);
+            put16(c, VT.wrapping_add(GFX_SET_PARAMS_SLOT), d2 as i16 as u16);
+            put32(c, VT.wrapping_add(GFX_SET_PARAMS_SLOT + 4), fakes::FAKE);
+            put32(c, GFX.wrapping_add(GFX_VTABLE), VT);
+            put32(c, GAME_GP.wrapping_add(GP_GRAPHICS_MAN), GFX);
 
-                fill(c, &mut r, OPTIONS, 0x288 / 4);
-                let w0 = (r.next_u32() & !(3 << OPTIONS_MODE_SHIFT))
-                    | ((seed % 4) << OPTIONS_MODE_SHIFT);
-                put32(c, OPTIONS, w0);
-                let bytes = [0x00u8, 0x01, 0x7f, 0x80, 0xff, 0x5a, 0xa5];
-                put8(
-                    c,
-                    OPTIONS.wrapping_add(OPTIONS_B5),
-                    bytes[(seed % bytes.len() as u32) as usize],
-                );
-                put8(
-                    c,
-                    OPTIONS.wrapping_add(OPTIONS_B6),
-                    bytes[((seed / 4 + 2) % bytes.len() as u32) as usize],
-                );
-            },
-        );
+            fill(c, &mut r, OPTIONS, 0x288 / 4);
+            let w0 =
+                (r.next_u32() & !(3 << OPTIONS_MODE_SHIFT)) | ((seed % 4) << OPTIONS_MODE_SHIFT);
+            put32(c, OPTIONS, w0);
+            let bytes = [0x00u8, 0x01, 0x7f, 0x80, 0xff, 0x5a, 0xa5];
+            put8(
+                c,
+                OPTIONS.wrapping_add(OPTIONS_B5),
+                bytes[(seed % bytes.len() as u32) as usize],
+            );
+            put8(
+                c,
+                OPTIONS.wrapping_add(OPTIONS_B6),
+                bytes[((seed / 4 + 2) % bytes.len() as u32) as usize],
+            );
+        });
     }
 
     // --- SSXApp_FlushTicks. ------------------------------------------------------------------
     // Branches: pad-queue global zero (return 0, no call) and nonzero (call PadQueue_Flush with
     // the loaded queue pointer). Not reached: unwind returns (`fake_det` always returns to `ra`).
-
-    fn old_flush_ticks(c: &mut Cpu) {
-        ssx3_ee::s05::f_00227e68__generated(c);
-    }
 
     fn new_flush_ticks(c: &mut Cpu) {
         a_ssx_app_flush_ticks(c);
@@ -810,7 +797,7 @@ mod tests {
 
     #[test]
     fn ssx_app_flush_ticks_boundary() {
-        fakes::boundary(old_flush_ticks, new_flush_ticks, 48, &|c, seed| {
+        fakes::boundary(new_flush_ticks, 48, &|c, seed| {
             let _ = prepare(c, seed, ENTRY_FLUSH_TICKS);
             let queue = if seed % 3 == 0 { 0 } else { QUEUE };
             put32(c, GAME_GP.wrapping_sub(GP_PAD_QUEUE), queue);
@@ -856,7 +843,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     if $target == IOP_LOAD_MODULE {
                         record_module_args(c);
@@ -895,11 +882,7 @@ mod tests {
     /// `sprintf` runs for real inside the old body (folded); the typed side formats natively.
     fn net_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(net_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(net_sprintf));
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
@@ -957,21 +940,13 @@ mod tests {
 
     #[test]
     fn ssx_load_net_modules_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s05::f_00228ee0__generated,
-            a_ssx_load_net_modules,
-            64,
-            &net_setup,
-            net_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_ssx_load_net_modules, 64, &net_setup, net_map, &[]);
     }
 
     /// Any of the calls unwinds (the generated body's two `sprintf` calls run for real).
     #[test]
     fn ssx_load_net_modules_unwinds() {
         fakes::boundary_mapped_unwinding(
-            ssx3_ee::s05::f_00228ee0__generated,
             a_ssx_load_net_modules,
             // Every answer (4 x 4 x 3 rounds) with every call.
             48 * 23,
@@ -1033,7 +1008,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -1073,11 +1048,7 @@ mod tests {
 
     fn fake_assign_cstr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_assign_cstr),
-                ssx3_ee::s10::f_003184e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_assign_cstr));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BX_ASSIGN_CSTR, ra);
@@ -1219,7 +1190,6 @@ mod tests {
         const CHILD_ENV: &str = "SSX3_MAIN_SSXAPP_3_PARSE_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
             fakes::boundary_mapped(
-                ssx3_ee::s05::f_00227bf0__generated,
                 a_ssx_app_parse_command_line,
                 (2 * PARSE_LISTS.len()) as u32,
                 &|c, seed| setup_parse(c, seed),
@@ -1307,11 +1277,8 @@ mod tests {
 
     #[test]
     fn crowd_man2d_init_slot_boundary() {
-        fakes::boundary(
-            ssx3_ee::s05::f_00229910__generated,
-            a_crowd_man2d_init_slot,
-            140,
-            &|c, seed| setup_init_slot(c, seed),
-        );
+        fakes::boundary(a_crowd_man2d_init_slot, 140, &|c, seed| {
+            setup_init_slot(c, seed)
+        });
     }
 }

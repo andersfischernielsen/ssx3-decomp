@@ -548,7 +548,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || c.bus.read32(REAL) & (1 << $tag) != 0 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -609,7 +609,6 @@ mod tests {
 
     // A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         calls: u32,
@@ -617,7 +616,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -761,7 +759,6 @@ mod tests {
 
     // --- ProcessList_Add. ------------------------------------------------------------------------
 
-    wrapped!(old_list_add, ssx3_ee::s11::f_00354c08__generated, false);
     wrapped!(typed_list_add, a_process_list_add, false);
 
     const FLAG0: u32 = 1;
@@ -778,27 +775,20 @@ mod tests {
     #[test]
     fn process_list_add_boundary() {
         REACHED.with(|r| r.set(0));
-        run(
-            old_list_add,
-            typed_list_add,
-            0x0035_4c08,
-            0,
-            0,
-            &|c, r, seed| {
-                let index = INDEXES[(seed / 2) as usize % INDEXES.len()];
-                fill(c, r, THIS, 0x10);
-                list_state(c, r, LIST);
-                let nodes = [THIS + 0x20, NODES[0], NODES[1], NODES[2], NODES[3]];
-                let entry = pick(r, &nodes);
-                let buckets = c.bus.read32(at(LIST, MAN_BUCKETS));
-                let flags = c.bus.read32(at(buckets, index.wrapping_mul(BUCKET_SIZE)));
-                reached(if flags & 1 == 0 { FLAG0 } else { FLAG1 });
-                args64(c, &[junk(r, LIST), junk(r, entry), junk(r, index)]);
-                if seed % 2 == 1 {
-                    adopt_list(c, LIST);
-                }
-            },
-        );
+        run(typed_list_add, 0x0035_4c08, 0, 0, &|c, r, seed| {
+            let index = INDEXES[(seed / 2) as usize % INDEXES.len()];
+            fill(c, r, THIS, 0x10);
+            list_state(c, r, LIST);
+            let nodes = [THIS + 0x20, NODES[0], NODES[1], NODES[2], NODES[3]];
+            let entry = pick(r, &nodes);
+            let buckets = c.bus.read32(at(LIST, MAN_BUCKETS));
+            let flags = c.bus.read32(at(buckets, index.wrapping_mul(BUCKET_SIZE)));
+            reached(if flags & 1 == 0 { FLAG0 } else { FLAG1 });
+            args64(c, &[junk(r, LIST), junk(r, entry), junk(r, index)]);
+            if seed % 2 == 1 {
+                adopt_list(c, LIST);
+            }
+        });
         assert_eq!(
             reached_all(),
             FLAG0 | FLAG1,
@@ -809,7 +799,6 @@ mod tests {
 
     // --- GameProcess_ctor_2. ---------------------------------------------------------------------
 
-    wrapped!(old_game_ctor, ssx3_ee::s11::f_00354688__generated, true);
     wrapped!(typed_game_ctor, a_game_process_ctor_2, true);
 
     // Branches: the v-table store; the list `gp + 0x2898` (gp at its real value or, one seed in
@@ -819,22 +808,15 @@ mod tests {
     // unwinds in the call.
     #[test]
     fn game_process_ctor_2_boundary() {
-        run(
-            old_game_ctor,
-            typed_game_ctor,
-            0x0035_4688,
-            1,
-            0,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x10);
-                if seed % 2 == 1 {
-                    let gp = GAME_GP + 0x10 * (r.next_u32() % 8);
-                    c.g[GP][0] = junk(r, gp);
-                }
-                let (this, a1) = (junk(r, THIS), word64(r));
-                args64(c, &[this, a1]);
-            },
-        );
+        run(typed_game_ctor, 0x0035_4688, 1, 0, &|c, r, seed| {
+            fill(c, r, THIS, 0x10);
+            if seed % 2 == 1 {
+                let gp = GAME_GP + 0x10 * (r.next_u32() % 8);
+                c.g[GP][0] = junk(r, gp);
+            }
+            let (this, a1) = (junk(r, THIS), word64(r));
+            args64(c, &[this, a1]);
+        });
     }
 
     // The same with the real `ProcessList_Add` and a real list at `gp + 0x2898`: the links of
@@ -843,7 +825,6 @@ mod tests {
     #[test]
     fn game_process_ctor_2_real_list_boundary() {
         run(
-            old_game_ctor,
             typed_game_ctor,
             0x0035_4688,
             0,
@@ -863,7 +844,6 @@ mod tests {
 
     // --- TypedProcess_ctor_2. --------------------------------------------------------------------
 
-    wrapped!(old_typed_ctor, ssx3_ee::s11::f_00354788__generated, true);
     wrapped!(typed_typed_ctor, a_typed_process_ctor_2, true);
 
     // The process type and its count for `seed`: the type's halfword (with a random upper half),
@@ -890,19 +870,12 @@ mod tests {
     // one seed in seven unwinds at one of the two calls.
     #[test]
     fn typed_process_ctor_2_boundary() {
-        run(
-            old_typed_ctor,
-            typed_typed_ctor,
-            0x0035_4788,
-            2,
-            0,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x10);
-                type_fixture(c, r, seed);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_typed_ctor, 0x0035_4788, 2, 0, &|c, r, seed| {
+            fill(c, r, THIS, 0x10);
+            type_fixture(c, r, seed);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // The same with the real `GameProcess_ctor_2` and `ProcessList_Add` over a real list: the
@@ -911,7 +884,6 @@ mod tests {
     #[test]
     fn typed_process_ctor_2_real_chain_boundary() {
         run(
-            old_typed_ctor,
             typed_typed_ctor,
             0x0035_4788,
             1,
@@ -932,7 +904,6 @@ mod tests {
 
     // --- WorldObj_ctor. --------------------------------------------------------------------------
 
-    wrapped_world!(old_world_ctor, ssx3_ee::s11::f_0034fb00__generated);
     wrapped_world!(typed_world_ctor, a_world_obj_ctor);
 
     // Branches: the sync process's constructor with `this`, `a1` and the type whole (a3, the
@@ -947,23 +918,16 @@ mod tests {
     #[test]
     fn world_obj_ctor_boundary() {
         REACHED.with(|r| r.set(0));
-        run(
-            old_world_ctor,
-            typed_world_ctor,
-            0x0034_fb00,
-            3,
-            0,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x10);
-                fill(c, r, NODE, 0x10);
-                let kind = KINDS[seed as usize % KINDS.len()];
-                let flags = NODE_FLAG_WORDS[(seed / 15) as usize % NODE_FLAG_WORDS.len()];
-                put64(c, KIND, kind);
-                put32(c, FLAGS_WORD, flags);
-                let (this, a1, node) = (junk(r, THIS), word64(r), junk(r, NODE));
-                args64(c, &[this, a1, kind, node]);
-            },
-        );
+        run(typed_world_ctor, 0x0034_fb00, 3, 0, &|c, r, seed| {
+            fill(c, r, THIS, 0x10);
+            fill(c, r, NODE, 0x10);
+            let kind = KINDS[seed as usize % KINDS.len()];
+            let flags = NODE_FLAG_WORDS[(seed / 15) as usize % NODE_FLAG_WORDS.len()];
+            put64(c, KIND, kind);
+            put32(c, FLAGS_WORD, flags);
+            let (this, a1, node) = (junk(r, THIS), word64(r), junk(r, NODE));
+            args64(c, &[this, a1, kind, node]);
+        });
         let got = reached_all();
         assert!(
             got & OTHER == 0
@@ -975,26 +939,17 @@ mod tests {
 
     // --- GameProcess_PostUpdate. -----------------------------------------------------------------
 
-    wrapped_leaf!(old_post_update, ssx3_ee::s12::f_00360728__generated);
     wrapped_leaf!(typed_post_update, a_game_process_post_update);
 
     // The old body is a `jr ra`: the return and the callee-saved registers as they were, on
     // scrambled machines.
     #[test]
     fn game_process_post_update_boundary() {
-        run(
-            old_post_update,
-            typed_post_update,
-            0x0036_0728,
-            0,
-            0,
-            &|_, _, _| {},
-        );
+        run(typed_post_update, 0x0036_0728, 0, 0, &|_, _, _| {});
     }
 
     // --- ModObj_v51. -----------------------------------------------------------------------------
 
-    wrapped_leaf!(old_v51, ssx3_ee::s12::f_00360dd8__generated);
     wrapped_leaf!(typed_v51, a_mod_obj_v51);
 
     // Branches: the flags halfword at `+0x12` with bit 0 clear and set (and other bits, all
@@ -1002,7 +957,7 @@ mod tests {
     // halfwords unchanged); `this` with a random upper half on one seed in four.
     #[test]
     fn mod_obj_v51_boundary() {
-        run(old_v51, typed_v51, 0x0036_0dd8, 0, 0, &|c, r, seed| {
+        run(typed_v51, 0x0036_0dd8, 0, 0, &|c, r, seed| {
             fill(c, r, THIS, 0x10);
             let random = r.next_u32();
             let flags = [0, 1, 0xffff, 0xfffe, 0x8001, 0x100, 0x7ffe, random][seed as usize % 8];

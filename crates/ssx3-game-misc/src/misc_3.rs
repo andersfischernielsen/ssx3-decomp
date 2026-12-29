@@ -855,7 +855,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1110,10 +1110,6 @@ mod tests {
         };
     }
 
-    fn old_lens(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f4a08__generated(c);
-    }
-
     fn new_lens(c: &mut Cpu) {
         a_lens_fx_draw_sun(c);
     }
@@ -1130,7 +1126,7 @@ mod tests {
     /// buffers (journalled into fixture RAM), the flare-set call, state pop and both pop calls.
     #[test]
     fn lens_fx_draw_sun_boundary() {
-        fakes::boundary(old_lens, new_lens, 160, &|c, seed| {
+        fakes::boundary(new_lens, 160, &|c, seed| {
             lens_setup(c, seed);
         });
     }
@@ -1141,7 +1137,7 @@ mod tests {
             adopt_stale::<FlareSet>(c, FX);
             new_lens(c);
         };
-        fakes::boundary(old_lens, live, 160, &|c, seed| {
+        fakes::boundary(live, 160, &|c, seed| {
             lens_setup(c, seed);
         });
     }
@@ -1291,10 +1287,6 @@ mod tests {
         }
     }
 
-    fn old_path(c: &mut Cpu) {
-        ssx3_ee::s14::f_003d4f10__generated(c);
-    }
-
     fn new_path(c: &mut Cpu) {
         a_path_update_tracks(c);
     }
@@ -1311,7 +1303,7 @@ mod tests {
     /// 60 Hz fixtures (no cycles are charged natively, so no event is due).
     #[test]
     fn path_update_tracks_boundary() {
-        fakes::boundary(old_path, new_path, 160, &|c, seed| {
+        fakes::boundary(new_path, 160, &|c, seed| {
             path_setup(c, seed);
         });
     }
@@ -1319,12 +1311,6 @@ mod tests {
     // DIntr test.
     const D_INTR_ENTRY: u32 = 0x0042_c078;
     const D_INTR_RESULT: u32 = F + 0x7000;
-
-    fn old_d_intr(c: &mut Cpu) {
-        ssx3_ee::s15::f_0042c078__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(D_INTR_RESULT, v);
-    }
 
     fn new_d_intr(c: &mut Cpu) {
         a_d_intr(c);
@@ -1338,7 +1324,6 @@ mod tests {
     #[test]
     fn d_intr_boundary() {
         fakes::boundary_mapped(
-            old_d_intr,
             new_d_intr,
             64,
             &|c, seed| {
@@ -1380,7 +1365,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SPD_GATE) != SPD_MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1565,10 +1550,6 @@ mod tests {
         }
     }
 
-    fn old_speedo(c: &mut Cpu) {
-        ssx3_ee::s05::f_002200c0__generated(c);
-    }
-
     fn new_speedo(c: &mut Cpu) {
         a_hud_draw_speedometer(c);
     }
@@ -1584,7 +1565,7 @@ mod tests {
     /// speeds (a length is never negative) and the NaN/inf paths (the PS2 has none).
     #[test]
     fn hud_draw_speedometer_boundary() {
-        fakes::boundary_mapped(old_speedo, new_speedo, 160, &speedo_setup, speedo_map, &[]);
+        fakes::boundary_mapped(new_speedo, 160, &speedo_setup, speedo_map, &[]);
     }
 
     // --- StreamFile_GetChunk. ------------------------------------------------------------------
@@ -1603,7 +1584,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(SF_GATE) != SF_MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1702,12 +1683,6 @@ mod tests {
         c.g[A0][0] = handle;
     }
 
-    fn old_get_chunk(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e12e0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(F + 0x7008, v);
-    }
-
     fn new_get_chunk(c: &mut Cpu) {
         a_stream_file_get_chunk(c);
         let v = c.g[V0][0];
@@ -1724,7 +1699,7 @@ mod tests {
     /// The stale tag byte of the taken chunk is cleared in all valid cases.
     #[test]
     fn stream_file_get_chunk_boundary() {
-        fakes::boundary(old_get_chunk, new_get_chunk, 220, &sf_setup);
+        fakes::boundary(new_get_chunk, 220, &sf_setup);
     }
 
     /// An event in the ring walk is delivered at the loop head. It makes the chunk the walk
@@ -1746,7 +1721,7 @@ mod tests {
             assert_eq!(c.bus.read32(EVENTS), 1);
             assert_eq!(c.bus.read32(SF_CHANNEL + CH_NEXT), SF_RING_BASE + 0x80);
         }
-        fakes::boundary(old_get_chunk, new, 1, &|c, _| {
+        fakes::boundary(new, 1, &|c, _| {
             sf_setup(c, 4);
             // The channel's chunk, two of others, then two of the channel's, 0x20 bytes each.
             for (i, tag) in [1u32, 2, 3, 1, 1].into_iter().enumerate() {

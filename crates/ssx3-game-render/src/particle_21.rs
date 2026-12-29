@@ -539,7 +539,6 @@ mod tests {
     const FONT_LAST: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::*;
 
@@ -563,11 +562,7 @@ mod tests {
 
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view));
         }
         c.pc = c.g[RA][0] as u32;
         fakes::may_unwind(c);
@@ -751,9 +746,6 @@ mod tests {
     #[test]
     fn draw_glyphs_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00378808__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_draw_glyphs(c);
         }
@@ -761,16 +753,8 @@ mod tests {
             c.pc = 0x0037_8808;
             setup(c, seed);
         };
-        fakes::boundary(old_entry, new_entry, 64, &setup);
+        fakes::boundary(new_entry, 64, &setup);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            old_entry,
-            new_entry,
-            16,
-            1,
-            &setup,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(new_entry, 16, 1, &setup, |_, _| fakes::Map::Keep, &[]);
     }
 }

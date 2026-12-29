@@ -653,11 +653,7 @@ mod tests {
     /// write, answers its `v0` (high:low), and unwinds when the object says so.
     fn fake_query(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s10::f_0030a310__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         let (man, o) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         log(c, K_QUERY, man, o);
@@ -682,22 +678,14 @@ mod tests {
 
     fn fake_enter(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_enter),
-                ssx3_ee::s10::f_0030a3a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_enter));
         }
         fake_notify(c, K_ENTER, UNWIND_ENTER);
     }
 
     fn fake_leave(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_leave),
-                ssx3_ee::s10::f_0030a460__generated,
-            );
+            return fall_back(c, prev_cell(fake_leave));
         }
         fake_notify(c, K_LEAVE, UNWIND_LEAVE);
     }
@@ -706,7 +694,7 @@ mod tests {
     /// unwind.
     fn fake_fc(c: &mut Cpu) {
         if c.bus.read32(GATE_WORD) != MAGIC {
-            return fall_back(c, prev_cell(fake_fc), ssx3_ee::s00::f_001298c8__generated);
+            return fall_back(c, prev_cell(fake_fc));
         }
         let n = c.bus.read32(FC_N);
         c.bus.write32(FC_N, n.wrapping_add(1));
@@ -1218,7 +1206,6 @@ mod tests {
     fn focus_man_update_boundary() {
         TALLY.with(|t| *t.borrow_mut() = Tally::default());
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00101b60__generated,
             typed_tallied,
             SEEDS,
             &random_setup,
@@ -1242,7 +1229,6 @@ mod tests {
     /// for the asserts.
     fn directed(setup: &dyn Fn(&mut Cpu, u32)) -> Box<Cpu> {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00101b60__generated,
             a_focus_man_update,
             1,
             setup,
@@ -1627,12 +1613,6 @@ mod tests {
                     d.u64(o as u64);
                 }
                 crate::difftest::vectors::check_outcome(mode * 41 + n, &d);
-                if crate::difftest::vectors::replay() {
-                    continue;
-                }
-                ssx3_ee::s01::f_0013fad8__generated(&mut c);
-                let got: Vec<u32> = (0..n).map(|i| rd32(&mut c, TMP + 4 * i)).collect();
-                assert_eq!(got, want, "mode {mode}, {n} elements");
             }
         }
     }

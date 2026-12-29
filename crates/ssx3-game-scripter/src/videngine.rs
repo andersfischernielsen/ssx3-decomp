@@ -613,7 +613,6 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
     fn run_skip(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -621,7 +620,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -634,14 +632,8 @@ mod tests {
         );
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_skip(old, typed, entry, seeds, &[], fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_skip(typed, entry, seeds, &[], fix)
     }
 
     /// Fill `words` words at `at` with random data.
@@ -658,7 +650,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -777,9 +769,8 @@ mod tests {
     /// destroy when the constructor gave null) or succeeds.
     #[test]
     fn open_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002838e8__generated);
         store_v0!(t, a_open);
-        run(o, t, 0x0028_38e8, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_38e8, SEEDS, &|c, r, seed| {
             movie(c, r, seed);
             let file = r.next_u32() | 1;
             args(c, &[MOVIE, file]);
@@ -791,9 +782,8 @@ mod tests {
     /// table word.
     #[test]
     fn start_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002839a8__generated);
         store_v0!(t, a_start);
-        run(o, t, 0x0028_39a8, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_39a8, SEEDS, &|c, r, seed| {
             movie(c, r, seed);
             let gp = crate::difftest::GAME_GP;
             put32(c, gp - GP_APP, APP);
@@ -819,56 +809,37 @@ mod tests {
     /// No player; not playing; a pause count; otherwise the player is updated.
     #[test]
     fn update_boundary() {
-        run(
-            ssx3_ee::s07::f_00283aa0__generated,
-            a_update,
-            0x0028_3aa0,
-            SEEDS,
-            &|c, r, seed| {
-                movie(c, r, seed);
-                args(c, &[MOVIE]);
-            },
-        );
+        run(a_update, 0x0028_3aa0, SEEDS, &|c, r, seed| {
+            movie(c, r, seed);
+            args(c, &[MOVIE]);
+        });
     }
 
     /// No player; not playing; the frame updated and the player paused (resumed) or running;
     /// the frame not updated and the player paused or running (paused); always rendered.
     #[test]
     fn toggle_pause_boundary() {
-        run(
-            ssx3_ee::s07::f_00283af8__generated,
-            a_toggle_pause,
-            0x0028_3af8,
-            SEEDS,
-            &|c, r, seed| {
-                movie(c, r, seed);
-                args(c, &[MOVIE]);
-            },
-        );
+        run(a_toggle_pause, 0x0028_3af8, SEEDS, &|c, r, seed| {
+            movie(c, r, seed);
+            args(c, &[MOVIE]);
+        });
     }
 
     /// No player; not playing; the count up (pause set), down, and held at 0.
     #[test]
     fn set_paused_boundary() {
-        run(
-            ssx3_ee::s07::f_00283b78__generated,
-            a_set_paused,
-            0x0028_3b78,
-            SEEDS,
-            &|c, r, seed| {
-                movie(c, r, seed);
-                let inc = pick(r, &[0, 0, 1, 7]);
-                args(c, &[MOVIE, inc]);
-            },
-        );
+        run(a_set_paused, 0x0028_3b78, SEEDS, &|c, r, seed| {
+            movie(c, r, seed);
+            let inc = pick(r, &[0, 0, 1, 7]);
+            args(c, &[MOVIE, inc]);
+        });
     }
 
     /// No player; not playing; the player's end status answered.
     #[test]
     fn get_id_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283bb8__generated);
         store_v0!(t, a_get_id);
-        run(o, t, 0x0028_3bb8, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_3bb8, SEEDS, &|c, r, seed| {
             movie(c, r, seed);
             args(c, &[MOVIE]);
         });
@@ -878,9 +849,8 @@ mod tests {
     /// its own frame, below `sp`, outside the comparison).
     #[test]
     fn debug_printf_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283be0__generated);
         store_v0!(t, a_debug_printf);
-        run(o, t, 0x0028_3be0, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_3be0, SEEDS, &|c, r, seed| {
             movie(c, r, seed);
             let this = r.next_u32();
             let b = r.next_u32();
@@ -894,24 +864,17 @@ mod tests {
     /// Random contents: head, tail and full flag cleared.
     #[test]
     fn queue_clear_boundary() {
-        run(
-            ssx3_ee::s07::f_00283c20__generated,
-            a_queue_clear,
-            0x0028_3c20,
-            SEEDS,
-            &|c, r, _| {
-                queue(c, r);
-                args(c, &[Q]);
-            },
-        );
+        run(a_queue_clear, 0x0028_3c20, SEEDS, &|c, r, _| {
+            queue(c, r);
+            args(c, &[Q]);
+        });
     }
 
     /// As `Clear`, and `q` given back.
     #[test]
     fn queue_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283c30__generated);
         store_v0!(t, a_queue_ctor);
-        run(o, t, 0x0028_3c30, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3c30, SEEDS, &|c, r, _| {
             queue(c, r);
             args(c, &[Q]);
         });
@@ -920,9 +883,8 @@ mod tests {
     /// Indices 0..4 (4 wraps to 0), one past the end and -1.
     #[test]
     fn queue_next_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283c60__generated);
         store_v0!(t, a_queue_next_index);
-        run(o, t, 0x0028_3c60, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3c60, SEEDS, &|c, r, _| {
             queue(c, r);
             let index = pick(r, &[0, 1, 2, 3, 4, 5, 0xffff_ffff]);
             args(c, &[Q, index]);
@@ -932,9 +894,8 @@ mod tests {
     /// The full flag (0, 1 or junk).
     #[test]
     fn queue_is_full_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283c58__generated);
         store_v0!(t, a_queue_is_full);
-        run(o, t, 0x0028_3c58, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3c58, SEEDS, &|c, r, _| {
             queue(c, r);
             args(c, &[Q]);
         });
@@ -943,9 +904,8 @@ mod tests {
     /// Full (5); not full with the tail ahead of, level with and behind the head (plus 5).
     #[test]
     fn queue_count_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283d28__generated);
         store_v0!(t, a_queue_count);
-        run(o, t, 0x0028_3d28, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3d28, SEEDS, &|c, r, _| {
             queue(c, r);
             args(c, &[Q]);
         });
@@ -954,9 +914,8 @@ mod tests {
     /// Heads 0..4 and indices 0, 1, 4, 7 and -1 (a negative remainder).
     #[test]
     fn queue_at_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283d70__generated);
         store_v0!(t, a_queue_at);
-        run(o, t, 0x0028_3d70, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3d70, SEEDS, &|c, r, _| {
             queue(c, r);
             let index = pick(r, &[0, 1, 4, 7, 0xffff_ffff]);
             args(c, &[Q, index]);
@@ -966,9 +925,8 @@ mod tests {
     /// Head and tail apart and level, the full flag clear, set and junk.
     #[test]
     fn queue_is_empty_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283da0__generated);
         store_v0!(t, a_queue_is_empty);
-        run(o, t, 0x0028_3da0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3da0, SEEDS, &|c, r, _| {
             queue(c, r);
             let tail = pick(r, &[0, 1, 2, 3, 4]);
             put32(c, Q + Q_TAIL, tail);
@@ -979,9 +937,8 @@ mod tests {
     /// Empty (false); a head entry copied out or not (a null buffer); the head wrapping.
     #[test]
     fn queue_pop_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283dc0__generated);
         store_v0!(t, a_queue_pop);
-        run(o, t, 0x0028_3dc0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3dc0, SEEDS, &|c, r, _| {
             queue(c, r);
             let tail = pick(r, &[0, 1, 2, 3, 4]);
             put32(c, Q + Q_TAIL, tail);
@@ -994,9 +951,8 @@ mod tests {
     /// the tail reaches the head.
     #[test]
     fn queue_push_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283c80__generated);
         store_v0!(t, a_queue_push);
-        run(o, t, 0x0028_3c80, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3c80, SEEDS, &|c, r, _| {
             queue(c, r);
             let tail = pick(r, &[0, 1, 2, 3, 4]);
             put32(c, Q + Q_TAIL, tail);

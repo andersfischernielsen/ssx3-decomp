@@ -536,7 +536,6 @@ mod tests {
     use crate::difftest::GAME_GP;
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use ssx3_core::view::{MenuAspect, set_hud_squeeze, set_menu_aspect};
-    use ssx3_ee::s05;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -568,13 +567,13 @@ mod tests {
     fn align_x_with_lanes(c: &mut Cpu) {
         log_lanes(c);
         let me = prev_cell(align_x_with_lanes);
-        fall_back(c, me, s05::f_0021e750__generated);
+        fall_back(c, me);
     }
 
     fn align_y_with_lanes(c: &mut Cpu) {
         log_lanes(c);
         let me = prev_cell(align_y_with_lanes);
-        fall_back(c, me, s05::f_0021e7a8__generated);
+        fall_back(c, me);
     }
 
     fn arm_with_lanes() {
@@ -656,8 +655,8 @@ mod tests {
         c.g[A1][0] = (r.next_u32() as u64) << 32 | out as u64;
     }
 
-    fn check_element(old: GuestFn, new: GuestFn, entry: u32) {
-        compare(old, new, 256, (0, 0), &[], &|c, seed| {
+    fn check_element(new: GuestFn, entry: u32) {
+        compare(new, 256, (0, 0), &[], &|c, seed| {
             element_fixture(c, seed, entry);
             c.g[A2][0] = [0, TEXTURE as u64, 1 << 32][seed as usize / 5 % 3];
         });
@@ -665,22 +664,22 @@ mod tests {
 
     #[test]
     fn element_colour_boundary() {
-        check_element(old_colour, new_colour, 0x001e_91a8);
+        check_element(new_colour, 0x001e_91a8);
     }
 
     #[test]
     fn element_position_boundary() {
-        check_element(old_position, new_position, 0x001e_91f8);
+        check_element(new_position, 0x001e_91f8);
     }
 
     #[test]
     fn element_size_boundary() {
-        check_element(old_size, new_size, 0x001e_9220);
+        check_element(new_size, 0x001e_9220);
     }
 
     #[test]
     fn element_scale_boundary() {
-        check_element(old_scale, new_scale, 0x001e_9290);
+        check_element(new_scale, 0x001e_9290);
     }
 
     /// Each core answers the numbers its adapter stores (no overlap).
@@ -850,7 +849,7 @@ mod tests {
     /// The answer can go over the numbers the second call takes.
     #[test]
     fn align_position_boundary() {
-        compare(old_align, new_align, 160, (2, 0), &[], &|c, seed| {
+        compare(new_align, 160, (2, 0), &[], &|c, seed| {
             let mut r = machine(c, GATE, seed, 0x001f_10f8, 2);
             arm_with_lanes();
             for at in (0..0x60).step_by(4) {
@@ -891,11 +890,6 @@ mod tests {
         }
     }
 
-    fn old_draw(c: &mut Cpu) {
-        old_draw_body(c);
-        forget_temporaries(c);
-    }
-
     fn new_draw(c: &mut Cpu) {
         new_draw_body(c);
         forget_temporaries(c);
@@ -906,7 +900,7 @@ mod tests {
     #[test]
     fn draw_sprite_boundary() {
         let heads = [0x001f_11c0, 0x001f_1238];
-        compare(old_draw, new_draw, 384, (1, 0), &heads, &|c, seed| {
+        compare(new_draw, 384, (1, 0), &heads, &|c, seed| {
             let mut r = machine(c, GATE, seed, 0x001f_1190, 1);
             c.hooks.miss = keeps_vertices;
             let global = GAME_GP - renderer::BELOW_GP;

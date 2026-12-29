@@ -6214,7 +6214,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     // Data layout: common 0x0000..0x4000, part A1 0x4000..0x7000, part A2 0x7000..0xa000,
@@ -6279,7 +6278,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -7063,22 +7062,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -7101,16 +7089,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| setup(c, seed, $entry),
@@ -10205,7 +10188,6 @@ mod tests {
 mod display_status_tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
 
     const DATA: u32 = 0x0159_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -10254,7 +10236,7 @@ mod display_status_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -10474,14 +10456,10 @@ mod display_status_tests {
 
     #[test]
     fn device_select_display_status_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s02::f_0018e510__generated(c);
-            c.bus.write64(RESULT, 0);
-        }
         fn new(c: &mut Cpu) {
             device_select_display_status_a(c);
             c.bus.write64(RESULT, 0);
         }
-        fakes::boundary_mapped(old, new, 320, &|c, seed| setup(c, seed), keep, &[]);
+        fakes::boundary_mapped(new, 320, &|c, seed| setup(c, seed), keep, &[]);
     }
 }

@@ -559,8 +559,7 @@ pub(crate) mod scripted {
                 "a guest call for the hips"
             );
         }
-        let body = ssx3_ee::s00::f_0011ff48__generated;
-        fall_back(c, prev_cell(get_hips_position), body)
+        fall_back(c, prev_cell(get_hips_position))
     }
 
     macro_rules! callees {
@@ -568,7 +567,7 @@ pub(crate) mod scripted {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != OPEN {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$body);
+                        return fall_back(c, prev_cell($name));
                     }
                     callee(c, $target)
                 }
@@ -680,7 +679,6 @@ pub(crate) mod scripted {
             assert!(!cases.is_empty());
             SIDES.with(|s| s.set(Some([self.old, self.typed])));
             fakes::boundary_mapped(
-                |c| run_side(c, 0),
                 |c| run_side(c, 1),
                 cases.len() as u32,
                 &|c, i| {

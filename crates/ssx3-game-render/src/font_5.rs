@@ -1438,7 +1438,6 @@ mod tests {
     const FONT_PAD_X: u32 = 0x28;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::PlayerLights;
@@ -1502,11 +1501,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $out:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                finish(c, $out);
-            }
+        ($new:ident, $adm:ident, $out:expr) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 finish(c, $out);
@@ -1515,12 +1510,11 @@ mod tests {
     }
 
     macro_rules! leaf_boundary {
-        ($old:ident, $new:ident, $test:ident, $oldf:expr, $adm:ident, $entry:expr) => {
-            pair!($old, $new, $oldf, $adm, Out::V0);
+        ($new:ident, $test:ident, $adm:ident, $entry:expr) => {
+            pair!($new, $adm, Out::V0);
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     8,
                     &|c, seed| {
@@ -1538,11 +1532,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dest = c.g[A0][0] as u32;
         let value = c.g[A1][0] as u8;
@@ -1555,33 +1545,21 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_measure_text_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_measure_text_w),
-                ssx3_ee::s12::f_003921f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_measure_text_w));
         }
         let h = fakes::mix(
             c.g[A0][0] ^ c.g[A1][0].rotate_left(17) ^ ((c.f[12] as u64) << 32) ^ c.f[13] as u64,
@@ -1593,11 +1571,7 @@ mod tests {
 
     fn fake_draw_text_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_text_w),
-                ssx3_ee::s12::f_00391e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_text_w));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1613,11 +1587,7 @@ mod tests {
 
     fn fake_draw_text_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_text_f),
-                ssx3_ee::s12::f_00391c48__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_text_f));
         }
         copy_spill(c);
         c.pc = c.g[RA][0] as u32;
@@ -1625,11 +1595,7 @@ mod tests {
 
     fn fake_draw_text_centered_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_text_centered_f),
-                ssx3_ee::s13::f_003929f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_text_centered_f));
         }
         copy_spill(c);
         c.pc = c.g[RA][0] as u32;
@@ -1658,18 +1624,12 @@ mod tests {
     // state, each with two -1 halfwords and one memset call); unwinds are not taken by
     // boundary's deterministic fakes. Noncanonical high halves of `self` returned whole.
 
-    pair!(
-        old_defer_man_ctor,
-        new_defer_man_ctor,
-        ssx3_ee::s13::f_00394d50__generated,
-        a_defer_man_ctor,
-        Out::V0
-    );
+    pair!(new_defer_man_ctor, a_defer_man_ctor, Out::V0);
 
     #[test]
     fn defer_man_ctor_boundary() {
         install_fakes();
-        fakes::boundary(old_defer_man_ctor, new_defer_man_ctor, 4, &|c, seed| {
+        fakes::boundary(new_defer_man_ctor, 4, &|c, seed| {
             c.pc = 0x0039_4d50;
             let mut r = prepare(c, seed, 0x0039_4d50);
             fill(c, &mut r, DEFER_MAN, 0x69cc0 / 4);
@@ -1681,18 +1641,11 @@ mod tests {
     // Branches: none; word store overwritten in prefilled destination, aligned addresses,
     // noncanonical high halves on both pointers, live v0 untouched.
 
-    pair!(
-        old_ui_engine_store_word,
-        new_ui_engine_store_word,
-        ssx3_ee::s13::f_00397138__generated,
-        a_ui_engine_store_word,
-        Out::V0
-    );
+    pair!(new_ui_engine_store_word, a_ui_engine_store_word, Out::V0);
 
     #[test]
     fn ui_engine_store_word_boundary() {
         fakes::boundary_mapped(
-            old_ui_engine_store_word,
             new_ui_engine_store_word,
             16,
             &|c, seed| {
@@ -1733,9 +1686,7 @@ mod tests {
     }
 
     pair!(
-        old_font_draw_text_varargs_2,
         new_font_draw_text_varargs_2,
-        ssx3_ee::s05::f_0021d160__generated,
         a_font_draw_text_varargs_2,
         Out::V0
     );
@@ -1743,21 +1694,14 @@ mod tests {
     #[test]
     fn font_draw_text_varargs_2_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_draw_text_varargs_2,
-            new_font_draw_text_varargs_2,
-            8,
-            &|c, seed| {
-                c.pc = 0x0021_d160;
-                varargs_setup(c, seed, 0x0021_d160)
-            },
-        );
+        fakes::boundary(new_font_draw_text_varargs_2, 8, &|c, seed| {
+            c.pc = 0x0021_d160;
+            varargs_setup(c, seed, 0x0021_d160)
+        });
     }
 
     pair!(
-        old_font_draw_text_centered_varargs_2,
         new_font_draw_text_centered_varargs_2,
-        ssx3_ee::s05::f_002223e8__generated,
         a_font_draw_text_centered_varargs_2,
         Out::V0
     );
@@ -1765,15 +1709,10 @@ mod tests {
     #[test]
     fn font_draw_text_centered_varargs_2_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_draw_text_centered_varargs_2,
-            new_font_draw_text_centered_varargs_2,
-            8,
-            &|c, seed| {
-                c.pc = 0x0022_23e8;
-                varargs_setup(c, seed, 0x0022_23e8)
-            },
-        );
+        fakes::boundary(new_font_draw_text_centered_varargs_2, 8, &|c, seed| {
+            c.pc = 0x0022_23e8;
+            varargs_setup(c, seed, 0x0022_23e8)
+        });
     }
 
     // --- Font_Free. ----------------------------------------------------------------------------
@@ -1815,18 +1754,12 @@ mod tests {
         c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
     }
 
-    pair!(
-        old_font_free,
-        new_font_free,
-        ssx3_ee::s12::f_003919e8__generated,
-        a_font_free,
-        Out::V0
-    );
+    pair!(new_font_free, a_font_free, Out::V0);
 
     #[test]
     fn font_free_boundary() {
         install_fakes();
-        fakes::boundary(old_font_free, new_font_free, 32, &|c, seed| {
+        fakes::boundary(new_font_free, 32, &|c, seed| {
             c.pc = 0x0039_19e8;
             font_free_setup(c, seed)
         });
@@ -1920,9 +1853,7 @@ mod tests {
     }
 
     pair!(
-        old_font_find_line_break_w,
         new_font_find_line_break_w,
-        ssx3_ee::s12::f_00392680__generated,
         a_font_find_line_break_w,
         Out::V0
     );
@@ -1930,7 +1861,6 @@ mod tests {
     #[test]
     fn font_find_line_break_w_boundary() {
         fakes::boundary_mapped(
-            old_font_find_line_break_w,
             new_font_find_line_break_w,
             90,
             &|c, seed| {
@@ -1961,9 +1891,7 @@ mod tests {
     }
 
     pair!(
-        old_font_draw_text_centered_w,
         new_font_draw_text_centered_w,
-        ssx3_ee::s13::f_00392980__generated,
         a_font_draw_text_centered_w,
         Out::V0
     );
@@ -1971,21 +1899,14 @@ mod tests {
     #[test]
     fn font_draw_text_centered_w_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_draw_text_centered_w,
-            new_font_draw_text_centered_w,
-            32,
-            &|c, seed| {
-                c.pc = 0x0039_2980;
-                wide_setup(c, seed, 0x0039_2980)
-            },
-        );
+        fakes::boundary(new_font_draw_text_centered_w, 32, &|c, seed| {
+            c.pc = 0x0039_2980;
+            wide_setup(c, seed, 0x0039_2980)
+        });
     }
 
     pair!(
-        old_font_draw_text_right_w,
         new_font_draw_text_right_w,
-        ssx3_ee::s13::f_00392ad0__generated,
         a_font_draw_text_right_w,
         Out::V0
     );
@@ -1993,33 +1914,21 @@ mod tests {
     #[test]
     fn font_draw_text_right_w_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_font_draw_text_right_w,
-            new_font_draw_text_right_w,
-            32,
-            &|c, seed| {
-                c.pc = 0x0039_2ad0;
-                wide_setup(c, seed, 0x0039_2ad0)
-            },
-        );
+        fakes::boundary(new_font_draw_text_right_w, 32, &|c, seed| {
+            c.pc = 0x0039_2ad0;
+            wide_setup(c, seed, 0x0039_2ad0)
+        });
     }
 
     // --- FXTrail_SetFlagA4. --------------------------------------------------------------------
     // Branches: none; aligned flag word store at `+0xa4`, whole incoming a1 low word,
     // noncanonical pointer high halves, live v0 untouched.
 
-    pair!(
-        old_fx_trail_set_flag_a4,
-        new_fx_trail_set_flag_a4,
-        ssx3_ee::s13::f_00392de8__generated,
-        a_fx_trail_set_flag_a4,
-        Out::V0
-    );
+    pair!(new_fx_trail_set_flag_a4, a_fx_trail_set_flag_a4, Out::V0);
 
     #[test]
     fn fx_trail_set_flag_a4_boundary() {
         fakes::boundary_mapped(
-            old_fx_trail_set_flag_a4,
             new_fx_trail_set_flag_a4,
             16,
             &|c, seed| {
@@ -2044,9 +1953,7 @@ mod tests {
     // is compared through RESULT.
 
     pair!(
-        old_vfx_component_base_dtor,
         new_vfx_component_base_dtor,
-        ssx3_ee::s13::f_00396160__generated,
         a_vfx_component_base_dtor,
         Out::V0
     );
@@ -2054,19 +1961,14 @@ mod tests {
     #[test]
     fn vfx_component_base_dtor_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_vfx_component_base_dtor,
-            new_vfx_component_base_dtor,
-            32,
-            &|c, seed| {
-                c.pc = 0x0039_6160;
-                let mut r = prepare(c, seed, 0x0039_6160);
-                fill(c, &mut r, OBJ, 4);
-                c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
-                let flags = full64(&mut r) & !1 | (seed & 1) as u64;
-                c.g[A1][0] = flags;
-            },
-        );
+        fakes::boundary(new_vfx_component_base_dtor, 32, &|c, seed| {
+            c.pc = 0x0039_6160;
+            let mut r = prepare(c, seed, 0x0039_6160);
+            fill(c, &mut r, OBJ, 4);
+            c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
+            let flags = full64(&mut r) & !1 | (seed & 1) as u64;
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- GraphicsMan leaves. -------------------------------------------------------------------
@@ -2074,325 +1976,253 @@ mod tests {
     // high halves, live v0/SP/RA/pc compared through RESULT.
 
     leaf_boundary!(
-        old_graphics_man_set_default_display_mode_00393fa8,
         new_graphics_man_set_default_display_mode_00393fa8,
         graphics_man_set_default_display_mode_00393fa8_boundary,
-        ssx3_ee::s13::f_00393fa8__generated,
         a_graphics_man_set_default_display_mode_00393fa8,
         0x0039_3fa8
     );
 
     leaf_boundary!(
-        old_graphics_man_is_progressive_00393fb0,
         new_graphics_man_is_progressive_00393fb0,
         graphics_man_is_progressive_00393fb0_boundary,
-        ssx3_ee::s13::f_00393fb0__generated,
         a_graphics_man_is_progressive_00393fb0,
         0x0039_3fb0
     );
 
     leaf_boundary!(
-        old_graphics_man_v16_00394008,
         new_graphics_man_v16_00394008,
         graphics_man_v16_00394008_boundary,
-        ssx3_ee::s13::f_00394008__generated,
         a_graphics_man_v16_00394008,
         0x0039_4008
     );
 
     leaf_boundary!(
-        old_graphics_man_try_acquire_frame_00394010,
         new_graphics_man_try_acquire_frame_00394010,
         graphics_man_try_acquire_frame_00394010_boundary,
-        ssx3_ee::s13::f_00394010__generated,
         a_graphics_man_try_acquire_frame_00394010,
         0x0039_4010
     );
 
     leaf_boundary!(
-        old_graphics_man_is_idle_00394018,
         new_graphics_man_is_idle_00394018,
         graphics_man_is_idle_00394018_boundary,
-        ssx3_ee::s13::f_00394018__generated,
         a_graphics_man_is_idle_00394018,
         0x0039_4018
     );
 
     leaf_boundary!(
-        old_graphics_man_release_texture_ref_003942c0,
         new_graphics_man_release_texture_ref_003942c0,
         graphics_man_release_texture_ref_003942c0_boundary,
-        ssx3_ee::s13::f_003942c0__generated,
         a_graphics_man_release_texture_ref_003942c0,
         0x0039_42c0
     );
 
     leaf_boundary!(
-        old_graphics_man_draw_transition_003942c8,
         new_graphics_man_draw_transition_003942c8,
         graphics_man_draw_transition_003942c8_boundary,
-        ssx3_ee::s13::f_003942c8__generated,
         a_graphics_man_draw_transition_003942c8,
         0x0039_42c8
     );
 
     leaf_boundary!(
-        old_graphics_man_v62_003942d0,
         new_graphics_man_v62_003942d0,
         graphics_man_v62_003942d0_boundary,
-        ssx3_ee::s13::f_003942d0__generated,
         a_graphics_man_v62_003942d0,
         0x0039_42d0
     );
 
     leaf_boundary!(
-        old_graphics_man_get_color_mask_003942d8,
         new_graphics_man_get_color_mask_003942d8,
         graphics_man_get_color_mask_003942d8_boundary,
-        ssx3_ee::s13::f_003942d8__generated,
         a_graphics_man_get_color_mask_003942d8,
         0x0039_42d8
     );
 
     leaf_boundary!(
-        old_graphics_man_v65_003942e0,
         new_graphics_man_v65_003942e0,
         graphics_man_v65_003942e0_boundary,
-        ssx3_ee::s13::f_003942e0__generated,
         a_graphics_man_v65_003942e0,
         0x0039_42e0
     );
 
     leaf_boundary!(
-        old_graphics_man_clear_lights_003945b8,
         new_graphics_man_clear_lights_003945b8,
         graphics_man_clear_lights_003945b8_boundary,
-        ssx3_ee::s13::f_003945b8__generated,
         a_graphics_man_clear_lights_003945b8,
         0x0039_45b8
     );
 
     leaf_boundary!(
-        old_graphics_man_add_light_003945c0,
         new_graphics_man_add_light_003945c0,
         graphics_man_add_light_003945c0_boundary,
-        ssx3_ee::s13::f_003945c0__generated,
         a_graphics_man_add_light_003945c0,
         0x0039_45c0
     );
 
     leaf_boundary!(
-        old_graphics_man_v74_003945c8,
         new_graphics_man_v74_003945c8,
         graphics_man_v74_003945c8_boundary,
-        ssx3_ee::s13::f_003945c8__generated,
         a_graphics_man_v74_003945c8,
         0x0039_45c8
     );
 
     leaf_boundary!(
-        old_graphics_man_v88_003945d0,
         new_graphics_man_v88_003945d0,
         graphics_man_v88_003945d0_boundary,
-        ssx3_ee::s13::f_003945d0__generated,
         a_graphics_man_v88_003945d0,
         0x0039_45d0
     );
 
     leaf_boundary!(
-        old_graphics_man_draw_shadow_volume_003945d8,
         new_graphics_man_draw_shadow_volume_003945d8,
         graphics_man_draw_shadow_volume_003945d8_boundary,
-        ssx3_ee::s13::f_003945d8__generated,
         a_graphics_man_draw_shadow_volume_003945d8,
         0x0039_45d8
     );
 
     leaf_boundary!(
-        old_graphics_man_draw_board_wake_003945e0,
         new_graphics_man_draw_board_wake_003945e0,
         graphics_man_draw_board_wake_003945e0_boundary,
-        ssx3_ee::s13::f_003945e0__generated,
         a_graphics_man_draw_board_wake_003945e0,
         0x0039_45e0
     );
 
     leaf_boundary!(
-        old_graphics_man_v98_003945e8,
         new_graphics_man_v98_003945e8,
         graphics_man_v98_003945e8_boundary,
-        ssx3_ee::s13::f_003945e8__generated,
         a_graphics_man_v98_003945e8,
         0x0039_45e8
     );
 
     leaf_boundary!(
-        old_graphics_man_draw_skinned_model_shadow_00394610,
         new_graphics_man_draw_skinned_model_shadow_00394610,
         graphics_man_draw_skinned_model_shadow_00394610_boundary,
-        ssx3_ee::s13::f_00394610__generated,
         a_graphics_man_draw_skinned_model_shadow_00394610,
         0x0039_4610
     );
 
     leaf_boundary!(
-        old_graphics_man_v102_00394618,
         new_graphics_man_v102_00394618,
         graphics_man_v102_00394618_boundary,
-        ssx3_ee::s13::f_00394618__generated,
         a_graphics_man_v102_00394618,
         0x0039_4618
     );
 
     leaf_boundary!(
-        old_graphics_man_v103_00394620,
         new_graphics_man_v103_00394620,
         graphics_man_v103_00394620_boundary,
-        ssx3_ee::s13::f_00394620__generated,
         a_graphics_man_v103_00394620,
         0x0039_4620
     );
 
     leaf_boundary!(
-        old_graphics_man_v104_00394628,
         new_graphics_man_v104_00394628,
         graphics_man_v104_00394628_boundary,
-        ssx3_ee::s13::f_00394628__generated,
         a_graphics_man_v104_00394628,
         0x0039_4628
     );
 
     leaf_boundary!(
-        old_graphics_man_v105_00394630,
         new_graphics_man_v105_00394630,
         graphics_man_v105_00394630_boundary,
-        ssx3_ee::s13::f_00394630__generated,
         a_graphics_man_v105_00394630,
         0x0039_4630
     );
 
     leaf_boundary!(
-        old_graphics_man_v106_00394638,
         new_graphics_man_v106_00394638,
         graphics_man_v106_00394638_boundary,
-        ssx3_ee::s13::f_00394638__generated,
         a_graphics_man_v106_00394638,
         0x0039_4638
     );
 
     leaf_boundary!(
-        old_graphics_man_v107_00394640,
         new_graphics_man_v107_00394640,
         graphics_man_v107_00394640_boundary,
-        ssx3_ee::s13::f_00394640__generated,
         a_graphics_man_v107_00394640,
         0x0039_4640
     );
 
     leaf_boundary!(
-        old_graphics_man_v108_00394648,
         new_graphics_man_v108_00394648,
         graphics_man_v108_00394648_boundary,
-        ssx3_ee::s13::f_00394648__generated,
         a_graphics_man_v108_00394648,
         0x0039_4648
     );
 
     leaf_boundary!(
-        old_graphics_man_v109_00394650,
         new_graphics_man_v109_00394650,
         graphics_man_v109_00394650_boundary,
-        ssx3_ee::s13::f_00394650__generated,
         a_graphics_man_v109_00394650,
         0x0039_4650
     );
 
     leaf_boundary!(
-        old_graphics_man_v110_00394658,
         new_graphics_man_v110_00394658,
         graphics_man_v110_00394658_boundary,
-        ssx3_ee::s13::f_00394658__generated,
         a_graphics_man_v110_00394658,
         0x0039_4658
     );
 
     leaf_boundary!(
-        old_graphics_man_v111_00394660,
         new_graphics_man_v111_00394660,
         graphics_man_v111_00394660_boundary,
-        ssx3_ee::s13::f_00394660__generated,
         a_graphics_man_v111_00394660,
         0x0039_4660
     );
 
     leaf_boundary!(
-        old_graphics_man_v112_00394668,
         new_graphics_man_v112_00394668,
         graphics_man_v112_00394668_boundary,
-        ssx3_ee::s13::f_00394668__generated,
         a_graphics_man_v112_00394668,
         0x0039_4668
     );
 
     leaf_boundary!(
-        old_graphics_man_v113_00394670,
         new_graphics_man_v113_00394670,
         graphics_man_v113_00394670_boundary,
-        ssx3_ee::s13::f_00394670__generated,
         a_graphics_man_v113_00394670,
         0x0039_4670
     );
 
     leaf_boundary!(
-        old_graphics_man_get_flip_count_00394678,
         new_graphics_man_get_flip_count_00394678,
         graphics_man_get_flip_count_00394678_boundary,
-        ssx3_ee::s13::f_00394678__generated,
         a_graphics_man_get_flip_count_00394678,
         0x0039_4678
     );
 
     leaf_boundary!(
-        old_graphics_man_update_lens_effects_00394680,
         new_graphics_man_update_lens_effects_00394680,
         graphics_man_update_lens_effects_00394680_boundary,
-        ssx3_ee::s13::f_00394680__generated,
         a_graphics_man_update_lens_effects_00394680,
         0x0039_4680
     );
 
     leaf_boundary!(
-        old_graphics_man_add_view_00394688,
         new_graphics_man_add_view_00394688,
         graphics_man_add_view_00394688_boundary,
-        ssx3_ee::s13::f_00394688__generated,
         a_graphics_man_add_view_00394688,
         0x0039_4688
     );
 
     leaf_boundary!(
-        old_grid_mesh_base_set_scale_00394b68,
         new_grid_mesh_base_set_scale_00394b68,
         grid_mesh_base_set_scale_00394b68_boundary,
-        ssx3_ee::s13::f_00394b68__generated,
         a_grid_mesh_base_set_scale_00394b68,
         0x0039_4b68
     );
 
     leaf_boundary!(
-        old_bezier_man_base_v04_00394b78,
         new_bezier_man_base_v04_00394b78,
         bezier_man_base_v04_00394b78_boundary,
-        ssx3_ee::s13::f_00394b78__generated,
         a_bezier_man_base_v04_00394b78,
         0x0039_4b78
     );
 
     leaf_boundary!(
-        old_bezier_man_base_v05_00394b80,
         new_bezier_man_base_v05_00394b80,
         bezier_man_base_v05_00394b80_boundary,
-        ssx3_ee::s13::f_00394b80__generated,
         a_bezier_man_base_v05_00394b80,
         0x0039_4b80
     );
@@ -2403,9 +2233,7 @@ mod tests {
     // pointer high halves and live v0 compared.
 
     pair!(
-        old_bezier_man_base_v19_00394b88,
         new_bezier_man_base_v19_00394b88,
-        ssx3_ee::s13::f_00394b88__generated,
         a_bezier_man_base_v19_00394b88,
         Out::V0
     );
@@ -2413,7 +2241,6 @@ mod tests {
     #[test]
     fn bezier_man_base_v19_00394b88_boundary() {
         fakes::boundary_mapped(
-            old_bezier_man_base_v19_00394b88,
             new_bezier_man_base_v19_00394b88,
             16,
             &|c, seed| {
@@ -2429,9 +2256,7 @@ mod tests {
     }
 
     pair!(
-        old_bezier_man_base_v20_00394b90,
         new_bezier_man_base_v20_00394b90,
-        ssx3_ee::s13::f_00394b90__generated,
         a_bezier_man_base_v20_00394b90,
         Out::V0F0
     );
@@ -2439,7 +2264,6 @@ mod tests {
     #[test]
     fn bezier_man_base_v20_00394b90_boundary() {
         fakes::boundary_mapped(
-            old_bezier_man_base_v20_00394b90,
             new_bezier_man_base_v20_00394b90,
             16,
             &|c, seed| {
@@ -2454,9 +2278,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_set_lod_near_dist_00394bc0,
         new_ps2_bezier_man_set_lod_near_dist_00394bc0,
-        ssx3_ee::s13::f_00394bc0__generated,
         a_ps2_bezier_man_set_lod_near_dist_00394bc0,
         Out::V0
     );
@@ -2464,7 +2286,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_set_lod_near_dist_00394bc0_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_set_lod_near_dist_00394bc0,
             new_ps2_bezier_man_set_lod_near_dist_00394bc0,
             16,
             &|c, seed| {
@@ -2480,9 +2301,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_set_lod_far_dist_00394bc8,
         new_ps2_bezier_man_set_lod_far_dist_00394bc8,
-        ssx3_ee::s13::f_00394bc8__generated,
         a_ps2_bezier_man_set_lod_far_dist_00394bc8,
         Out::V0
     );
@@ -2490,7 +2309,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_set_lod_far_dist_00394bc8_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_set_lod_far_dist_00394bc8,
             new_ps2_bezier_man_set_lod_far_dist_00394bc8,
             16,
             &|c, seed| {
@@ -2506,9 +2324,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_get_lod_near_dist_00394bd0,
         new_ps2_bezier_man_get_lod_near_dist_00394bd0,
-        ssx3_ee::s13::f_00394bd0__generated,
         a_ps2_bezier_man_get_lod_near_dist_00394bd0,
         Out::V0F0
     );
@@ -2516,7 +2332,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_get_lod_near_dist_00394bd0_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_get_lod_near_dist_00394bd0,
             new_ps2_bezier_man_get_lod_near_dist_00394bd0,
             16,
             &|c, seed| {
@@ -2531,9 +2346,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_get_lod_far_dist_00394bd8,
         new_ps2_bezier_man_get_lod_far_dist_00394bd8,
-        ssx3_ee::s13::f_00394bd8__generated,
         a_ps2_bezier_man_get_lod_far_dist_00394bd8,
         Out::V0F0
     );
@@ -2541,7 +2354,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_get_lod_far_dist_00394bd8_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_get_lod_far_dist_00394bd8,
             new_ps2_bezier_man_get_lod_far_dist_00394bd8,
             16,
             &|c, seed| {
@@ -2556,9 +2368,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v10_00394be0,
         new_ps2_bezier_man_v10_00394be0,
-        ssx3_ee::s13::f_00394be0__generated,
         a_ps2_bezier_man_v10_00394be0,
         Out::V0
     );
@@ -2566,7 +2376,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v10_00394be0_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v10_00394be0,
             new_ps2_bezier_man_v10_00394be0,
             16,
             &|c, seed| {
@@ -2582,9 +2391,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v11_00394be8,
         new_ps2_bezier_man_v11_00394be8,
-        ssx3_ee::s13::f_00394be8__generated,
         a_ps2_bezier_man_v11_00394be8,
         Out::V0
     );
@@ -2592,7 +2399,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v11_00394be8_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v11_00394be8,
             new_ps2_bezier_man_v11_00394be8,
             16,
             &|c, seed| {
@@ -2608,9 +2414,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v12_00394bf0,
         new_ps2_bezier_man_v12_00394bf0,
-        ssx3_ee::s13::f_00394bf0__generated,
         a_ps2_bezier_man_v12_00394bf0,
         Out::V0
     );
@@ -2618,7 +2422,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v12_00394bf0_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v12_00394bf0,
             new_ps2_bezier_man_v12_00394bf0,
             16,
             &|c, seed| {
@@ -2634,9 +2437,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v13_00394bf8,
         new_ps2_bezier_man_v13_00394bf8,
-        ssx3_ee::s13::f_00394bf8__generated,
         a_ps2_bezier_man_v13_00394bf8,
         Out::V0
     );
@@ -2644,7 +2445,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v13_00394bf8_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v13_00394bf8,
             new_ps2_bezier_man_v13_00394bf8,
             16,
             &|c, seed| {
@@ -2660,9 +2460,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v14_00394c00,
         new_ps2_bezier_man_v14_00394c00,
-        ssx3_ee::s13::f_00394c00__generated,
         a_ps2_bezier_man_v14_00394c00,
         Out::V0
     );
@@ -2670,7 +2468,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v14_00394c00_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v14_00394c00,
             new_ps2_bezier_man_v14_00394c00,
             16,
             &|c, seed| {
@@ -2692,9 +2489,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v15_00394c08,
         new_ps2_bezier_man_v15_00394c08,
-        ssx3_ee::s13::f_00394c08__generated,
         a_ps2_bezier_man_v15_00394c08,
         Out::V0
     );
@@ -2702,7 +2497,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v15_00394c08_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v15_00394c08,
             new_ps2_bezier_man_v15_00394c08,
             16,
             &|c, seed| {
@@ -2724,9 +2518,7 @@ mod tests {
     }
 
     pair!(
-        old_ps2_bezier_man_v16_00394c10,
         new_ps2_bezier_man_v16_00394c10,
-        ssx3_ee::s13::f_00394c10__generated,
         a_ps2_bezier_man_v16_00394c10,
         Out::V0
     );
@@ -2734,7 +2526,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_v16_00394c10_boundary() {
         fakes::boundary_mapped(
-            old_ps2_bezier_man_v16_00394c10,
             new_ps2_bezier_man_v16_00394c10,
             16,
             &|c, seed| {
@@ -2758,37 +2549,29 @@ mod tests {
     // --- VfxTube_Render / PathArrow_* / DetailSystem_v05. --------------------------------------
 
     leaf_boundary!(
-        old_vfx_tube_render_003968c8,
         new_vfx_tube_render_003968c8,
         vfx_tube_render_003968c8_boundary,
-        ssx3_ee::s13::f_003968c8__generated,
         a_vfx_tube_render_003968c8,
         0x0039_68c8
     );
 
     leaf_boundary!(
-        old_path_arrow_update_00396918,
         new_path_arrow_update_00396918,
         path_arrow_update_00396918_boundary,
-        ssx3_ee::s13::f_00396918__generated,
         a_path_arrow_update_00396918,
         0x0039_6918
     );
 
     leaf_boundary!(
-        old_path_arrow_render_00396920,
         new_path_arrow_render_00396920,
         path_arrow_render_00396920_boundary,
-        ssx3_ee::s13::f_00396920__generated,
         a_path_arrow_render_00396920,
         0x0039_6920
     );
 
     leaf_boundary!(
-        old_detail_system_v05_00396958,
         new_detail_system_v05_00396958,
         detail_system_v05_00396958_boundary,
-        ssx3_ee::s13::f_00396958__generated,
         a_detail_system_v05_00396958,
         0x0039_6958
     );
@@ -2804,9 +2587,7 @@ mod tests {
     const EMIT_LIST: u32 = FIX + 0x20000;
 
     pair!(
-        old_ps2_graphics_man_emit_lighting_packet,
         new_ps2_graphics_man_emit_lighting_packet,
-        ssx3_ee::s13::f_00396b40__generated,
         a_ps2_graphics_man_emit_lighting_packet,
         Out::V0
     );
@@ -2814,7 +2595,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_lighting_packet_boundary() {
         fakes::boundary_mapped(
-            old_ps2_graphics_man_emit_lighting_packet,
             new_ps2_graphics_man_emit_lighting_packet,
             16,
             &|c, seed| {

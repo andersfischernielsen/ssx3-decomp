@@ -682,7 +682,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -770,11 +769,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_ctor),
-                ssx3_ee::s13::f_0039fb30__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_ctor));
         }
         c.g[V0][0] = c.g[A0][0];
         c.pc = c.g[RA][0] as u32;
@@ -782,11 +777,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_load),
-                ssx3_ee::s13::f_0039fe00__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_load));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -794,11 +785,7 @@ mod tests {
 
     fn fake_ui_text_set_id(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_text_set_id),
-                ssx3_ee::s13::f_003a1000__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_text_set_id));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -806,11 +793,7 @@ mod tests {
 
     fn fake_ui_anim_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_apply),
-                ssx3_ee::s13::f_003975e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_apply));
         }
         let this = c.g[A1][0] as u32;
         let anim2 = c.bus.read32(CFG + CFG_ANIM2);
@@ -823,11 +806,7 @@ mod tests {
 
     fn fake_ui_anim_advance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_anim_advance),
-                ssx3_ee::s13::f_003974b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_anim_advance));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -873,12 +852,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -888,10 +862,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -904,17 +875,12 @@ mod tests {
     // def+8 (bits 0..4, bit 6, bit 7, bit 9), the initial flags word at +0x14 and the id/data
     // words; call arguments and the final merged flags (returned in v0) are compared.
 
-    pair!(
-        old_ui_object_load,
-        new_ui_object_load,
-        ssx3_ee::s13::f_0039fe00__generated,
-        a_ui_object_load
-    );
+    pair!(new_ui_object_load, a_ui_object_load);
 
     #[test]
     fn ui_object_load_boundary() {
         const ENTRY: u32 = 0x0039_fe00;
-        fakes::boundary(old_ui_object_load, new_ui_object_load, 96, &|c, seed| {
+        fakes::boundary(new_ui_object_load, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let obj = OBJ;
             let def = AUX;
@@ -945,17 +911,11 @@ mod tests {
     // 127 and random bytes; high bits of both incoming registers are ignored; the 16-bit table
     // word is returned zero-extended.
 
-    pair!(
-        old_get_event_thread,
-        new_get_event_thread,
-        ssx3_ee::s13::f_0039ff78__generated,
-        a_uiobject_get_event_thread
-    );
+    pair!(new_get_event_thread, a_uiobject_get_event_thread);
 
     #[test]
     fn uiobject_get_event_thread_boundary() {
         fakes::boundary_mapped(
-            old_get_event_thread,
             new_get_event_thread,
             128,
             &|c, seed| {
@@ -991,17 +951,12 @@ mod tests {
     // whole incoming self is forwarded to Apply, event is masked to 16 bits; high garbage in the
     // incoming registers is ignored except where the old body forwards whole lanes.
 
-    pair!(
-        old_update_anim,
-        new_update_anim,
-        ssx3_ee::s13::f_003a0000__generated,
-        a_ui_object_update_anim
-    );
+    pair!(new_update_anim, a_ui_object_update_anim);
 
     #[test]
     fn ui_object_update_anim_boundary() {
         const ENTRY: u32 = 0x003a_0000;
-        fakes::boundary(old_update_anim, new_update_anim, 48, &|c, seed| {
+        fakes::boundary(new_update_anim, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let obj = OBJ;
             let anim = AUX;
@@ -1021,17 +976,11 @@ mod tests {
     // the object, sign-extended return word), high bits of obj/slot/value ignored for addresses
     // and low-word stores.
 
-    pair!(
-        old_get_user_data,
-        new_get_user_data,
-        ssx3_ee::s13::f_003a0318__generated,
-        a_uiobject_get_user_data
-    );
+    pair!(new_get_user_data, a_uiobject_get_user_data);
 
     #[test]
     fn uiobject_get_user_data_boundary() {
         fakes::boundary_mapped(
-            old_get_user_data,
             new_get_user_data,
             128,
             &|c, seed| {
@@ -1057,17 +1006,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_set_user_data,
-        new_set_user_data,
-        ssx3_ee::s13::f_003a0330__generated,
-        a_uiobject_set_user_data
-    );
+    pair!(new_set_user_data, a_uiobject_set_user_data);
 
     #[test]
     fn uiobject_set_user_data_boundary() {
         fakes::boundary_mapped(
-            old_set_user_data,
             new_set_user_data,
             128,
             &|c, seed| {
@@ -1099,17 +1042,12 @@ mod tests {
     // flags mask at +0x74, the field clears and the two 16-byte copies from 0x004c66c8; the
     // whole incoming self is returned in v0.
 
-    pair!(
-        old_text_ctor,
-        new_text_ctor,
-        ssx3_ee::s13::f_003a0348__generated,
-        a_ui_text_ctor
-    );
+    pair!(new_text_ctor, a_ui_text_ctor);
 
     #[test]
     fn ui_text_ctor_boundary() {
         const ENTRY: u32 = 0x003a_0348;
-        fakes::boundary(old_text_ctor, new_text_ctor, 64, &|c, seed| {
+        fakes::boundary(new_text_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let obj = OBJ;
             fill(c, &mut r, obj, 0x200 / 4);
@@ -1134,17 +1072,12 @@ mod tests {
     // data+0x28..0x2b and the gp-relative scale slot); shared object load and text-id calls are
     // observed through gated fakes, the virtual visibility slot through the miss fake.
 
-    pair_void!(
-        old_uitext_load,
-        new_uitext_load,
-        ssx3_ee::s13::f_003a03f0__generated,
-        a_uitext_load
-    );
+    pair_void!(new_uitext_load, a_uitext_load);
 
     #[test]
     fn uitext_load_boundary() {
         const ENTRY: u32 = 0x003a_03f0;
-        fakes::boundary(old_uitext_load, new_uitext_load, 64, &|c, seed| {
+        fakes::boundary(new_uitext_load, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let obj = OBJ;
             let data = AUX;
@@ -1189,17 +1122,11 @@ mod tests {
     // Branches: owner null (returns 0) and owner present with flags low two bits 0..3 walking the
     // engine/table/owner/entries chain to the 0xc-byte entry word (including negative values).
 
-    pair!(
-        old_get_font,
-        new_get_font,
-        ssx3_ee::s13::f_003a04f0__generated,
-        a_uitext_get_font
-    );
+    pair!(new_get_font, a_uitext_get_font);
 
     #[test]
     fn uitext_get_font_boundary() {
         fakes::boundary_mapped(
-            old_get_font,
             new_get_font,
             128,
             &|c, seed| {
@@ -1234,18 +1161,12 @@ mod tests {
     // seeds), channel 12 truncates edge/negative/positive floats to 6 bits, and the old v0
     // (table base for plain/scaled/no-op keys, frame bits for key 12, 0 out of range) is compared.
 
-    pair!(
-        old_set_anim_param,
-        new_set_anim_param,
-        ssx3_ee::s13::f_003a0048__generated,
-        a_ui_object_set_anim_param
-    );
+    pair!(new_set_anim_param, a_ui_object_set_anim_param);
 
     #[test]
     fn ui_object_set_anim_param_boundary() {
         const ENTRY: u32 = 0x003a_0048;
         fakes::boundary_mapped(
-            old_set_anim_param,
             new_set_anim_param,
             320,
             &|c, seed| {
@@ -1289,58 +1210,7 @@ mod tests {
     // slots real/edge. The old jump-table entry dispatch is internal to the same function range
     // and folded into the native loop, so its trace entries are dropped by the map.
 
-    pair!(
-        old_set_anim_params,
-        new_set_anim_params,
-        old_set_anim_params_body,
-        a_ui_object_set_anim_params
-    );
-
-    /// The jump-table fragments the old body runs (`docs/porting/fragments.tsv`: the case labels
-    /// 0x3a019c..0x3a0270 and the loop footer 0x3a0274). The game's slot table points them at the
-    /// halting `fragment_unreachable`, as nothing typed reaches them; the old run gets their
-    /// generated bodies back for its duration.
-    const ANIM_PARAMS_FRAGMENTS: [u32; 15] = [
-        0x003a_019c,
-        0x003a_01a4,
-        0x003a_01ac,
-        0x003a_01bc,
-        0x003a_01cc,
-        0x003a_01dc,
-        0x003a_01ec,
-        0x003a_01fc,
-        0x003a_0228,
-        0x003a_0238,
-        0x003a_0248,
-        0x003a_0258,
-        0x003a_0268,
-        0x003a_0270,
-        0x003a_0274,
-    ];
-
-    /// Runs `old` with the generated bodies in the slots of `fragments`, and puts the slots back.
-    fn with_generated_fragments(c: &mut Cpu, fragments: &[u32], old: fn(&mut Cpu)) {
-        let saved: Vec<(u32, fn(&mut Cpu))> = fragments
-            .iter()
-            .map(|&at| (at, ssx3_game_base::ports::get(at).expect("fragment slot")))
-            .collect();
-        for &at in fragments {
-            let body = ssx3_ee::generated_body(at).expect("fragment body");
-            assert!(ssx3_game_base::ports::set(at, body));
-        }
-        old(c);
-        for (at, f) in saved {
-            assert!(ssx3_game_base::ports::set(at, f));
-        }
-    }
-
-    fn old_set_anim_params_body(c: &mut Cpu) {
-        with_generated_fragments(
-            c,
-            &ANIM_PARAMS_FRAGMENTS,
-            ssx3_ee::s13::f_003a0158__generated,
-        );
-    }
+    pair!(new_set_anim_params, a_ui_object_set_anim_params);
 
     fn anim_params_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         let target = r[0] as u32;
@@ -1355,7 +1225,6 @@ mod tests {
     fn ui_object_set_anim_params_boundary() {
         const ENTRY: u32 = 0x003a_0158;
         fakes::boundary_mapped(
-            old_set_anim_params,
             new_set_anim_params,
             192,
             &|c, seed| {
@@ -1405,18 +1274,12 @@ mod tests {
     // local position of node 0 or node 1 (the old reads/writes keep their order); edge-case floats
     // exercise the PS2 add order. The loop back-edge event check is not due in the 60 Hz fixture.
 
-    pair!(
-        old_world_pos,
-        new_world_pos,
-        ssx3_ee::s13::f_003a0290__generated,
-        a_ui_object_get_world_position
-    );
+    pair!(new_world_pos, a_ui_object_get_world_position);
 
     #[test]
     fn ui_object_get_world_position_boundary() {
         const ENTRY: u32 = 0x003a_0290;
         fakes::boundary_mapped(
-            old_world_pos,
             new_world_pos,
             64,
             &|c, seed| {

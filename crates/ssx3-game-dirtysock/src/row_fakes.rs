@@ -1,19 +1,17 @@
 //! Test harness for functions that fill a record on their stack, shared by the suites that name
 //! the callees ([`Suite`]).
 //!
-//! The generated body runs with the real string and record functions (the stand-ins of a suite),
-//! while the typed one holds their results as Rust values, so those calls are not compared. Every
-//! other callee is faked on both sides: a fake journals `v0`, its whole argument registers and the
-//! memory it is lent, may change memory, clobbers the scratch registers and answers. A stand-in
-//! called on an object outside the stack can be such a fake too.
+//! The typed side holds the results of the string and record functions (the stand-ins of a suite)
+//! as Rust values. Every other callee is faked: a fake journals `v0`, its whole argument registers
+//! and the memory it is lent, may change memory, clobbers the scratch registers and answers. A
+//! stand-in called on an object outside the stack can be such a fake too.
 //!
 //! [`check`] runs a [`Row`] as it is; with callees that leave `v0` alone and an event due at every
 //! loop head; and with every call unwinding in turn.
 //!
-//! As in [`fakes::boundary`], the frames below the fixture's `sp` are each side's own: their RAM is
-//! not compared, a pointer into them (in a call's arguments, a stack argument, `v0`) counts as one
-//! token, and `sp` is not compared after an unwinding call (the old body leaves its frame open,
-//! the typed side puts back what it lent with `scratch::lend`).
+//! As in [`fakes::boundary`], the frames below the fixture's `sp` are not part of the outcome: their
+//! RAM is skipped, and a pointer into them (in a call's arguments, a stack argument, `v0`) counts as
+//! one token.
 
 use crate::difftest::fakes::{self, Map, mix};
 use crate::difftest::{self, DATA, Rng};
@@ -35,8 +33,7 @@ pub(crate) const LOBBY: u32 = BASE + 0x3000;
 const TEXTS: u32 = BASE + 0x4000;
 const TEXT_SIZE: u32 = 0x1200;
 
-/// The frames of both sides are in the first range; the strings that the generated bodies keep on
-/// the heap are in the second.
+/// The frames are in the first range; the strings kept on the heap are in the second.
 const STACK: Range<u32> = difftest::SP - 0x4000..difftest::SP;
 const HEAP: Range<u32> = difftest::SP - 0x1_0000..difftest::SP - 0x4000;
 
@@ -130,7 +127,6 @@ pub(crate) type Exits = &'static [(&'static [u32], Option<u64>)];
 #[derive(Clone, Copy)]
 pub(crate) struct Row {
     pub entry: u32,
-    pub old: GuestFn,
     /// The table that holds the typed adapter.
     pub table: Table,
     pub seeds: u32,
@@ -153,8 +149,6 @@ thread_local! {
     static SCRIPT: RefCell<Option<Script>> = const { RefCell::new(None) };
     static SUITE: Cell<Option<&'static Suite>> = const { Cell::new(None) };
     static ROW: Cell<Option<Row>> = const { Cell::new(None) };
-    static OLD: RefCell<Option<Outcome>> = const { RefCell::new(None) };
-    static EXITS: RefCell<BTreeSet<(Vec<u32>, u64)>> = const { RefCell::new(BTreeSet::new()) };
     /// Inside a stand-in: real code only. The flag says whether it stores a field; the event
     /// checks of such a stand-in are not compared.
     pub(crate) static INSIDE: Cell<Option<bool>> = const { Cell::new(None) };
@@ -352,13 +346,13 @@ macro_rules! callees {
                 return;
             }
             if !active($suite) {
-                return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                return fall_back(c, prev_cell($fake));
             }
             answer(c, $target, $lanes, &[$($look),*]);
         })*
         $(fn $name(c: &mut Cpu) {
             fn body(c: &mut Cpu) {
-                fall_back(c, prev_cell($name), ssx3_ee::$sshard::$sgenerated);
+                fall_back(c, prev_cell($name));
             }
             if active($suite) {
                 // BuddyMan_Connect returns the second destructor's v0.
@@ -374,13 +368,13 @@ macro_rules! callees {
         })*
         $(fn $free(c: &mut Cpu) {
             if INSIDE.get().is_none() {
-                return fall_back(c, prev_cell($free), ssx3_ee::$fshard::$fgenerated);
+                return fall_back(c, prev_cell($free));
             }
             c.pc = c.g[RA][0] as u32;
         })*
         $(fn $either(c: &mut Cpu) {
             fn body(c: &mut Cpu) {
-                fall_back(c, prev_cell($either), ssx3_ee::$eshard::$egenerated);
+                fall_back(c, prev_cell($either));
             }
             if !active($suite) {
                 body(c);
@@ -479,45 +473,16 @@ fn run(c: &mut Cpu, body: GuestFn) -> (Outcome, Script) {
     (outcome, script)
 }
 
-fn old_side(c: &mut Cpu) {
-    let (outcome, _) = run(c, row().old);
-    let targets = outcome.calls.iter().map(|call| call.target).collect();
-    EXITS.with(|e| e.borrow_mut().insert((targets, outcome.v0)));
-    OLD.with(|o| *o.borrow_mut() = Some(outcome));
-}
-
 fn typed_side(c: &mut Cpu) {
     let row = row();
-    let (typed, script) = run(c, typed(&row));
-    // The recorded outcome covers what this compares beyond the harness (the replay has no old
-    // side to compare with).
+    let (typed, _) = run(c, typed(&row));
+    // The recorded outcome covers what this checks beyond the harness.
     let o = &typed;
     difftest::vectors::note_debug(&(&o.calls, &o.events, o.v0, o.f0, o.pc, o.sp, o.ra));
-    if difftest::vectors::replay() {
-        return;
-    }
-    let old = OLD.take().expect("the old side ran first");
-    let at = format!("seed {}", (script.salt ^ u64::from(row.entry)) >> 8);
-    assert_same(&old.calls, &typed.calls, &format!("{at}: call"));
-    assert_same(&old.events, &typed.events, &format!("{at}: event"));
-    assert_eq!(old.v0, typed.v0, "{at}: v0");
-    assert_eq!(old.f0, typed.f0, "{at}: f0");
-    assert_eq!(old.pc, typed.pc, "{at}: pc");
-    assert_eq!(old.sp, typed.sp, "{at}: sp");
-    assert_eq!(old.ra, typed.ra, "{at}: ra");
-}
-
-fn assert_same<T: PartialEq + std::fmt::Debug>(old: &[T], typed: &[T], at: &str) {
-    let count = old.len().max(typed.len());
-    if let Some(n) = (0..count).find(|&n| old.get(n) != typed.get(n)) {
-        let (old, typed) = (old.get(n), typed.get(n));
-        panic!("{at} {n} differs\nold:   {old:x?}\ntyped: {typed:x?}");
-    }
 }
 
 fn compare(mode: Mode) {
     fakes::boundary_mapped(
-        old_side,
         typed_side,
         row().seeds,
         &|c, seed| setup(c, seed, mode),
@@ -526,9 +491,8 @@ fn compare(mode: Mode) {
     );
 }
 
-/// On each seed, every call unwinds in turn. Both bodies stop there with the same calls, memory
-/// and `pc`, and store nothing after it. `sp` is not compared: the old body leaves its frame
-/// below it, while the typed side puts back what it lent (`scratch::lend`).
+/// On each seed, every call unwinds in turn. The typed side stops there and stores nothing after
+/// it; its `sp` (it puts back what it lent, `scratch::lend`) and `v0` are recorded.
 fn unwinds(seeds: u32) {
     let row = row();
     let mut unwound = BTreeSet::new();
@@ -544,11 +508,7 @@ fn unwinds(seeds: u32) {
             let memory = snapshot(&mut c);
             (outcome, script, memory)
         };
-        let replay = difftest::vectors::replay();
-        let total = end(None, if replay { typed(&row) } else { row.old })
-            .0
-            .calls
-            .len();
+        let total = end(None, typed(&row)).0.calls.len();
         for n in 0..total {
             let at = format!("seed {seed}, call {n} of {total} unwinds");
             let typed = end(Some(n), typed(&row));
@@ -556,27 +516,13 @@ fn unwinds(seeds: u32) {
             d.u64(typed.0.sp);
             d.u64(typed.0.v0);
             difftest::vectors::check_outcome(seed * MAX_CALLS as u32 + n as u32, &d);
-            if replay {
-                assert_eq!(typed.0.calls.len(), n + 1, "{at}");
-                assert_eq!(typed.0.pc, UNWOUND_PC | (n as u32) << 4, "{at}");
-                assert!(
-                    typed.1.at_unwind.as_ref() == Some(&typed.2),
-                    "{at}: stored after unwind"
-                );
-                unwound.extend(typed.0.calls.last().map(|c| c.target));
-                continue;
-            }
-            let old = end(Some(n), row.old);
-            for (side, (outcome, script, memory)) in [("old", &old), ("typed", &typed)] {
-                assert_eq!(outcome.calls.len(), n + 1, "{at}: {side} went on");
-                assert_eq!(outcome.pc, UNWOUND_PC | (n as u32) << 4, "{at}: {side} pc");
-                let then = script.at_unwind.as_ref().expect("the unwinding call");
-                assert!(then == memory, "{at}: {side} stored after it");
-            }
-            assert_same(&old.0.calls, &typed.0.calls, &at);
-            assert_eq!(old.0.v0, typed.0.v0, "{at}: v0");
-            assert!(old.2 == typed.2, "{at}: memory differs");
-            unwound.extend(old.0.calls.last().map(|call| call.target));
+            assert_eq!(typed.0.calls.len(), n + 1, "{at}");
+            assert_eq!(typed.0.pc, UNWOUND_PC | (n as u32) << 4, "{at}");
+            assert!(
+                typed.1.at_unwind.as_ref() == Some(&typed.2),
+                "{at}: stored after unwind"
+            );
+            unwound.extend(typed.0.calls.last().map(|c| c.target));
         }
     }
     let all_seeds = difftest::seed_count(seeds) == seeds;
@@ -596,19 +542,7 @@ pub(crate) fn check(suite: &'static Suite, row: Row) {
 pub(crate) fn check_answers(suite: &'static Suite, row: Row) {
     SUITE.set(Some(suite));
     ROW.set(Some(row));
-    EXITS.with(|e| e.borrow_mut().clear());
     compare(Mode::default());
-    let seen = EXITS.take();
-    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit, and a replay
-    // has no old side to see them (they were checked when the outcomes were recorded).
-    let all_seeds = difftest::seed_count(row.seeds) == row.seeds && !difftest::vectors::replay();
-    for (calls, v0) in row.exits.iter().filter(|_| all_seeds) {
-        let taken = |(s, v): &(Vec<u32>, u64)| s == calls && v0.is_none_or(|want| want == *v);
-        assert!(
-            seen.iter().any(taken),
-            "no seed took the exit with calls {calls:x?} and v0 {v0:x?}; seen: {seen:x?}"
-        );
-    }
     compare(Mode {
         keep_v0: true,
         events: true,

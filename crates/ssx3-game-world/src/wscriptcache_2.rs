@@ -1318,7 +1318,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1390,11 +1389,7 @@ mod tests {
 
     fn fake_av_player_get_chunk_callback(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_av_player_get_chunk_callback),
-                ssx3_ee::s13::f_003aecb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_av_player_get_chunk_callback));
         }
         let this = c.g[A0][0] as u32;
         if c.bus.read32(CFG_DECODE) & 1 != 0 {
@@ -1406,11 +1401,7 @@ mod tests {
 
     fn fake_allocator(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_allocator),
-                ssx3_ee::s13::f_003b0720__generated,
-            );
+            return fall_back(c, prev_cell(fake_allocator));
         }
         put64(c, ALLOC_JOURNAL, c.g[A0][0]);
         put64(c, ALLOC_JOURNAL + 8, c.g[A1][0]);
@@ -1423,33 +1414,21 @@ mod tests {
 
     fn fake_feed_bitstream(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_feed_bitstream),
-                ssx3_ee::s13::f_003b0b40__generated,
-            );
+            return fall_back(c, prev_cell(fake_feed_bitstream));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_shp_free(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_shp_free),
-                ssx3_ee::s13::f_003b2b68__generated,
-            );
+            return fall_back(c, prev_cell(fake_shp_free));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_pop_free_frame(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_free_frame),
-                ssx3_ee::s13::f_003b10d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_free_frame));
         }
         let item = c.bus.read32(CFG_ITEM);
         c.g[V0][0] = sx(item);
@@ -1458,22 +1437,14 @@ mod tests {
 
     fn fake_sce_mpeg_get_picture(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_mpeg_get_picture),
-                ssx3_ee::s15::f_00402a10__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_mpeg_get_picture));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_get_picture(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_picture),
-                ssx3_ee::s13::f_003b0fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_picture));
         }
         let this = c.g[A0][0] as u32;
         let item = c.bus.read64(CFG_ITEM);
@@ -1488,11 +1459,7 @@ mod tests {
 
     fn fake_sce_mpeg_is_end(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_mpeg_is_end),
-                ssx3_ee::s15::f_00402b38__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_mpeg_is_end));
         }
         let n = {
             let s = c.state::<IsEndCalls>();
@@ -1506,11 +1473,7 @@ mod tests {
 
     fn fake_codec_get_frame_rate_impl(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_codec_get_frame_rate_impl),
-                ssx3_ee::s13::f_003b0fa8__generated,
-            );
+            return fall_back(c, prev_cell(fake_codec_get_frame_rate_impl));
         }
         let this = c.g[A0][0] as u32;
         c.f[0] = 0x3f00_0000u32 ^ (this & 0x7fff);
@@ -1519,11 +1482,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s13::f_003b1300__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         let n = {
             let s = c.state::<GetBitsCalls>();
@@ -1538,22 +1497,14 @@ mod tests {
 
     fn fake_marker_bit(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_marker_bit),
-                ssx3_ee::s13::f_003b2360__generated,
-            );
+            return fall_back(c, prev_cell(fake_marker_bit));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_show_bits(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_show_bits),
-                ssx3_ee::s13::f_003b1258__generated,
-            );
+            return fall_back(c, prev_cell(fake_show_bits));
         }
         let n = c.g[A0][0] as u32;
         let value = 0x8000_0001u32 ^ n;
@@ -1564,33 +1515,21 @@ mod tests {
 
     fn fake_flush_buffer(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_buffer),
-                ssx3_ee::s13::f_003b1290__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_buffer));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_flush_buffer32(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_buffer32),
-                ssx3_ee::s13::f_003b1340__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_buffer32));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_get_bits1(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits1),
-                ssx3_ee::s13::f_003b1270__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits1));
         }
         let n = {
             let s = c.state::<GetBits1Calls>();
@@ -1663,10 +1602,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1674,12 +1610,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1689,12 +1620,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -1708,30 +1634,20 @@ mod tests {
     // the allocator slot 0x00509434 = FAKE); ReleaseCodec runs with no codec and forwards the
     // incoming a1..a3 lanes.  The real generated ReleaseCodec is called on both sides.
 
-    pair_void!(
-        old_rcmp_decoder_dtor,
-        new_rcmp_decoder_dtor,
-        ssx3_ee::s13::f_003b04a0__generated,
-        a_rcmp_decoder_dtor
-    );
+    pair_void!(new_rcmp_decoder_dtor, a_rcmp_decoder_dtor);
 
     #[test]
     fn rcmp_decoder_dtor_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_dtor,
-            new_rcmp_decoder_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_04a0);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                put32(c, OBJ + DECODER_CODEC, 0);
-                put32(c, 0x0050_9434, fakes::FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed % 3 != 0) as u64);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rcmp_decoder_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_04a0);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            put32(c, OBJ + DECODER_CODEC, 0);
+            put32(c, 0x0050_9434, fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed % 3 != 0) as u64);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RCMP_DECODER_SetCodec. ---------------------------------------------------------------
@@ -1739,24 +1655,51 @@ mod tests {
     // vtable slot at +0x10 with (this + delta, decoder, a2, delta); the return value is the
     // virtual method's v0.
 
-    pair_u64!(
-        old_rcmp_decoder_set_codec,
-        new_rcmp_decoder_set_codec,
-        ssx3_ee::s13::f_003b04f8__generated,
-        a_rcmp_decoder_set_codec
-    );
+    pair_u64!(new_rcmp_decoder_set_codec, a_rcmp_decoder_set_codec);
 
     #[test]
     fn rcmp_decoder_set_codec_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_set_codec,
-            new_rcmp_decoder_set_codec,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_04f8);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, CODEC, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
+        fakes::boundary(new_rcmp_decoder_set_codec, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_04f8);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, CODEC, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            let delta = match seed % 6 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                4 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            put16(c, VT + 0x10, delta as u16);
+            put32(c, VT + 0x14, fakes::FAKE);
+            put32(c, CODEC, VT);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | CODEC as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
+    }
+
+    // --- RCMP_DECODER_ReleaseCodec. -----------------------------------------------------------
+    // Branches: no codec at +0x14 (returns without calling), and present codec calling the
+    // destructor slot at +8 with flags 3 (and `a2 = codec`, incoming `a3`), then clearing +0x14.
+
+    pair_void!(new_rcmp_decoder_release_codec, a_rcmp_decoder_release_codec);
+
+    #[test]
+    fn rcmp_decoder_release_codec_boundary() {
+        fakes::boundary(new_rcmp_decoder_release_codec, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_0538);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, CODEC, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            if seed % 4 == 0 {
+                put32(c, OBJ + DECODER_CODEC, 0);
+            } else {
+                put32(c, OBJ + DECODER_CODEC, CODEC);
+                put32(c, CODEC, VT);
                 let delta = match seed % 6 {
                     0 => 0i16,
                     1 => 4,
@@ -1765,61 +1708,14 @@ mod tests {
                     4 => i16::MIN,
                     _ => (r.next_u32() as i16) & !3,
                 };
-                put16(c, VT + 0x10, delta as u16);
-                put32(c, VT + 0x14, fakes::FAKE);
-                put32(c, CODEC, VT);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | CODEC as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
-    }
-
-    // --- RCMP_DECODER_ReleaseCodec. -----------------------------------------------------------
-    // Branches: no codec at +0x14 (returns without calling), and present codec calling the
-    // destructor slot at +8 with flags 3 (and `a2 = codec`, incoming `a3`), then clearing +0x14.
-
-    pair_void!(
-        old_rcmp_decoder_release_codec,
-        new_rcmp_decoder_release_codec,
-        ssx3_ee::s13::f_003b0538__generated,
-        a_rcmp_decoder_release_codec
-    );
-
-    #[test]
-    fn rcmp_decoder_release_codec_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_release_codec,
-            new_rcmp_decoder_release_codec,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_0538);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, CODEC, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                if seed % 4 == 0 {
-                    put32(c, OBJ + DECODER_CODEC, 0);
-                } else {
-                    put32(c, OBJ + DECODER_CODEC, CODEC);
-                    put32(c, CODEC, VT);
-                    let delta = match seed % 6 {
-                        0 => 0i16,
-                        1 => 4,
-                        2 => -4,
-                        3 => 0x7ffc,
-                        4 => i16::MIN,
-                        _ => (r.next_u32() as i16) & !3,
-                    };
-                    put16(c, VT + 0x08, delta as u16);
-                    put32(c, VT + 0x0c, fakes::FAKE);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put16(c, VT + 0x08, delta as u16);
+                put32(c, VT + 0x0c, fakes::FAKE);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RCMP_DECODER_GetFrameNumber. ---------------------------------------------------------
@@ -1827,45 +1723,38 @@ mod tests {
     // incoming a2, a3) and returns its v0.
 
     pair_u64!(
-        old_rcmp_decoder_get_frame_number,
         new_rcmp_decoder_get_frame_number,
-        ssx3_ee::s13::f_003b0580__generated,
         a_rcmp_decoder_get_frame_number
     );
 
     #[test]
     fn rcmp_decoder_get_frame_number_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_get_frame_number,
-            new_rcmp_decoder_get_frame_number,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_0580);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, CODEC, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                if seed % 4 == 0 {
-                    put32(c, OBJ + DECODER_CODEC, 0);
-                } else {
-                    put32(c, OBJ + DECODER_CODEC, CODEC);
-                    put32(c, CODEC, VT);
-                    let delta = match seed % 6 {
-                        0 => 0i16,
-                        1 => 4,
-                        2 => -4,
-                        3 => 0x7ffc,
-                        4 => i16::MIN,
-                        _ => (r.next_u32() as i16) & !3,
-                    };
-                    put16(c, VT + 0x20, delta as u16);
-                    put32(c, VT + 0x24, fakes::FAKE);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rcmp_decoder_get_frame_number, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_0580);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, CODEC, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            if seed % 4 == 0 {
+                put32(c, OBJ + DECODER_CODEC, 0);
+            } else {
+                put32(c, OBJ + DECODER_CODEC, CODEC);
+                put32(c, CODEC, VT);
+                let delta = match seed % 6 {
+                    0 => 0i16,
+                    1 => 4,
+                    2 => -4,
+                    3 => 0x7ffc,
+                    4 => i16::MIN,
+                    _ => (r.next_u32() as i16) & !3,
+                };
+                put16(c, VT + 0x20, delta as u16);
+                put32(c, VT + 0x24, fakes::FAKE);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RCMP_DECODER_GetFrameRate. -----------------------------------------------------------
@@ -1874,45 +1763,38 @@ mod tests {
     // deterministic f0 from `this`) with (this + delta, codec, incoming a2, a3).
 
     pair_f0!(
-        old_rcmp_decoder_get_frame_rate,
         new_rcmp_decoder_get_frame_rate,
-        ssx3_ee::s13::f_003b05c0__generated,
         a_rcmp_decoder_get_frame_rate
     );
 
     #[test]
     fn rcmp_decoder_get_frame_rate_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_get_frame_rate,
-            new_rcmp_decoder_get_frame_rate,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_05c0);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, CODEC, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                if seed % 4 == 0 {
-                    put32(c, OBJ + DECODER_CODEC, 0);
-                } else {
-                    put32(c, OBJ + DECODER_CODEC, CODEC);
-                    put32(c, CODEC, VT);
-                    let delta = match seed % 6 {
-                        0 => 0i16,
-                        1 => 4,
-                        2 => -4,
-                        3 => 0x7ffc,
-                        4 => i16::MIN,
-                        _ => (r.next_u32() as i16) & !3,
-                    };
-                    put16(c, VT + 0x28, delta as u16);
-                    put32(c, VT + 0x2c, 0x003b_0fa8);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rcmp_decoder_get_frame_rate, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_05c0);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, CODEC, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            if seed % 4 == 0 {
+                put32(c, OBJ + DECODER_CODEC, 0);
+            } else {
+                put32(c, OBJ + DECODER_CODEC, CODEC);
+                put32(c, CODEC, VT);
+                let delta = match seed % 6 {
+                    0 => 0i16,
+                    1 => 4,
+                    2 => -4,
+                    3 => 0x7ffc,
+                    4 => i16::MIN,
+                    _ => (r.next_u32() as i16) & !3,
+                };
+                put16(c, VT + 0x28, delta as u16);
+                put32(c, VT + 0x2c, 0x003b_0fa8);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RCMP_DECODER_DecodeFrame. ------------------------------------------------------------
@@ -1921,75 +1803,59 @@ mod tests {
     // the codec null or install it), followed by the v03 call or 0. The load and v03 calls
     // forward a3.
 
-    pair_u64!(
-        old_rcmp_decoder_decode_frame,
-        new_rcmp_decoder_decode_frame,
-        ssx3_ee::s13::f_003b0600__generated,
-        a_rcmp_decoder_decode_frame
-    );
+    pair_u64!(new_rcmp_decoder_decode_frame, a_rcmp_decoder_decode_frame);
 
     #[test]
     fn rcmp_decoder_decode_frame_boundary() {
-        fakes::boundary(
-            old_rcmp_decoder_decode_frame,
-            new_rcmp_decoder_decode_frame,
-            100,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_0600);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                fill(c, &mut r, CODEC, 0x40 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put16(c, VT + 0x18, (((seed % 6) as i16 - 2) * 4) as u16);
-                put32(c, VT + 0x1c, fakes::FAKE);
-                put32(c, CODEC, VT);
-                match seed % 6 {
-                    0 | 1 | 5 => {
-                        put32(c, OBJ + DECODER_CODEC, CODEC);
-                    }
-                    2 => {
-                        put32(c, OBJ + DECODER_LOADED, 3);
-                        put32(c, OBJ + DECODER_ARG, r.next_u32());
-                        put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
-                        put32(c, OBJ + DECODER_CODEC, 0);
-                    }
-                    3 => {
-                        put32(c, OBJ + DECODER_LOADED, 0);
-                        put32(c, OBJ + DECODER_ARG, r.next_u32());
-                        put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
-                        put32(c, OBJ + DECODER_CODEC, 0);
-                        put32(c, CFG_DECODE, 0);
-                    }
-                    _ => {
-                        put32(c, OBJ + DECODER_LOADED, 0);
-                        put32(c, OBJ + DECODER_ARG, r.next_u32());
-                        put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
-                        put32(c, OBJ + DECODER_CODEC, 0);
-                        put32(c, CFG_DECODE, 1);
-                        put32(c, CFG_CODEC, CODEC);
-                    }
+        fakes::boundary(new_rcmp_decoder_decode_frame, 100, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_0600);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            fill(c, &mut r, CODEC, 0x40 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put16(c, VT + 0x18, (((seed % 6) as i16 - 2) * 4) as u16);
+            put32(c, VT + 0x1c, fakes::FAKE);
+            put32(c, CODEC, VT);
+            match seed % 6 {
+                0 | 1 | 5 => {
+                    put32(c, OBJ + DECODER_CODEC, CODEC);
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                2 => {
+                    put32(c, OBJ + DECODER_LOADED, 3);
+                    put32(c, OBJ + DECODER_ARG, r.next_u32());
+                    put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
+                    put32(c, OBJ + DECODER_CODEC, 0);
+                }
+                3 => {
+                    put32(c, OBJ + DECODER_LOADED, 0);
+                    put32(c, OBJ + DECODER_ARG, r.next_u32());
+                    put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
+                    put32(c, OBJ + DECODER_CODEC, 0);
+                    put32(c, CFG_DECODE, 0);
+                }
+                _ => {
+                    put32(c, OBJ + DECODER_LOADED, 0);
+                    put32(c, OBJ + DECODER_ARG, r.next_u32());
+                    put32(c, OBJ + DECODER_LOAD, 0x003a_ecb8);
+                    put32(c, OBJ + DECODER_CODEC, 0);
+                    put32(c, CFG_DECODE, 1);
+                    put32(c, CFG_CODEC, CODEC);
+                }
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- AV_ChunkInit. ------------------------------------------------------------------------
     // Leaf: clears +0, +4, +8 and returns the whole incoming self.
 
-    pair_u64!(
-        old_av_chunk_init,
-        new_av_chunk_init,
-        ssx3_ee::s13::f_003b0720__generated,
-        a_av_chunk_init
-    );
+    pair_u64!(new_av_chunk_init, a_av_chunk_init);
 
     #[test]
     fn av_chunk_init_boundary() {
         fakes::boundary_mapped(
-            old_av_chunk_init,
             new_av_chunk_init,
             40,
             &|c, seed| {
@@ -2009,16 +1875,13 @@ mod tests {
     // Leaf: clears +0/+4/+8, writes 2 at +0xc and returns the whole incoming self.
 
     pair_u64!(
-        old_rcmp_decoder_init_callbacks,
         new_rcmp_decoder_init_callbacks,
-        ssx3_ee::s13::f_003b0738__generated,
         a_rcmp_decoder_init_callbacks
     );
 
     #[test]
     fn rcmp_decoder_init_callbacks_boundary() {
         fakes::boundary_mapped(
-            old_rcmp_decoder_init_callbacks,
             new_rcmp_decoder_init_callbacks,
             40,
             &|c, seed| {
@@ -2037,17 +1900,11 @@ mod tests {
     // --- RCMP_MakeCallbacks. ------------------------------------------------------------------
     // Leaf: stores the four callback lanes including t0 at +0xc, and returns the whole self.
 
-    pair_u64!(
-        old_rcmp_make_callbacks,
-        new_rcmp_make_callbacks,
-        ssx3_ee::s13::f_003b0758__generated,
-        a_rcmp_make_callbacks
-    );
+    pair_u64!(new_rcmp_make_callbacks, a_rcmp_make_callbacks);
 
     #[test]
     fn rcmp_make_callbacks_boundary() {
         fakes::boundary_mapped(
-            old_rcmp_make_callbacks,
             new_rcmp_make_callbacks,
             40,
             &|c, seed| {
@@ -2069,34 +1926,24 @@ mod tests {
     // init == 0 (writes the system vtable slot and returns the vtable value), and whole init
     // nonzero (including high half only) calling RCMP_SYSTEM_ctor(0x00509430, prio, a2, a3).
 
-    pair_u64!(
-        old_rcmp_static_init_destroy,
-        new_rcmp_static_init_destroy,
-        ssx3_ee::s13::f_003b0770__generated,
-        a_rcmp_static_init_destroy
-    );
+    pair_u64!(new_rcmp_static_init_destroy, a_rcmp_static_init_destroy);
 
     #[test]
     fn rcmp_static_init_destroy_boundary() {
-        fakes::boundary(
-            old_rcmp_static_init_destroy,
-            new_rcmp_static_init_destroy,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_0770);
-                fill(c, &mut r, RCMP_SYSTEM_ADDR, 0x10 / 4);
-                let (init, prio) = match seed % 4 {
-                    0 => (full64(&mut r), 0xfffeu64),
-                    1 => (0u64, 0xffffu64),
-                    2 => (full64(&mut r) | 1, 0xffffu64),
-                    _ => (1u64 << 32, 0xffffu64),
-                };
-                c.g[A0][0] = init;
-                c.g[A1][0] = prio;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rcmp_static_init_destroy, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_0770);
+            fill(c, &mut r, RCMP_SYSTEM_ADDR, 0x10 / 4);
+            let (init, prio) = match seed % 4 {
+                0 => (full64(&mut r), 0xfffeu64),
+                1 => (0u64, 0xffffu64),
+                2 => (full64(&mut r) | 1, 0xffffu64),
+                _ => (1u64 << 32, 0xffffu64),
+            };
+            c.g[A0][0] = init;
+            c.g[A1][0] = prio;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2_SONY_CODEC_INTERNAL_FreeFrame. ---------------------------------------------------
@@ -2105,34 +1952,27 @@ mod tests {
     // v0 on the delete path.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_free_frame,
         new_ps2_sony_codec_internal_free_frame,
-        ssx3_ee::s13::f_003b08e0__generated,
         a_ps2_sony_codec_internal_free_frame
     );
 
     #[test]
     fn ps2_sony_codec_internal_free_frame_boundary() {
-        fakes::boundary(
-            old_ps2_sony_codec_internal_free_frame,
-            new_ps2_sony_codec_internal_free_frame,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_08e0);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                if seed % 2 == 0 {
-                    put32(c, OBJ + FRAME_SHAPE, SHAPE);
-                } else {
-                    put32(c, OBJ + FRAME_SHAPE, 0);
-                }
-                put32(c, 0x0050_9434, fakes::FAKE);
-                let flags = high_bits(&mut r, seed) | (((seed / 2) % 2) as u64);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_sony_codec_internal_free_frame, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_08e0);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            if seed % 2 == 0 {
+                put32(c, OBJ + FRAME_SHAPE, SHAPE);
+            } else {
+                put32(c, OBJ + FRAME_SHAPE, 0);
+            }
+            put32(c, 0x0050_9434, fakes::FAKE);
+            let flags = high_bits(&mut r, seed) | (((seed / 2) % 2) as u64);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | OBJ as u64;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2_SONY_CODEC_INTERNAL_ctor. --------------------------------------------------------
@@ -2140,16 +1980,13 @@ mod tests {
     // the whole incoming self.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_ctor,
         new_ps2_sony_codec_internal_ctor,
-        ssx3_ee::s13::f_003b0948__generated,
         a_ps2_sony_codec_internal_ctor
     );
 
     #[test]
     fn ps2_sony_codec_internal_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ps2_sony_codec_internal_ctor,
             new_ps2_sony_codec_internal_ctor,
             40,
             &|c, seed| {
@@ -2169,16 +2006,13 @@ mod tests {
     // Straight line: calls feedBitstream(a0=source, a1=self, a2=arg, a3=incoming) and returns 1.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_nodata_callback,
         new_ps2_sony_codec_internal_nodata_callback,
-        ssx3_ee::s13::f_003b0b10__generated,
         a_ps2_sony_codec_internal_nodata_callback
     );
 
     #[test]
     fn ps2_sony_codec_internal_nodata_callback_boundary() {
         fakes::boundary(
-            old_ps2_sony_codec_internal_nodata_callback,
             new_ps2_sony_codec_internal_nodata_callback,
             48,
             &|c, seed| {
@@ -2195,16 +2029,13 @@ mod tests {
     // Leaf: loads raw float bits from the global frame-rate word into f0.
 
     pair_f0!(
-        old_ps2_sony_codec_internal_v06,
         new_ps2_sony_codec_internal_v06,
-        ssx3_ee::s13::f_003b0fa8__generated,
         a_ps2_sony_codec_internal_v06
     );
 
     #[test]
     fn ps2_sony_codec_internal_v06_boundary() {
         fakes::boundary_mapped(
-            old_ps2_sony_codec_internal_v06,
             new_ps2_sony_codec_internal_v06,
             40,
             &|c, seed| {
@@ -2229,58 +2060,51 @@ mod tests {
     // the PopFreeFrame and sceMpegGetPicture calls forward the computed whole lanes.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_get_picture,
         new_ps2_sony_codec_internal_get_picture,
-        ssx3_ee::s13::f_003b0fb8__generated,
         a_ps2_sony_codec_internal_get_picture
     );
 
     #[test]
     fn ps2_sony_codec_internal_get_picture_boundary() {
-        fakes::boundary(
-            old_ps2_sony_codec_internal_get_picture,
-            new_ps2_sony_codec_internal_get_picture,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_0fb8);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                fill(c, &mut r, ITEM, 0x20 / 4);
-                fill(c, &mut r, SHAPE, 0x40 / 4);
-                put32(c, CFG_ITEM, ITEM);
-                put32(c, ITEM + FRAME_SHAPE, SHAPE);
-                let flags = if seed % 2 == 0 {
-                    r.next_u32() | SHAPE_FLAG_EXTERNAL
-                } else {
-                    r.next_u32() & !SHAPE_FLAG_EXTERNAL
-                };
-                put32(c, SHAPE + SHAPE_FLAGS, flags);
-                let offset = match seed % 4 {
-                    0 => 0x20,
-                    1 => r.next_u32() & 0xffff,
-                    2 => 0xffff_fff0,
-                    _ => r.next_u32(),
-                };
-                put32(c, SHAPE + SHAPE_DATA_OFFSET, offset);
-                let (w, h) = match seed % 9 {
-                    0 => (320u32, 240u32),
-                    1 => (17, 31),
-                    2 => (32, 31),
-                    3 => (16, 16),
-                    4 => (1, 1),
-                    5 => (0, 240),
-                    6 => ((-16i32) as u32, 32),
-                    7 => ((-1i32) as u32, (-17i32) as u32),
-                    _ => (r.next_u32(), r.next_u32()),
-                };
-                put32(c, OBJ + CODEC_WIDTH, w);
-                put32(c, OBJ + CODEC_HEIGHT, h);
-                put32(c, OBJ + CODEC_FRAME_NUMBER, r.next_u32());
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_sony_codec_internal_get_picture, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_0fb8);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, ITEM, 0x20 / 4);
+            fill(c, &mut r, SHAPE, 0x40 / 4);
+            put32(c, CFG_ITEM, ITEM);
+            put32(c, ITEM + FRAME_SHAPE, SHAPE);
+            let flags = if seed % 2 == 0 {
+                r.next_u32() | SHAPE_FLAG_EXTERNAL
+            } else {
+                r.next_u32() & !SHAPE_FLAG_EXTERNAL
+            };
+            put32(c, SHAPE + SHAPE_FLAGS, flags);
+            let offset = match seed % 4 {
+                0 => 0x20,
+                1 => r.next_u32() & 0xffff,
+                2 => 0xffff_fff0,
+                _ => r.next_u32(),
+            };
+            put32(c, SHAPE + SHAPE_DATA_OFFSET, offset);
+            let (w, h) = match seed % 9 {
+                0 => (320u32, 240u32),
+                1 => (17, 31),
+                2 => (32, 31),
+                3 => (16, 16),
+                4 => (1, 1),
+                5 => (0, 240),
+                6 => ((-16i32) as u32, 32),
+                7 => ((-1i32) as u32, (-17i32) as u32),
+                _ => (r.next_u32(), r.next_u32()),
+            };
+            put32(c, OBJ + CODEC_WIDTH, w);
+            put32(c, OBJ + CODEC_HEIGHT, h);
+            put32(c, OBJ + CODEC_FRAME_NUMBER, r.next_u32());
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2_SONY_CODEC_INTERNAL_DecodeFrame. -------------------------------------------------
@@ -2290,46 +2114,39 @@ mod tests {
     // sign-extended negative frame number. Fixture bounds every loop to <= 3 decodes.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_decode_frame,
         new_ps2_sony_codec_internal_decode_frame,
-        ssx3_ee::s13::f_003b1050__generated,
         a_ps2_sony_codec_internal_decode_frame
     );
 
     #[test]
     fn ps2_sony_codec_internal_decode_frame_boundary() {
-        fakes::boundary(
-            old_ps2_sony_codec_internal_decode_frame,
-            new_ps2_sony_codec_internal_decode_frame,
-            140,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_1050);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, OBJ, VT);
-                put32(c, OBJ + CODEC_FRAME_NUMBER, 0);
-                let (mode, item, limit, zeros) = match seed % 7 {
-                    0 => (0, 0u64, 0u64, 0u32),
-                    1 => (1, 0u64, 1u64, u32::MAX),
-                    2 => (2, 0xdead_beef_0000_0000u64, 1u64, u32::MAX),
-                    3 => (3, 0xdead_beef_0000_0000u64, 10u64, 2u32),
-                    4 => (4, ITEM as u64, 3u64, u32::MAX),
-                    5 => (5, ITEM as u64, 0x1_0000_0000u64, 1u32),
-                    _ => (6, ITEM as u64, 0x1_0000_0000u64, 1u32),
-                };
-                put64(c, CFG_ITEM, item);
-                put32(c, CFG_END, zeros);
-                if mode == 6 {
-                    put32(c, OBJ + CODEC_FRAME_NUMBER, 0x7fff_ffff);
-                }
-                put16(c, VT + 0x30, (((seed % 5) as i16 - 2) * 4) as u16);
-                put32(c, VT + 0x34, fakes::FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = limit;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_sony_codec_internal_decode_frame, 140, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_1050);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, OBJ, VT);
+            put32(c, OBJ + CODEC_FRAME_NUMBER, 0);
+            let (mode, item, limit, zeros) = match seed % 7 {
+                0 => (0, 0u64, 0u64, 0u32),
+                1 => (1, 0u64, 1u64, u32::MAX),
+                2 => (2, 0xdead_beef_0000_0000u64, 1u64, u32::MAX),
+                3 => (3, 0xdead_beef_0000_0000u64, 10u64, 2u32),
+                4 => (4, ITEM as u64, 3u64, u32::MAX),
+                5 => (5, ITEM as u64, 0x1_0000_0000u64, 1u32),
+                _ => (6, ITEM as u64, 0x1_0000_0000u64, 1u32),
+            };
+            put64(c, CFG_ITEM, item);
+            put32(c, CFG_END, zeros);
+            if mode == 6 {
+                put32(c, OBJ + CODEC_FRAME_NUMBER, 0x7fff_ffff);
+            }
+            put16(c, VT + 0x30, (((seed % 5) as i16 - 2) * 4) as u16);
+            put32(c, VT + 0x34, fakes::FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = limit;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2_SONY_CODEC_INTERNAL_PopFreeFrame. ------------------------------------------------
@@ -2338,16 +2155,13 @@ mod tests {
     // paths with item 0).
 
     pair_u64!(
-        old_ps2_sony_codec_internal_pop_free_frame,
         new_ps2_sony_codec_internal_pop_free_frame,
-        ssx3_ee::s13::f_003b10d0__generated,
         a_ps2_sony_codec_internal_pop_free_frame
     );
 
     #[test]
     fn ps2_sony_codec_internal_pop_free_frame_boundary() {
         fakes::boundary_mapped(
-            old_ps2_sony_codec_internal_pop_free_frame,
             new_ps2_sony_codec_internal_pop_free_frame,
             90,
             &|c, seed| {
@@ -2390,52 +2204,39 @@ mod tests {
     // five argument lanes including t0 and return ALLOC_PTR) then ctor at 0x003b0948.
 
     pair_u64!(
-        old_ps2_sony_codec_internal_create,
         new_ps2_sony_codec_internal_create,
-        ssx3_ee::s13::f_003b11a0__generated,
         a_ps2_sony_codec_internal_create
     );
 
     #[test]
     fn ps2_sony_codec_internal_create_boundary() {
-        fakes::boundary(
-            old_ps2_sony_codec_internal_create,
-            new_ps2_sony_codec_internal_create,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_11a0);
-                fill(c, &mut r, ALLOC_PTR, 0x100 / 4);
-                fill(c, &mut r, ALLOC_JOURNAL, 0x40 / 4);
-                put32(c, ALLOCATOR_FN, 0x003b_0720);
-                put32(
-                    c,
-                    ALLOCATOR_FLAGS,
-                    if seed % 3 == 0 {
-                        0x2000_0000
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                c.g[A0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ps2_sony_codec_internal_create, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_11a0);
+            fill(c, &mut r, ALLOC_PTR, 0x100 / 4);
+            fill(c, &mut r, ALLOC_JOURNAL, 0x40 / 4);
+            put32(c, ALLOCATOR_FN, 0x003b_0720);
+            put32(
+                c,
+                ALLOCATOR_FLAGS,
+                if seed % 3 == 0 {
+                    0x2000_0000
+                } else {
+                    r.next_u32()
+                },
+            );
+            c.g[A0][0] = full64(&mut r);
+        });
     }
 
     // --- RCMP_IsMpegChunkTag. -----------------------------------------------------------------
     // Leaf: match first table word, match second, no match, and a tag whose low word matches but
     // whose high half differs from the sign-extended table word (whole 64-bit compare).
 
-    pair_u64!(
-        old_rcmp_is_mpeg_chunk_tag,
-        new_rcmp_is_mpeg_chunk_tag,
-        ssx3_ee::s13::f_003b11f0__generated,
-        a_rcmp_is_mpeg_chunk_tag
-    );
+    pair_u64!(new_rcmp_is_mpeg_chunk_tag, a_rcmp_is_mpeg_chunk_tag);
 
     #[test]
     fn rcmp_is_mpeg_chunk_tag_boundary() {
         fakes::boundary_mapped(
-            old_rcmp_is_mpeg_chunk_tag,
             new_rcmp_is_mpeg_chunk_tag,
             80,
             &|c, seed| {
@@ -2464,45 +2265,29 @@ mod tests {
     // Straight line: writes data/0/0 to the current layer_data and calls Flush_Buffer(0) with
     // the incoming a1..a3 lanes.
 
-    pair_void!(
-        old_mpeg2_initialize_buffer,
-        new_mpeg2_initialize_buffer,
-        ssx3_ee::s13::f_003b1228__generated,
-        a_mpeg2_initialize_buffer
-    );
+    pair_void!(new_mpeg2_initialize_buffer, a_mpeg2_initialize_buffer);
 
     #[test]
     fn mpeg2_initialize_buffer_boundary() {
-        fakes::boundary(
-            old_mpeg2_initialize_buffer,
-            new_mpeg2_initialize_buffer,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_1228);
-                fill(c, &mut r, LD, 0x100 / 4);
-                put32(c, LD_PTR, LD);
-                c.g[A0][0] = high_bits(&mut r, seed) | (seed as u64);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mpeg2_initialize_buffer, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_1228);
+            fill(c, &mut r, LD, 0x100 / 4);
+            put32(c, LD_PTR, LD);
+            c.g[A0][0] = high_bits(&mut r, seed) | (seed as u64);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MPEG2_Show_Bits. ---------------------------------------------------------------------
     // Leaf: Bfr >> ((-n) & 31), sign-extended; varies n including high junk and all bit positions.
 
-    pair_u64!(
-        old_mpeg2_show_bits,
-        new_mpeg2_show_bits,
-        ssx3_ee::s13::f_003b1258__generated,
-        a_mpeg2_show_bits
-    );
+    pair_u64!(new_mpeg2_show_bits, a_mpeg2_show_bits);
 
     #[test]
     fn mpeg2_show_bits_boundary() {
         fakes::boundary_mapped(
-            old_mpeg2_show_bits,
             new_mpeg2_show_bits,
             64,
             &|c, seed| {
@@ -2533,17 +2318,11 @@ mod tests {
     // Leaf loop: bitCount >= 25 skips the fill loop; smaller bounded counts run 1..6 fill rounds,
     // reading bytes through Rdptr.  Covers n values across the shift mask and full subtraction.
 
-    pair_void!(
-        old_mpeg2_flush_buffer,
-        new_mpeg2_flush_buffer,
-        ssx3_ee::s13::f_003b1290__generated,
-        a_mpeg2_flush_buffer
-    );
+    pair_void!(new_mpeg2_flush_buffer, a_mpeg2_flush_buffer);
 
     #[test]
     fn mpeg2_flush_buffer_boundary() {
         fakes::boundary_mapped(
-            old_mpeg2_flush_buffer,
             new_mpeg2_flush_buffer,
             120,
             &|c, seed| {
@@ -2590,16 +2369,11 @@ mod tests {
     // Straight line: Show_Bits(n) then Flush_Buffer(n), both calls forwarding the incoming
     // a1..a3 lanes; returns the peeked value.
 
-    pair_u64!(
-        old_mpeg2_get_bits,
-        new_mpeg2_get_bits,
-        ssx3_ee::s13::f_003b1300__generated,
-        a_mpeg2_get_bits
-    );
+    pair_u64!(new_mpeg2_get_bits, a_mpeg2_get_bits);
 
     #[test]
     fn mpeg2_get_bits_boundary() {
-        fakes::boundary(old_mpeg2_get_bits, new_mpeg2_get_bits, 80, &|c, seed| {
+        fakes::boundary(new_mpeg2_get_bits, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_1300);
             let n_low = match seed % 8 {
                 0 => 0u64,
@@ -2621,17 +2395,11 @@ mod tests {
     // --- MPEG2_Flush_Buffer32. ----------------------------------------------------------------
     // Leaf loop: Bfr cleared, bitCount = Incnt - 32; skips or runs bounded fill rounds.
 
-    pair_void!(
-        old_mpeg2_flush_buffer32,
-        new_mpeg2_flush_buffer32,
-        ssx3_ee::s13::f_003b1340__generated,
-        a_mpeg2_flush_buffer32
-    );
+    pair_void!(new_mpeg2_flush_buffer32, a_mpeg2_flush_buffer32);
 
     #[test]
     fn mpeg2_flush_buffer32_boundary() {
         fakes::boundary_mapped(
-            old_mpeg2_flush_buffer32,
             new_mpeg2_flush_buffer32,
             120,
             &|c, seed| {
@@ -2663,27 +2431,17 @@ mod tests {
     // Straight line: Show_Bits(0x20), then Flush_Buffer32 with the live a0 left by Show_Bits and
     // the incoming a1..a3 lanes; returns the peeked 32-bit value.
 
-    pair_u64!(
-        old_mpeg2_get_bits32,
-        new_mpeg2_get_bits32,
-        ssx3_ee::s13::f_003b13a8__generated,
-        a_mpeg2_get_bits32
-    );
+    pair_u64!(new_mpeg2_get_bits32, a_mpeg2_get_bits32);
 
     #[test]
     fn mpeg2_get_bits32_boundary() {
-        fakes::boundary(
-            old_mpeg2_get_bits32,
-            new_mpeg2_get_bits32,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_13a8);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mpeg2_get_bits32, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_13a8);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MPEG2_sequence_extension. ------------------------------------------------------------
@@ -2691,75 +2449,65 @@ mod tests {
     // nibble 5 (133/8), bit 7 set with another nibble (no aspect stores); ten Get_Bits calls, one
     // marker bit, and the float frame-rate / 400.0 scale arithmetic.
 
-    pair_void!(
-        old_mpeg2_sequence_extension,
-        new_mpeg2_sequence_extension,
-        ssx3_ee::s13::f_003b1ab0__generated,
-        a_mpeg2_sequence_extension
-    );
+    pair_void!(new_mpeg2_sequence_extension, a_mpeg2_sequence_extension);
 
     #[test]
     fn mpeg2_sequence_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_sequence_extension,
-            new_mpeg2_sequence_extension,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_1ab0);
-                fill(c, &mut r, LD, 0x500 / 4);
-                put32(c, LD_PTR, LD);
-                for addr in [
-                    D_5095DC,
-                    D_509520,
-                    MPEG2_PROGRESSIVE_SEQUENCE,
-                    D_509528,
-                    D_50952C,
-                    D_509530,
-                    D_509534,
-                    D_5094EC,
-                    D_5094F0,
-                    D_5094F4,
-                    D_5094F8,
-                    D_509504,
-                    FRAME_RATE,
-                    D_509510,
-                    D_509514,
-                    D_509518,
-                ] {
-                    put32(c, addr, r.next_u32());
+        fakes::boundary(new_mpeg2_sequence_extension, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_1ab0);
+            fill(c, &mut r, LD, 0x500 / 4);
+            put32(c, LD_PTR, LD);
+            for addr in [
+                D_5095DC,
+                D_509520,
+                MPEG2_PROGRESSIVE_SEQUENCE,
+                D_509528,
+                D_50952C,
+                D_509530,
+                D_509534,
+                D_5094EC,
+                D_5094F0,
+                D_5094F4,
+                D_5094F8,
+                D_509504,
+                FRAME_RATE,
+                D_509510,
+                D_509514,
+                D_509518,
+            ] {
+                put32(c, addr, r.next_u32());
+            }
+            let idx = (seed % 8) as u32;
+            put32(c, D_509510, idx);
+            for k in 0..16u32 {
+                let bits = if k == 0 { r.edge_f32() } else { r.next_u32() };
+                put32(c, FRAME_RATE_TABLE + 4 * k, bits);
+            }
+            for i in 0..64u32 {
+                put32(c, GB_TABLE + 4 * i, r.next_u32());
+            }
+            let header = match seed % 3 {
+                0 => {
+                    let mid = r.next_u32() & 0x07;
+                    (mid << 4) | (r.next_u32() & 0x0f)
                 }
-                let idx = (seed % 8) as u32;
-                put32(c, D_509510, idx);
-                for k in 0..16u32 {
-                    let bits = if k == 0 { r.edge_f32() } else { r.next_u32() };
-                    put32(c, FRAME_RATE_TABLE + 4 * k, bits);
+                1 => {
+                    let mid = r.next_u32() & 0x07;
+                    0x80 | (mid << 4) | 5
                 }
-                for i in 0..64u32 {
-                    put32(c, GB_TABLE + 4 * i, r.next_u32());
+                _ => {
+                    let mid = r.next_u32() & 0x07;
+                    let mut low = r.next_u32() & 0x0f;
+                    if low == 5 {
+                        low = 0;
+                    }
+                    0x80 | (mid << 4) | low
                 }
-                let header = match seed % 3 {
-                    0 => {
-                        let mid = r.next_u32() & 0x07;
-                        (mid << 4) | (r.next_u32() & 0x0f)
-                    }
-                    1 => {
-                        let mid = r.next_u32() & 0x07;
-                        0x80 | (mid << 4) | 5
-                    }
-                    _ => {
-                        let mid = r.next_u32() & 0x07;
-                        let mut low = r.next_u32() & 0x0f;
-                        if low == 5 {
-                            low = 0;
-                        }
-                        0x80 | (mid << 4) | low
-                    }
-                };
-                put32(c, GB_TABLE, header);
-                put32(c, GB_TABLE + 4 * 9, r.next_u32() & 0x1f);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put32(c, GB_TABLE, header);
+            put32(c, GB_TABLE + 4 * 9, r.next_u32() & 0x1f);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MPEG2_picture_display_extension. -----------------------------------------------------
@@ -2768,39 +2516,32 @@ mod tests {
     // The n <= 0 loop guard is unreachable (n is always 1..3).
 
     pair_void!(
-        old_mpeg2_picture_display_extension,
         new_mpeg2_picture_display_extension,
-        ssx3_ee::s13::f_003b1fc8__generated,
         a_mpeg2_picture_display_extension
     );
 
     #[test]
     fn mpeg2_picture_display_extension_boundary() {
-        fakes::boundary(
-            old_mpeg2_picture_display_extension,
-            new_mpeg2_picture_display_extension,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_1fc8);
-                let (progressive, structure, top_first, d598) = match seed % 6 {
-                    0 => (1u32, 1u32, 0u32, 0u32),
-                    1 => (1, 1, 1, 1),
-                    2 => (1, 1, 0, 1),
-                    3 => (0, 1, 1, 1),
-                    4 => (0, 3, 1, 0),
-                    _ => (0, 3, 0, 1),
-                };
-                put32(c, MPEG2_PROGRESSIVE_SEQUENCE, progressive);
-                put32(c, MPEG2_PICTURE_STRUCTURE, structure);
-                put32(c, MPEG2_TOP_FIELD_FIRST, top_first);
-                put32(c, D_509598, d598);
-                fill(c, &mut r, D_5095C0, 0x20 / 4);
-                fill(c, &mut r, D_5095D0, 0x20 / 4);
-                for i in 0..64u32 {
-                    put32(c, GB_TABLE + 4 * i, r.next_u32());
-                }
-            },
-        );
+        fakes::boundary(new_mpeg2_picture_display_extension, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_1fc8);
+            let (progressive, structure, top_first, d598) = match seed % 6 {
+                0 => (1u32, 1u32, 0u32, 0u32),
+                1 => (1, 1, 1, 1),
+                2 => (1, 1, 0, 1),
+                3 => (0, 1, 1, 1),
+                4 => (0, 3, 1, 0),
+                _ => (0, 3, 0, 1),
+            };
+            put32(c, MPEG2_PROGRESSIVE_SEQUENCE, progressive);
+            put32(c, MPEG2_PICTURE_STRUCTURE, structure);
+            put32(c, MPEG2_TOP_FIELD_FIRST, top_first);
+            put32(c, D_509598, d598);
+            fill(c, &mut r, D_5095C0, 0x20 / 4);
+            fill(c, &mut r, D_5095D0, 0x20 / 4);
+            for i in 0..64u32 {
+                put32(c, GB_TABLE + 4 * i, r.next_u32());
+            }
+        });
     }
 
     // --- MPEG2_picture_spatial_scalable_extension. --------------------------------------------
@@ -2808,16 +2549,13 @@ mod tests {
     // (stored minus 0x8000), all four combinations; six Get_Bits calls and two marker bits.
 
     pair_void!(
-        old_mpeg2_picture_spatial_scalable_extension,
         new_mpeg2_picture_spatial_scalable_extension,
-        ssx3_ee::s13::f_003b2230__generated,
         a_mpeg2_picture_spatial_scalable_extension
     );
 
     #[test]
     fn mpeg2_picture_spatial_scalable_extension_boundary() {
         fakes::boundary(
-            old_mpeg2_picture_spatial_scalable_extension,
             new_mpeg2_picture_spatial_scalable_extension,
             96,
             &|c, seed| {
@@ -2852,16 +2590,13 @@ mod tests {
     // Straight line: calls MPEG2_Error(0x00495608) (the empty stub) and returns.
 
     pair_void!(
-        old_mpeg2_picture_temporal_scalable_extension,
         new_mpeg2_picture_temporal_scalable_extension,
-        ssx3_ee::s13::f_003b22f8__generated,
         a_mpeg2_picture_temporal_scalable_extension
     );
 
     #[test]
     fn mpeg2_picture_temporal_scalable_extension_boundary() {
         fakes::boundary(
-            old_mpeg2_picture_temporal_scalable_extension,
             new_mpeg2_picture_temporal_scalable_extension,
             32,
             &|c, seed| {
@@ -2880,29 +2615,22 @@ mod tests {
     // are not reached in the 60 Hz fixtures.
 
     pair_u64!(
-        old_mpeg2_extra_bit_information,
         new_mpeg2_extra_bit_information,
-        ssx3_ee::s13::f_003b2318__generated,
         a_mpeg2_extra_bit_information
     );
 
     #[test]
     fn mpeg2_extra_bit_information_boundary() {
-        fakes::boundary(
-            old_mpeg2_extra_bit_information,
-            new_mpeg2_extra_bit_information,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_2318);
-                let leading = seed % 5;
-                for i in 0..64u32 {
-                    put32(c, BIT_TABLE + 4 * i, if i < leading { 1 } else { 0 });
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mpeg2_extra_bit_information, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_2318);
+            let leading = seed % 5;
+            for i in 0..64u32 {
+                put32(c, BIT_TABLE + 4 * i, if i < leading { 1 } else { 0 });
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

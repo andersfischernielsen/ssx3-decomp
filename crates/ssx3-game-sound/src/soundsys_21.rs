@@ -829,7 +829,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -872,7 +871,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1018,12 +1017,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1109,18 +1103,11 @@ mod tests {
         c.g[A1][0] = req64;
     }
 
-    v0_pair!(
-        old_delayed,
-        new_delayed,
-        ssx3_ee::s07::f_00290358__generated,
-        a_audio_on_delayed_sound_pitched
-    );
+    v0_pair!(new_delayed, a_audio_on_delayed_sound_pitched);
 
     #[test]
     fn audio_on_delayed_sound_pitched_boundary() {
-        fakes::boundary(old_delayed, new_delayed, 120, &|c, seed| {
-            setup_delayed(c, seed)
-        });
+        fakes::boundary(new_delayed, 120, &|c, seed| setup_delayed(c, seed));
     }
 
     // --- SSXAudioSystem_v02 (0x290fd0). ---------------------------------------------------------
@@ -1198,16 +1185,11 @@ mod tests {
         c.g[A1][0] = index64;
     }
 
-    v0_pair!(
-        old_v02,
-        new_v02,
-        ssx3_ee::s07::f_00290fd0__generated,
-        a_ssx_audio_system_v02
-    );
+    v0_pair!(new_v02, a_ssx_audio_system_v02);
 
     #[test]
     fn ssx_audio_system_v02_boundary() {
-        fakes::boundary(old_v02, new_v02, 320, &|c, seed| setup_v02(c, seed));
+        fakes::boundary(new_v02, 320, &|c, seed| setup_v02(c, seed));
     }
 
     // --- SSXAudioSystem_CalcSurfaceLoopRemoteGroup2 (0x293b90). ---------------------------------
@@ -1224,18 +1206,11 @@ mod tests {
         c.f[13] = r.next_u32();
     }
 
-    v0_pair!(
-        old_remote2,
-        new_remote2,
-        ssx3_ee::s07::f_00293b90__generated,
-        a_ssx_audio_calc_surface_loop_remote_group2
-    );
+    v0_pair!(new_remote2, a_ssx_audio_calc_surface_loop_remote_group2);
 
     #[test]
     fn ssx_audio_calc_surface_loop_remote_group2_boundary() {
-        fakes::boundary(old_remote2, new_remote2, 80, &|c, seed| {
-            setup_remote2(c, seed)
-        });
+        fakes::boundary(new_remote2, 80, &|c, seed| setup_remote2(c, seed));
     }
 
     // --- SSXAudioSystem_StartBoardBaseLoop (0x2917d0). ------------------------------------------
@@ -1408,12 +1383,9 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_start_board_base_loop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002917d0__generated,
-            a_ssx_audio_system_start_board_base_loop,
-            160,
-            &|c, seed| setup_board(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_start_board_base_loop, 160, &|c, seed| {
+            setup_board(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_CalcEdgeLoopGroup2 (0x293fc8). ------------------------------------------
@@ -1559,12 +1531,9 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_calc_edge_loop_group2_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00293fc8__generated,
-            a_ssx_audio_system_calc_edge_loop_group2,
-            120,
-            &|c, seed| setup_edge(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_calc_edge_loop_group2, 120, &|c, seed| {
+            setup_edge(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_ClearRiderAirFlags (0x2948a0). ------------------------------------------
@@ -1576,7 +1545,6 @@ mod tests {
     #[test]
     fn ssx_audio_clear_rider_air_flags_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_002948a0__generated,
             a_ssx_audio_clear_rider_air_flags,
             40,
             &|c, seed| {

@@ -895,7 +895,6 @@ mod tests {
     use crate::mod_state::{ModPart, ModifierBlock};
     use crate::object_call_helpers::make_cursor_live;
     use crate::transform_modifiers::SplineModifier;
-    use std::sync::atomic::{AtomicU32, Ordering};
 
     /// The typed words as the guest lays them out.
     const MSM_COUNT: u32 = 0x04;
@@ -1099,7 +1098,7 @@ mod tests {
 
     // With the clobber seed set, a fake call leaves VU0 as a callee that uses it would: a
     // pseudo-random half of VF1..VF15 (all lanes) and, one time in two, ACC overwritten, from the
-    // seed, the fake's id and the journal index (the same on both sides). Q, I and VF16.. stay.
+    // seed, the fake's id and the journal index (the same on every run). Q, I and VF16.. stay.
     fn clobber(c: &mut Cpu, id: u32, cnt: u32) {
         let seed = c.bus.read32(CLOBBER);
         if seed == 0 {
@@ -1189,7 +1188,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || (c.bus.read32(ENABLED) >> $id) & 1 == 0 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     behave(c, $id)
                 }
@@ -1326,7 +1325,7 @@ mod tests {
         OBJ
     }
 
-    // The wrappers store the outcome the oracle compares (it compares RAM, not registers): the
+    // The wrappers store the outcome the recorded digests cover (they hash RAM, not registers): the
     // whole `v0` (value-returning functions), where the function went, and the stack and return
     // registers once it returned (an unwound body leaves them in its own state).
     macro_rules! wrapped {
@@ -1373,8 +1372,8 @@ mod tests {
         (vf, acc, c.bus.plat.read_ctrl(21), c.bus.plat.read_ctrl(22))
     }
 
-    // The words the oracle compares: the whole VU0 state into RAM, so that a typed body that
-    // leaves a register different (or touches Q or I) shows as a RAM difference.
+    // The words the digests cover: the whole VU0 state into RAM, so that a typed body that leaves
+    // a register different (or touches Q or I) shows as a RAM difference.
     fn store_vu(c: &mut Cpu, s: &VuState) {
         for (r, v) in s.0.iter().enumerate().skip(1) {
             for (l, w) in v.iter().enumerate() {
@@ -1388,51 +1387,14 @@ mod tests {
         c.bus.write32(VUOUT + 0x214, s.3);
     }
 
-    // What an old body wrote, over all the seeds without a clobber seed (a fake could write more):
-    // bit n = VF n differs from its value on entry for some seed, `VU_ACC` the accumulator,
-    // `VU_I_Q` I or Q, `VU_HIGH` any of VF16..VF31.
-    const VU_ACC: u32 = 1 << 16;
-    const VU_I_Q: u32 = 1 << 17;
-    const VU_HIGH: u32 = 1 << 18;
-    static PARENT_VU: AtomicU32 = AtomicU32::new(0);
-    static NODES_VU: AtomicU32 = AtomicU32::new(0);
-
-    fn note_vu(c: &mut Cpu, written: &AtomicU32, before: &VuState, after: &VuState) {
-        if c.bus.read32(CLOBBER) != 0 {
-            return;
-        }
-        let mut mask = 0;
-        for (r, (b, a)) in before.0.iter().zip(&after.0).enumerate().take(16).skip(1) {
-            if b != a {
-                mask |= 1 << r;
-            }
-        }
-        if before.0[16..] != after.0[16..] {
-            mask |= VU_HIGH;
-        }
-        if before.1 != after.1 {
-            mask |= VU_ACC;
-        }
-        if (before.2, before.3) != (after.2, after.3) {
-            mask |= VU_I_Q;
-        }
-        written.fetch_or(mask, Ordering::Relaxed);
-    }
-
-    // [`wrapped_void!`] for the two bodies that leave VU0 state: also stores the VU0 state after
-    // the function (an unwound body leaves what it wrote before the callee unwound), and, for the
-    // old body (`$written`), notes which registers it wrote.
+    // [`wrapped_void!`] for the bodies that leave VU0 state: also stores the VU0 state after the
+    // function (an unwound body leaves what it wrote before the callee unwound).
     macro_rules! wrapped_void_vu {
-        ($name:ident, $f:expr, $written:expr) => {
+        ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
                 let ra = c.g[RA][0];
-                let before = vu_state(c);
                 ($f)(c);
                 let after = vu_state(c);
-                let written: Option<&AtomicU32> = $written;
-                if let Some(written) = written {
-                    note_vu(c, written, &before, &after);
-                }
                 store_vu(c, &after);
                 let (pc, sp, ra_now) = (c.pc, c.g[SP][0], c.g[RA][0]);
                 put64(c, RESULT + 8, pc as u64);
@@ -1459,25 +1421,18 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, no fake unwinding unless the fixture arms one, then `fix`.
-    fn run(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(entry, old, typed, fix, fakes::kernel_map);
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(entry, typed, fix, fakes::kernel_map);
     }
 
     // [`run`] with the calls mapped by `map`.
     fn run_mapped(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
         map: MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1499,7 +1454,6 @@ mod tests {
 
     // --- ModObj_GetMatrices. ---------------------------------------------------------------------
 
-    wrapped!(old_get_matrices, ssx3_ee::s12::f_00361098__generated);
     wrapped!(typed_get_matrices, a_mod_obj_get_matrices);
 
     // Branches: stale bit clear (the cache pointer at +0x44 answered, nothing called); set: the
@@ -1511,50 +1465,38 @@ mod tests {
     // one seed in four, the cache pointers are whole random words.
     #[test]
     fn mod_obj_get_matrices_boundary() {
-        run(
-            0x0036_1098,
-            old_get_matrices,
-            typed_get_matrices,
-            &|c, r, _| {
-                let this = entity(c, r);
-                arm_random(c, r, &[ID_UPDATE], &[]);
-                if r.next_u32() % 3 == 0 {
-                    let w = r.next_u32();
-                    mutate(c, ID_UPDATE, this + MODOBJ_MATRICES, w);
-                }
-                args(c, r, this);
-            },
-        );
+        run(0x0036_1098, typed_get_matrices, &|c, r, _| {
+            let this = entity(c, r);
+            arm_random(c, r, &[ID_UPDATE], &[]);
+            if r.next_u32() % 3 == 0 {
+                let w = r.next_u32();
+                mutate(c, ID_UPDATE, this + MODOBJ_MATRICES, w);
+            }
+            args(c, r, this);
+        });
     }
 
     // --- Floating_v27. ---------------------------------------------------------------------------
 
-    wrapped!(old_floating_get, ssx3_ee::s12::f_003617b8__generated);
     wrapped!(typed_floating_get, a_floating_get_matrices);
 
     // Branches: as `ModObj_GetMatrices`, for the node's own v-table (+0xc), flags (+0x12), cache
     // (+0x74); slot 51 gets `this` plus the adjustment.
     #[test]
     fn floating_get_matrices_boundary() {
-        run(
-            0x0036_17b8,
-            old_floating_get,
-            typed_floating_get,
-            &|c, r, _| {
-                let this = entity(c, r);
-                arm_random(c, r, &[ID_UPDATE], &[]);
-                if r.next_u32() % 3 == 0 {
-                    let w = r.next_u32();
-                    mutate(c, ID_UPDATE, this + FLOATING_MATRICES, w);
-                }
-                args(c, r, this);
-            },
-        );
+        run(0x0036_17b8, typed_floating_get, &|c, r, _| {
+            let this = entity(c, r);
+            arm_random(c, r, &[ID_UPDATE], &[]);
+            if r.next_u32() % 3 == 0 {
+                let w = r.next_u32();
+                mutate(c, ID_UPDATE, this + FLOATING_MATRICES, w);
+            }
+            args(c, r, this);
+        });
     }
 
     // --- Floating_v51. ---------------------------------------------------------------------------
 
-    wrapped_void!(old_floating_update, ssx3_ee::s12::f_00361858__generated);
     wrapped_void!(typed_floating_update, a_floating_update_matrices);
 
     // Branches: the v-table pointer at +0xc read once (one seed in seven the slot-24 fake switches
@@ -1568,36 +1510,30 @@ mod tests {
     // four a callee unwinds.
     #[test]
     fn floating_update_matrices_boundary() {
-        run(
-            0x0036_1858,
-            old_floating_update,
-            typed_floating_update,
-            &|c, r, _| {
-                let this = entity(c, r);
-                script(c, r, ID_GET_MATRIX);
-                arm_random(c, r, &[ID_GET_MATRIX], &[ID_SET_FLOATING, ID_SET_ANIM]);
-                let word = r.next_u32();
-                let other = pick(r, &[FN_SET_FLOATING, FN_SET_ANIM]);
-                match r.next_u32() % 7 {
-                    0 => mutate(c, ID_GET_MATRIX, this + FLOATING_VTABLE, VT[1]),
-                    1 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX, word),
-                    2 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX + 4, other),
-                    3 => mutate(c, ID_GET_MATRIX, this + FLOATING_MATRICES, word),
-                    4 => {
-                        for id in [ID_SET_FLOATING, ID_SET_ANIM] {
-                            mutate(c, id, this + FLOATING_FLAGS - 2, word);
-                        }
+        run(0x0036_1858, typed_floating_update, &|c, r, _| {
+            let this = entity(c, r);
+            script(c, r, ID_GET_MATRIX);
+            arm_random(c, r, &[ID_GET_MATRIX], &[ID_SET_FLOATING, ID_SET_ANIM]);
+            let word = r.next_u32();
+            let other = pick(r, &[FN_SET_FLOATING, FN_SET_ANIM]);
+            match r.next_u32() % 7 {
+                0 => mutate(c, ID_GET_MATRIX, this + FLOATING_VTABLE, VT[1]),
+                1 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX, word),
+                2 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX + 4, other),
+                3 => mutate(c, ID_GET_MATRIX, this + FLOATING_MATRICES, word),
+                4 => {
+                    for id in [ID_SET_FLOATING, ID_SET_ANIM] {
+                        mutate(c, id, this + FLOATING_FLAGS - 2, word);
                     }
-                    _ => {}
                 }
-                args(c, r, this);
-            },
-        );
+                _ => {}
+            }
+            args(c, r, this);
+        });
     }
 
     // --- AnimObject_v51. -------------------------------------------------------------------------
 
-    wrapped_void!(old_anim_update, ssx3_ee::s11::f_0034dc90__generated);
     wrapped_void!(typed_anim_update, a_anim_object_update_matrices);
 
     // Branches: slot 52 of the v-table at +0x20 first (`this` plus its adjustment, the real leaf
@@ -1610,42 +1546,36 @@ mod tests {
     // slot-33 fakes shows); on one armed seed in four a callee unwinds.
     #[test]
     fn anim_object_update_matrices_boundary() {
-        run(
-            0x0034_dc90,
-            old_anim_update,
-            typed_anim_update,
-            &|c, r, _| {
-                let this = entity(c, r);
-                script(c, r, ID_GET_MATRIX);
-                arm_random(
-                    c,
-                    r,
-                    &[ID_GET_MATRIX, ID_UPDATE],
-                    &[ID_SET_FLOATING, ID_SET_ANIM],
-                );
-                let word = r.next_u32();
-                let other = pick(r, &[FN_SET_FLOATING, FN_SET_ANIM]);
-                let by = pick(r, &[ID_UPDATE, ID_GET_MATRIX]);
-                match r.next_u32() % 7 {
-                    0 => mutate(c, by, this + MODOBJ_VTABLE, VT[1]),
-                    1 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX, word),
-                    2 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX + 4, other),
-                    3 => mutate(c, by, this + MODOBJ_MATRICES, word),
-                    4 => {
-                        for id in [ID_SET_FLOATING, ID_SET_ANIM] {
-                            mutate(c, id, this + MODOBJ_FLAGS - 2, word);
-                        }
+        run(0x0034_dc90, typed_anim_update, &|c, r, _| {
+            let this = entity(c, r);
+            script(c, r, ID_GET_MATRIX);
+            arm_random(
+                c,
+                r,
+                &[ID_GET_MATRIX, ID_UPDATE],
+                &[ID_SET_FLOATING, ID_SET_ANIM],
+            );
+            let word = r.next_u32();
+            let other = pick(r, &[FN_SET_FLOATING, FN_SET_ANIM]);
+            let by = pick(r, &[ID_UPDATE, ID_GET_MATRIX]);
+            match r.next_u32() % 7 {
+                0 => mutate(c, by, this + MODOBJ_VTABLE, VT[1]),
+                1 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX, word),
+                2 => mutate(c, ID_GET_MATRIX, VT[0] + VT_SET_MATRIX + 4, other),
+                3 => mutate(c, by, this + MODOBJ_MATRICES, word),
+                4 => {
+                    for id in [ID_SET_FLOATING, ID_SET_ANIM] {
+                        mutate(c, id, this + MODOBJ_FLAGS - 2, word);
                     }
-                    _ => {}
                 }
-                args(c, r, this);
-            },
-        );
+                _ => {}
+            }
+            args(c, r, this);
+        });
     }
 
     // --- ModObj_v24 (`getMatrix`). ---------------------------------------------------------------
 
-    wrapped!(old_get_matrix, ssx3_ee::s11::f_00356078__generated);
     wrapped!(typed_get_matrix, a_mod_obj_get_matrix);
 
     // Branches: no modifier block, or a block whose first word is null: the instance pointer
@@ -1657,7 +1587,7 @@ mod tests {
     // callee unwinds. `a0` has a random upper half on one seed in four.
     #[test]
     fn mod_obj_get_matrix_boundary() {
-        run(0x0035_6078, old_get_matrix, typed_get_matrix, &|c, r, _| {
+        run(0x0035_6078, typed_get_matrix, &|c, r, _| {
             vtables(c, r);
             fill(c, r, NODE, 0x10);
             fill(c, r, ROOT_OBJ, 4);
@@ -1683,16 +1613,7 @@ mod tests {
 
     // --- ParentModifier_UpdateTransform. ---------------------------------------------------------
 
-    wrapped_void_vu!(
-        old_parent_update,
-        ssx3_ee::s11::f_00357108__generated,
-        Some(&PARENT_VU)
-    );
-    wrapped_void_vu!(
-        typed_parent_update,
-        a_parent_modifier_update_transform,
-        None
-    );
+    wrapped_void_vu!(typed_parent_update, a_parent_modifier_update_transform);
 
     // The modifier: small floats at +0x30..+0xbf (the offset vector and the matrix rows, the
     // translation row at +0x80), random words elsewhere; the holder (+0xa0) whose +0xc is the
@@ -1770,51 +1691,33 @@ mod tests {
     // nothing published).
     #[test]
     fn parent_modifier_update_transform_boundary() {
-        run(
-            0x0035_7108,
-            old_parent_update,
-            typed_parent_update,
-            &|c, r, _| {
-                parent_scene(c, r);
-                arm_random(c, r, &[ID_HAS_0, ID_HAS_1], &[ID_GET_AT, ID_NODE_MATRIX]);
-                let word = r.next_u32();
-                let write = match r.next_u32() % 4 {
-                    0 => Some((PARENTS[0] + PARENT_OBJECT_VTABLE, OVT[1])),
-                    1 => Some((OBJ + PARENT_INDEX, word)),
-                    2 => Some((OBJ + PARENT_HOLDER, HOLDERS[1])),
-                    _ => None,
-                };
-                if let Some((to, with)) = write {
-                    for id in [ID_HAS_0, ID_HAS_1] {
-                        mutate(c, id, to, with);
-                    }
+        run(0x0035_7108, typed_parent_update, &|c, r, _| {
+            parent_scene(c, r);
+            arm_random(c, r, &[ID_HAS_0, ID_HAS_1], &[ID_GET_AT, ID_NODE_MATRIX]);
+            let word = r.next_u32();
+            let write = match r.next_u32() % 4 {
+                0 => Some((PARENTS[0] + PARENT_OBJECT_VTABLE, OVT[1])),
+                1 => Some((OBJ + PARENT_INDEX, word)),
+                2 => Some((OBJ + PARENT_HOLDER, HOLDERS[1])),
+                _ => None,
+            };
+            if let Some((to, with)) = write {
+                for id in [ID_HAS_0, ID_HAS_1] {
+                    mutate(c, id, to, with);
                 }
-                vu_fixture(c, r);
-                args(c, r, OBJ);
-                maybe_stale::<PositionModifier>(c, r, OBJ);
-                maybe_stale::<ParentPart>(c, r, ParentPart::of(OBJ));
-            },
-        );
-        // What the old body wrote of VU0 (the test compares all of it, the typed side must
-        // match): VF1..VF8, VF12 and ACC, nothing else, Q and I never. Only the oracle runs the
-        // old body: a replay (and a record run) has nothing to note.
-        if !crate::difftest::vectors::replay() {
-            let written = PARENT_VU.load(Ordering::Relaxed);
-            assert_eq!(
-                written,
-                0x1fe | (1 << 12) | VU_ACC,
-                "VU0 registers the old body wrote"
-            );
-        }
+            }
+            vu_fixture(c, r);
+            args(c, r, OBJ);
+            maybe_stale::<PositionModifier>(c, r, OBJ);
+            maybe_stale::<ParentPart>(c, r, ParentPart::of(OBJ));
+        });
     }
 
     // --- MultiSplineModifier_v03. ----------------------------------------------------------------
 
-    wrapped_void_vu!(old_msm_transform, ssx3_ee::s11::f_0035a5d8__generated, None);
     wrapped_void_vu!(
         typed_msm_transform,
-        a_multi_spline_modifier_update_transform,
-        None
+        a_multi_spline_modifier_update_transform
     );
 
     // The one path: `UpdateNodes(this)`, a tail call through the function table in the old body
@@ -1822,24 +1725,14 @@ mod tests {
     // scenes of `UpdateNodes`' boundary. `a0` has a random upper half on one seed in four.
     #[test]
     fn multi_spline_modifier_update_transform_boundary() {
-        run_mapped(
-            0x0035_a5d8,
-            old_msm_transform,
-            typed_msm_transform,
-            &nodes_fixture,
-            nodes_map,
-        );
+        run_mapped(0x0035_a5d8, typed_msm_transform, &nodes_fixture, nodes_map);
     }
 
     // --- The root transform getters. -------------------------------------------------------------
 
-    wrapped!(old_position_get, ssx3_ee::s12::f_00361940__generated);
     wrapped!(typed_position_get, a_position_modifier_get_matrix);
-    wrapped!(old_magnet_get, ssx3_ee::s12::f_00361a60__generated);
     wrapped!(typed_magnet_get, a_magnet_modifier_get_root_transform);
-    wrapped!(old_spline_get, ssx3_ee::s12::f_00361b90__generated);
     wrapped!(typed_spline_get, a_spline_modifier_get_root_transform);
-    wrapped!(old_msm_get, ssx3_ee::s12::f_00361c20__generated);
     wrapped!(typed_msm_get, a_multi_spline_modifier_get_root_transform);
 
     // The entity as a modifier: its v-table at +0, the dirty word at `dirty` (zero, one, a word
@@ -1864,21 +1757,16 @@ mod tests {
     // `a0` only: the callee must not be given `a1`; the answer is the same pointer).
     #[test]
     fn position_modifier_get_matrix_boundary() {
-        run(
-            0x0036_1940,
-            old_position_get,
-            typed_position_get,
-            &|c, r, _| {
-                let this = getter_fixture(c, r, POSITION_DIRTY);
-                maybe_stale::<PositionModifier>(c, r, this);
-            },
-        );
+        run(0x0036_1940, typed_position_get, &|c, r, _| {
+            let this = getter_fixture(c, r, POSITION_DIRTY);
+            maybe_stale::<PositionModifier>(c, r, this);
+        });
     }
 
     // As `PositionModifier_GetMatrix`, for the dirty word at +0x50 and the matrix at +0x60.
     #[test]
     fn magnet_modifier_get_root_transform_boundary() {
-        run(0x0036_1a60, old_magnet_get, typed_magnet_get, &|c, r, _| {
+        run(0x0036_1a60, typed_magnet_get, &|c, r, _| {
             let this = getter_fixture(c, r, MAGNET_DIRTY);
             maybe_stale::<MagnetModifier>(c, r, this);
         });
@@ -1888,7 +1776,7 @@ mod tests {
     // spline modifier on half of the seeds) and the matrix at +0x60.
     #[test]
     fn spline_modifier_get_root_transform_boundary() {
-        run(0x0036_1b90, old_spline_get, typed_spline_get, &|c, r, _| {
+        run(0x0036_1b90, typed_spline_get, &|c, r, _| {
             let this = getter_fixture(c, r, SPLINE_DIRTY);
             maybe_stale::<SplineModifier>(c, r, this);
         });
@@ -1900,7 +1788,7 @@ mod tests {
     // plus 0x10 sign-extended.
     #[test]
     fn multi_spline_modifier_get_root_transform_boundary() {
-        run(0x0036_1c20, old_msm_get, typed_msm_get, &|c, r, _| {
+        run(0x0036_1c20, typed_msm_get, &|c, r, _| {
             let this = getter_fixture(c, r, MSM_DIRTY);
             for p in PTRW {
                 let w = r.next_u32();
@@ -1916,21 +1804,12 @@ mod tests {
 
     // --- MultiSplineModifier_UpdateNodes. --------------------------------------------------------
 
-    wrapped_void_vu!(
-        old_update_nodes,
-        ssx3_ee::s11::f_0035ac20__generated,
-        Some(&NODES_VU)
-    );
-    wrapped_void_vu!(
-        typed_update_nodes,
-        a_multi_spline_modifier_update_nodes,
-        None
-    );
+    wrapped_void_vu!(typed_update_nodes, a_multi_spline_modifier_update_nodes);
 
     // The old bodies evaluate the path by address (`EvalPathAtDistance`, which calls the segment
-    // entry by address): dropped from the log, the old side runs the real ones (their stores are
-    // compared in RAM, their VU0 state by the wrapper) and the typed side the value core;
-    // `UpdateNodes` itself (from `updateTransform`) the same way. The sine, cosine and arc tangent
+    // entry by address): dropped from the log, the typed side runs the value core (its stores are
+    // in RAM, its VU0 state stored by the wrapper); `UpdateNodes` itself (from `updateTransform`)
+    // the same way. The sine, cosine and arc tangent
     // take `f12` only: the `f13` the old body leaves for them is not compared, nor the absolute
     // addresses of the sine and cosine scratch ([`sin_cos_args`]).
     fn nodes_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
@@ -2101,19 +1980,7 @@ mod tests {
     // show through where the clobber did not reach.
     #[test]
     fn multi_spline_modifier_update_nodes_boundary() {
-        run_mapped(
-            0x0035_ac20,
-            old_update_nodes,
-            typed_update_nodes,
-            &nodes_fixture,
-            nodes_map,
-        );
-        // VF1..VF15 and ACC (the nodes with a spin angle), nothing else, Q and I never. Only the
-        // oracle runs the old body: a replay (and a record run) has nothing to note.
-        if !crate::difftest::vectors::replay() {
-            let written = NODES_VU.load(Ordering::Relaxed);
-            assert_eq!(written, 0xfffe | VU_ACC, "VU0 registers the old body wrote");
-        }
+        run_mapped(0x0035_ac20, typed_update_nodes, &nodes_fixture, nodes_map);
     }
 
     // A node count above the old frame's 256-word distance table, a count that grows past the

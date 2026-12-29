@@ -469,7 +469,7 @@ mod tests {
 
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous, ssx3_ee::$shard::$old);
+                        return fall_back(c, &$previous);
                     }
                     finish_call(c, $target);
                 }
@@ -498,7 +498,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREVIOUS_STRCPY, ssx3_ee::s15::f_004166f4__generated);
+            return fall_back(c, &PREVIOUS_STRCPY);
         }
         if NAME_ACTIVE.with(Cell::get) {
             let call = [
@@ -519,7 +519,7 @@ mod tests {
 
     fn real_strcat(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREVIOUS_STRCAT, ssx3_ee::s15::f_004162d0__generated);
+            return fall_back(c, &PREVIOUS_STRCAT);
         }
         // Compose the real old internal producer, not a fake string formatter.
         let _scope = NameProducerScope::enter();
@@ -558,12 +558,6 @@ mod tests {
         c.bus.write32(FINAL_PC, c.pc);
     }
 
-    fn old_mask(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a1cd0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        record_pc(c);
-    }
-
     fn typed_mask(c: &mut Cpu) {
         fe_module_get_player_pad_mask_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -574,7 +568,6 @@ mod tests {
     fn fe_module_get_player_pad_mask_boundary() {
         // Signed low-byte indexing, ignored high words, and both byte-value extremes.
         fakes::boundary_mapped(
-            old_mask,
             typed_mask,
             32,
             &|c, seed| {
@@ -595,11 +588,6 @@ mod tests {
         );
     }
 
-    fn old_set_text(c: &mut Cpu) {
-        ssx3_ee::s02::f_001805d8__generated(c);
-        record_pc(c);
-    }
-
     fn typed_set_text(c: &mut Cpu) {
         keyboard_screen_set_text_a(c);
         record_pc(c);
@@ -609,7 +597,7 @@ mod tests {
     fn keyboard_screen_set_text_boundary() {
         // Empty, signed bytes, embedded NUL, >64-byte untruncated copies, source
         // aliases, callee mutations/clobbers, wide lengths, and either call unwinding.
-        fakes::boundary(old_set_text, typed_set_text, 72, &|c, seed| {
+        fakes::boundary(typed_set_text, 72, &|c, seed| {
             setup(c, seed, 0x0018_05d8);
             let case = seed % 9;
             let length = [0, 1, 12, 64, 200, 3, 5, 11, 7][case as usize];
@@ -645,11 +633,6 @@ mod tests {
         });
     }
 
-    fn old_left(c: &mut Cpu) {
-        ssx3_ee::s02::f_00180618__generated(c);
-        record_pc(c);
-    }
-
     fn typed_left(c: &mut Cpu) {
         keyboard_screen_cursor_left_a(c);
         record_pc(c);
@@ -660,7 +643,6 @@ mod tests {
         // Every row wrap, both include-space branches, ordinary keys, signed/wrapping keys.
         let keys = [0, 10, 20, 30, 39, 39, 1, 38, u32::MAX, 0x8000_0000];
         fakes::boundary_mapped(
-            old_left,
             typed_left,
             40,
             &|c, seed| {
@@ -675,11 +657,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_type_key(c: &mut Cpu) {
-        ssx3_ee::s02::f_00180840__generated(c);
-        record_pc(c);
     }
 
     fn typed_type_key(c: &mut Cpu) {
@@ -719,52 +696,37 @@ mod tests {
             (37, (-2i32) as u32, (-1i32) as u32, 0),
             (37, (-2i32) as u32, 0, 0),
         ];
-        fakes::boundary(
-            old_type_key,
-            typed_type_key,
-            cases.len() as u32 * 2,
-            &|c, seed| {
-                setup(c, seed, 0x0018_0840);
-                // `cUIState`'s own vtable (game data, not in the synthetic image) has the event
-                // slot with no `this` adjustment; the fixture's table below copies it.
-                c.bus.write16(UI_STATE_TABLE + WIDGET_EVENT_SLOT, 0);
-                c.bus.write32(
-                    UI_STATE_TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION,
-                    ON_WIDGET_EVENT,
-                );
-                let (key, cursor, maximum, shift) = cases[seed as usize % cases.len()];
-                c.bus.write32(THIS + CURRENT_KEY, key);
-                c.bus.write32(THIS + CURSOR_POS, cursor);
-                c.bus.write32(THIS + MAX_CHARS, maximum);
-                c.bus.write32(THIS + SHIFT_ON, shift);
-                c.bus.write32(THIS + PARENT_STATE, STATE);
-                c.bus.write32(STATE + STATE_VTABLE, TABLE);
-                c.bus.write32(OTHER_STATE + STATE_VTABLE, TABLE);
-                c.bus.write16(
-                    TABLE + WIDGET_EVENT_SLOT,
-                    if seed & 1 == 0 { 0 } else { (-16i16) as u16 },
-                );
-                c.bus
-                    .write32(TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION, ON_WIDGET_EVENT);
-                if seed >= cases.len() as u32 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
-    }
-
-    fn old_key_name(c: &mut Cpu) {
-        ssx3_ee::s02::f_001809b0__generated(c);
-        record_pc(c);
+        fakes::boundary(typed_type_key, cases.len() as u32 * 2, &|c, seed| {
+            setup(c, seed, 0x0018_0840);
+            // `cUIState`'s own vtable (game data, not in the synthetic image) has the event
+            // slot with no `this` adjustment; the fixture's table below copies it.
+            c.bus.write16(UI_STATE_TABLE + WIDGET_EVENT_SLOT, 0);
+            c.bus.write32(
+                UI_STATE_TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION,
+                ON_WIDGET_EVENT,
+            );
+            let (key, cursor, maximum, shift) = cases[seed as usize % cases.len()];
+            c.bus.write32(THIS + CURRENT_KEY, key);
+            c.bus.write32(THIS + CURSOR_POS, cursor);
+            c.bus.write32(THIS + MAX_CHARS, maximum);
+            c.bus.write32(THIS + SHIFT_ON, shift);
+            c.bus.write32(THIS + PARENT_STATE, STATE);
+            c.bus.write32(STATE + STATE_VTABLE, TABLE);
+            c.bus.write32(OTHER_STATE + STATE_VTABLE, TABLE);
+            c.bus.write16(
+                TABLE + WIDGET_EVENT_SLOT,
+                if seed & 1 == 0 { 0 } else { (-16i16) as u16 },
+            );
+            c.bus
+                .write32(TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION, ON_WIDGET_EVENT);
+            if seed >= cases.len() as u32 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     fn typed_key_name(c: &mut Cpu) {
         keyboardscreen_get_key_object_name_a(c);
-        record_pc(c);
-    }
-
-    fn old_cursor_name(c: &mut Cpu) {
-        ssx3_ee::s02::f_00180a90__generated(c);
         record_pc(c);
     }
 
@@ -773,7 +735,7 @@ mod tests {
         record_pc(c);
     }
 
-    fn names_boundary(old: GuestFn, typed: GuestFn, entry: u32) {
+    fn names_boundary(typed: GuestFn, entry: u32) {
         // Every valid key, out-of-range keys, negative/wide comparisons, NUL and
         // high-byte characters, unaligned output, and output aliasing the receiver.
         let keys: Vec<u64> = (0..=40)
@@ -789,7 +751,6 @@ mod tests {
             ])
             .collect();
         fakes::boundary_mapped(
-            old,
             typed,
             keys.len() as u32 * 3,
             &|c, seed| {
@@ -808,16 +769,16 @@ mod tests {
 
     #[test]
     fn keyboardscreen_get_key_object_name_boundary() {
-        names_boundary(old_key_name, typed_key_name, 0x0018_09b0);
+        names_boundary(typed_key_name, 0x0018_09b0);
     }
 
     #[test]
     fn keyboard_screen_get_cursor_object_name_boundary() {
-        names_boundary(old_cursor_name, typed_cursor_name, 0x0018_0a90);
+        names_boundary(typed_cursor_name, 0x0018_0a90);
     }
 
-    fn input_boundary(old: GuestFn, typed: GuestFn, entry: u32) {
-        fakes::boundary(old, typed, 24, &|c, seed| {
+    fn input_boundary(typed: GuestFn, entry: u32) {
+        fakes::boundary(typed, 24, &|c, seed| {
             setup(c, seed, entry);
             c.bus.write32(THIS + INPUT_BINDING, SOURCE);
             c.bus.write64(
@@ -836,13 +797,7 @@ mod tests {
     }
 
     macro_rules! input_boundary_test {
-        ($test:ident, $old_wrapper:ident, $typed_wrapper:ident, $old:ident, $typed:ident, $entry:expr) => {
-            fn $old_wrapper(c: &mut Cpu) {
-                ssx3_ee::s02::$old(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-                record_pc(c);
-            }
-
+        ($test:ident, $typed_wrapper:ident, $typed:ident, $entry:expr) => {
             fn $typed_wrapper(c: &mut Cpu) {
                 $typed(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -852,48 +807,38 @@ mod tests {
             #[test]
             fn $test() {
                 // Zero/nonzero and wide results, binding mutation, volatile clobbers, unwind.
-                input_boundary($old_wrapper, $typed_wrapper, $entry);
+                input_boundary($typed_wrapper, $entry);
             }
         };
     }
 
     input_boundary_test!(
         feui_input_is_left_boundary,
-        old_input_left,
         typed_input_left,
-        f_00180080__generated,
         feui_input_is_left_a,
         0x0018_0080
     );
     input_boundary_test!(
         feui_input_is_right_boundary,
-        old_input_right,
         typed_input_right,
-        f_001800a0__generated,
         feui_input_is_right_a,
         0x0018_00a0
     );
     input_boundary_test!(
         feui_input_is_r_shift2_boundary,
-        old_input_r_shift2,
         typed_input_r_shift2,
-        f_00180160__generated,
         feui_input_is_r_shift2_a,
         0x0018_0160
     );
     input_boundary_test!(
         feui_input_is_up_boundary,
-        old_input_up,
         typed_input_up,
-        f_00180040__generated,
         feui_input_is_up_a,
         0x0018_0040
     );
     input_boundary_test!(
         feui_input_is_down_boundary,
-        old_input_down,
         typed_input_down,
-        f_00180060__generated,
         feui_input_is_down_a,
         0x0018_0060
     );

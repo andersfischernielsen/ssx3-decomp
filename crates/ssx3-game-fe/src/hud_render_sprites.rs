@@ -643,11 +643,10 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use crate::hud_render::tests::{
-        ArmFn, ArmSetup, FRAME, THIS, arm_boundary, context_from_frame, fixture, sane_layouts,
+        ArmFn, ArmSetup, THIS, arm_boundary, context_from_frame, fixture, sane_layouts,
         vfprintf_float_table,
     };
     use crate::hud_render::{after_arm, hud};
-    use ssx3_ee_rt::cpu::reg::SP;
     use std::cell::Cell;
 
     macro_rules! kit_test {
@@ -765,12 +764,6 @@ mod tests {
     /// The kit's arm-entry boundary with `MESSAGE_ID` set from `ids` after the fixture.
     fn run_with_message(setup: &'static ArmSetup, part: ArmFn, ids: &'static [u32], seeds: u32) {
         RUN.with(|a| a.set(Some((setup, part, ids))));
-        fn old(c: &mut Cpu) {
-            let (setup, _, _) = RUN.with(|a| a.get()).expect("test set up");
-            c.g[SP][0] = sx(FRAME);
-            c.pc = setup.entry;
-            ssx3_ee::s04::f_001ec3f8__generated(c);
-        }
         fn typed(c: &mut Cpu) {
             let (_, part, _) = RUN.with(|a| a.get()).expect("test set up");
             let (mut r, it) = context_from_frame(c);
@@ -782,7 +775,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {

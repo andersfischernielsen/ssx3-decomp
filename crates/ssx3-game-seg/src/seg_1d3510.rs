@@ -316,7 +316,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3};
     use ssx3_ee_rt::cpu::sx;
 
@@ -352,14 +351,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -374,11 +366,7 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s09::f_002d40c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         fakes::fake_call(c, ENTRY_STATIC_INIT);
         if c.bus.read32(CFG_UNWIND) != 0 {
@@ -398,17 +386,11 @@ mod tests {
     // patterns (0, all ones, sign bit, 0x01020304, random) and pre-filled outputs; no branches
     // exist inside the bodies.
 
-    pair!(
-        old_write_u32,
-        new_write_u32,
-        ssx3_ee::s09::f_002d21d0__generated,
-        a_serialize_write_u32
-    );
+    pair!(new_write_u32, a_serialize_write_u32);
 
     #[test]
     fn serialize_write_u32_boundary() {
         fakes::boundary_mapped(
-            old_write_u32,
             new_write_u32,
             64,
             &|c, seed| {
@@ -442,17 +424,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_write_u32_2,
-        new_write_u32_2,
-        ssx3_ee::s09::f_002d2210__generated,
-        a_serialize_write_u32_2
-    );
+    pair!(new_write_u32_2, a_serialize_write_u32_2);
 
     #[test]
     fn serialize_write_u32_2_boundary() {
         fakes::boundary_mapped(
-            old_write_u32_2,
             new_write_u32_2,
             64,
             &|c, seed| {
@@ -490,17 +466,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_write_u8,
-        new_write_u8,
-        ssx3_ee::s09::f_002d23c8__generated,
-        a_serialize_write_u8
-    );
+    pair!(new_write_u8, a_serialize_write_u8);
 
     #[test]
     fn serialize_write_u8_boundary() {
         fakes::boundary_mapped(
-            old_write_u8,
             new_write_u8,
             64,
             &|c, seed| {
@@ -568,17 +538,11 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64;
     }
 
-    pair!(
-        old_read_u32,
-        new_read_u32,
-        ssx3_ee::s09::f_002d2510__generated,
-        a_serialize_read_u32
-    );
+    pair!(new_read_u32, a_serialize_read_u32);
 
     #[test]
     fn serialize_read_u32_boundary() {
         fakes::boundary_mapped(
-            old_read_u32,
             new_read_u32,
             64,
             &|c, seed| read_u32_setup(c, seed, ENTRY_READ_U32),
@@ -587,17 +551,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_read_u32_2,
-        new_read_u32_2,
-        ssx3_ee::s09::f_002d2558__generated,
-        a_serialize_read_u32_2
-    );
+    pair!(new_read_u32_2, a_serialize_read_u32_2);
 
     #[test]
     fn serialize_read_u32_2_boundary() {
         fakes::boundary_mapped(
-            old_read_u32_2,
             new_read_u32_2,
             64,
             &|c, seed| read_u32_setup(c, seed, ENTRY_READ_U32_2),
@@ -606,17 +564,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_read_u8,
-        new_read_u8,
-        ssx3_ee::s09::f_002d2790__generated,
-        a_serialize_read_u8
-    );
+    pair!(new_read_u8, a_serialize_read_u8);
 
     #[test]
     fn serialize_read_u8_boundary() {
         fakes::boundary_mapped(
-            old_read_u8,
             new_read_u8,
             64,
             &|c, seed| {
@@ -660,17 +612,11 @@ mod tests {
     // set high bits on gp; v0 is compared through RESULT (0xffff on guard paths, u64::MAX on the
     // full path) and the return pc through RESULT_PC.
 
-    pair!(
-        old_static_init,
-        new_static_init,
-        ssx3_ee::s09::f_002d40c0__generated,
-        a_visual_effects_static_init
-    );
+    pair!(new_static_init, a_visual_effects_static_init);
 
     #[test]
     fn visual_effects_static_init_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             64,
             &|c, seed| {
@@ -728,16 +674,11 @@ mod tests {
     // them; v0 (the fake's deterministic answer) and the return/unwind pc are compared via
     // RESULT/RESULT_PC.
 
-    pair!(
-        old_global_ctors,
-        new_global_ctors,
-        ssx3_ee::s09::f_002d48d0__generated,
-        a_visual_effects_global_ctors
-    );
+    pair!(new_global_ctors, a_visual_effects_global_ctors);
 
     #[test]
     fn visual_effects_global_ctors_boundary() {
-        fakes::boundary(old_global_ctors, new_global_ctors, 64, &|c, seed| {
+        fakes::boundary(new_global_ctors, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GLOBAL_CTORS);
             arm(c);
             c.bus.write32(CFG_UNWIND, (seed % 8 == 0) as u32);

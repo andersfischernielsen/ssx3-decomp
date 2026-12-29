@@ -621,7 +621,7 @@ pub(crate) mod tests {
         DATA, GAME_GP, RA as CALLER, SP as STACK, adopt_stale, elf_image, fakes, fill, fresh,
         put_vec,
     };
-    use crate::ssx3_ee::{s00, s01, s02, s10};
+    use crate::ssx3_ee::{s00, s01, s02};
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
     use ssx3_game_base::camera_target::RiderCameraTarget;
@@ -746,7 +746,7 @@ pub(crate) mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $pc:expr;)*)=>{
             $(fn $name(c:&mut Cpu) {
                 if c.bus.read32(GATE)!=MAGIC {
-                    return fakes::fall_back(c,fakes::prev_cell($name),$shard::$body);
+                    return fakes::fall_back(c,fakes::prev_cell($name));
                 }
                 callee(c,$pc);
             })*
@@ -843,7 +843,7 @@ pub(crate) mod tests {
                     if c.bus.read32(GATE) == MAGIC {
                         body(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name), body)
+                        fakes::fall_back(c, fakes::prev_cell($name))
                     }
                 }
                 fakes::hook(
@@ -874,7 +874,6 @@ pub(crate) mod tests {
             .collect();
         ENTRIES.with(|pair| pair.set(Some([old, typed])));
         fakes::boundary_mapped(
-            |c| run(c, 0),
             |c| run(c, 1),
             cases.len() as u32,
             &|c, seed| {
@@ -1100,8 +1099,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The old body (with the oracle) and the typed read leave the same position and the same
-    /// `a1`/`a2`. Without the oracle the typed side's position and registers are the outcome.
+    /// The typed read's position and its `a1`/`a2` are the outcome.
     #[test]
     fn hips_matches_rider_get_hips_position() {
         use crate::difftest::vectors::{self, Digest};
@@ -1111,19 +1109,10 @@ pub(crate) mod tests {
             skeleton(&mut c, index);
             abi::set_reg(&mut c, A0, 0xaecd_abed_0000_0000 | u64::from(STATE));
             abi::set_word(&mut c, A1, RIDER);
-            let old = (!vectors::replay()).then(|| {
-                s00::f_0011ff48__generated(&mut c);
-                let expected = c.bus.read128(STATE);
-                (expected, [abi::reg(&c, A1), abi::reg(&c, A2)])
-            });
             abi::set_word(&mut c, A1, RIDER);
             abi::set_word(&mut c, A2, 0x1234);
             let hip = hips(&mut c, Addr(RIDER)).to_bits();
             let regs = [abi::reg(&c, A1), abi::reg(&c, A2)];
-            if let Some((expected, leftover)) = old {
-                assert_eq!(hip, expected);
-                assert_eq!(regs, leftover);
-            }
             let mut d = Digest::default();
             d.u64(hip as u64);
             d.u64((hip >> 64) as u64);

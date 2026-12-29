@@ -2632,7 +2632,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -3493,14 +3493,13 @@ mod tests {
         args(c, seed, entry);
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     // Functions that call nothing (the oracle demands fake calls from the others).
-    fn run_leaf(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run_leaf(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -3513,21 +3512,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run($entry, $old, $adapter, $seeds);
+                run($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }
@@ -3536,21 +3531,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run_leaf($entry, $old, $adapter, $seeds);
+                run_leaf($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run_leaf($entry, old, typed, $seeds);
+                run_leaf($entry, typed, $seeds);
             }
         };
     }

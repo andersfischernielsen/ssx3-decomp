@@ -563,7 +563,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row
@@ -652,7 +651,7 @@ mod tests {
         ($fake:ident, $body:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 ($body)(c);
             }
@@ -713,11 +712,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -729,33 +724,23 @@ mod tests {
     // Branches: flags bit 0 clear (no delete call) vs set (delete call with the whole incoming
     // self and a1 = 1), whole incoming self with high bits, and both paths' v0.
 
-    pair_u64!(
-        old_game_module_dtor,
-        new_game_module_dtor,
-        ssx3_ee::s06::f_00243838__generated,
-        a_game_module_dtor
-    );
+    pair_u64!(new_game_module_dtor, a_game_module_dtor);
 
     #[test]
     fn game_module_dtor_boundary() {
-        fakes::boundary(
-            old_game_module_dtor,
-            new_game_module_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GAME_MODULE_DTOR);
-                fill(c, &mut r, OBJ, 0x200 / 4);
-                c.g[A0][0] = ptr_hi(OBJ, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    _ => ((r.next_u32() as u64) << 32) | (seed % 2) as u64,
-                };
-            },
-        );
+        fakes::boundary(new_game_module_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GAME_MODULE_DTOR);
+            fill(c, &mut r, OBJ, 0x200 / 4);
+            c.g[A0][0] = ptr_hi(OBJ, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_ffff_ffff,
+                _ => ((r.next_u32() as u64) << 32) | (seed % 2) as u64,
+            };
+        });
     }
 
     // --- GenericStreamPause_Create. -----------------------------------------------------------
@@ -765,28 +750,21 @@ mod tests {
     // v0.
 
     pair_u64!(
-        old_generic_stream_pause_create,
         new_generic_stream_pause_create,
-        ssx3_ee::s06::f_00242d10__generated,
         a_generic_stream_pause_create
     );
 
     #[test]
     fn generic_stream_pause_create_boundary() {
-        fakes::boundary(
-            old_generic_stream_pause_create,
-            new_generic_stream_pause_create,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_CREATE);
-                fill(c, &mut r, ALLOC_PTR, 8);
-                c.bus
-                    .write64(ALLOC_ANSWER, ptr_hi(ALLOC_PTR, high_bits(&mut r, seed)));
-                if seed % 5 == 4 {
-                    c.bus.write32(UNWIND_AT, 1);
-                }
-            },
-        );
+        fakes::boundary(new_generic_stream_pause_create, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CREATE);
+            fill(c, &mut r, ALLOC_PTR, 8);
+            c.bus
+                .write64(ALLOC_ANSWER, ptr_hi(ALLOC_PTR, high_bits(&mut r, seed)));
+            if seed % 5 == 4 {
+                c.bus.write32(UNWIND_AT, 1);
+            }
+        });
     }
 
     // --- SSXApp_StaticInitDestruct. -----------------------------------------------------------
@@ -799,16 +777,13 @@ mod tests {
     // old globals and slot words are junk-seeded for the RAM diff.
 
     pair_u64!(
-        old_ssxapp_static_init_destruct,
         new_ssxapp_static_init_destruct,
-        ssx3_ee::s06::f_00242eb8__generated,
         a_ssxapp_static_init_destruct
     );
 
     #[test]
     fn ssxapp_static_init_destruct_boundary() {
         fakes::boundary_mapped(
-            old_ssxapp_static_init_destruct,
             new_ssxapp_static_init_destruct,
             72,
             &|c, seed| {
@@ -854,75 +829,55 @@ mod tests {
     // odd-seed rings of 2 or more nodes (next_event = 0). Whole incoming self with high bits;
     // final sentinel pointer returned in v0.
 
-    pair_u64!(
-        old_ssx_app_list_clear,
-        new_ssx_app_list_clear,
-        ssx3_ee::s06::f_00242e58__generated,
-        a_ssx_app_list_clear
-    );
+    pair_u64!(new_ssx_app_list_clear, a_ssx_app_list_clear);
 
     #[test]
     fn ssx_app_list_clear_boundary() {
-        fakes::boundary(
-            old_ssx_app_list_clear,
-            new_ssx_app_list_clear,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_LIST_CLEAR);
-                fill(c, &mut r, LIST_THIS, 0x20 / 4);
-                fill(c, &mut r, LIST_HEAD, 0x20 / 4);
-                let nodes = seed % 4;
-                for k in 0..nodes {
-                    let node = NODES + 0x40 * k;
-                    fill(c, &mut r, node, 0x40 / 4);
-                    let next = if k + 1 < nodes {
-                        node + 0x40
-                    } else {
-                        LIST_HEAD
-                    };
-                    c.bus.write32(node, next);
-                }
-                let first = if nodes == 0 { LIST_HEAD } else { NODES };
-                c.bus.write32(LIST_HEAD, first);
-                c.bus.write32(LIST_THIS + 4, LIST_HEAD);
-                if nodes >= 2 && seed % 2 == 1 {
-                    c.next_event = 0;
-                }
-                c.g[A0][0] = ptr_hi(LIST_THIS, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_ssx_app_list_clear, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_LIST_CLEAR);
+            fill(c, &mut r, LIST_THIS, 0x20 / 4);
+            fill(c, &mut r, LIST_HEAD, 0x20 / 4);
+            let nodes = seed % 4;
+            for k in 0..nodes {
+                let node = NODES + 0x40 * k;
+                fill(c, &mut r, node, 0x40 / 4);
+                let next = if k + 1 < nodes {
+                    node + 0x40
+                } else {
+                    LIST_HEAD
+                };
+                c.bus.write32(node, next);
+            }
+            let first = if nodes == 0 { LIST_HEAD } else { NODES };
+            c.bus.write32(LIST_HEAD, first);
+            c.bus.write32(LIST_THIS + 4, LIST_HEAD);
+            if nodes >= 2 && seed % 2 == 1 {
+                c.next_event = 0;
+            }
+            c.g[A0][0] = ptr_hi(LIST_THIS, high_bits(&mut r, seed));
+        });
     }
 
     // --- ModuleBase_dtor_2. -------------------------------------------------------------------
     // Branches: flags bit 0 clear (no delete call) vs set (delete call with the whole incoming
     // self and a1 = 1), whole incoming self with high bits, and both paths' v0.
 
-    pair_u64!(
-        old_module_base_dtor_2,
-        new_module_base_dtor_2,
-        ssx3_ee::s06::f_002438b0__generated,
-        a_module_base_dtor_2
-    );
+    pair_u64!(new_module_base_dtor_2, a_module_base_dtor_2);
 
     #[test]
     fn module_base_dtor_2_boundary() {
-        fakes::boundary(
-            old_module_base_dtor_2,
-            new_module_base_dtor_2,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_MODULE_BASE_DTOR);
-                fill(c, &mut r, OBJ, 0x40 / 4);
-                c.g[A0][0] = ptr_hi(OBJ, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    _ => ((r.next_u32() as u64) << 32) | (seed % 2) as u64,
-                };
-            },
-        );
+        fakes::boundary(new_module_base_dtor_2, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_MODULE_BASE_DTOR);
+            fill(c, &mut r, OBJ, 0x40 / 4);
+            c.g[A0][0] = ptr_hi(OBJ, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_ffff_ffff,
+                _ => ((r.next_u32() as u64) << 32) | (seed % 2) as u64,
+            };
+        });
     }
 }

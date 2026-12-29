@@ -67,7 +67,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `shps`).
@@ -88,11 +87,7 @@ mod tests {
     /// returns to `ra` or unwinds to `UNWIND_PC`.
     fn fake_shps_find_entry_by_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_shps_find_entry_by_name),
-                ssx3_ee::s13::f_003b3900__generated,
-            );
+            return fall_back(c, prev_cell(fake_shps_find_entry_by_name));
         }
         c.g[V0][0] = c.bus.read64(CONFIG_VALUE);
         if c.bus.read32(CONFIG_UNWIND) != 0 {
@@ -118,11 +113,6 @@ mod tests {
         c.bus.write64(RESULT_PC, c.pc as u64);
     }
 
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b39b8__generated(c);
-        finish(c);
-    }
-
     fn new_entry(c: &mut Cpu) {
         a_shps_find(c);
         finish(c);
@@ -138,7 +128,7 @@ mod tests {
     #[test]
     fn shps_find_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 32, &|c, seed| {
+        fakes::boundary(new_entry, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
             c.pc = ENTRY;
             c.bus.write32(GATE, MAGIC);

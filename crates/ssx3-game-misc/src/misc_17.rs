@@ -1225,7 +1225,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, SP, elf_image};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_17`).
     const GATE: u32 = DATA + 0x4a10;
@@ -1304,11 +1303,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let n = c.bus.read32(DMA_JOURNAL);
         c.bus.write32(DMA_JOURNAL, n.wrapping_add(1));
@@ -1327,11 +1322,7 @@ mod tests {
 
     fn fake_bind_rpc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_bind_rpc),
-                ssx3_ee::s15::f_00426b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_bind_rpc));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1339,11 +1330,7 @@ mod tests {
 
     fn fake_mod_version(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_version),
-                ssx3_ee::s15::f_00400740__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_version));
         }
         c.g[V0][0] = sx(c.bus.read32(PAD_MODVER));
         c.pc = c.g[RA][0] as u32;
@@ -1351,11 +1338,7 @@ mod tests {
 
     fn fake_init_rpc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_init_rpc),
-                ssx3_ee::s15::f_003ff5e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_rpc));
         }
         let a0 = c.g[A0][0] as u32;
         let v = c.bus.read32(PAD_INIT_RESULT) ^ a0;
@@ -1366,11 +1349,7 @@ mod tests {
 
     fn fake_sce_printf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_sce_printf),
-                ssx3_ee::s15::f_00425c60__generated,
-            );
+            return fall_back(c, prev_cell(fake_sce_printf));
         }
         let a0 = c.g[A0][0] as u32;
         if a0 == PAD_PRINTF_DETAIL {
@@ -1394,11 +1373,7 @@ mod tests {
 
     fn fake_vprintf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_vprintf),
-                ssx3_ee::s15::f_00425638__generated,
-            );
+            return fall_back(c, prev_cell(fake_vprintf));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -1415,11 +1390,7 @@ mod tests {
 
     fn fake_ieee754_fmodf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ieee754_fmodf),
-                ssx3_ee::s15::f_0040e300__generated,
-            );
+            return fall_back(c, prev_cell(fake_ieee754_fmodf));
         }
         c.f[0] = (c.f[12] ^ c.f[13]).wrapping_add(0x3f80_0000);
         if c.bus.read32(FMOD_UNWIND) != 0 {
@@ -1431,11 +1402,7 @@ mod tests {
 
     fn fake_isnanf(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_isnanf),
-                ssx3_ee::s15::f_0040f9d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_isnanf));
         }
         let mag = c.f[12] & 0x7fff_ffff;
         c.g[V0][0] = sx((mag > 0x7f80_0000) as u32);
@@ -1444,11 +1411,7 @@ mod tests {
 
     fn fake_extendsfdf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_extendsfdf2),
-                ssx3_ee::s15::f_00413af8__generated,
-            );
+            return fall_back(c, prev_cell(fake_extendsfdf2));
         }
         let x = c.f[12] as u64;
         c.g[V0][0] = (x << 32) ^ (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) & !1);
@@ -1457,11 +1420,7 @@ mod tests {
 
     fn fake_matherr(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_matherr),
-                ssx3_ee::s15::f_0040f878__generated,
-            );
+            return fall_back(c, prev_cell(fake_matherr));
         }
         c.g[V0][0] = sx(c.bus.read32(FMOD_HANDLED) & 1);
         c.pc = c.g[RA][0] as u32;
@@ -1469,11 +1428,7 @@ mod tests {
 
     fn fake_getreent(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_getreent),
-                ssx3_ee::s15::f_00415fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_getreent));
         }
         c.g[V0][0] = sx(c.bus.read32(FMOD_REENT));
         c.pc = c.g[RA][0] as u32;
@@ -1481,11 +1436,7 @@ mod tests {
 
     fn fake_truncdfsf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_truncdfsf2),
-                ssx3_ee::s15::f_004127a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_truncdfsf2));
         }
         let d = c.g[A0][0];
         c.f[0] = (d as u32) ^ ((d >> 32) as u32) ^ 0x3f80_0000;
@@ -1494,11 +1445,7 @@ mod tests {
 
     fn fake_cmpdf2(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_cmpdf2),
-                ssx3_ee::s15::f_00412500__generated,
-            );
+            return fall_back(c, prev_cell(fake_cmpdf2));
         }
         let (a, b) = (c.g[A0][0], c.g[A1][0]);
         c.g[V0][0] = sx(if a == b { 0u32 } else { 1u32 });
@@ -1589,12 +1536,6 @@ mod tests {
         c.bus.write64(RESULT, 0);
     }
 
-    fn old_dma_split(c: &mut Cpu) {
-        ssx3_ee::s12::f_00372348__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_dma_split(c: &mut Cpu) {
         a_dma_chain_split_at_ref_tags(c);
         let v = c.g[V0][0];
@@ -1610,7 +1551,6 @@ mod tests {
     #[test]
     fn dma_chain_split_at_ref_tags_boundary() {
         boundary_mapped(
-            old_dma_split,
             new_dma_split,
             24,
             &|c, seed| split_fixture(c, seed),
@@ -1645,11 +1585,6 @@ mod tests {
         c.pc = ENTRY_PAD_INIT;
     }
 
-    fn old_pad_init(c: &mut Cpu) {
-        ssx3_ee::s15::f_003ff4a8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_pad_init(c: &mut Cpu) {
         a_sce_pad_init(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1664,7 +1599,6 @@ mod tests {
     #[test]
     fn sce_pad_init_boundary() {
         boundary_mapped(
-            old_pad_init,
             new_pad_init,
             24,
             &|c, seed| pad_fixture(c, seed),
@@ -1676,12 +1610,7 @@ mod tests {
     // --- Kernel syscall stubs -------------------------------------------------------------------
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$generated(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1713,18 +1642,12 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64;
     }
 
-    pair!(
-        old_remove_intc_handler,
-        new_remove_intc_handler,
-        f_00423aa0__generated,
-        a_remove_intc_handler
-    );
+    pair!(new_remove_intc_handler, a_remove_intc_handler);
 
     /// `RemoveIntcHandler`: hook removal with the incoming handler id, returning the count or error.
     #[test]
     fn remove_intc_handler_boundary() {
         boundary_mapped(
-            old_remove_intc_handler,
             new_remove_intc_handler,
             8,
             &|c, seed| {
@@ -1738,18 +1661,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_remove_dmac_handler,
-        new_remove_dmac_handler,
-        f_00423ad0__generated,
-        a_remove_dmac_handler
-    );
+    pair!(new_remove_dmac_handler, a_remove_dmac_handler);
 
     /// `RemoveDmacHandler`: hook removal with dmac=true and the incoming id, returning the count or error.
     #[test]
     fn remove_dmac_handler_boundary() {
         boundary_mapped(
-            old_remove_dmac_handler,
             new_remove_dmac_handler,
             8,
             &|c, seed| {
@@ -1764,12 +1681,7 @@ mod tests {
     }
 
     macro_rules! removed_pair {
-        ($old:ident, $new:ident, $gen:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$gen(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1778,19 +1690,13 @@ mod tests {
         };
     }
 
-    removed_pair!(
-        old_release_alarm,
-        new_release_alarm,
-        f_00423b30__generated,
-        a_release_alarm
-    );
+    removed_pair!(new_release_alarm, a_release_alarm);
 
     /// `ReleaseAlarm`: removed alarm service, halts and answers -1.
     #[test]
     fn release_alarm_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_release_alarm,
             new_release_alarm,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3b30),
@@ -1800,19 +1706,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_create_thread,
-        new_create_thread,
-        f_00423ba0__generated,
-        a_create_thread
-    );
+    removed_pair!(new_create_thread, a_create_thread);
 
     /// `CreateThread`: removed thread service, halts and answers -1.
     #[test]
     fn create_thread_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_create_thread,
             new_create_thread,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3ba0),
@@ -1822,19 +1722,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_delete_thread,
-        new_delete_thread,
-        f_00423bb0__generated,
-        a_delete_thread
-    );
+    removed_pair!(new_delete_thread, a_delete_thread);
 
     /// `DeleteThread`: removed thread service, halts and answers -1.
     #[test]
     fn delete_thread_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_delete_thread,
             new_delete_thread,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3bb0),
@@ -1844,19 +1738,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_exit_delete_thread,
-        new_exit_delete_thread,
-        f_00423be0__generated,
-        a_exit_delete_thread
-    );
+    removed_pair!(new_exit_delete_thread, a_exit_delete_thread);
 
     /// `ExitDeleteThread`: removed thread service, halts and answers -1.
     #[test]
     fn exit_delete_thread_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_exit_delete_thread,
             new_exit_delete_thread,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3be0),
@@ -1866,19 +1754,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_change_thread_priority,
-        new_change_thread_priority,
-        f_00423c30__generated,
-        a_change_thread_priority
-    );
+    removed_pair!(new_change_thread_priority, a_change_thread_priority);
 
     /// `ChangeThreadPriority`: removed thread service, halts and answers -1.
     #[test]
     fn change_thread_priority_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_change_thread_priority,
             new_change_thread_priority,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3c30),
@@ -1888,19 +1770,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_sleep_thread,
-        new_sleep_thread,
-        f_00423cc0__generated,
-        a_sleep_thread
-    );
+    removed_pair!(new_sleep_thread, a_sleep_thread);
 
     /// `SleepThread`: removed thread service, halts and answers -1.
     #[test]
     fn sleep_thread_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_sleep_thread,
             new_sleep_thread,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3cc0),
@@ -1910,19 +1786,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_create_sema,
-        new_create_sema,
-        f_00423da0__generated,
-        a_create_sema
-    );
+    removed_pair!(new_create_sema, a_create_sema);
 
     /// `CreateSema`: removed semaphore service, halts and answers -1.
     #[test]
     fn create_sema_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_create_sema,
             new_create_sema,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3da0),
@@ -1932,19 +1802,13 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    removed_pair!(
-        old_delete_sema,
-        new_delete_sema,
-        f_00423db0__generated,
-        a_delete_sema
-    );
+    removed_pair!(new_delete_sema, a_delete_sema);
 
     /// `DeleteSema`: removed semaphore service, halts and answers -1.
     #[test]
     fn delete_sema_boundary() {
         FATAL.with(|f| f.set(0));
         boundary_mapped(
-            old_delete_sema,
             new_delete_sema,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_3db0),
@@ -1954,18 +1818,12 @@ mod tests {
         assert!(FATAL.with(|f| f.get()) > 0, "the typed stub halts");
     }
 
-    pair!(
-        old_get_osd_config_param,
-        new_get_osd_config_param,
-        f_00423e50__generated,
-        a_get_osd_config_param
-    );
+    pair!(new_get_osd_config_param, a_get_osd_config_param);
 
     /// `GetOsdConfigParam`: kept syscall trap 0x4b with its pointer argument.
     #[test]
     fn get_osd_config_param_boundary() {
         boundary_mapped(
-            old_get_osd_config_param,
             new_get_osd_config_param,
             8,
             &|c, seed| {
@@ -1977,18 +1835,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_get_osd_config_param2,
-        new_get_osd_config_param2,
-        f_004240b0__generated,
-        a_get_osd_config_param2
-    );
+    pair!(new_get_osd_config_param2, a_get_osd_config_param2);
 
     /// `GetOsdConfigParam2`: kept syscall trap 0x6f with its three arguments.
     #[test]
     fn get_osd_config_param2_boundary() {
         boundary_mapped(
-            old_get_osd_config_param2,
             new_get_osd_config_param2,
             8,
             &|c, seed| {
@@ -2002,18 +1854,12 @@ mod tests {
         );
     }
 
-    pair!(
-        old_get_memory_size,
-        new_get_memory_size,
-        f_00424200__generated,
-        a_get_memory_size
-    );
+    pair!(new_get_memory_size, a_get_memory_size);
 
     /// `GetMemorySize`: kept syscall trap 0x7f.
     #[test]
     fn get_memory_size_boundary() {
         boundary_mapped(
-            old_get_memory_size,
             new_get_memory_size,
             8,
             &|c, seed| stub_args(c, seed, 0x0042_4200),
@@ -2054,11 +1900,6 @@ mod tests {
         c.pc = ENTRY_PRINTF;
     }
 
-    fn old_printf(c: &mut Cpu) {
-        ssx3_ee::s15::f_00425c60__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_printf(c: &mut Cpu) {
         a_sce_printf(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2071,7 +1912,6 @@ mod tests {
     #[test]
     fn sce_printf_boundary() {
         boundary_mapped(
-            old_printf,
             new_printf,
             16,
             &|c, seed| printf_fixture(c, seed),
@@ -2091,11 +1931,6 @@ mod tests {
         c.bus.write32(slot + 4, 0xdead_0000u32.wrapping_add(seed));
     }
 
-    fn old_proto(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e74e8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_proto(c: &mut Cpu) {
         a_proto_ping_rpc_reply_callback(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2106,7 +1941,6 @@ mod tests {
     #[test]
     fn proto_ping_rpc_reply_callback_boundary() {
         boundary_mapped(
-            old_proto,
             new_proto,
             8,
             &|c, seed| proto_fixture(c, seed),
@@ -2142,11 +1976,7 @@ mod tests {
     }
 
     macro_rules! cipher_pair {
-        ($old:ident, $new:ident, $gen:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s15::$gen(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -2154,19 +1984,13 @@ mod tests {
         };
     }
 
-    cipher_pair!(
-        old_cipher_shutdown,
-        new_cipher_shutdown,
-        f_003fb5f8__generated,
-        a_slogin_xor_cipher_shutdown
-    );
+    cipher_pair!(new_cipher_shutdown, a_slogin_xor_cipher_shutdown);
 
     /// `SLoginXorCipher_Shutdown`: idle mode writes 6 and returns 0; every other mode returns
     /// 3 untouched.
     #[test]
     fn slogin_xor_cipher_shutdown_boundary() {
         boundary_mapped(
-            old_cipher_shutdown,
             new_cipher_shutdown,
             32,
             &|c, seed| {
@@ -2179,18 +2003,12 @@ mod tests {
         );
     }
 
-    cipher_pair!(
-        old_cipher_init,
-        new_cipher_init,
-        f_003fb620__generated,
-        a_slogin_xor_cipher_init
-    );
+    cipher_pair!(new_cipher_init, a_slogin_xor_cipher_init);
 
     /// `SLoginXorCipher_Init`: clears the three key words and writes idle mode 4, returns 0.
     #[test]
     fn slogin_xor_cipher_init_boundary() {
         boundary_mapped(
-            old_cipher_init,
             new_cipher_init,
             32,
             &|c, seed| {
@@ -2202,19 +2020,13 @@ mod tests {
         );
     }
 
-    cipher_pair!(
-        old_cipher_is_keyed,
-        new_cipher_is_keyed,
-        f_003fb640__generated,
-        a_slogin_xor_cipher_is_keyed
-    );
+    cipher_pair!(new_cipher_is_keyed, a_slogin_xor_cipher_is_keyed);
 
     /// `SLoginXorCipher_IsKeyed`: mode 4 is unkeyed, any other word (including high bit set)
     /// is keyed.
     #[test]
     fn slogin_xor_cipher_is_keyed_boundary() {
         boundary_mapped(
-            old_cipher_is_keyed,
             new_cipher_is_keyed,
             32,
             &|c, seed| {
@@ -2227,19 +2039,13 @@ mod tests {
         );
     }
 
-    cipher_pair!(
-        old_cipher_set_key,
-        new_cipher_set_key,
-        f_003fb650__generated,
-        a_slogin_xor_cipher_set_key
-    );
+    cipher_pair!(new_cipher_set_key, a_slogin_xor_cipher_set_key);
 
     /// `SLoginXorCipher_SetKey`: null key and zero len refused with 2, idle mode 4 with 4;
     /// otherwise base/end/cursor/mode set and 0 returned.
     #[test]
     fn slogin_xor_cipher_set_key_boundary() {
         boundary_mapped(
-            old_cipher_set_key,
             new_cipher_set_key,
             300,
             &|c, seed| {
@@ -2279,12 +2085,7 @@ mod tests {
         c.g[A1][0] = lens[(seed as usize / 9) % 9];
     }
 
-    cipher_pair!(
-        old_cipher_encrypt,
-        new_cipher_encrypt,
-        f_003fb6a0__generated,
-        a_slogin_xor_cipher_encrypt
-    );
+    cipher_pair!(new_cipher_encrypt, a_slogin_xor_cipher_encrypt);
 
     /// `SLoginXorCipher_Encrypt`: null buffer / zero len / unsupported modes return early;
     /// keyed (5) and encrypt-done (7) modes XOR the buffer with cursor wrapping and finish in
@@ -2295,7 +2096,6 @@ mod tests {
         const LENS: [u64; 9] = [0, 1, 2, 5, 9, 16, 3, 7, 12];
         const CURSORS: [u32; 3] = [0, 3, 7];
         boundary_mapped(
-            old_cipher_encrypt,
             new_cipher_encrypt,
             300,
             &|c, seed| cipher_crypt_fixture(c, seed, 0x003f_b6a0, &MODES, &LENS, &CURSORS),
@@ -2304,12 +2104,7 @@ mod tests {
         );
     }
 
-    cipher_pair!(
-        old_cipher_decrypt,
-        new_cipher_decrypt,
-        f_003fb730__generated,
-        a_slogin_xor_cipher_decrypt
-    );
+    cipher_pair!(new_cipher_decrypt, a_slogin_xor_cipher_decrypt);
 
     /// `SLoginXorCipher_Decrypt`: same paths as encrypt with decrypt-done mode 8.
     #[test]
@@ -2318,7 +2113,6 @@ mod tests {
         const LENS: [u64; 9] = [0, 1, 2, 5, 9, 16, 3, 7, 12];
         const CURSORS: [u32; 3] = [0, 3, 7];
         boundary_mapped(
-            old_cipher_decrypt,
             new_cipher_decrypt,
             300,
             &|c, seed| cipher_crypt_fixture(c, seed, 0x003f_b730, &MODES, &LENS, &CURSORS),
@@ -2327,19 +2121,13 @@ mod tests {
         );
     }
 
-    cipher_pair!(
-        old_cipher_reset,
-        new_cipher_reset,
-        f_003fb7c0__generated,
-        a_slogin_xor_cipher_reset
-    );
+    cipher_pair!(new_cipher_reset, a_slogin_xor_cipher_reset);
 
     /// `SLoginXorCipher_Reset`: modes 5/7/8 rewind the cursor and force mode 5; other modes
     /// stay untouched; returns 0 on every path.
     #[test]
     fn slogin_xor_cipher_reset_boundary() {
         boundary_mapped(
-            old_cipher_reset,
             new_cipher_reset,
             300,
             &|c, seed| {
@@ -2360,11 +2148,7 @@ mod tests {
     // --- Empty LightMan/MemCard slots ----------------------------------------------------------
 
     macro_rules! simple_leaf {
-        ($old:ident, $new:ident, $gen:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s13::$gen(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -2372,17 +2156,11 @@ mod tests {
         };
     }
 
-    simple_leaf!(
-        old_light_v09,
-        new_light_v09,
-        f_00394c48__generated,
-        a_light_man_base_v09
-    );
+    simple_leaf!(new_light_v09, a_light_man_base_v09);
     /// `LightManBase_v09`: empty slot; leaves `v0` untouched.
     #[test]
     fn light_man_base_v09_boundary() {
         boundary_mapped(
-            old_light_v09,
             new_light_v09,
             16,
             &|c, seed| {
@@ -2393,17 +2171,11 @@ mod tests {
         );
     }
 
-    simple_leaf!(
-        old_light_v13,
-        new_light_v13,
-        f_00394c50__generated,
-        a_light_man_base_v13
-    );
+    simple_leaf!(new_light_v13, a_light_man_base_v13);
     /// `LightManBase_v13`: empty slot; leaves `v0` untouched.
     #[test]
     fn light_man_base_v13_boundary() {
         boundary_mapped(
-            old_light_v13,
             new_light_v13,
             16,
             &|c, seed| {
@@ -2414,17 +2186,11 @@ mod tests {
         );
     }
 
-    simple_leaf!(
-        old_light_v14,
-        new_light_v14,
-        f_00394c58__generated,
-        a_light_man_base_v14
-    );
+    simple_leaf!(new_light_v14, a_light_man_base_v14);
     /// `LightManBase_v14`: empty slot; leaves `v0` untouched.
     #[test]
     fn light_man_base_v14_boundary() {
         boundary_mapped(
-            old_light_v14,
             new_light_v14,
             16,
             &|c, seed| {
@@ -2435,17 +2201,11 @@ mod tests {
         );
     }
 
-    simple_leaf!(
-        old_light_v15,
-        new_light_v15,
-        f_00394c60__generated,
-        a_light_man_base_v15
-    );
+    simple_leaf!(new_light_v15, a_light_man_base_v15);
     /// `LightManBase_v15`: empty slot; leaves `v0` untouched.
     #[test]
     fn light_man_base_v15_boundary() {
         boundary_mapped(
-            old_light_v15,
             new_light_v15,
             16,
             &|c, seed| {
@@ -2456,10 +2216,6 @@ mod tests {
         );
     }
 
-    fn old_mem_v26(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d37b8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
     fn new_mem_v26(c: &mut Cpu) {
         a_mem_card_base_v26(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2468,7 +2224,6 @@ mod tests {
     #[test]
     fn mem_card_base_v26_boundary() {
         boundary_mapped(
-            old_mem_v26,
             new_mem_v26,
             16,
             &|c, seed| {
@@ -2479,10 +2234,6 @@ mod tests {
         );
     }
 
-    fn old_mem_v27(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d37c0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
     fn new_mem_v27(c: &mut Cpu) {
         a_mem_card_base_v27(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2491,7 +2242,6 @@ mod tests {
     #[test]
     fn mem_card_base_v27_boundary() {
         boundary_mapped(
-            old_mem_v27,
             new_mem_v27,
             16,
             &|c, seed| {
@@ -2502,10 +2252,6 @@ mod tests {
         );
     }
 
-    fn old_mem_v28(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d37c8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
     fn new_mem_v28(c: &mut Cpu) {
         a_mem_card_base_v28(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2514,7 +2260,6 @@ mod tests {
     #[test]
     fn mem_card_base_v28_boundary() {
         boundary_mapped(
-            old_mem_v28,
             new_mem_v28,
             16,
             &|c, seed| {
@@ -2525,10 +2270,6 @@ mod tests {
         );
     }
 
-    fn old_mem_v74(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d37d0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
     fn new_mem_v74(c: &mut Cpu) {
         a_mem_card_base_v74(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2537,7 +2278,6 @@ mod tests {
     #[test]
     fn mem_card_base_v74_boundary() {
         boundary_mapped(
-            old_mem_v74,
             new_mem_v74,
             16,
             &|c, seed| {
@@ -2595,11 +2335,6 @@ mod tests {
         c.pc = ENTRY_FMODF;
     }
 
-    fn old_fmodf(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040d8d0__generated(c);
-        c.bus.write32(RESULT32, c.f[0]);
-    }
-
     fn new_fmodf(c: &mut Cpu) {
         a_fmodf(c);
         c.bus.write32(RESULT32, c.f[0]);
@@ -2615,7 +2350,6 @@ mod tests {
     #[test]
     fn fmodf_boundary() {
         boundary_mapped(
-            old_fmodf,
             new_fmodf,
             256,
             &|c, seed| fmod_fixture(c, seed),
@@ -2650,11 +2384,6 @@ mod tests {
         c.pc = ENTRY_MATHERR;
     }
 
-    fn old_matherr(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040f878__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_matherr(c: &mut Cpu) {
         a_matherr(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2666,7 +2395,6 @@ mod tests {
     #[test]
     fn matherr_boundary() {
         boundary_mapped(
-            old_matherr,
             new_matherr,
             40,
             &|c, seed| matherr_fixture(c, seed),
@@ -2710,11 +2438,6 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64;
     }
 
-    fn old_scalbnf(c: &mut Cpu) {
-        ssx3_ee::s15::f_0040f9f8__generated(c);
-        c.bus.write32(RESULT32, c.f[0]);
-    }
-
     fn new_scalbnf(c: &mut Cpu) {
         a_scalbnf(c);
         c.bus.write32(RESULT32, c.f[0]);
@@ -2729,7 +2452,6 @@ mod tests {
     #[test]
     fn scalbnf_boundary() {
         boundary_mapped(
-            old_scalbnf,
             new_scalbnf,
             104,
             &|c, seed| scalbn_fixture(c, seed),
@@ -2774,11 +2496,6 @@ mod tests {
         c.pc = ENTRY_ADD_FDES;
     }
 
-    fn old_add_fdes(c: &mut Cpu) {
-        ssx3_ee::s15::f_00413f80__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_add_fdes(c: &mut Cpu) {
         a_add_fdes(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2792,7 +2509,6 @@ mod tests {
     #[test]
     fn add_fdes_boundary() {
         boundary_mapped(
-            old_add_fdes,
             new_add_fdes,
             64,
             &|c, seed| add_fdes_fixture(c, seed),
@@ -2853,11 +2569,6 @@ mod tests {
         }
     }
 
-    fn old_cie(c: &mut Cpu) {
-        ssx3_ee::s15::f_00414230__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_cie(c: &mut Cpu) {
         a_extract_cie_info(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2871,13 +2582,6 @@ mod tests {
     /// four augmentation cases plus both `strcmp` short-circuit results.
     #[test]
     fn extract_cie_info_boundary() {
-        boundary_mapped(
-            old_cie,
-            new_cie,
-            32,
-            &|c, seed| cie_fixture(c, seed),
-            cie_map,
-            &[],
-        );
+        boundary_mapped(new_cie, 32, &|c, seed| cie_fixture(c, seed), cie_map, &[]);
     }
 }

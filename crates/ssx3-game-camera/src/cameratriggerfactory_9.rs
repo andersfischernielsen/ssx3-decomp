@@ -667,7 +667,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -735,18 +735,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_get_view(c: &mut Cpu) {
-        ssx3_ee::s02::f_00173e40__generated(c);
-        store_v0(c);
-    }
-
     fn typed_get_view(c: &mut Cpu) {
         a_bounded_camera_algorithm_base_get_view(c);
-        store_v0(c);
-    }
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s02::f_001741d8__generated(c);
         store_v0(c);
     }
 
@@ -755,15 +745,8 @@ mod tests {
         store_v0(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1038,7 +1021,6 @@ mod tests {
     #[test]
     fn bounded_camera_algorithm_base_update_boundary() {
         run(
-            ssx3_ee::s02::f_001736e0__generated,
             a_bounded_camera_algorithm_base_update,
             ENTRY_UPDATE,
             SEEDS,
@@ -1078,13 +1060,9 @@ mod tests {
     /// the fixture journal). Branches reached: none. Unreached: none.
     #[test]
     fn bounded_camera_algorithm_base_get_view_boundary() {
-        run(
-            old_get_view,
-            typed_get_view,
-            ENTRY_GET_VIEW,
-            SEEDS,
-            &|c, r, seed| get_view_fixture(c, r, seed),
-        );
+        run(typed_get_view, ENTRY_GET_VIEW, SEEDS, &|c, r, seed| {
+            get_view_fixture(c, r, seed)
+        });
     }
 
     /// The destructor fixture: a garbage object and flags with bit 0 clear and set.
@@ -1102,7 +1080,7 @@ mod tests {
     /// reached: none. Unreached: none.
     #[test]
     fn bounded_camera_algorithm_dtor_boundary() {
-        run(old_dtor, typed_dtor, ENTRY_DTOR, SEEDS, &|c, r, seed| {
+        run(typed_dtor, ENTRY_DTOR, SEEDS, &|c, r, seed| {
             dtor_fixture(c, r, seed)
         });
     }

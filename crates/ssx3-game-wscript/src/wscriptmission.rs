@@ -595,15 +595,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -691,7 +684,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -808,37 +801,25 @@ mod tests {
     /// data), a count above 9 (the old body reads its own uninitialised frame there).
     #[test]
     fn refresh_trick_list_boundary() {
-        run(
-            ssx3_ee::s02::f_00183de0__generated,
-            a_refresh_trick_list,
-            0x0018_3de0,
-            SEEDS,
-            &|c, r, seed| {
-                let slot = pick(r, &[0, 1, 2, 3, 4, 5, 6, 9, 9, 4, 10, 12, 0xff, 0x80, 3, 1]);
-                world(c, r, slot, 0, seed % 11 != 0);
-                put32(c, COUNT, seed % 10);
-                put32(c, NAMED_NULLABLE, 0);
-            },
-        );
+        run(a_refresh_trick_list, 0x0018_3de0, SEEDS, &|c, r, seed| {
+            let slot = pick(r, &[0, 1, 2, 3, 4, 5, 6, 9, 9, 4, 10, 12, 0xff, 0x80, 3, 1]);
+            world(c, r, slot, 0, seed % 11 != 0);
+            put32(c, COUNT, seed % 10);
+            put32(c, NAMED_NULLABLE, 0);
+        });
     }
 
     /// The category and trick slots (the trick negative too), a table of random entries, and
     /// each of the two texts present or missing.
     #[test]
     fn update_cost_boundary() {
-        run(
-            ssx3_ee::s02::f_00184520__generated,
-            a_update_cost,
-            0x0018_4520,
-            SEEDS,
-            &|c, r, _| {
-                let category = r.next_u32() % 16;
-                let trick = (r.next_u32() % 81).wrapping_sub(40);
-                world(c, r, category, trick, true);
-                put32(c, COUNT, 3);
-                put32(c, NAMED_NULLABLE, 1);
-            },
-        );
+        run(a_update_cost, 0x0018_4520, SEEDS, &|c, r, _| {
+            let category = r.next_u32() % 16;
+            let trick = (r.next_u32() % 81).wrapping_sub(40);
+            world(c, r, category, trick, true);
+            put32(c, COUNT, 3);
+            put32(c, NAMED_NULLABLE, 1);
+        });
     }
 
     // --- Unwinding callees: a second set of answers, by call number (child process). ------------
@@ -921,60 +902,55 @@ mod tests {
     #[test]
     fn refresh_trick_list_unwinds() {
         fakes::in_child(module_path!(), "refresh_trick_list_unwinds", || {
-            fakes::boundary_unwinding(
-                ssx3_ee::s02::f_00183de0__generated,
-                a_refresh_trick_list,
-                240,
-                &|c, seed| {
-                    let mut r = fakes::machine(c, seed, 0x18_3de0, 100);
-                    trick_callees();
-                    c.pc = 0x0018_3de0;
-                    let (this, menu, rider) = (DATA + 0x8_6000, DATA + 0x8_6400, DATA + 0x8_6800);
-                    c.g[A0][0] = this as u64;
-                    fill(c, &mut r, this, 0x40);
-                    c.bus.write8(this + THIS_PLAYER, (seed % 4) as u8);
-                    put32(c, this + THIS_MAIN_MENU, menu);
-                    put32(c, menu + MENU_RIDER, if seed % 5 != 0 { rider } else { 0 });
-                    let slots: [u8; 13] = [0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
-                    c.bus
-                        .write8(rider + RIDER_SLOT, slots[(seed % 13) as usize]);
-                    const ARMS: [u32; 7] = [
-                        ARM_C1, ARM_C3, ARM_C0, ARM_C0_C1, ARM_C3_C2, ARM_C2, ARM_NONE,
-                    ];
-                    let table = if seed < 120 {
-                        std::array::from_fn(|slot| ARMS[slot % 7])
-                    } else {
-                        GAME_ARMS
-                    };
-                    for (slot, arm) in table.into_iter().enumerate() {
-                        put32(c, SLOT_JUMP_TABLE + 4 * slot as u32, arm);
-                    }
-                    for i in 0..24u32 {
-                        let widget = WIDGET_OBJECTS + 0x200 * i;
-                        fill(c, &mut r, widget, 0x80);
-                        put32(c, widget + OBJ_VTABLE, WIDGET_VTABLE);
-                    }
-                    for (i, off) in [0x40u32, 0x48, 0xa0, 0xa8].into_iter().enumerate() {
-                        c.bus.write16(WIDGET_VTABLE + off, 0);
-                        put32(c, WIDGET_VTABLE + off + 4, fakes::FAKE + 0x10 * i as u32);
-                    }
-                    fill(c, &mut r, TRICKS, 0x40);
-                    let pick = |r: &mut Rng, s: u32| match s % 3 {
-                        0 => u32::MAX,
-                        1 => 0,
-                        _ => r.next_u32(),
-                    };
-                    for calls in [WIDGET_CALLS, SHOWN_CALLS, OWNED_CALLS] {
-                        put32(c, calls, 0);
-                    }
-                    for (bits, round) in [(WIDGETS, 2), (SHOWN_BITS, 3), (OWNED_BITS, 5)] {
-                        let v = pick(&mut r, seed / round);
-                        put32(c, bits, v);
-                    }
-                    put32(c, TRICK_COUNT, r.next_u32() % 10);
-                    put32(c, CURRENT_TRICK, r.next_u32());
-                },
-            );
+            fakes::boundary_unwinding(a_refresh_trick_list, 240, &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x18_3de0, 100);
+                trick_callees();
+                c.pc = 0x0018_3de0;
+                let (this, menu, rider) = (DATA + 0x8_6000, DATA + 0x8_6400, DATA + 0x8_6800);
+                c.g[A0][0] = this as u64;
+                fill(c, &mut r, this, 0x40);
+                c.bus.write8(this + THIS_PLAYER, (seed % 4) as u8);
+                put32(c, this + THIS_MAIN_MENU, menu);
+                put32(c, menu + MENU_RIDER, if seed % 5 != 0 { rider } else { 0 });
+                let slots: [u8; 13] = [0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12];
+                c.bus
+                    .write8(rider + RIDER_SLOT, slots[(seed % 13) as usize]);
+                const ARMS: [u32; 7] = [
+                    ARM_C1, ARM_C3, ARM_C0, ARM_C0_C1, ARM_C3_C2, ARM_C2, ARM_NONE,
+                ];
+                let table = if seed < 120 {
+                    std::array::from_fn(|slot| ARMS[slot % 7])
+                } else {
+                    GAME_ARMS
+                };
+                for (slot, arm) in table.into_iter().enumerate() {
+                    put32(c, SLOT_JUMP_TABLE + 4 * slot as u32, arm);
+                }
+                for i in 0..24u32 {
+                    let widget = WIDGET_OBJECTS + 0x200 * i;
+                    fill(c, &mut r, widget, 0x80);
+                    put32(c, widget + OBJ_VTABLE, WIDGET_VTABLE);
+                }
+                for (i, off) in [0x40u32, 0x48, 0xa0, 0xa8].into_iter().enumerate() {
+                    c.bus.write16(WIDGET_VTABLE + off, 0);
+                    put32(c, WIDGET_VTABLE + off + 4, fakes::FAKE + 0x10 * i as u32);
+                }
+                fill(c, &mut r, TRICKS, 0x40);
+                let pick = |r: &mut Rng, s: u32| match s % 3 {
+                    0 => u32::MAX,
+                    1 => 0,
+                    _ => r.next_u32(),
+                };
+                for calls in [WIDGET_CALLS, SHOWN_CALLS, OWNED_CALLS] {
+                    put32(c, calls, 0);
+                }
+                for (bits, round) in [(WIDGETS, 2), (SHOWN_BITS, 3), (OWNED_BITS, 5)] {
+                    let v = pick(&mut r, seed / round);
+                    put32(c, bits, v);
+                }
+                put32(c, TRICK_COUNT, r.next_u32() % 10);
+                put32(c, CURRENT_TRICK, r.next_u32());
+            });
         });
     }
 }

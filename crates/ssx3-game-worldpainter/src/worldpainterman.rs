@@ -600,7 +600,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
     use ssx3_game_base::world::World;
@@ -656,7 +655,7 @@ mod tests {
         ($name:ident, $target:expr, $bit:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let unwind = c.bus.read32(CFG_UNWIND) & $bit != 0;
                 fakes::fake_call(c, $target);
@@ -707,11 +706,7 @@ mod tests {
     /// `operator new(size, tag, flags, d)`: answers the configured whole pointer lane.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_NEW != 0;
         fakes::fake_call(c, 0x0031_7e30);
@@ -725,11 +720,7 @@ mod tests {
     /// (into the live manager when it is typed).
     fn fake_wp_file_poll(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_wp_file_poll),
-                ssx3_ee::s08::f_002bb3f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_wp_file_poll));
         }
         let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_POLL != 0;
         let new_count = c.bus.read32(MAIL_POLL_COUNT);
@@ -746,11 +737,7 @@ mod tests {
     /// `cWorldPainterMan_DebugDrawCurrent(man)` for the wrapper boundary test.
     fn fake_debug_draw_current(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_draw_current),
-                ssx3_ee::s08::f_002bb6e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_draw_current));
         }
         let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_DRAW_CURRENT != 0;
         fakes::fake_call(c, 0x002b_b6e0);
@@ -764,11 +751,7 @@ mod tests {
     /// catches a lost lane the seven-word call log does not record.
     fn fake_debug_draw_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_draw_node),
-                ssx3_ee::s08::f_002bb928__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_draw_node));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -842,11 +825,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -855,10 +834,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -869,17 +845,11 @@ mod tests {
     // Leaf straight line: the word at this+4 is cleared; high bits of the incoming pointer are
     // returned whole in v0.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s08::f_002bb130__generated,
-        a_cworld_painter_man_ctor
-    );
+    pair!(new_ctor, a_cworld_painter_man_ctor);
 
     #[test]
     fn world_painter_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             64,
             &|c, seed| {
@@ -901,106 +871,94 @@ mod tests {
     // included); and an unwind from DebugDrawNode (leaving the state pushed).
 
     pair_void!(
-        old_debug_draw_current,
         new_debug_draw_current,
-        ssx3_ee::s08::f_002bb6e0__generated,
         a_world_painter_man_debug_draw_current
     );
 
     #[test]
     fn world_painter_man_debug_draw_current_boundary() {
-        fakes::boundary(
-            old_debug_draw_current,
-            new_debug_draw_current,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002b_b6e0, 2);
-                let gp = |off: i32| GAME_GP.wrapping_add(off as u32);
-                c.bus
-                    .write32(gp(0x13c4), if seed % 8 == 0 { 0 } else { r.next_u32() | 1 });
-                let course = r.next_u32() % 3;
-                c.bus.write32(gp(0x770), course);
-                let this = F + 0x1000;
-                let sets = F + 0x1100;
-                let base = if seed % 13 == 5 {
-                    (course * FILE_STRIDE).wrapping_neg()
-                } else {
-                    sets
-                };
-                c.bus.write32(this + 4, base);
-                let header = if seed % 17 == 3 {
-                    0xffff_fff8
-                } else {
-                    F + 0x1200
-                };
-                c.bus
-                    .write32(sets + course * FILE_STRIDE + SECTION_HEADER, header);
-                let count = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    _ => 1 + r.next_u32() % 4,
-                };
+        fakes::boundary(new_debug_draw_current, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002b_b6e0, 2);
+            let gp = |off: i32| GAME_GP.wrapping_add(off as u32);
+            c.bus
+                .write32(gp(0x13c4), if seed % 8 == 0 { 0 } else { r.next_u32() | 1 });
+            let course = r.next_u32() % 3;
+            c.bus.write32(gp(0x770), course);
+            let this = F + 0x1000;
+            let sets = F + 0x1100;
+            let base = if seed % 13 == 5 {
+                (course * FILE_STRIDE).wrapping_neg()
+            } else {
+                sets
+            };
+            c.bus.write32(this + 4, base);
+            let header = if seed % 17 == 3 {
+                0xffff_fff8
+            } else {
+                F + 0x1200
+            };
+            c.bus
+                .write32(sets + course * FILE_STRIDE + SECTION_HEADER, header);
+            let count = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                _ => 1 + r.next_u32() % 4,
+            };
+            if header != 0xffff_fff8 {
+                c.bus.write32(header + HEADER_LAYER_COUNT, count);
+            }
+            c.bus
+                .write32(gp(0x13c8), (r.next_u32() % 9).wrapping_sub(2));
+            for i in 0..5u32 {
+                let layer = F + 0x2000 + 0x100 * i;
+                let tree = F + 0x3000 + 0x100 * i;
                 if header != 0xffff_fff8 {
-                    c.bus.write32(header + HEADER_LAYER_COUNT, count);
+                    c.bus.write32(
+                        header + HEADER_LAYERS + 4 * i,
+                        if r.next_u32() % 8 == 0 { 0 } else { layer },
+                    );
                 }
                 c.bus
-                    .write32(gp(0x13c8), (r.next_u32() % 9).wrapping_sub(2));
-                for i in 0..5u32 {
-                    let layer = F + 0x2000 + 0x100 * i;
-                    let tree = F + 0x3000 + 0x100 * i;
-                    if header != 0xffff_fff8 {
-                        c.bus.write32(
-                            header + HEADER_LAYERS + 4 * i,
-                            if r.next_u32() % 8 == 0 { 0 } else { layer },
-                        );
-                    }
-                    c.bus
-                        .write32(layer, if r.next_u32() % 8 == 0 { 0 } else { tree });
-                    let scale = 0.5 + (r.next_u32() % 8) as f32 * 0.5;
-                    c.bus.write32(tree + TREE_SCALE, scale.to_bits());
-                    c.bus.write32(tree + TREE_MIN_X, r.f32(2000.0));
-                    c.bus.write32(tree + TREE_MIN_Y, r.f32(2000.0));
-                    c.bus.write16(tree + TREE_ROOT, (r.next_u32() % 4) as u16);
-                    c.bus.write32(tree + TREE_NODES, F + 0x5000);
-                }
-                fill(c, &mut r, F + 0x5000, 0x40);
-                let rc = F + 0x6000;
-                let top = F + 0x7000;
-                fill(c, &mut r, top, 16);
-                fill(c, &mut r, STATE_TEMPLATE, 5);
-                c.bus.write32(rc + GFX_STATE_TOP, top);
-                c.bus.write32(gp(0x2a90), rc);
-                c.bus.write32(
-                    CFG_UNWIND,
-                    if seed % 11 == 0 { UNWIND_DRAW_NODE } else { 0 },
-                );
-                c.g[A0][0] = ptr_hi(this, full64(&mut r));
-                // The manager and the course's section are typed in the game.
-                maybe_stale::<WpMan>(c, &mut r, this);
-                if base == sets {
-                    maybe_stale::<WpSection>(c, &mut r, sets + course * FILE_STRIDE);
-                }
-            },
-        );
+                    .write32(layer, if r.next_u32() % 8 == 0 { 0 } else { tree });
+                let scale = 0.5 + (r.next_u32() % 8) as f32 * 0.5;
+                c.bus.write32(tree + TREE_SCALE, scale.to_bits());
+                c.bus.write32(tree + TREE_MIN_X, r.f32(2000.0));
+                c.bus.write32(tree + TREE_MIN_Y, r.f32(2000.0));
+                c.bus.write16(tree + TREE_ROOT, (r.next_u32() % 4) as u16);
+                c.bus.write32(tree + TREE_NODES, F + 0x5000);
+            }
+            fill(c, &mut r, F + 0x5000, 0x40);
+            let rc = F + 0x6000;
+            let top = F + 0x7000;
+            fill(c, &mut r, top, 16);
+            fill(c, &mut r, STATE_TEMPLATE, 5);
+            c.bus.write32(rc + GFX_STATE_TOP, top);
+            c.bus.write32(gp(0x2a90), rc);
+            c.bus.write32(
+                CFG_UNWIND,
+                if seed % 11 == 0 { UNWIND_DRAW_NODE } else { 0 },
+            );
+            c.g[A0][0] = ptr_hi(this, full64(&mut r));
+            // The manager and the course's section are typed in the game.
+            maybe_stale::<WpMan>(c, &mut r, this);
+            if base == sets {
+                maybe_stale::<WpSection>(c, &mut r, sets + course * FILE_STRIDE);
+            }
+        });
     }
 
     // --- cWorldPainterMan_DebugDraw (0x2bb6b8). -----------------------------------------------
     // One guest call chain: gp-0x848 -> world+0x84 -> man+0x10 -> painter+8; also an unwind from
     // DebugDrawCurrent.
 
-    pair_void!(
-        old_debug_draw,
-        new_debug_draw,
-        ssx3_ee::s08::f_002bb6b8__generated,
-        a_c_world_painter_man_debug_draw
-    );
+    pair_void!(new_debug_draw, a_c_world_painter_man_debug_draw);
 
     #[test]
     fn world_painter_man_debug_draw_boundary() {
-        fakes::boundary(old_debug_draw, new_debug_draw, 96, &|c, seed| {
+        fakes::boundary(new_debug_draw, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b6b8, 1);
             let world = F + 0x1000;
             let man = F + 0x1100;
@@ -1028,16 +986,11 @@ mod tests {
     // clear/set with high flag bits; unwinds from the file destructor, free and delete; whole
     // incoming `this` high bits forwarded to delete.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s08::f_002bb140__generated,
-        a_cworld_painter_man_dtor
-    );
+    pair_void!(new_dtor, a_cworld_painter_man_dtor);
 
     #[test]
     fn world_painter_man_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 160, &|c, seed| {
+        fakes::boundary(new_dtor, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b140, 4);
             let this = F + 0x1000;
             fill(c, &mut r, this, 4);
@@ -1074,16 +1027,11 @@ mod tests {
     // 0..3 (and noncanonical high bits with a nonzero low word); whole pointer return from new
     // with high bits; unwinds from destructor, free, new and constructor.
 
-    pair_void!(
-        old_alloc_files,
-        new_alloc_files,
-        ssx3_ee::s08::f_002bb1d0__generated,
-        a_cworld_painter_man_alloc_files
-    );
+    pair_void!(new_alloc_files, a_cworld_painter_man_alloc_files);
 
     #[test]
     fn world_painter_man_alloc_files_boundary() {
-        fakes::boundary(old_alloc_files, new_alloc_files, 160, &|c, seed| {
+        fakes::boundary(new_alloc_files, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b1d0, 3);
             let this = F + 0x1000;
             fill(c, &mut r, this, 4);
@@ -1130,16 +1078,11 @@ mod tests {
     // Branches: count 0 (early exit) and 1..3 polls with entry offsets; poll fake rewrites the
     // count on some seeds (the reload after each call ends the loop early); poll unwind.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s08::f_002bb2b8__generated,
-        a_cworld_painter_man_update
-    );
+    pair_void!(new_update, a_cworld_painter_man_update);
 
     #[test]
     fn world_painter_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 120, &|c, seed| {
+        fakes::boundary(new_update, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b2b8, 3);
             let this = F + 0x1000;
             fill(c, &mut r, this, 4);
@@ -1168,16 +1111,11 @@ mod tests {
     // Branches: index 0..7 and negative low words, noncanonical high index bits, zero/full/random
     // whole argument lane forwarded as a1 (and a2, matching the generated call), begin-load unwind.
 
-    pair_void!(
-        old_load_file,
-        new_load_file,
-        ssx3_ee::s08::f_002bb318__generated,
-        a_cworld_painter_man_load_file
-    );
+    pair_void!(new_load_file, a_cworld_painter_man_load_file);
 
     #[test]
     fn world_painter_man_load_file_boundary() {
-        fakes::boundary(old_load_file, new_load_file, 120, &|c, seed| {
+        fakes::boundary(new_load_file, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b318, 2);
             let this = F + 0x1000;
             fill(c, &mut r, this, 4);
@@ -1205,16 +1143,11 @@ mod tests {
     // Branches: index 0..7 and negative low words, noncanonical high index bits, zero/full/random
     // whole argument lane forwarded as a2 (and index as a1), set-data unwind.
 
-    pair_void!(
-        old_set_file_data,
-        new_set_file_data,
-        ssx3_ee::s08::f_002bb348__generated,
-        a_cworld_painter_man_set_file_data
-    );
+    pair_void!(new_set_file_data, a_cworld_painter_man_set_file_data);
 
     #[test]
     fn world_painter_man_set_file_data_boundary() {
-        fakes::boundary(old_set_file_data, new_set_file_data, 120, &|c, seed| {
+        fakes::boundary(new_set_file_data, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x002b_b348, 2);
             let this = F + 0x1000;
             fill(c, &mut r, this, 4);
@@ -1241,17 +1174,11 @@ mod tests {
     // --- cWorldPainterMan_DebugPrintf (0x2bbbf8). ---------------------------------------------
     // Leaf: the varargs spill is confined to the old stack frame; whole first lane returned.
 
-    pair!(
-        old_debug_printf,
-        new_debug_printf,
-        ssx3_ee::s08::f_002bbbf8__generated,
-        a_c_world_painter_man_debug_printf
-    );
+    pair!(new_debug_printf, a_c_world_painter_man_debug_printf);
 
     #[test]
     fn world_painter_man_debug_printf_boundary() {
         fakes::boundary_mapped(
-            old_debug_printf,
             new_debug_printf,
             64,
             &|c, seed| {

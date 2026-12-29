@@ -1612,30 +1612,17 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`;
     /// on odd seeds the engine is then adopted with stale guest bytes under it.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_with(old, typed, entry, seeds, true, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_with(typed, entry, seeds, true, fix);
     }
 
     /// [`run`] with the engine left in guest RAM: for the functions that read no engine field
     /// but read or write raw through hash pointers of the fakes, which can land in the engine.
-    fn run_raw(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_with(old, typed, entry, seeds, false, fix);
+    fn run_raw(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_with(typed, entry, seeds, false, fix);
     }
 
     fn run_with(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1643,7 +1630,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1760,7 +1746,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1930,10 +1916,8 @@ mod tests {
     /// 0xffff: no payload (too small) and a payload.
     #[test]
     fn inseq_channel_get_block_payload_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002742e0__generated);
         store_v0!(t, a_inseq_channel_get_block_payload);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -1958,66 +1942,42 @@ mod tests {
     /// A random engine; the caller's `a1..a3` (random) must reach both calls.
     #[test]
     fn stop_lists_boundary() {
-        run(
-            ssx3_ee::s07::f_002789e0__generated,
-            a_stop_lists,
-            0x0027_89e0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_stop_lists, 0x0027_89e0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The section lookup answers an index of 0, 3, 17, 49 or 50 (`key`, `value` and `a3` random
     /// and handed to the lookup); the value lands in that locator slot.
     #[test]
     fn set_locator_table_boundary() {
-        run(
-            ssx3_ee::s07::f_00278a10__generated,
-            a_set_locator_table,
-            0x0027_8a10,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 3, 17, 49, 50]);
-                ans(c, FIND_LOGICAL_SECTION, index);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_set_locator_table, 0x0027_8a10, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 3, 17, 49, 50]);
+            ans(c, FIND_LOGICAL_SECTION, index);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// As the setter: the slot is zeroed.
     #[test]
     fn clear_locator_table_boundary() {
-        run(
-            ssx3_ee::s07::f_00278a58__generated,
-            a_clear_locator_table,
-            0x0027_8a58,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 3, 17, 49, 50]);
-                ans(c, FIND_LOGICAL_SECTION, index);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_clear_locator_table, 0x0027_8a58, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 3, 17, 49, 50]);
+            ans(c, FIND_LOGICAL_SECTION, index);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// A random engine; the three stops with the caller's `a1..a3`.
     #[test]
     fn stop_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00278a98__generated,
-            a_stop_all,
-            0x0027_8a98,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_stop_all, 0x0027_8a98, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The tick answers 0 (nothing more), 1 or a pointer; the listener's slot-4 call (a vtable
@@ -2025,9 +1985,8 @@ mod tests {
     /// runs or not; the process in the sequence is a hash pointer whose word is read.
     #[test]
     fn v06_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00278ad0__generated);
         store_v0!(t, a_v06);
-        run(o, t, 0x0027_8ad0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_8ad0, SEEDS, &|c, r, _| {
             engine(c, r);
             let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0x7ffc]);
             c.bus.write16(VT + SLOT_VIEW_CMD_DELTA, delta as u16);
@@ -2044,28 +2003,21 @@ mod tests {
     /// decrement, or not), a buffer or none (freed or not); `a1..a3` random.
     #[test]
     fn unload_world_scripts_boundary() {
-        run(
-            ssx3_ee::s07::f_00278cd8__generated,
-            a_unload_world_scripts,
-            0x0027_8cd8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let file = pick(r, &[0, 0x0080_0100]);
-                put32(c, ENGINE + E_LOAD_FILE, file);
-                let buffer = pick(r, &[0, 0x0080_0200]);
-                put32(c, ENGINE + E_LOAD_BUF, buffer);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_unload_world_scripts, 0x0027_8cd8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let file = pick(r, &[0, 0x0080_0100]);
+            put32(c, ENGINE + E_LOAD_FILE, file);
+            let buffer = pick(r, &[0, 0x0080_0200]);
+            put32(c, ENGINE + E_LOAD_BUF, buffer);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// A pending file (false at once) or none; bank slot 1 loaded (0, 1) or a pointer.
     #[test]
     fn is_load_done_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00278d58__generated);
         store_v0!(t, a_is_load_done);
-        run(o, t, 0x0027_8d58, SEEDS, &|c, r, _| {
+        run(t, 0x0027_8d58, SEEDS, &|c, r, _| {
             engine(c, r);
             let file = pick(r, &[0, 0, 0x0080_0100]);
             put32(c, ENGINE + E_LOAD_FILE, file);
@@ -2078,9 +2030,8 @@ mod tests {
     /// Script mode off (true), or a list index 0, 1, 3 with the list answering 0, 1 or a pointer.
     #[test]
     fn is_active_list_skippable_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00278da0__generated);
         store_v0!(t, a_is_active_list_skippable);
-        run(o, t, 0x0027_8da0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_8da0, SEEDS, &|c, r, _| {
             engine(c, r);
             let answer = pick(r, &[0, 1, HASHV]);
             ans(c, IS_CURRENT_SKIPPABLE, answer);
@@ -2091,50 +2042,32 @@ mod tests {
     /// Lists 0 to 3; `cmd` and `arg` random (`arg` in `a3` too).
     #[test]
     fn list_add_boundary() {
-        run(
-            ssx3_ee::s07::f_00278e20__generated,
-            a_list_add,
-            0x0027_8e20,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3]);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_list_add, 0x0027_8e20, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3]);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// Lists 0 to 3; six random argument words (the registers move down one; `t1`..`t3` are
     /// not compared by the oracle, `a3` is the old `t0`).
     #[test]
     fn list_add_choice_boundary() {
-        run(
-            ssx3_ee::s07::f_00278e50__generated,
-            a_list_add_choice,
-            0x0027_8e50,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3]);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_list_add_choice, 0x0027_8e50, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3]);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// Lists 0 to 3; six random argument words (as for the choice).
     #[test]
     fn list_add_movie_boundary() {
-        run(
-            ssx3_ee::s07::f_00278e90__generated,
-            a_list_add_movie,
-            0x0027_8e90,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3]);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_list_add_movie, 0x0027_8e90, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3]);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// A movie list with a count of -1, 0, 1, 3 or 5 and records (keys: the id, another, a
@@ -2142,36 +2075,29 @@ mod tests {
     /// `ListAddMovie` with the index in `a2`.
     #[test]
     fn list_add_movie_by_id_boundary() {
-        run(
-            ssx3_ee::s07::f_00278ed0__generated,
-            a_list_add_movie_by_id,
-            0x0027_8ed0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                put32(c, ENGINE + E_MOVIES_HDR, MOVIES_HDR);
-                put32(c, ENGINE + E_MOVIES, MOVIES);
-                let count = pick(r, &[0xffff_ffff, 0, 1, 3, 5]);
-                put32(c, MOVIES_HDR, count);
-                let id = pick(r, &[5, 0x77, 0xffff_ffff]);
-                for e in 0..6 {
-                    let any = r.next_u32();
-                    let key = pick(r, &[id, any, 0x1234]);
-                    put32(c, MOVIES + MOVIE_SIZE * e + MOVIE_KEY, key);
-                }
-                let a1 = r.next_u32();
-                args8(c, r, &[ENGINE, a1, id]);
-            },
-        );
+        run(a_list_add_movie_by_id, 0x0027_8ed0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            put32(c, ENGINE + E_MOVIES_HDR, MOVIES_HDR);
+            put32(c, ENGINE + E_MOVIES, MOVIES);
+            let count = pick(r, &[0xffff_ffff, 0, 1, 3, 5]);
+            put32(c, MOVIES_HDR, count);
+            let id = pick(r, &[5, 0x77, 0xffff_ffff]);
+            for e in 0..6 {
+                let any = r.next_u32();
+                let key = pick(r, &[id, any, 0x1234]);
+                put32(c, MOVIES + MOVIE_SIZE * e + MOVIE_KEY, key);
+            }
+            let a1 = r.next_u32();
+            args8(c, r, &[ENGINE, a1, id]);
+        });
     }
 
     /// Lists 0 to 3; the start finishing at once (3), 0, 1 or answering a pointer (script mode
     /// goes off, the surface mode too).
     #[test]
     fn list_start_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00278f68__generated);
         store_v0!(t, a_list_start);
-        run(o, t, 0x0027_8f68, SEEDS, &|c, r, _| {
+        run(t, 0x0027_8f68, SEEDS, &|c, r, _| {
             engine(c, r);
             let state = pick(r, &[3, 3, 0, 1, HASHV]);
             ans(c, LIST_START, state);
@@ -2183,9 +2109,8 @@ mod tests {
     /// Lists 0 to 3; `paused` 0, 1 or random (passed in `a1` and `a2`).
     #[test]
     fn list_set_paused_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279040__generated);
         store_v0!(t, a_list_set_paused);
-        run(o, t, 0x0027_9040, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9040, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 2, 3]);
             let any = r.next_u32();
@@ -2197,40 +2122,27 @@ mod tests {
     /// Lists 0 to 3; `arg` random (in `a1` and `a3` as well for the old call).
     #[test]
     fn list_skip_boundary() {
-        run(
-            ssx3_ee::s07::f_00279070__generated,
-            a_list_skip,
-            0x0027_9070,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = pick(r, &[0, 1, 2, 3]);
-                args8(c, r, &[ENGINE, index]);
-            },
-        );
+        run(a_list_skip, 0x0027_9070, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = pick(r, &[0, 1, 2, 3]);
+            args8(c, r, &[ENGINE, index]);
+        });
     }
 
     /// A random engine; lists 0 and 1.
     #[test]
     fn stop_main_lists_boundary() {
-        run(
-            ssx3_ee::s07::f_002790f8__generated,
-            a_stop_main_lists,
-            0x0027_90f8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_stop_main_lists, 0x0027_90f8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// Lists 0 to 3; `entry` random (in `a1` and `a2`).
     #[test]
     fn list_get_entry_type_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279148__generated);
         store_v0!(t, a_list_get_entry_type);
-        run(o, t, 0x0027_9148, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9148, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 2, 3]);
             args8(c, r, &[ENGINE, index]);
@@ -2240,9 +2152,8 @@ mod tests {
     /// Lists 0 to 3.
     #[test]
     fn list_get_state_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002791d8__generated);
         store_v0!(t, a_list_get_state);
-        run(o, t, 0x0027_91d8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_91d8, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 2, 3]);
             args8(c, r, &[ENGINE, index]);
@@ -2257,13 +2168,9 @@ mod tests {
     /// (counted down when positive).
     #[test]
     fn update_boundary() {
-        run(
-            ssx3_ee::s07::f_00278720__generated,
-            a_update,
-            0x0027_8720,
-            SEEDS,
-            &|c, r, _| update_fixture(c, r),
-        );
+        run(a_update, 0x0027_8720, SEEDS, &|c, r, _| {
+            update_fixture(c, r)
+        });
     }
 
     /// The same with an event due in one of the two loops over the script lists, delivered there or,
@@ -2273,7 +2180,7 @@ mod tests {
         use crate::difftest::events::{driven, schedule, take_resumes};
         driven!(generated, ssx3_ee::s07::f_00278720__generated);
         take_resumes();
-        run(generated, a_update, 0x0027_8720, SEEDS, &|c, r, seed| {
+        run(a_update, 0x0027_8720, SEEDS, &|c, r, seed| {
             update_fixture(c, r);
             let gp = c.g[GP];
             schedule(c, r, seed, 0x0027_8720);
@@ -2282,15 +2189,6 @@ mod tests {
                 c.next_event = c.cycles + [0, 20, 40, 60][(seed / 3 % 4) as usize];
             }
         });
-        // The old side's resumes: a replay runs the typed side alone.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let heads: Vec<u32> = take_resumes().into_keys().collect();
-        assert!(
-            heads.starts_with(&[0x0027_8750, 0x0027_8778]),
-            "resumed at {heads:x?}"
-        );
     }
 
     fn update_fixture(c: &mut Cpu, r: &mut Rng) {
@@ -2322,9 +2220,8 @@ mod tests {
     /// Lists 0 to 3 (the scaled index goes in `a1`), `a2`/`a3` random.
     #[test]
     fn list_get_play_status_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279220__generated);
         store_v0!(t, a_list_get_play_status);
-        run(o, t, 0x0027_9220, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9220, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 2, 3]);
             args8(c, r, &[ENGINE, index]);
@@ -2334,9 +2231,8 @@ mod tests {
     /// As the play status: lists 0 to 3.
     #[test]
     fn list_count_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279248__generated);
         store_v0!(t, a_list_count);
-        run(o, t, 0x0027_9248, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9248, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 2, 3]);
             args8(c, r, &[ENGINE, index]);
@@ -2346,9 +2242,8 @@ mod tests {
     /// The active list 0, 1, 3 (the list's field) or 2 (off: 0, no call).
     #[test]
     fn get_active_list_field_b0_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279298__generated);
         store_v0!(t, a_get_active_list_field_b0);
-        run(o, t, 0x0027_9298, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9298, SEEDS, &|c, r, _| {
             engine(c, r);
             args8(c, r, &[ENGINE]);
         });
@@ -2358,9 +2253,8 @@ mod tests {
     /// on), the engine in `a2`.
     #[test]
     fn is_playing_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279370__generated);
         store_v0!(t, a_is_playing_script);
-        run(o, t, 0x0027_9370, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9370, SEEDS, &|c, r, _| {
             engine(c, r);
             args8(c, r, &[ENGINE]);
         });
@@ -2369,25 +2263,18 @@ mod tests {
     /// A random engine; both auxiliary lists stopped with the caller's `a2`/`a3`.
     #[test]
     fn stop_aux_lists_boundary() {
-        run(
-            ssx3_ee::s07::f_00279488__generated,
-            a_stop_aux_lists,
-            0x0027_9488,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_stop_aux_lists, 0x0027_9488, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// Nothing chosen (-1) or a script record (a hash pointer); the start failing (-1), answering
     /// 0, 5 or a pointer (the node goes back to the free list only when it failed).
     #[test]
     fn spawn_chosen_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00279528__generated);
         store_v0!(t, a_spawn_chosen_script);
-        run_raw(o, t, 0x0027_9528, SEEDS, &|c, r, _| {
+        run_raw(t, 0x0027_9528, SEEDS, &|c, r, _| {
             engine(c, r);
             let chosen = pick(r, &[0, HASHV, HASHV]);
             ans(c, CHOOSE_SCRIPT, chosen);
@@ -2402,9 +2289,8 @@ mod tests {
     /// pointer.
     #[test]
     fn spawn_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002795d0__generated);
         store_v0!(t, a_spawn_script);
-        run_raw(o, t, 0x0027_95d0, SEEDS, &|c, r, _| {
+        run_raw(t, 0x0027_95d0, SEEDS, &|c, r, _| {
             engine(c, r);
             let limit = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
             put32(c, RIDERS + R_LIMIT, limit);
@@ -2419,24 +2305,17 @@ mod tests {
     /// Random process and instance pointers (hash pointers); the instance's field is written.
     #[test]
     fn play_script_instance_boundary() {
-        run_raw(
-            ssx3_ee::s07::f_00279720__generated,
-            a_play_script_instance,
-            0x0027_9720,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run_raw(a_play_script_instance, 0x0027_9720, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// Nothing chosen (-1) or a record (its first word).
     #[test]
     fn find_script_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002797a0__generated);
         store_v0!(t, a_find_script_index);
-        run_raw(o, t, 0x0027_97a0, SEEDS, &|c, r, _| {
+        run_raw(t, 0x0027_97a0, SEEDS, &|c, r, _| {
             engine(c, r);
             let chosen = pick(r, &[0, HASHV]);
             ans(c, CHOOSE_SCRIPT, chosen);
@@ -2448,9 +2327,8 @@ mod tests {
     /// a hash pointer; the result 1.
     #[test]
     fn load_script_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002797c8__generated);
         store_v0!(t, a_load_script_bank);
-        run(o, t, 0x0027_97c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_97c8, SEEDS, &|c, r, _| {
             engine(c, r);
             args8(c, r, &[ENGINE]);
         });
@@ -2459,57 +2337,38 @@ mod tests {
     /// The slot search answers a hash pointer; the cancel gets slot and id.
     #[test]
     fn cancel_script_bank_boundary() {
-        run(
-            ssx3_ee::s07::f_00279840__generated,
-            a_cancel_script_bank,
-            0x0027_9840,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_cancel_script_bank, 0x0027_9840, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The kinds 0 (bank list, then the unregister of its handle), 1 (animation banks), 2 (sound
     /// banks), 3, 7 and -1 (nothing).
     #[test]
     fn on_data_removed_boundary() {
-        run_raw(
-            ssx3_ee::s07::f_002799e0__generated,
-            a_on_data_removed,
-            0x0027_99e0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let kind = pick(r, &[0, 1, 2, 3, 7, 0xffff_ffff, 0, 1, 2]);
-                let (obj, a2) = (r.next_u32(), r.next_u32());
-                args8(c, r, &[ENGINE, obj, a2, kind]);
-            },
-        );
+        run_raw(a_on_data_removed, 0x0027_99e0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let kind = pick(r, &[0, 1, 2, 3, 7, 0xffff_ffff, 0, 1, 2]);
+            let (obj, a2) = (r.next_u32(), r.next_u32());
+            args8(c, r, &[ENGINE, obj, a2, kind]);
+        });
     }
 
     /// The node (`a2`) goes back to the free list.
     #[test]
     fn v12_boundary() {
-        run(
-            ssx3_ee::s07::f_00279ce0__generated,
-            a_v12,
-            0x0027_9ce0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_v12, 0x0027_9ce0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// A random section name; the lookup's answer.
     #[test]
     fn get_world_section2b_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027a688__generated);
         store_v0!(t, a_get_world_section2b);
-        run(o, t, 0x0027_a688, SEEDS, &|c, r, _| {
+        run(t, 0x0027_a688, SEEDS, &|c, r, _| {
             engine(c, r);
             args8(c, r, &[]);
         });
@@ -2519,73 +2378,48 @@ mod tests {
     /// the listener).
     #[test]
     fn on_seq_start_boundary() {
-        run(
-            ssx3_ee::s07::f_0027a6b0__generated,
-            a_on_seq_start,
-            0x0027_a6b0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_on_seq_start, 0x0027_a6b0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// As the start, with random `f12`/`f13` going through to the list.
     #[test]
     fn on_seq_advance_boundary() {
-        run(
-            ssx3_ee::s07::f_0027a720__generated,
-            a_on_seq_advance,
-            0x0027_a720,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_on_seq_advance, 0x0027_a720, SEEDS, &|c, r, _| {
+            engine(c, r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The active list 0, 1, 3 (told) or 2 (off: no call).
     #[test]
     fn on_seq_end_boundary() {
-        run(
-            ssx3_ee::s07::f_0027a798__generated,
-            a_on_seq_end,
-            0x0027_a798,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_on_seq_end, 0x0027_a798, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The active list 0, 1, 3 (list told, the listener's `a2` is the sequence) or 2 (off: only
     /// the listener, `a2` the caller's).
     #[test]
     fn on_seq_stopped_boundary() {
-        run(
-            ssx3_ee::s07::f_0027a7f0__generated,
-            a_on_seq_stopped,
-            0x0027_a7f0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args8(c, r, &[ENGINE]);
-            },
-        );
+        run(a_on_seq_stopped, 0x0027_a7f0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args8(c, r, &[ENGINE]);
+        });
     }
 
     /// The active list 0 to 3 (only 1 asks for the entry type); the entry type each of the six
     /// finish types, a near miss on either side or a pointer.
     #[test]
     fn is_finish_script_active_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027aa80__generated);
         store_v0!(t, a_is_finish_script_active);
-        run(o, t, 0x0027_aa80, SEEDS, &|c, r, _| {
+        run(t, 0x0027_aa80, SEEDS, &|c, r, _| {
             engine(c, r);
             let active = pick(r, &[0, 1, 1, 1, 1, 2, 3]);
             put32(c, ENGINE + E_ACTIVE, active);
@@ -2628,32 +2462,26 @@ mod tests {
     /// table while its flag is set.
     #[test]
     fn queue_intro_scripts_boundary() {
-        run(
-            ssx3_ee::s07::f_0027aaf8__generated,
-            a_queue_intro_scripts,
-            0x0027_aaf8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                put32(c, GAME_GP - GP_SCRIPT_ENGINE, ENGINE);
-                let name = r.next_u32();
-                put32(c, WORLD + W_SECTION_NAME, name);
-                let select = pick(r, &[0, 1, 2, 3]);
-                c.bus.write8(CHOICE_SELECT, select as u8);
-                for k in 0..4 {
-                    let at = PAIRS + 0x40 * k;
-                    let table = pick(r, &[0, at, at]);
-                    put32(c, CHOICE_TABLES + 4 * k, table);
-                    let n = pick(r, &[0, 1, 2, 3]);
-                    put_pairs(c, r, at, n);
-                }
-                let n = pick(r, &[0, 1, 3]);
-                put_pairs(c, r, CHOICE_ALT_TABLE, n);
-                let flag = pick(r, &[0, 0, 1]);
-                put32(c, CHOICE_ALT_FLAG, flag);
-                let mode = pick(r, &[0xffff_ffff, 0, 0, 0, 0, 1, 2, 3, 4]);
-                args8(c, r, &[ENGINE, mode]);
-            },
-        );
+        run(a_queue_intro_scripts, 0x0027_aaf8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            put32(c, GAME_GP - GP_SCRIPT_ENGINE, ENGINE);
+            let name = r.next_u32();
+            put32(c, WORLD + W_SECTION_NAME, name);
+            let select = pick(r, &[0, 1, 2, 3]);
+            c.bus.write8(CHOICE_SELECT, select as u8);
+            for k in 0..4 {
+                let at = PAIRS + 0x40 * k;
+                let table = pick(r, &[0, at, at]);
+                put32(c, CHOICE_TABLES + 4 * k, table);
+                let n = pick(r, &[0, 1, 2, 3]);
+                put_pairs(c, r, at, n);
+            }
+            let n = pick(r, &[0, 1, 3]);
+            put_pairs(c, r, CHOICE_ALT_TABLE, n);
+            let flag = pick(r, &[0, 0, 1]);
+            put32(c, CHOICE_ALT_FLAG, flag);
+            let mode = pick(r, &[0xffff_ffff, 0, 0, 0, 0, 1, 2, 3, 4]);
+            args8(c, r, &[ENGINE, mode]);
+        });
     }
 }

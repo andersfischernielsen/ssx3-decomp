@@ -989,7 +989,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1106,7 +1105,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1251,10 +1250,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1262,12 +1258,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1306,16 +1297,11 @@ mod tests {
     // state 4 force-off / overlay not done / finish, and forged switch-table target (jump_out);
     // idle/ready stores and SetRate; fakes unwind at varied call indices.
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s05::f_0022d8d8__generated,
-        a_section_man_update
-    );
+    pair_void!(new_update, a_section_man_update);
 
     #[test]
     fn section_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 300, &|c, seed| {
+        fakes::boundary(new_update, 300, &|c, seed| {
             let mut r = base_machine(c, seed, ENTRY_UPDATE);
             c.g[A1][0] = 0;
             c.g[A2][0] = 0;
@@ -1450,16 +1436,11 @@ mod tests {
     // 1/2/6 -> 5), out-of-range state 9, forged table target (jump_out), queued self arg with
     // high bits, and fake unwind.
 
-    pair_void!(
-        old_request_unload,
-        new_request_unload,
-        ssx3_ee::s05::f_0022d598__generated,
-        a_section_man_request_unload
-    );
+    pair_void!(new_request_unload, a_section_man_request_unload);
 
     #[test]
     fn section_man_request_unload_boundary() {
-        fakes::boundary(old_request_unload, new_request_unload, 320, &|c, seed| {
+        fakes::boundary(new_request_unload, 320, &|c, seed| {
             let mut r = base_machine(c, seed, ENTRY_REQUEST_UNLOAD);
             for state in 0..9u32 {
                 let label = match state {
@@ -1497,16 +1478,11 @@ mod tests {
     // id, present and loaded/not loaded; the returned ok word is stored and compared; fake
     // unwind.
 
-    pair_result!(
-        old_is_event_loaded,
-        new_is_event_loaded,
-        ssx3_ee::s05::f_0022d278__generated,
-        a_section_man_is_event_loaded
-    );
+    pair_result!(new_is_event_loaded, a_section_man_is_event_loaded);
 
     #[test]
     fn section_man_is_event_loaded_boundary() {
-        fakes::boundary(old_is_event_loaded, new_is_event_loaded, 200, &|c, seed| {
+        fakes::boundary(new_is_event_loaded, 200, &|c, seed| {
             let mut r = base_machine(c, seed, ENTRY_IS_EVENT_LOADED);
             let event = seed % 3;
             let rec = LOCATION_TABLE + LOCATION_STRIDE * event;
@@ -1545,61 +1521,51 @@ mod tests {
     // (state stored before the call), 2/4/8 unchanged, out-of-range 9/12/negative, forged table
     // target (jump_out), queued self/idx lanes with high bits, fake unwind.
 
-    pair_void!(
-        old_request_activate,
-        new_request_activate,
-        ssx3_ee::s05::f_0022d478__generated,
-        a_section_man_request_activate
-    );
+    pair_void!(new_request_activate, a_section_man_request_activate);
 
     #[test]
     fn section_man_request_activate_boundary() {
-        fakes::boundary(
-            old_request_activate,
-            new_request_activate,
-            200,
-            &|c, seed| {
-                let mut r = base_machine(c, seed, ENTRY_REQUEST_ACTIVATE);
-                let table = [
-                    ACTIVATE_TO_FOUR_A,
-                    ACTIVATE_TO_TWO,
-                    ACTIVATE_KEEP,
-                    ACTIVATE_TO_FOUR_C,
-                    ACTIVATE_KEEP,
-                    ACTIVATE_TO_TWO,
-                    ACTIVATE_TO_EIGHT,
-                    ACTIVATE_TO_FOUR_B,
-                    ACTIVATE_KEEP,
-                ];
-                for (i, v) in table.iter().enumerate() {
-                    put32(c, ACTIVATE_TABLE + 4 * i as u32, *v);
-                }
-                let idx = seed % 3;
-                let states = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 0xffff_ffff];
-                let state = states[(seed as usize) % states.len()];
-                if seed % 17 == 16 && state < 9 {
-                    put32(c, ACTIVATE_TABLE + 4 * state, 0x0022_d5a0);
-                }
-                let section = SECTION_TABLE + SECTION_STRIDE * idx;
-                let world = if seed % 5 == 4 {
-                    0xffff_ffff
-                } else {
-                    r.next_u32() % 40
-                };
-                put32(c, section + SECTION_WORLD, world);
-                put32(c, section + SECTION_STATE, state);
-                let this = SELF;
-                let game = FIX + 0x4000;
-                let holder = FIX + 0x4100;
-                let view = FIX + 0x4200;
-                put32(c, this + SELF_GAME, game);
-                put32(c, game + GAME_HOLDER, holder);
-                put32(c, holder, view);
-                hold_live::<World>(c, holder);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 3) | idx as u64;
-            },
-        );
+        fakes::boundary(new_request_activate, 200, &|c, seed| {
+            let mut r = base_machine(c, seed, ENTRY_REQUEST_ACTIVATE);
+            let table = [
+                ACTIVATE_TO_FOUR_A,
+                ACTIVATE_TO_TWO,
+                ACTIVATE_KEEP,
+                ACTIVATE_TO_FOUR_C,
+                ACTIVATE_KEEP,
+                ACTIVATE_TO_TWO,
+                ACTIVATE_TO_EIGHT,
+                ACTIVATE_TO_FOUR_B,
+                ACTIVATE_KEEP,
+            ];
+            for (i, v) in table.iter().enumerate() {
+                put32(c, ACTIVATE_TABLE + 4 * i as u32, *v);
+            }
+            let idx = seed % 3;
+            let states = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 0xffff_ffff];
+            let state = states[(seed as usize) % states.len()];
+            if seed % 17 == 16 && state < 9 {
+                put32(c, ACTIVATE_TABLE + 4 * state, 0x0022_d5a0);
+            }
+            let section = SECTION_TABLE + SECTION_STRIDE * idx;
+            let world = if seed % 5 == 4 {
+                0xffff_ffff
+            } else {
+                r.next_u32() % 40
+            };
+            put32(c, section + SECTION_WORLD, world);
+            put32(c, section + SECTION_STATE, state);
+            let this = SELF;
+            let game = FIX + 0x4000;
+            let holder = FIX + 0x4100;
+            let view = FIX + 0x4200;
+            put32(c, this + SELF_GAME, game);
+            put32(c, game + GAME_HOLDER, holder);
+            put32(c, holder, view);
+            hold_live::<World>(c, holder);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 3) | idx as u64;
+        });
     }
 
     // --- SectionMan_LoadEvent. -----------------------------------------------------------------
@@ -1610,16 +1576,11 @@ mod tests {
     // 0x31 and present; SelectPeakLighting/AdvanceEventSwitchSync args with self/idx/mode whole
     // lanes; fake unwind.
 
-    pair_void!(
-        old_load_event,
-        new_load_event,
-        ssx3_ee::s05::f_0022d088__generated,
-        a_section_man_load_event
-    );
+    pair_void!(new_load_event, a_section_man_load_event);
 
     #[test]
     fn section_man_load_event_boundary() {
-        fakes::boundary(old_load_event, new_load_event, 120, &|c, seed| {
+        fakes::boundary(new_load_event, 120, &|c, seed| {
             let mut r = base_machine(c, seed, ENTRY_LOAD_EVENT);
             let this = SELF;
             put32(c, this + SELF_EVENT, r.next_u32());
@@ -1665,16 +1626,11 @@ mod tests {
     // and section-loop resumable edges; all final field stores; InitNodePool call and unwind;
     // fake unwind at varied calls.
 
-    pair_void!(
-        old_init,
-        new_init,
-        ssx3_ee::s05::f_0022cd40__generated,
-        a_section_man_init
-    );
+    pair_void!(new_init, a_section_man_init);
 
     #[test]
     fn section_man_init_boundary() {
-        fakes::boundary(old_init, new_init, 60, &|c, seed| {
+        fakes::boundary(new_init, 60, &|c, seed| {
             let mut r = base_machine(c, seed, ENTRY_INIT);
             put32(c, CFG_COUNT, seed % 4);
             let this = SELF;

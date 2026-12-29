@@ -5374,7 +5374,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
 
     const DATA: u32 = 0x0148_0000;
@@ -5554,7 +5553,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -6660,16 +6659,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $setup:path $(, after $after:path)?) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, result_word(c.g[V0][0]));
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, result_word(c.g[V0][0]));
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| $setup(c, seed, $entry),

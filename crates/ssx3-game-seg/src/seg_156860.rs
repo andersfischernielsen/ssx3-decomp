@@ -323,7 +323,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -399,14 +398,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -418,10 +410,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -438,11 +427,7 @@ mod tests {
 
     fn fake_net_conn_idle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_idle),
-                ssx3_ee::s14::f_003f42a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_idle));
         }
         fakes::fake_call(c, NET_CONN_IDLE);
         maybe_unwind(c, NET_CONN_IDLE);
@@ -450,11 +435,7 @@ mod tests {
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_status),
-                ssx3_ee::s14::f_003f3cc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_status));
         }
         let selector = c.g[A0][0] as u32;
         c.bus.write64(J_STATUS_A0, c.g[A0][0]);
@@ -480,11 +461,7 @@ mod tests {
 
     fn fake_net_conn_connect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_connect),
-                ssx3_ee::s14::f_003f3c50__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_connect));
         }
         c.bus.write64(J_CONNECT_A0, c.g[A0][0]);
         fakes::fake_call(c, NET_CONN_CONNECT);
@@ -493,11 +470,7 @@ mod tests {
 
     fn fake_set_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_error),
-                ssx3_ee::s06::f_00255fe8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_error));
         }
         c.bus.write64(J_SET_ERROR_A0, c.g[A0][0]);
         c.bus.write64(J_SET_ERROR_A1, c.g[A1][0]);
@@ -510,11 +483,7 @@ mod tests {
     /// that call) and stores the status when it has a bit above its low byte.
     fn fake_get_local_addr(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_local_addr),
-                ssx3_ee::s06::f_00256038__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_local_addr));
         }
         // The trace recorded this entry before the override ran; the typed side does not call it.
         let _ = ssx3_ee_rt::prof::trace::pop_last();
@@ -543,11 +512,7 @@ mod tests {
 
     fn fake_dnas_auth_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dnas_auth_init),
-                ssx3_ee::s06::f_00256228__generated,
-            );
+            return fall_back(c, prev_cell(fake_dnas_auth_init));
         }
         c.bus.write64(J_CTOR_A0, c.g[A0][0]);
         fakes::fake_call(c, DNAAUTH_INIT);
@@ -599,17 +564,11 @@ mod tests {
     // returns 0x00481370 sign-extended into the whole v0 lane; incoming arguments and RA high bits
     // ignored. v0 and return pc compared through RESULT/RESULT_PC.
 
-    pair!(
-        old_get_version_tag,
-        new_get_version_tag,
-        ssx3_ee::s06::f_00255a10__generated,
-        a_c_comm_system_get_version_tag
-    );
+    pair!(new_get_version_tag, a_c_comm_system_get_version_tag);
 
     #[test]
     fn c_comm_system_get_version_tag_boundary() {
         fakes::boundary_mapped(
-            old_get_version_tag,
             new_get_version_tag,
             32,
             &|c, seed| {
@@ -635,17 +594,11 @@ mod tests {
     // wrap) and 0xfffffffc (-16); words cover 0, 1, 0x80000000, 0x7fffffff, 0xffffffff and
     // random; result is 0/1 in whole v0, pc through RESULT/RESULT_PC.
 
-    pair!(
-        old_has_channel,
-        new_has_channel,
-        ssx3_ee::s06::f_00255d38__generated,
-        a_c_comm_system_has_channel
-    );
+    pair!(new_has_channel, a_c_comm_system_has_channel);
 
     #[test]
     fn c_comm_system_has_channel_boundary() {
         fakes::boundary_mapped(
-            old_has_channel,
             new_has_channel,
             128,
             &|c, seed| {
@@ -687,16 +640,11 @@ mod tests {
     // return after the call with the callee's v0 (compared through RESULT/RESULT_PC). Incoming
     // a1..a3 are zero because the callee ignores them.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s06::f_002561b8__generated,
-        a_cfe_state_auth_dnas_create_ctor
-    );
+    pair!(new_ctor, a_cfe_state_auth_dnas_create_ctor);
 
     #[test]
     fn cfe_state_auth_dnas_create_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             arm_ctor();
             c.bus.write64(J_CTOR_A0, 0);
@@ -728,17 +676,12 @@ mod tests {
     // unwind check (the synthetic vtable target does not unwind) and the channel loop's back
     // edge/event check (the single slot always decrements S2 to -1 before the branch).
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s06::f_00255a20__generated,
-        a_c_comm_system_update
-    );
+    pair_void!(new_update, a_c_comm_system_update);
 
     #[test]
     fn c_comm_system_update_held_boundary() {
         let seeds = SCENARIOS * TIMERS.len() as u32;
-        fakes::boundary(old_update, new_update, seeds, &|c, seed| {
+        fakes::boundary(new_update, seeds, &|c, seed| {
             let scenario = seed % SCENARIOS;
             let timer = TIMERS[((seed / SCENARIOS) as usize) % TIMERS.len()];
             let mut r = prepare(c, seed, ENTRY);

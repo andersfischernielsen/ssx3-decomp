@@ -793,7 +793,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -829,11 +828,7 @@ mod tests {
 
     fn fake_dirty_rpc_init_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_init_request),
-                ssx3_ee::s14::f_003f4c98__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_init_request));
         }
         for (i, reg) in [A0, A1, A2].into_iter().enumerate() {
             let v = c.g[reg][0];
@@ -844,11 +839,7 @@ mod tests {
 
     fn fake_dirty_rpc_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dirty_rpc_call),
-                ssx3_ee::s14::f_003f4c68__generated,
-            );
+            return fall_back(c, prev_cell(fake_dirty_rpc_call));
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(JOURNAL + J_CALL + 8 * i as u32, c.g[reg][0]);
@@ -863,11 +854,7 @@ mod tests {
 
     fn fake_net_rpc_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_rpc_free),
-                ssx3_ee::s06::f_00256bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_rpc_free));
         }
         c.bus.write64(JOURNAL + J_FREE, c.g[A0][0]);
         answer(c, 0x1357_9bdf);
@@ -875,11 +862,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -911,12 +894,6 @@ mod tests {
     // Branches: handle word positive/negative, whole 64-bit link forwarded to NetRpcFree,
     // full 64-bit handle sign extension in the RPC call arguments.
 
-    fn old_destroy(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e67f8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_destroy(c: &mut Cpu) {
         a_net_game_link_destroy(c);
         let v = c.g[V0][0];
@@ -925,7 +902,7 @@ mod tests {
 
     #[test]
     fn net_game_link_destroy_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 32, &|c, seed| {
+        fakes::boundary(new_destroy, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e67f8, 0);
             c.pc = 0x003e_67f8;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -952,12 +929,6 @@ mod tests {
     // overlapping source == destination, wrap-safe loop extent, state word cleared, return 0.
     // (Leaf: no fake calls; boundary_mapped with the kernel map and no skipped ranges.)
 
-    fn old_copy_stats(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6878__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_copy_stats(c: &mut Cpu) {
         a_net_game_link_copy_stats(c);
         let v = c.g[V0][0];
@@ -967,7 +938,6 @@ mod tests {
     #[test]
     fn net_game_link_copy_stats_boundary() {
         fakes::boundary_mapped(
-            old_copy_stats,
             new_copy_stats,
             120,
             &|c, seed| {
@@ -1001,12 +971,6 @@ mod tests {
     // request with callback on the stack), busy states 1 and 0x8000_0000 (no calls, returns
     // link+8); full 64-bit sign extension of the handle and stats fields in RPC arguments.
 
-    fn old_status(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6958__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_status(c: &mut Cpu) {
         a_net_game_link_status(c);
         let v = c.g[V0][0];
@@ -1015,7 +979,7 @@ mod tests {
 
     #[test]
     fn net_game_link_status_boundary() {
-        fakes::boundary(old_status, new_status, 48, &|c, seed| {
+        fakes::boundary(new_status, 48, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6958, 0);
             c.pc = 0x003e_6958;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1052,12 +1016,6 @@ mod tests {
     // (header copied and memcpy with aligned src/dst), non-empty unaligned source/destination
     // (lwl/lwr + swl/swr), non-empty negative cursors; *out clearing leaves the upper word.
 
-    fn old_peek(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6a70__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_peek(c: &mut Cpu) {
         a_net_game_link_peek_packet(c);
         let v = c.g[V0][0];
@@ -1066,7 +1024,7 @@ mod tests {
 
     #[test]
     fn net_game_link_peek_packet_boundary() {
-        fakes::boundary(old_peek, new_peek, 60, &|c, seed| {
+        fakes::boundary(new_peek, 60, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6a70, 0);
             c.pc = 0x003e_6a70;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1128,12 +1086,6 @@ mod tests {
     // wrap, full 64-bit len compare (noncanonical upper word and -1), whole 64-bit buf/len
     // forwarded in the RPC register lanes, unaligned consumed-word read (pointer low bits).
 
-    fn old_send(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e6c80__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_send(c: &mut Cpu) {
         a_net_game_link_send(c);
         let v = c.g[V0][0];
@@ -1142,7 +1094,7 @@ mod tests {
 
     #[test]
     fn net_game_link_send_boundary() {
-        fakes::boundary(old_send, new_send, 64, &|c, seed| {
+        fakes::boundary(new_send, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e6c80, 0);
             c.pc = 0x003e_6c80;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1321,7 +1273,6 @@ mod request_tests {
 
     const RECV: Row = Row {
         entry: 0x003e_6b10,
-        old: s14::f_003e6b10__generated,
         table: TYPED,
         seeds: 98,
         fixture: recv,
@@ -1504,7 +1455,6 @@ mod request_tests {
 
     const ADVERT: Row = Row {
         entry: 0x003e_7120,
-        old: s14::f_003e7120__generated,
         table: TYPED,
         seeds: 26,
         fixture: advert,

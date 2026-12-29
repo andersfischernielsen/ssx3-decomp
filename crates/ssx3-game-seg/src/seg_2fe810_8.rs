@@ -1050,7 +1050,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fake_call, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1167,7 +1166,7 @@ mod tests {
         ($name:ident, $target:expr, $k:expr, $gen:ident, |$c:ident, $n:ident| $body:block $(,)?) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let $n = bump($c, $k);
                 $body
@@ -1379,14 +1378,7 @@ mod tests {
     }
 
     macro_rules! pair_u64_pc {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1398,12 +1390,7 @@ mod tests {
     }
 
     macro_rules! pair_void_pc {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let pc = c.pc;
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let pc = c.pc;
@@ -1442,17 +1429,11 @@ mod tests {
     // classes are not tested). Not reached: the fault-flag nonzero branch at the non-coded block
     // stage (no call happens between the previous check and that store).
 
-    pair_u64_pc!(
-        old_decode_macroblock,
-        new_decode_macroblock,
-        ssx3_ee::s15::f_004065d0__generated,
-        a_libmpeg_decode_macroblock
-    );
+    pair_u64_pc!(new_decode_macroblock, a_libmpeg_decode_macroblock);
 
     #[test]
     fn decode_macroblock_boundary() {
         fakes::boundary_mapped(
-            old_decode_macroblock,
             new_decode_macroblock,
             256,
             &|c, seed| {
@@ -1598,17 +1579,11 @@ mod tests {
     // the full argument lane, positive and negative wrap-around comparisons, full-pel halving
     // and doubling, and sign-extended predictor words (edge/random). Leaf: no guest calls.
 
-    pair_u64_pc!(
-        old_apply_motion_code,
-        new_apply_motion_code,
-        ssx3_ee::s15::f_00406a78__generated,
-        a_libmpeg_decode_motion_vector
-    );
+    pair_u64_pc!(new_apply_motion_code, a_libmpeg_decode_motion_vector);
 
     #[test]
     fn decode_motion_vector_boundary() {
         fakes::boundary_mapped(
-            old_apply_motion_code,
             new_apply_motion_code,
             128,
             &|c, seed| {
@@ -1661,17 +1636,11 @@ mod tests {
     // sign-extended stack arguments are journaled. Not reached: event delivery at a loop edge
     // (none here).
 
-    pair_void_pc!(
-        old_motion_vectors,
-        new_motion_vectors,
-        ssx3_ee::s15::f_00406b00__generated,
-        a_libmpeg_motion_vectors
-    );
+    pair_void_pc!(new_motion_vectors, a_libmpeg_motion_vectors);
 
     #[test]
     fn motion_vectors_boundary() {
         fakes::boundary_mapped(
-            old_motion_vectors,
             new_motion_vectors,
             96,
             &|c, seed| {
@@ -1767,17 +1736,11 @@ mod tests {
     // DecodeDmVector. All five DecodeMotionVector lanes and one DecodeDmVector lane are
     // journaled; mpeg/x/out high bits are forwarded/truncated as in the old body.
 
-    pair_void_pc!(
-        old_motion_vector,
-        new_motion_vector,
-        ssx3_ee::s15::f_00406ca0__generated,
-        a_libmpeg_motion_vector
-    );
+    pair_void_pc!(new_motion_vector, a_libmpeg_motion_vector);
 
     #[test]
     fn motion_vector_boundary() {
         fakes::boundary_mapped(
-            old_motion_vector,
             new_motion_vector,
             96,
             &|c, seed| {
@@ -1870,16 +1833,11 @@ mod tests {
     // IPU_CMD read is then zero, so the command is already nonnegative). The callback-count
     // halt is not reached because the fixture's callback resets the IPU on its first call.
 
-    pair_u64_pc!(
-        old_ipu_wait_cmd,
-        new_ipu_wait_cmd,
-        ssx3_ee::s15::f_00406ec8__generated,
-        a_libmpeg_ipu_wait_cmd
-    );
+    pair_u64_pc!(new_ipu_wait_cmd, a_libmpeg_ipu_wait_cmd);
 
     #[test]
     fn ipu_wait_cmd_boundary() {
-        fakes::boundary(old_ipu_wait_cmd, new_ipu_wait_cmd, 64, &|c, seed| {
+        fakes::boundary(new_ipu_wait_cmd, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0040_6ec8);
             let d = DEC;
             fill(c, &mut r, d, DEC_SIZE / 4);
@@ -1916,16 +1874,11 @@ mod tests {
     // adapter re-entry there (the 60 Hz boundary fixture makes no event due), and the
     // jump-out path for foreign pcs.
 
-    pair_void_pc!(
-        old_next_start_code,
-        new_next_start_code,
-        ssx3_ee::s15::f_00407438__generated,
-        a_libmpeg_next_start_code
-    );
+    pair_void_pc!(new_next_start_code, a_libmpeg_next_start_code);
 
     #[test]
     fn next_start_code_boundary() {
-        fakes::boundary(old_next_start_code, new_next_start_code, 64, &|c, seed| {
+        fakes::boundary(new_next_start_code, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0040_7438);
             let bit = (seed % 8) as u32;
             c.bus.write32(IPU_CMD, bit);
@@ -1958,40 +1911,30 @@ mod tests {
     // FlushBits(7), ExtraBitInformation); the 5-bit quantiser value is stored low-word at
     // dec+0x1b4 and the mpeg pointer is forwarded whole.
 
-    pair_u64_pc!(
-        old_slice_header_tail,
-        new_slice_header_tail,
-        ssx3_ee::s15::f_004074b8__generated,
-        a_libmpeg_slice_header_tail
-    );
+    pair_u64_pc!(new_slice_header_tail, a_libmpeg_slice_header_tail);
 
     #[test]
     fn slice_header_tail_boundary() {
-        fakes::boundary(
-            old_slice_header_tail,
-            new_slice_header_tail,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0040_74b8);
-                let d = DEC;
-                fill(c, &mut r, d, DEC_SIZE / 4);
-                set_answer(c, K_GET_BITS, 0, full64(&mut r));
-                let flag = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    _ => full64(&mut r) | 1,
-                };
-                set_answer(c, K_GET_BITS, 1, flag);
-                set_answer(c, K_GET_BITS, 2, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r, seed) | d as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_slice_header_tail, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0040_74b8);
+            let d = DEC;
+            fill(c, &mut r, d, DEC_SIZE / 4);
+            set_answer(c, K_GET_BITS, 0, full64(&mut r));
+            let flag = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_ffff_ffff,
+                _ => full64(&mut r) | 1,
+            };
+            set_answer(c, K_GET_BITS, 1, flag);
+            set_answer(c, K_GET_BITS, 2, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r, seed) | d as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- 8. libmpeg_PictureHeader ------------------------------------------------------------
@@ -2002,16 +1945,11 @@ mod tests {
     // ExtensionAndUserData and UpdateTemporalRef calls. Not reached: none (no conditional
     // branch elsewhere).
 
-    pair_void_pc!(
-        old_picture_header,
-        new_picture_header,
-        ssx3_ee::s15::f_00407630__generated,
-        a_libmpeg_picture_header
-    );
+    pair_void_pc!(new_picture_header, a_libmpeg_picture_header);
 
     #[test]
     fn picture_header_boundary() {
-        fakes::boundary(old_picture_header, new_picture_header, 96, &|c, seed| {
+        fakes::boundary(new_picture_header, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0040_7630);
             let d = DEC;
             fill(c, &mut r, d, DEC_SIZE / 4);

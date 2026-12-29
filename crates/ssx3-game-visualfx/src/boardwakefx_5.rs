@@ -878,7 +878,6 @@ mod tests {
     const RIDER_BONE_C: u32 = 0x8b8;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
@@ -951,7 +950,7 @@ mod tests {
         ($name:ident, $gen:path, $ret:expr $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $ret);
                 c.pc = c.g[RA][0] as u32;
@@ -1022,10 +1021,6 @@ mod tests {
 
     // --- SnowBox_WrapOffset. -------------------------------------------------------------------
 
-    fn old_wrap(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s09::f_002e5430__generated(c);
-    }
     fn new_wrap(c: &mut Cpu) {
         a_snow_box_wrap_offset(c);
     }
@@ -1037,7 +1032,6 @@ mod tests {
     #[test]
     fn snow_box_wrap_offset_boundary() {
         fakes::boundary_mapped(
-            old_wrap,
             new_wrap,
             40,
             &|c, seed| {
@@ -1096,12 +1090,6 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    fn old_render(c: &mut Cpu) {
-        c.release_object(CELL);
-        ssx3_ee::s09::f_002e55d8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_render(c: &mut Cpu) {
         a_snow_box_render(c);
         let v = c.g[V0][0];
@@ -1115,7 +1103,7 @@ mod tests {
     // arithmetic; whole live v0.
     #[test]
     fn snow_box_render_boundary() {
-        fakes::boundary(old_render, new_render, 48, &|c, seed| {
+        fakes::boundary(new_render, 48, &|c, seed| {
             let mut r = base(c, seed, ENTRY_RENDER);
             c.hooks.miss = draw_cell;
             fill(c, &mut r, CELL, 0xc0 / 4);
@@ -1215,12 +1203,6 @@ mod tests {
 
     // --- SnowFall_dtor. ------------------------------------------------------------------------
 
-    fn old_dtor(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s09::f_002e5d18__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_dtor(c: &mut Cpu) {
         a_snow_fall_dtor(c);
         let v = c.g[V0][0];
@@ -1232,7 +1214,7 @@ mod tests {
     // self/flags lanes forwarded to GameProcess_dtor, and the v-table store.
     #[test]
     fn snow_fall_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 24, &|c, seed| {
+        fakes::boundary(new_dtor, 24, &|c, seed| {
             let mut r = base(c, seed, ENTRY_DTOR);
             arm(c);
             zero_cfg(c);
@@ -1272,12 +1254,6 @@ mod tests {
 
     // --- SnowFall_ResetBoxes. ------------------------------------------------------------------
 
-    fn old_reset_boxes(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s09::f_002e62c8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_reset_boxes(c: &mut Cpu) {
         a_snow_fall_reset_boxes(c);
         let v = c.g[V0][0];
@@ -1288,7 +1264,7 @@ mod tests {
     // the loaded pointer, and the live v0 (last pointer value or reset result).
     #[test]
     fn snow_fall_reset_boxes_boundary() {
-        fakes::boundary(old_reset_boxes, new_reset_boxes, 24, &|c, seed| {
+        fakes::boundary(new_reset_boxes, 24, &|c, seed| {
             let mut r = base(c, seed, ENTRY_RESET_BOXES);
             arm(c);
             zero_cfg(c);
@@ -1314,11 +1290,6 @@ mod tests {
 
     // --- cSpeedBoostStreamerFX_Reset. ----------------------------------------------------------
 
-    fn old_boost_reset(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e6640__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_boost_reset(c: &mut Cpu) {
         a_c_speed_boost_streamer_fx_reset(c);
         let v = c.g[V0][0];
@@ -1331,7 +1302,6 @@ mod tests {
     #[test]
     fn c_speed_boost_streamer_fx_reset_boundary() {
         fakes::boundary_mapped(
-            old_boost_reset,
             new_boost_reset,
             24,
             &|c, seed| {
@@ -1364,11 +1334,6 @@ mod tests {
 
     // --- cSpeedBoostStreamerFX_Update. ---------------------------------------------------------
 
-    fn old_boost_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e66b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_boost_update(c: &mut Cpu) {
         a_c_speed_boost_streamer_fx_update(c);
         let v = c.g[V0][0];
@@ -1389,7 +1354,7 @@ mod tests {
     // because boost-on requires a positive timer).
     #[test]
     fn c_speed_boost_streamer_fx_update_boundary() {
-        fakes::boundary(old_boost_update, new_boost_update, 60, &|c, seed| {
+        fakes::boundary(new_boost_update, 60, &|c, seed| {
             let mut r = base(c, seed, ENTRY_BOOST_UPDATE);
             arm(c);
             zero_cfg(c);

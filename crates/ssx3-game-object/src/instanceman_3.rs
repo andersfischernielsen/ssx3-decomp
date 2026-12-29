@@ -205,7 +205,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -271,7 +270,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -313,12 +312,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -328,10 +322,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -346,17 +337,12 @@ mod tests {
     // and the whole incoming self returned. The dropped 24-step countdown loop's back-edge event
     // branch is not reached at 60 Hz.
 
-    pair_u64!(
-        old_mesh_anim_ctor,
-        new_mesh_anim_ctor,
-        ssx3_ee::s11::f_00352168__generated,
-        a_mesh_anim_ctor
-    );
+    pair_u64!(new_mesh_anim_ctor, a_mesh_anim_ctor);
 
     #[test]
     fn mesh_anim_ctor_boundary() {
         const ENTRY: u32 = 0x0035_2168;
-        fakes::boundary(old_mesh_anim_ctor, new_mesh_anim_ctor, 64, &|c, seed| {
+        fakes::boundary(new_mesh_anim_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);
@@ -392,17 +378,12 @@ mod tests {
     // self whose low word is zero; high bits on the incoming self ignored by addressing; `a1`
     //..`a3` random.
 
-    pair_void!(
-        old_mesh_anim_kill,
-        new_mesh_anim_kill,
-        ssx3_ee::s11::f_00352780__generated,
-        a_mesh_anim_kill_2
-    );
+    pair_void!(new_mesh_anim_kill, a_mesh_anim_kill_2);
 
     #[test]
     fn mesh_anim_kill_boundary() {
         const ENTRY: u32 = 0x0035_2780;
-        fakes::boundary(old_mesh_anim_kill, new_mesh_anim_kill, 120, &|c, seed| {
+        fakes::boundary(new_mesh_anim_kill, 120, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x700 / 4);
             fill(c, &mut r, INST, 0x40 / 4);

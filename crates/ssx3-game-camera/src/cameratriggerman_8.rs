@@ -466,15 +466,10 @@ mod tests {
         };
     }
 
-    store_v0!(apply_old, ssx3_ee::s02::f_0016e1d8__generated);
     store_v0!(apply_typed, a_camera_trigger_apply_action);
-    store_v0!(read_trigger_old, ssx3_ee::s02::f_0016c428__generated);
     store_v0!(read_trigger_typed, a_camera_trigger_man_read_trigger);
-    store_v0!(read_volume_old, ssx3_ee::s02::f_0016c4c8__generated);
     store_v0!(read_volume_typed, a_camera_trigger_man_read_trigger_volume);
-    store_v0!(read_bound_old, ssx3_ee::s02::f_0016c4f0__generated);
     store_v0!(read_bound_typed, a_camera_trigger_man_read_bound_obj_action);
-    store_v0!(read_action_old, ssx3_ee::s02::f_0016c518__generated);
     store_v0!(read_action_typed, a_camera_trigger_man_read_trigger_action);
 
     fn answer64(c: &mut Cpu, v: u64) {
@@ -515,7 +510,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -630,15 +625,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` with the fakes gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -696,91 +684,83 @@ mod tests {
         const RIDER: u32 = FIX + 0x1_0000;
         const ACTION: u32 = FIX + 0x2800;
         const APPLY_SEEDS: u32 = 1024;
-        run(
-            apply_old,
-            apply_typed,
-            0x0016_e1d8,
-            APPLY_SEEDS,
-            &|c, r, seed| {
-                for (i, w) in SWITCH_TABLE_WORDS.iter().enumerate() {
-                    put32(c, SWITCH_TABLE + 4 * i as u32, *w);
+        run(apply_typed, 0x0016_e1d8, APPLY_SEEDS, &|c, r, seed| {
+            for (i, w) in SWITCH_TABLE_WORDS.iter().enumerate() {
+                put32(c, SWITCH_TABLE + 4 * i as u32, *w);
+            }
+            if seed % 11 == 0 {
+                put32(c, GP_BASE.wrapping_sub(LIT_BOUNDED_RATE), 0x3e00_0000);
+                put32(c, GP_BASE.wrapping_sub(LIT_SPLINE_RATE), 0x3f00_0000);
+                put32(c, GP_BASE.wrapping_sub(LIT_SWITCH_RATE), 0x4000_0000);
+            } else {
+                for off in [LIT_BOUNDED_RATE, LIT_SPLINE_RATE, LIT_SWITCH_RATE] {
+                    put32(c, GP_BASE.wrapping_sub(off), 0x3c88_8889);
                 }
-                if seed % 11 == 0 {
-                    put32(c, GP_BASE.wrapping_sub(LIT_BOUNDED_RATE), 0x3e00_0000);
-                    put32(c, GP_BASE.wrapping_sub(LIT_SPLINE_RATE), 0x3f00_0000);
-                    put32(c, GP_BASE.wrapping_sub(LIT_SWITCH_RATE), 0x4000_0000);
-                } else {
-                    for off in [LIT_BOUNDED_RATE, LIT_SPLINE_RATE, LIT_SWITCH_RATE] {
-                        put32(c, GP_BASE.wrapping_sub(off), 0x3c88_8889);
-                    }
+            }
+
+            put32(c, SSX_APP, APP);
+            put32(c, APP + APP_GAME, GAME);
+            put32(c, GAME + GAME_CAMERAS, VIEWMAN);
+            put32(c, VIEWMAN + 0, CAMNEG);
+            put32(c, VIEWMAN + VIEW_CAMERAS, CAM0);
+            put32(c, VIEWMAN + VIEW_CAMERAS + 4, CAM1);
+            put32(c, CAM0 + CAMERA_CHASE, CHASE0);
+            put32(c, CAM1 + CAMERA_CHASE, CHASE1);
+            put32(c, CAMNEG + CAMERA_CHASE, CHASENEG);
+            let idx = [0u32, 1, 0xffff_ffff, 0x4000_0000][((seed / 4) % 4) as usize];
+            put32(c, RIDER + RIDER_VIEW_INDEX, idx);
+            hold_live::<Rider>(c, RIDER);
+
+            fill(c, r, ACTION, 0x10);
+            let kind = seed % 4;
+            let blend = blend_bits(seed, r);
+            let action_type = match kind {
+                0 => {
+                    let mut st = seed / 4;
+                    st = match st {
+                        76 => 0xffff_ffff,
+                        77 => 0x8000_0000,
+                        78 => 0x7fff_ffff,
+                        79 => 0x0000_004c,
+                        _ => st,
+                    };
+                    put32(c, ACTION + ACTION_SWITCH_TYPE, st);
+                    0u32
                 }
+                1 => 1u32,
+                2 => 2u32,
+                _ => [3u32, 4, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0x100]
+                    [((seed / 4) % 7) as usize],
+            };
+            put32(c, ACTION, action_type);
+            put32(c, ACTION + ACTION_BLEND_TIME, blend);
 
-                put32(c, SSX_APP, APP);
-                put32(c, APP + APP_GAME, GAME);
-                put32(c, GAME + GAME_CAMERAS, VIEWMAN);
-                put32(c, VIEWMAN + 0, CAMNEG);
-                put32(c, VIEWMAN + VIEW_CAMERAS, CAM0);
-                put32(c, VIEWMAN + VIEW_CAMERAS + 4, CAM1);
-                put32(c, CAM0 + CAMERA_CHASE, CHASE0);
-                put32(c, CAM1 + CAMERA_CHASE, CHASE1);
-                put32(c, CAMNEG + CAMERA_CHASE, CHASENEG);
-                let idx = [0u32, 1, 0xffff_ffff, 0x4000_0000][((seed / 4) % 4) as usize];
-                put32(c, RIDER + RIDER_VIEW_INDEX, idx);
-                hold_live::<Rider>(c, RIDER);
+            const ANSWERS: [u64; 5] = [
+                0,
+                0x1_0000_0000,
+                0xdead_beef_cafe_babe,
+                0xffff_ffff_ffff_ffff,
+                2,
+            ];
+            put64(c, CTRL_SWITCH_ANSWER, ANSWERS[((seed / 4) % 5) as usize]);
+            put32(c, CTRL_SW_CALLS, 0);
+            let unwind = if kind < 3 && (seed / 4) % 16 == 15 {
+                SWITCH_CAMERA_VOLUME
+            } else {
+                0
+            };
+            put32(c, CTRL_UNWIND, unwind);
+            put32(c, CTRL_UNWIND_N, 0);
+            put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
 
-                fill(c, r, ACTION, 0x10);
-                let kind = seed % 4;
-                let blend = blend_bits(seed, r);
-                let action_type = match kind {
-                    0 => {
-                        let mut st = seed / 4;
-                        st = match st {
-                            76 => 0xffff_ffff,
-                            77 => 0x8000_0000,
-                            78 => 0x7fff_ffff,
-                            79 => 0x0000_004c,
-                            _ => st,
-                        };
-                        put32(c, ACTION + ACTION_SWITCH_TYPE, st);
-                        0u32
-                    }
-                    1 => 1u32,
-                    2 => 2u32,
-                    _ => [3u32, 4, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff, 0x100]
-                        [((seed / 4) % 7) as usize],
-                };
-                put32(c, ACTION, action_type);
-                put32(c, ACTION + ACTION_BLEND_TIME, blend);
-
-                const ANSWERS: [u64; 5] = [
-                    0,
-                    0x1_0000_0000,
-                    0xdead_beef_cafe_babe,
-                    0xffff_ffff_ffff_ffff,
-                    2,
-                ];
-                put64(c, CTRL_SWITCH_ANSWER, ANSWERS[((seed / 4) % 5) as usize]);
-                put32(c, CTRL_SW_CALLS, 0);
-                let unwind = if kind < 3 && (seed / 4) % 16 == 15 {
-                    SWITCH_CAMERA_VOLUME
-                } else {
-                    0
-                };
-                put32(c, CTRL_UNWIND, unwind);
-                put32(c, CTRL_UNWIND_N, 0);
-                put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
-
-                put_raw(c, A0, sx(ACTION));
-                put_raw(c, A1, sx(RIDER));
-                // Half the seeds: the view manager is a live typed object with wrong bytes
-                // behind it (index -1 reads its `num_players` word).
-                if (seed / 16) % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(
-                        c, VIEWMAN,
-                    );
-                }
-            },
-        );
+            put_raw(c, A0, sx(ACTION));
+            put_raw(c, A1, sx(RIDER));
+            // Half the seeds: the view manager is a live typed object with wrong bytes
+            // behind it (index -1 reads its `num_players` word).
+            if (seed / 16) % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, VIEWMAN);
+            }
+        });
     }
 
     // --- CameraTriggerMan_ReadTrigger. ---------------------------------------------------------
@@ -798,60 +778,54 @@ mod tests {
         const SLOT: u32 = FIX + 0x1100;
         const TRIG0: u32 = FIX + 0x1200;
         const TRIG1: u32 = FIX + 0x1300;
-        run(
-            read_trigger_old,
-            read_trigger_typed,
-            0x0016_c428,
-            SEEDS,
-            &|c, _r, seed| {
-                put32(c, SLOT, TRIG0);
-                put32(c, CTRL_TRIG_SLOT, SLOT);
-                put32(c, CTRL_ALT_TRIG, TRIG1);
-                for at in [CTRL_GU_CALLS, CTRL_RV_CALLS, CTRL_RA_CALLS] {
-                    put32(c, at, 0);
-                }
-                let mutation = seed % 4;
-                let flow = (seed / 4) % 4;
-                let nonzero = [
-                    1u64,
-                    4,
-                    0x1_0000_0000,
-                    0xffff_ffff_ffff_ffff,
-                    0x0123_4567_89ab_cdef,
-                ][((seed / 8) % 5) as usize];
-                let (vol, act0, act1) = match flow {
-                    0 => (nonzero, 0u64, 0u64),
-                    1 => (0, nonzero, 0),
-                    2 => (0, 0, 0),
-                    _ => (0, 0, nonzero),
+        run(read_trigger_typed, 0x0016_c428, SEEDS, &|c, _r, seed| {
+            put32(c, SLOT, TRIG0);
+            put32(c, CTRL_TRIG_SLOT, SLOT);
+            put32(c, CTRL_ALT_TRIG, TRIG1);
+            for at in [CTRL_GU_CALLS, CTRL_RV_CALLS, CTRL_RA_CALLS] {
+                put32(c, at, 0);
+            }
+            let mutation = seed % 4;
+            let flow = (seed / 4) % 4;
+            let nonzero = [
+                1u64,
+                4,
+                0x1_0000_0000,
+                0xffff_ffff_ffff_ffff,
+                0x0123_4567_89ab_cdef,
+            ][((seed / 8) % 5) as usize];
+            let (vol, act0, act1) = match flow {
+                0 => (nonzero, 0u64, 0u64),
+                1 => (0, nonzero, 0),
+                2 => (0, 0, 0),
+                _ => (0, 0, nonzero),
+            };
+            let special = seed % 16 == 15;
+            let (vol, act0, act1, target, n) = if special {
+                let which = (seed / 16) % 5;
+                let (target, n) = match which {
+                    0 => (GET_UINT, 0),
+                    1 => (GET_UINT, 1),
+                    2 => (READ_TRIGGER_VOLUME, 0),
+                    3 => (READ_TRIGGER_ACTION, 0),
+                    _ => (READ_TRIGGER_ACTION, 1),
                 };
-                let special = seed % 16 == 15;
-                let (vol, act0, act1, target, n) = if special {
-                    let which = (seed / 16) % 5;
-                    let (target, n) = match which {
-                        0 => (GET_UINT, 0),
-                        1 => (GET_UINT, 1),
-                        2 => (READ_TRIGGER_VOLUME, 0),
-                        3 => (READ_TRIGGER_ACTION, 0),
-                        _ => (READ_TRIGGER_ACTION, 1),
-                    };
-                    (0u64, 0u64, 12u64, target, n)
-                } else {
-                    (vol, act0, act1, 0, 0)
-                };
-                put32(c, CTRL_MUTATE, mutation);
-                put64(c, CTRL_VOLUME_ANSWER, vol);
-                put64(c, CTRL_ACTION_ANSWER0, act0);
-                put64(c, CTRL_ACTION_ANSWER1, act1);
-                put32(c, CTRL_UNWIND, target);
-                put32(c, CTRL_UNWIND_N, n);
-                put64(c, CTRL_UNWIND_V, 0x0102_0304_0506_0708u64 ^ seed as u64);
-                let cookie = [7u32, 0, 0xffff_ffff][((seed / 32) % 3) as usize];
-                put_raw(c, A0, sx(BUFFER));
-                put_raw(c, A1, sx(SLOT));
-                put_raw(c, A2, sx(cookie));
-            },
-        );
+                (0u64, 0u64, 12u64, target, n)
+            } else {
+                (vol, act0, act1, 0, 0)
+            };
+            put32(c, CTRL_MUTATE, mutation);
+            put64(c, CTRL_VOLUME_ANSWER, vol);
+            put64(c, CTRL_ACTION_ANSWER0, act0);
+            put64(c, CTRL_ACTION_ANSWER1, act1);
+            put32(c, CTRL_UNWIND, target);
+            put32(c, CTRL_UNWIND_N, n);
+            put64(c, CTRL_UNWIND_V, 0x0102_0304_0506_0708u64 ^ seed as u64);
+            let cookie = [7u32, 0, 0xffff_ffff][((seed / 32) % 3) as usize];
+            put_raw(c, A0, sx(BUFFER));
+            put_raw(c, A1, sx(SLOT));
+            put_raw(c, A2, sx(cookie));
+        });
     }
 
     // --- CameraTriggerMan_ReadTriggerVolume. ---------------------------------------------------
@@ -871,31 +845,25 @@ mod tests {
             0x8000_0000_0000_0000,
             7,
         ];
-        run(
-            read_volume_old,
-            read_volume_typed,
-            0x0016_c4c8,
-            SEEDS,
-            &|c, _r, seed| {
-                put32(c, CTRL_CV_CALLS, 0);
-                put64(
-                    c,
-                    CTRL_CAMVOLUME_ANSWER,
-                    ANSWERS[(seed as usize) % ANSWERS.len()],
-                );
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    if seed % 16 == 15 { GET_CAMVOLUME } else { 0 },
-                );
-                put32(c, CTRL_UNWIND_N, 0);
-                put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
-                let cookie = [0u32, 7, 0xffff_ffff][((seed / 16) % 3) as usize];
-                put_raw(c, A0, sx(READER));
-                put_raw(c, A1, sx(OUT));
-                put_raw(c, A2, sx(cookie));
-            },
-        );
+        run(read_volume_typed, 0x0016_c4c8, SEEDS, &|c, _r, seed| {
+            put32(c, CTRL_CV_CALLS, 0);
+            put64(
+                c,
+                CTRL_CAMVOLUME_ANSWER,
+                ANSWERS[(seed as usize) % ANSWERS.len()],
+            );
+            put32(
+                c,
+                CTRL_UNWIND,
+                if seed % 16 == 15 { GET_CAMVOLUME } else { 0 },
+            );
+            put32(c, CTRL_UNWIND_N, 0);
+            put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
+            let cookie = [0u32, 7, 0xffff_ffff][((seed / 16) % 3) as usize];
+            put_raw(c, A0, sx(READER));
+            put_raw(c, A1, sx(OUT));
+            put_raw(c, A2, sx(cookie));
+        });
     }
 
     // --- CameraTriggerMan_ReadBoundObjAction. --------------------------------------------------
@@ -915,31 +883,25 @@ mod tests {
             0x8000_0000_0000_0000,
             7,
         ];
-        run(
-            read_bound_old,
-            read_bound_typed,
-            0x0016_c4f0,
-            SEEDS,
-            &|c, _r, seed| {
-                put32(c, CTRL_CB_CALLS, 0);
-                put64(
-                    c,
-                    CTRL_CAMBOUND_ANSWER,
-                    ANSWERS[(seed as usize) % ANSWERS.len()],
-                );
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    if seed % 16 == 15 { GET_CAMBOUNDOBJ } else { 0 },
-                );
-                put32(c, CTRL_UNWIND_N, 0);
-                put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
-                let cookie = [0u32, 7, 0xffff_ffff][((seed / 16) % 3) as usize];
-                put_raw(c, A0, sx(READER));
-                put_raw(c, A1, sx(OUT));
-                put_raw(c, A2, sx(cookie));
-            },
-        );
+        run(read_bound_typed, 0x0016_c4f0, SEEDS, &|c, _r, seed| {
+            put32(c, CTRL_CB_CALLS, 0);
+            put64(
+                c,
+                CTRL_CAMBOUND_ANSWER,
+                ANSWERS[(seed as usize) % ANSWERS.len()],
+            );
+            put32(
+                c,
+                CTRL_UNWIND,
+                if seed % 16 == 15 { GET_CAMBOUNDOBJ } else { 0 },
+            );
+            put32(c, CTRL_UNWIND_N, 0);
+            put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
+            let cookie = [0u32, 7, 0xffff_ffff][((seed / 16) % 3) as usize];
+            put_raw(c, A0, sx(READER));
+            put_raw(c, A1, sx(OUT));
+            put_raw(c, A2, sx(cookie));
+        });
     }
 
     // --- CameraTriggerMan_ReadTriggerAction. ---------------------------------------------------
@@ -956,56 +918,49 @@ mod tests {
         const SLOT: u32 = FIX + 0x1100;
         const ACT0: u32 = FIX + 0x1200;
         const ACT1: u32 = FIX + 0x1300;
-        run(
-            read_action_old,
-            read_action_typed,
-            0x0016_c518,
-            SEEDS,
-            &|c, r, seed| {
-                put32(c, SLOT, ACT0);
-                put32(c, ACT0, 3);
-                put32(c, ACT1 + 8, r.next_u32());
-                put32(c, CTRL_NEW_ACTION, ACT1);
-                for at in [CTRL_CA_CALLS, CTRL_RB_CALLS, CTRL_GS_CALLS] {
-                    put32(c, at, 0);
-                }
+        run(read_action_typed, 0x0016_c518, SEEDS, &|c, r, seed| {
+            put32(c, SLOT, ACT0);
+            put32(c, ACT0, 3);
+            put32(c, ACT1 + 8, r.next_u32());
+            put32(c, CTRL_NEW_ACTION, ACT1);
+            for at in [CTRL_CA_CALLS, CTRL_RB_CALLS, CTRL_GS_CALLS] {
+                put32(c, at, 0);
+            }
 
-                let ca = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 4,
-                    3 => 0x1_0000_0000,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    _ => 2,
-                };
-                let bound =
-                    [0u64, 5, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][((seed / 6) % 4) as usize];
-                let action_type =
-                    [0u32, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000][((seed / 4) % 7) as usize];
-                let unwind_target = match seed % 24 {
-                    20 => GET_CAMACTION,
-                    21 => READ_BOUND_OBJ_ACTION,
-                    22 => GET_CAMSPLINE,
-                    _ => 0,
-                };
-                let (ca, action_type) = match unwind_target {
-                    GET_CAMACTION => (if ca == 0 { 1 } else { ca }, action_type),
-                    READ_BOUND_OBJ_ACTION => (if ca == 0 { 1 } else { ca }, 1),
-                    GET_CAMSPLINE => (if ca == 0 { 1 } else { ca }, 2),
-                    _ => (ca, action_type),
-                };
-                put32(c, ACT1, action_type);
-                put64(c, CTRL_CAMACTION_ANSWER, ca);
-                put64(c, CTRL_BOUND_ANSWER, bound);
-                put64(c, CTRL_SPLINE_ANSWER, 0x7777);
-                put32(c, CTRL_UNWIND, unwind_target);
-                put32(c, CTRL_UNWIND_N, 0);
-                put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
-                let cookie = [7u32, 0, 0xffff_ffff][((seed / 32) % 3) as usize];
-                put_raw(c, A0, sx(CURSOR));
-                put_raw(c, A1, sx(SLOT));
-                put_raw(c, A2, sx(cookie));
-            },
-        );
+            let ca = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 4,
+                3 => 0x1_0000_0000,
+                4 => 0xffff_ffff_ffff_ffff,
+                _ => 2,
+            };
+            let bound = [0u64, 5, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][((seed / 6) % 4) as usize];
+            let action_type =
+                [0u32, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000][((seed / 4) % 7) as usize];
+            let unwind_target = match seed % 24 {
+                20 => GET_CAMACTION,
+                21 => READ_BOUND_OBJ_ACTION,
+                22 => GET_CAMSPLINE,
+                _ => 0,
+            };
+            let (ca, action_type) = match unwind_target {
+                GET_CAMACTION => (if ca == 0 { 1 } else { ca }, action_type),
+                READ_BOUND_OBJ_ACTION => (if ca == 0 { 1 } else { ca }, 1),
+                GET_CAMSPLINE => (if ca == 0 { 1 } else { ca }, 2),
+                _ => (ca, action_type),
+            };
+            put32(c, ACT1, action_type);
+            put64(c, CTRL_CAMACTION_ANSWER, ca);
+            put64(c, CTRL_BOUND_ANSWER, bound);
+            put64(c, CTRL_SPLINE_ANSWER, 0x7777);
+            put32(c, CTRL_UNWIND, unwind_target);
+            put32(c, CTRL_UNWIND_N, 0);
+            put64(c, CTRL_UNWIND_V, 0x0123_4567_89ab_cdefu64 ^ seed as u64);
+            let cookie = [7u32, 0, 0xffff_ffff][((seed / 32) % 3) as usize];
+            put_raw(c, A0, sx(CURSOR));
+            put_raw(c, A1, sx(SLOT));
+            put_raw(c, A2, sx(cookie));
+        });
     }
 }

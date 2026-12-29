@@ -263,10 +263,7 @@ pub fn install() -> bool {
         (HOST_READ_SERVICE, host_read_service),
     ] {
         remember(addr);
-        assert!(
-            ssx3_game_base::ports::set(addr, f),
-            "{addr:#x}: no override slot (overrides.txt)"
-        );
+        assert!(ssx3_game_base::ports::set(addr, f), "{addr:#x}: no slot");
     }
     true
 }

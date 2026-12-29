@@ -1514,7 +1514,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::ModLink;
@@ -1610,7 +1609,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 if matches!($target, BASE_CTOR_2 | BASE_SAVE) {
                     assert!(c.live_object::<DynamicParticleModifier>(F + 0x10).is_none());
@@ -1743,11 +1742,7 @@ mod tests {
     /// journals the call (the installed typed owner always writes every row).
     fn fake_node_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_node_matrix),
-                ssx3_ee::s11::f_0034fed8__generated,
-            );
+            return fall_back(c, prev_cell(fake_node_matrix));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1852,11 +1847,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1865,10 +1856,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1895,18 +1883,12 @@ mod tests {
     // Leaf. Branches: head null (no neighbor write) and head present (writes old head+4);
     // whole-register high bits in the pointers; final v0 is the reloaded head word.
 
-    pair!(
-        old_push_front,
-        new_push_front,
-        ssx3_ee::s11::f_00345700__generated,
-        a_modifier_list_push_front
-    );
+    pair!(new_push_front, a_modifier_list_push_front);
 
     #[test]
     fn modifier_list_push_front_boundary() {
         const ENTRY: u32 = 0x0034_5700;
         fakes::boundary_mapped(
-            old_push_front,
             new_push_front,
             48,
             &|c, seed| {
@@ -1932,18 +1914,12 @@ mod tests {
     // neighbor `prev` write, neighbor `next` write, both link stores, and the untouched-`v0`
     // empty-link path.
 
-    pair!(
-        old_unlink,
-        new_unlink,
-        ssx3_ee::s11::f_00345760__generated,
-        a_modifier_list_unlink
-    );
+    pair!(new_unlink, a_modifier_list_unlink);
 
     #[test]
     fn modifier_list_unlink_boundary() {
         const ENTRY: u32 = 0x0034_5760;
         fakes::boundary_mapped(
-            old_unlink,
             new_unlink,
             48,
             &|c, seed| {
@@ -1970,18 +1946,12 @@ mod tests {
     // Leaf. Straight line: owner stored at +0xc, this-class vtable at +8, both link words
     // cleared, `gp+0xf04` incremented (including wrap), whole incoming self returned in v0.
 
-    pair!(
-        old_base_ctor,
-        new_base_ctor,
-        ssx3_ee::s11::f_00345798__generated,
-        a_particle_modifier_base_ctor
-    );
+    pair!(new_base_ctor, a_particle_modifier_base_ctor);
 
     #[test]
     fn particle_modifier_base_ctor_boundary() {
         const ENTRY: u32 = 0x0034_5798;
         fakes::boundary_mapped(
-            old_base_ctor,
             new_base_ctor,
             48,
             &|c, seed| {
@@ -2008,17 +1978,12 @@ mod tests {
     // Branches: delete flag bit clear and set (high flag bits ignored), both vtable stores, count
     // decrement, unlink call with the whole incoming lanes, delete call with whole incoming self.
 
-    pair_void!(
-        old_base_dtor,
-        new_base_dtor,
-        ssx3_ee::s11::f_00345828__generated,
-        a_particle_modifier_base_dtor
-    );
+    pair_void!(new_base_dtor, a_particle_modifier_base_dtor);
 
     #[test]
     fn particle_modifier_base_dtor_boundary() {
         const ENTRY: u32 = 0x0034_5828;
-        fakes::boundary(old_base_dtor, new_base_dtor, 48, &|c, seed| {
+        fakes::boundary(new_base_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2039,17 +2004,12 @@ mod tests {
     // two more stream reads, Emitter_Setup and Emitter_Read); signed v-table deltas; whole self
     // returned.
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s11::f_003459a8__generated,
-        a_particle_modifier_ctor_2
-    );
+    pair!(new_ctor_2, a_particle_modifier_ctor_2);
 
     #[test]
     fn particle_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_59a8;
-        fakes::boundary(old_ctor_2, new_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2074,17 +2034,12 @@ mod tests {
     // Branches: template pointer null (no delete) and non-null (delete call); whole flags lane to
     // the base destructor.
 
-    pair_void!(
-        old_particle_dtor,
-        new_particle_dtor,
-        ssx3_ee::s11::f_00345ad0__generated,
-        a_particle_modifier_dtor
-    );
+    pair_void!(new_particle_dtor, a_particle_modifier_dtor);
 
     #[test]
     fn particle_modifier_dtor_boundary() {
         const ENTRY: u32 = 0x0034_5ad0;
-        fakes::boundary(old_particle_dtor, new_particle_dtor, 48, &|c, seed| {
+        fakes::boundary(new_particle_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2118,17 +2073,12 @@ mod tests {
     // Branches: done nonzero (early return); done zero with negative life (single-tick path using
     // gp-0x2b54); non-negative life with positive and zero life after the tick (done store vs not).
 
-    pair_void!(
-        old_particle_update,
-        new_particle_update,
-        ssx3_ee::s11::f_00345b40__generated,
-        a_particle_modifier_update
-    );
+    pair_void!(new_particle_update, a_particle_modifier_update);
 
     #[test]
     fn particle_modifier_update_boundary() {
         const ENTRY: u32 = 0x0034_5b40;
-        fakes::boundary(old_particle_update, new_particle_update, 96, &|c, seed| {
+        fakes::boundary(new_particle_update, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x60 / 4);
@@ -2154,17 +2104,12 @@ mod tests {
     // --- ParticleModifier_Render (0x345bc8). ---------------------------------------------------
     // Branches: shared/done word zero (submit call with self+0x50) and nonzero (no call).
 
-    pair_void!(
-        old_particle_render,
-        new_particle_render,
-        ssx3_ee::s11::f_00345bc8__generated,
-        a_particle_modifier_render
-    );
+    pair_void!(new_particle_render, a_particle_modifier_render);
 
     #[test]
     fn particle_modifier_render_boundary() {
         const ENTRY: u32 = 0x0034_5bc8;
-        fakes::boundary(old_particle_render, new_particle_render, 48, &|c, seed| {
+        fakes::boundary(new_particle_render, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2180,17 +2125,12 @@ mod tests {
     // --- DynamicParticleModifier_dtor (0x345e88). ----------------------------------------------
     // Branches: state pointer null and non-null (delete call); whole flags lane to the base dtor.
 
-    pair_void!(
-        old_dynamic_dtor,
-        new_dynamic_dtor,
-        ssx3_ee::s11::f_00345e88__generated,
-        a_dynamic_particle_modifier_dtor
-    );
+    pair_void!(new_dynamic_dtor, a_dynamic_particle_modifier_dtor);
 
     #[test]
     fn dynamic_particle_modifier_dtor_boundary() {
         const ENTRY: u32 = 0x0034_5e88;
-        fakes::boundary(old_dynamic_dtor, new_dynamic_dtor, 48, &|c, seed| {
+        fakes::boundary(new_dynamic_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2209,17 +2149,12 @@ mod tests {
     // Straight line: base constructor, halo vtable, stream slot-2 read (signed delta, self+0x10,
     // 0x30), halo count increment, whole self returned.
 
-    pair!(
-        old_halo_ctor_2,
-        new_halo_ctor_2,
-        ssx3_ee::s11::f_003461c0__generated,
-        a_halo_modifier_ctor_2
-    );
+    pair!(new_halo_ctor_2, a_halo_modifier_ctor_2);
 
     #[test]
     fn halo_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_61c0;
-        fakes::boundary(old_halo_ctor_2, new_halo_ctor_2, 48, &|c, seed| {
+        fakes::boundary(new_halo_ctor_2, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2238,17 +2173,12 @@ mod tests {
     // --- HaloModifier_dtor (0x346228). ---------------------------------------------------------
     // Straight line: vtable store, halo count decrement, base-dtor call with whole incoming lanes.
 
-    pair_void!(
-        old_halo_dtor,
-        new_halo_dtor,
-        ssx3_ee::s11::f_00346228__generated,
-        a_halo_modifier_dtor
-    );
+    pair_void!(new_halo_dtor, a_halo_modifier_dtor);
 
     #[test]
     fn halo_modifier_dtor_boundary() {
         const ENTRY: u32 = 0x0034_6228;
-        fakes::boundary(old_halo_dtor, new_halo_dtor, 40, &|c, seed| {
+        fakes::boundary(new_halo_dtor, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2263,18 +2193,12 @@ mod tests {
     // equality); step int converted with cvt.s.w and PS2 add/compare order. The tick-rate != 60
     // branch is not reached in the 60 Hz boundary fixture (it has its own typed-only test).
 
-    pair_void!(
-        old_halo_update,
-        new_halo_update,
-        ssx3_ee::s11::f_00346258__generated,
-        a_halo_modifier_update
-    );
+    pair_void!(new_halo_update, a_halo_modifier_update);
 
     #[test]
     fn halo_modifier_update_boundary() {
         const ENTRY: u32 = 0x0034_6258;
         fakes::boundary_mapped(
-            old_halo_update,
             new_halo_update,
             64,
             &|c, seed| {
@@ -2391,17 +2315,12 @@ mod tests {
     // without update) and > 0 (live update, emit 0); one-shot emitter with life < 0 (expired
     // step), life == 0 (dying step + finish) and life > 0 (dying step, no finish).
 
-    pair_void!(
-        old_dynamic_update,
-        new_dynamic_update,
-        ssx3_ee::s11::f_00345f90__generated,
-        a_dynamic_particle_modifier_update
-    );
+    pair_void!(new_dynamic_update, a_dynamic_particle_modifier_update);
 
     #[test]
     fn dynamic_particle_modifier_update_boundary() {
         const ENTRY: u32 = 0x0034_5f90;
-        fakes::boundary(old_dynamic_update, new_dynamic_update, 96, &|c, seed| {
+        fakes::boundary(new_dynamic_update, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let s = F;
             fill(c, &mut r, s, 0x260 / 4);
@@ -2436,57 +2355,45 @@ mod tests {
     // old frame offset; instance/node words include sign-extended negative values.
 
     pair_void!(
-        old_transform_points,
         new_transform_points,
-        ssx3_ee::s11::f_00345ef8__generated,
         a_dynamic_particle_modifier_transform_points
     );
 
     #[test]
     fn dynamic_particle_modifier_transform_points_boundary() {
         const ENTRY: u32 = 0x0034_5ef8;
-        fakes::boundary(
-            old_transform_points,
-            new_transform_points,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let m = F;
-                fill(c, &mut r, m, 0x80 / 4);
-                c.bus.write32(m + DPM_INSTANCE, F + 0x1000);
-                c.bus.write32(
-                    m + DPM_NODE,
-                    match seed % 4 {
-                        0 => u32::MAX,
-                        1 => 0,
-                        2 => 3,
-                        _ => r.next_u32(),
-                    },
-                );
-                for i in 0..4u32 {
-                    c.bus.write32(m + DPM_LOCAL_A + 4 * i, r.edge_f32());
-                    c.bus.write32(m + DPM_LOCAL_B + 4 * i, r.edge_f32());
-                }
-                c.g[A0][0] = ptr_hi(m, high_bits(&mut r, seed));
-                crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
-            },
-        );
+        fakes::boundary(new_transform_points, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let m = F;
+            fill(c, &mut r, m, 0x80 / 4);
+            c.bus.write32(m + DPM_INSTANCE, F + 0x1000);
+            c.bus.write32(
+                m + DPM_NODE,
+                match seed % 4 {
+                    0 => u32::MAX,
+                    1 => 0,
+                    2 => 3,
+                    _ => r.next_u32(),
+                },
+            );
+            for i in 0..4u32 {
+                c.bus.write32(m + DPM_LOCAL_A + 4 * i, r.edge_f32());
+                c.bus.write32(m + DPM_LOCAL_B + 4 * i, r.edge_f32());
+            }
+            c.g[A0][0] = ptr_hi(m, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<DynamicParticleModifier>(c, F + 0x10);
+        });
     }
 
     // --- DynamicParticleModifier_Render (0x346070). -------------------------------------------
     // Branches: hidden word (`+0x18`) zero (DynamicEmitter_Render call with pass 7) and nonzero.
 
-    pair_void!(
-        old_dynamic_render,
-        new_dynamic_render,
-        ssx3_ee::s11::f_00346070__generated,
-        a_dynamic_particle_modifier_render
-    );
+    pair_void!(new_dynamic_render, a_dynamic_particle_modifier_render);
 
     #[test]
     fn dynamic_particle_modifier_render_boundary() {
         const ENTRY: u32 = 0x0034_6070;
-        fakes::boundary(old_dynamic_render, new_dynamic_render, 40, &|c, seed| {
+        fakes::boundary(new_dynamic_render, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             fill(c, &mut r, this, 0x80 / 4);
@@ -2504,17 +2411,12 @@ mod tests {
     // the old frame offset; its translation row is copied to the old stack quad and passed with
     // texture, mode, size (f12) and spin (f13) to `HaloModifier_DrawQuad`.
 
-    pair_void!(
-        old_halo_render,
-        new_halo_render,
-        ssx3_ee::s11::f_003462a0__generated,
-        a_halo_modifier_render
-    );
+    pair_void!(new_halo_render, a_halo_modifier_render);
 
     #[test]
     fn halo_modifier_render_boundary() {
         const ENTRY: u32 = 0x0034_62a0;
-        fakes::boundary(old_halo_render, new_halo_render, 48, &|c, seed| {
+        fakes::boundary(new_halo_render, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let halo = F;
             fill(c, &mut r, halo, 0x40 / 4);
@@ -2542,17 +2444,12 @@ mod tests {
     // Branches: shared flag set (only the 4-byte flag write) and clear (template pointer, 0x40
     // transform block and Emitter_Save); stream writes through vtable slot 8 with signed deltas.
 
-    pair_void!(
-        old_particle_save,
-        new_particle_save,
-        ssx3_ee::s11::f_00345bf0__generated,
-        a_particle_modifier_save
-    );
+    pair_void!(new_particle_save, a_particle_modifier_save);
 
     #[test]
     fn particle_modifier_save_boundary() {
         const ENTRY: u32 = 0x0034_5bf0;
-        fakes::boundary(old_particle_save, new_particle_save, 64, &|c, seed| {
+        fakes::boundary(new_particle_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2575,17 +2472,12 @@ mod tests {
     // --- ParticleModifier_BaseSave (0x345890). ------------------------------------------------
     // Straight line: stream slot 0x28 write with the sign-extended type word at self+0xc.
 
-    pair_void!(
-        old_base_save,
-        new_base_save,
-        ssx3_ee::s11::f_00345890__generated,
-        a_particle_modifier_base_save
-    );
+    pair_void!(new_base_save, a_particle_modifier_base_save);
 
     #[test]
     fn particle_modifier_base_save_boundary() {
         const ENTRY: u32 = 0x0034_5890;
-        fakes::boundary(old_base_save, new_base_save, 40, &|c, seed| {
+        fakes::boundary(new_base_save, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2611,17 +2503,12 @@ mod tests {
     // Branches: static flag nonzero (base save + 0x50 block write) and zero (also the 0xd8 state
     // write and DynamicEmitter_Save).
 
-    pair_void!(
-        old_dynamic_save,
-        new_dynamic_save,
-        ssx3_ee::s11::f_003460a0__generated,
-        a_dynamic_particle_modifier_save
-    );
+    pair_void!(new_dynamic_save, a_dynamic_particle_modifier_save);
 
     #[test]
     fn dynamic_particle_modifier_save_boundary() {
         const ENTRY: u32 = 0x0034_60a0;
-        fakes::boundary(old_dynamic_save, new_dynamic_save, 64, &|c, seed| {
+        fakes::boundary(new_dynamic_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2649,17 +2536,12 @@ mod tests {
     // Branches: owner object present (virtual slot-0xc0 matrix pointer copy) and absent (owner's
     // own matrix at +0x10); whole self returned; emitter setup and count increment.
 
-    pair!(
-        old_particle_ctor,
-        new_particle_ctor,
-        ssx3_ee::s11::f_003458c0__generated,
-        a_particle_modifier_ctor
-    );
+    pair!(new_particle_ctor, a_particle_modifier_ctor);
 
     #[test]
     fn particle_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0034_58c0;
-        fakes::boundary(old_particle_ctor, new_particle_ctor, 64, &|c, seed| {
+        fakes::boundary(new_particle_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let def = F + 0x1000;
@@ -2697,17 +2579,12 @@ mod tests {
     // --- HaloModifier_Save (0x346300). ---------------------------------------------------------
     // Straight line: base save then the 0x30-byte block at self+0x10 through stream slot 8.
 
-    pair_void!(
-        old_halo_save,
-        new_halo_save,
-        ssx3_ee::s11::f_00346300__generated,
-        a_halo_modifier_save
-    );
+    pair_void!(new_halo_save, a_halo_modifier_save);
 
     #[test]
     fn halo_modifier_save_boundary() {
         const ENTRY: u32 = 0x0034_6300;
-        fakes::boundary(old_halo_save, new_halo_save, 40, &|c, seed| {
+        fakes::boundary(new_halo_save, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;
@@ -2727,17 +2604,12 @@ mod tests {
     // `pos` and the definition's point (zeroed afterwards), emitter setup with -1.0f, transform
     // points, done clear, dynamic count increment; whole self returned.
 
-    pair!(
-        old_dynamic_ctor,
-        new_dynamic_ctor,
-        ssx3_ee::s11::f_00345c90__generated,
-        a_dynamic_particle_modifier_ctor
-    );
+    pair!(new_dynamic_ctor, a_dynamic_particle_modifier_ctor);
 
     #[test]
     fn dynamic_particle_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0034_5c90;
-        fakes::boundary(old_dynamic_ctor, new_dynamic_ctor, 48, &|c, seed| {
+        fakes::boundary(new_dynamic_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let desc = F + 0x1000;
@@ -2769,18 +2641,12 @@ mod tests {
     // from junk; final v0 zero. The event back-edge inside the walk is not reached in the 60 Hz
     // boundary fixture (cycles advance not at all in native code).
 
-    pair!(
-        old_push_back,
-        new_push_back,
-        ssx3_ee::s11::f_00345720__generated,
-        a_modifier_list_push_back
-    );
+    pair!(new_push_back, a_modifier_list_push_back);
 
     #[test]
     fn modifier_list_push_back_boundary() {
         const ENTRY: u32 = 0x0034_5720;
         fakes::boundary_mapped(
-            old_push_back,
             new_push_back,
             64,
             &|c, seed| {
@@ -2813,17 +2679,12 @@ mod tests {
     // Straight line: base ctor, halo vtable, description fields copied (including quaternion
     // reorder through the old stack temporary), halo count increment, whole self returned.
 
-    pair!(
-        old_halo_ctor,
-        new_halo_ctor,
-        ssx3_ee::s11::f_00346120__generated,
-        a_halo_modifier_ctor
-    );
+    pair!(new_halo_ctor, a_halo_modifier_ctor);
 
     #[test]
     fn halo_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0034_6120;
-        fakes::boundary(old_halo_ctor, new_halo_ctor, 48, &|c, seed| {
+        fakes::boundary(new_halo_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let desc = F + 0x1000;
@@ -2844,17 +2705,12 @@ mod tests {
     // Branches: complete flag nonzero (only the mesh read and particle-data clear) and zero
     // (operator new, second stream read, emitter setup/read/update); whole self returned.
 
-    pair!(
-        old_dynamic_ctor_2,
-        new_dynamic_ctor_2,
-        ssx3_ee::s11::f_00345d80__generated,
-        a_dynamic_particle_modifier_ctor_2
-    );
+    pair!(new_dynamic_ctor_2, a_dynamic_particle_modifier_ctor_2);
 
     #[test]
     fn dynamic_particle_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_5d80;
-        fakes::boundary(old_dynamic_ctor_2, new_dynamic_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_dynamic_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let stream = F + 0x1000;

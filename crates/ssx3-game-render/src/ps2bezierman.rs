@@ -133,7 +133,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -151,11 +150,7 @@ mod tests {
 
     fn fake_free_caches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_caches),
-                ssx3_ee::s12::f_0038b0f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_caches));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_BEZIER_MAN_FREE_CACHES, ra);
@@ -163,11 +158,7 @@ mod tests {
 
     fn fake_base_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_base_dtor),
-                ssx3_ee::s12::f_00374ca8__generated,
-            );
+            return fall_back(c, prev_cell(fake_base_dtor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_MAN_BASE_DTOR, ra);
@@ -175,11 +166,7 @@ mod tests {
 
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_base_ctor),
-                ssx3_ee::s12::f_00374c90__generated,
-            );
+            return fall_back(c, prev_cell(fake_base_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_MAN_BASE_CTOR, ra);
@@ -187,11 +174,7 @@ mod tests {
 
     fn fake_cache_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cache_ctor),
-                ssx3_ee::s12::f_00372b30__generated,
-            );
+            return fall_back(c, prev_cell(fake_cache_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BEZIER_PATCH_CACHE_CTOR, ra);
@@ -199,7 +182,7 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init), ssx3_ee::s12::f_0038af30__generated);
+            return fall_back(c, prev_cell(fake_init));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_BEZIER_MAN_INIT, ra);
@@ -235,13 +218,10 @@ mod tests {
     #[test]
     fn ps2_bezier_man_dtor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038aeb0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_bezier_man_dtor(c);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        fakes::boundary(new_entry, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ DTOR_ENTRY as u64, 0);
             c.pc = DTOR_ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -270,15 +250,11 @@ mod tests {
     #[test]
     fn ps2_bezier_man_ctor_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0038ae60__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_bezier_man_ctor(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 64, &|c, seed| {
+        fakes::boundary(new_entry, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ CTOR_ENTRY as u64, 0);
             c.pc = CTOR_ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

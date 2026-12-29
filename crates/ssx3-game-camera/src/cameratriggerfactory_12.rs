@@ -567,14 +567,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), fakes armed,
     /// then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -616,11 +610,7 @@ mod tests {
     /// 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_chase_dtor),
-                ssx3_ee::s01::f_00162458__generated,
-            );
+            return fall_back(c, prev_cell(fake_chase_dtor));
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -635,11 +625,7 @@ mod tests {
     /// 64 bits.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s02::f_00177650__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -654,7 +640,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s01::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     log_pass(c);
                     answer(c, 0);
@@ -712,7 +698,6 @@ mod tests {
     #[test]
     fn default_4_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_00177110__generated,
             a_default_4_chase_camera_algorithm_update,
             0x0017_7110,
             &|c, r, _| {
@@ -728,7 +713,6 @@ mod tests {
     #[test]
     fn direction_ne_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_00177368__generated,
             a_direction_ne_chase_camera_algorithm_update,
             0x0017_7368,
             &|c, r, _| {
@@ -761,7 +745,6 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    store_v0!(old_direction_ne_dtor, ssx3_ee::s02::f_00177520__generated);
     store_v0!(
         typed_direction_ne_dtor,
         a_direction_ne_chase_camera_algorithm_dtor
@@ -771,27 +754,20 @@ mod tests {
     /// called with `(this, flags)` and the whole 64-bit callee result kept.
     #[test]
     fn direction_ne_chase_camera_algorithm_dtor_boundary() {
-        run(
-            old_direction_ne_dtor,
-            typed_direction_ne_dtor,
-            0x0017_7520,
-            &|c, r, _| fixture_dtor(c, r),
-        );
+        run(typed_direction_ne_dtor, 0x0017_7520, &|c, r, _| {
+            fixture_dtor(c, r)
+        });
     }
 
-    store_v0!(old_spoke_dtor, ssx3_ee::s02::f_00177e90__generated);
     store_v0!(typed_spoke_dtor, a_spoke_chase_camera_algorithm_dtor);
 
     /// Straight-line destructor (no branches): vtable `D_0045CCC8` at `+0x10`, base destructor
     /// called with `(this, flags)` and the whole 64-bit callee result kept.
     #[test]
     fn spoke_chase_camera_algorithm_dtor_boundary() {
-        run(old_spoke_dtor, typed_spoke_dtor, 0x0017_7e90, &|c, r, _| {
-            fixture_dtor(c, r)
-        });
+        run(typed_spoke_dtor, 0x0017_7e90, &|c, r, _| fixture_dtor(c, r));
     }
 
-    store_v0!(old_static_init, ssx3_ee::s02::f_00177650__generated);
     store_v0!(typed_static_init, a_direction_ne_chase_static_init);
 
     /// Branches: priority mismatch (low mismatch, high-word-only mismatch), priority match with
@@ -799,37 +775,26 @@ mod tests {
     /// image seeds the `.lit4` pool the generated twin reads; both write all 56 colour records.
     #[test]
     fn direction_ne_chase_static_init_boundary() {
-        run(
-            old_static_init,
-            typed_static_init,
-            0x0017_7650,
-            &|c, r, seed| {
-                elf_image(c);
-                crate::difftest::colour_pool(c, 0x0049_d1bc, |k| {
-                    DIRECTION_NE_COLOURS[k / 4][k % 4]
-                });
-                let init = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x1_0000_0000,
-                    _ => 1 + (r.next_u32() as u64),
-                };
-                let priority = match seed % 7 {
-                    0 => 0xffff_ffffu64,
-                    1 => 0x0000_0001_0000_ffffu64,
-                    2 => (r.next_u32() as u64) & 0xfffe,
-                    _ => 0xffffu64,
-                };
-                c.g[A0][0] = init;
-                c.g[A1][0] = priority;
-            },
-        );
+        run(typed_static_init, 0x0017_7650, &|c, r, seed| {
+            elf_image(c);
+            crate::difftest::colour_pool(c, 0x0049_d1bc, |k| DIRECTION_NE_COLOURS[k / 4][k % 4]);
+            let init = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0x1_0000_0000,
+                _ => 1 + (r.next_u32() as u64),
+            };
+            let priority = match seed % 7 {
+                0 => 0xffff_ffffu64,
+                1 => 0x0000_0001_0000_ffffu64,
+                2 => (r.next_u32() as u64) & 0xfffe,
+                _ => 0xffffu64,
+            };
+            c.g[A0][0] = init;
+            c.g[A1][0] = priority;
+        });
     }
 
-    store_v0!(
-        old_direction_ne_global_ctor,
-        ssx3_ee::s02::f_00177e30__generated
-    );
     store_v0!(
         typed_direction_ne_global_ctor,
         a_direction_ne_chase_camera_algorithm_global_ctor
@@ -839,11 +804,6 @@ mod tests {
     /// 0xffff)` and keeps its whole 64-bit result.
     #[test]
     fn direction_ne_chase_camera_algorithm_global_ctor_boundary() {
-        run(
-            old_direction_ne_global_ctor,
-            typed_direction_ne_global_ctor,
-            0x0017_7e30,
-            &|_, _, _| {},
-        );
+        run(typed_direction_ne_global_ctor, 0x0017_7e30, &|_, _, _| {});
     }
 }

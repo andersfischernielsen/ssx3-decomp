@@ -911,7 +911,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1218,7 +1217,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, ee::$shard::$old);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -1445,8 +1444,8 @@ mod tests {
         rng
     }
 
-    fn boundary(old: GuestFn, typed: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-        fakes::boundary_mapped(old, typed, seeds, setup, map, &[]);
+    fn boundary(typed: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+        fakes::boundary_mapped(typed, seeds, setup, map, &[]);
     }
 
     fn returned(c: &mut Cpu, body: GuestFn) {
@@ -1455,10 +1454,7 @@ mod tests {
     }
 
     macro_rules! value_pair {
-        ($old:ident, $new:ident, $shard:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                returned(c, ee::$shard::$generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 returned(c, $adapter);
             }
@@ -1469,30 +1465,19 @@ mod tests {
     // post-callback stores and unwind prefixes through the no-input PDA call.
     #[test]
     fn enter_lodge_init_boundary() {
-        boundary(
-            ee::s04::f_001f7198__generated,
-            enter_lodge_init_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7198, 4, 5);
-            },
-        );
+        boundary(enter_lodge_init_a, 48, &|c, seed| {
+            setup(c, seed, 0x001f_7198, 4, 5);
+        });
     }
 
     // Independently missing buttons, alias with this, changing screens, wide
     // previous-state forwarding and unwind prefixes.
 
-    value_pair!(
-        old_enter_notify,
-        new_enter_notify,
-        s04,
-        f_001f72b8__generated,
-        enter_lodge_notify_a
-    );
+    value_pair!(new_enter_notify, enter_lodge_notify_a);
 
     #[test]
     fn enter_lodge_notify_boundary() {
-        boundary(old_enter_notify, new_enter_notify, 32, &|c, seed| {
+        boundary(new_enter_notify, 32, &|c, seed| {
             setup(c, seed, 0x001f_72b8, 8, 0);
             c.g[A2][0] = [0, 6, 7, 8, 9, 10, u64::MAX, 0x1234_5678_0000_0008][(seed % 8) as usize];
         });
@@ -1500,61 +1485,39 @@ mod tests {
 
     #[test]
     fn bc_start_init_boundary() {
-        boundary(
-            ee::s04::f_001f73a8__generated,
-            bc_start_init_a,
-            40,
-            &|c, seed| {
-                setup(c, seed, 0x001f_73a8, 4, 4);
-            },
-        );
+        boundary(bc_start_init_a, 40, &|c, seed| {
+            setup(c, seed, 0x001f_73a8, 4, 4);
+        });
     }
 
     // First/second/missing hash; callback name mutation and noncanonical-wide
     // hashes which cannot equal a sign-extended lw.
     #[test]
     fn bc_start_widget_created_boundary() {
-        boundary(
-            ee::s04::f_001f74e0__generated,
-            bc_start_widget_created_a,
-            56,
-            &|c, seed| {
-                setup(c, seed, 0x001f_74e0, 7, 2);
-                let name =
-                    [0x004a_23e0, 0x004a_23e8, 0x004a_23f8, 0x0046_f578][(seed % 4) as usize];
-                let hash = crate::ui_boundaries::str_hash(c, name);
-                c.bus.write32(WIDGET + WIDGET_NAME, hash);
-                c.g[A1][0] = wide(WIDGET, seed);
-            },
-        );
+        boundary(bc_start_widget_created_a, 56, &|c, seed| {
+            setup(c, seed, 0x001f_74e0, 7, 2);
+            let name = [0x004a_23e0, 0x004a_23e8, 0x004a_23f8, 0x0046_f578][(seed % 4) as usize];
+            let hash = crate::ui_boundaries::str_hash(c, name);
+            c.bus.write32(WIDGET + WIDGET_NAME, hash);
+            c.g[A1][0] = wide(WIDGET, seed);
+        });
     }
 
     // Null fallback reloads the global after the pop callback; nonnull, aliasing
     // event storage and high-word-only nonnull values follow the old load.
     #[test]
     fn bc_start_pop_event_arg_boundary() {
-        boundary(
-            ee::s04::f_001f7548__generated,
-            bc_start_pop_event_arg_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7548, 8, 1);
-                adopt_scripts(c, seed);
-            },
-        );
+        boundary(bc_start_pop_event_arg_a, 32, &|c, seed| {
+            setup(c, seed, 0x001f_7548, 8, 1);
+            adopt_scripts(c, seed);
+        });
     }
 
-    value_pair!(
-        old_start_notify,
-        new_start_notify,
-        s04,
-        f_001f7590__generated,
-        bc_start_notify_a
-    );
+    value_pair!(new_start_notify, bc_start_notify_a);
 
     #[test]
     fn bc_start_notify_boundary() {
-        boundary(old_start_notify, new_start_notify, 24, &|c, seed| {
+        boundary(new_start_notify, 24, &|c, seed| {
             setup(c, seed, 0x001f_7590, 6, 0);
             c.g[A2][0] = [0, 5, 6, 7, u64::MAX, 0x1234_0000_0000_0006][(seed % 6) as usize];
         });
@@ -1562,59 +1525,37 @@ mod tests {
 
     #[test]
     fn bc_fail_init_boundary() {
-        boundary(
-            ee::s04::f_001f76b8__generated,
-            bc_fail_init_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001f_76b8, 4, 5);
-            },
-        );
+        boundary(bc_fail_init_a, 48, &|c, seed| {
+            setup(c, seed, 0x001f_76b8, 4, 5);
+        });
     }
 
     // Fail has no null fallback: address zero, event aliases and wide nonnull
     // results all retain their distinct old behavior.
     #[test]
     fn bc_fail_pop_event_arg_boundary() {
-        boundary(
-            ee::s04::f_001f7738__generated,
-            bc_fail_pop_event_arg_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7738, 8, 1);
-                adopt_scripts(c, seed);
-            },
-        );
+        boundary(bc_fail_pop_event_arg_a, 32, &|c, seed| {
+            setup(c, seed, 0x001f_7738, 8, 1);
+            adopt_scripts(c, seed);
+        });
     }
 
     #[test]
     fn bc_fail_widget_created_boundary() {
-        boundary(
-            ee::s04::f_001f7770__generated,
-            bc_fail_widget_created_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7770, 8, 3);
-                let name =
-                    [0x004a_23e0, 0x004a_23e8, 0x004a_23f8, 0x0046_f578][(seed % 4) as usize];
-                let hash = crate::ui_boundaries::str_hash(c, name);
-                c.bus.write32(WIDGET + WIDGET_NAME, hash);
-                c.g[A1][0] = wide(WIDGET, seed);
-            },
-        );
+        boundary(bc_fail_widget_created_a, 64, &|c, seed| {
+            setup(c, seed, 0x001f_7770, 8, 3);
+            let name = [0x004a_23e0, 0x004a_23e8, 0x004a_23f8, 0x0046_f578][(seed % 4) as usize];
+            let hash = crate::ui_boundaries::str_hash(c, name);
+            c.bus.write32(WIDGET + WIDGET_NAME, hash);
+            c.g[A1][0] = wide(WIDGET, seed);
+        });
     }
 
-    value_pair!(
-        old_fail_notify,
-        new_fail_notify,
-        s04,
-        f_001f77f0__generated,
-        bc_fail_notify_a
-    );
+    value_pair!(new_fail_notify, bc_fail_notify_a);
 
     #[test]
     fn bc_fail_notify_boundary() {
-        boundary(old_fail_notify, new_fail_notify, 24, &|c, seed| {
+        boundary(new_fail_notify, 24, &|c, seed| {
             setup(c, seed, 0x001f_77f0, 6, 0);
             c.g[A2][0] = [0, 5, 6, 7, u64::MAX, 0x1234_0000_0000_0006][(seed % 6) as usize];
         });
@@ -1624,32 +1565,20 @@ mod tests {
     // through callbacks; full hash comparisons and stores after SetTextId.
     #[test]
     fn top_times_widget_created_boundary() {
-        boundary(
-            ee::s04::f_001f7e68__generated,
-            top_times_widget_created_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x001f_7e68, 8, 4);
-                let name =
-                    [0x0046_f578, 0x0046_f578, 0x0046_f5a8, 0x004a_23e0][(seed % 4) as usize];
-                let hash = crate::ui_boundaries::str_hash(c, name);
-                c.bus.write32(WIDGET + WIDGET_NAME, hash);
-                c.g[A1][0] = wide(WIDGET, seed);
-            },
-        );
+        boundary(top_times_widget_created_a, 64, &|c, seed| {
+            setup(c, seed, 0x001f_7e68, 8, 4);
+            let name = [0x0046_f578, 0x0046_f578, 0x0046_f5a8, 0x004a_23e0][(seed % 4) as usize];
+            let hash = crate::ui_boundaries::str_hash(c, name);
+            c.bus.write32(WIDGET + WIDGET_NAME, hash);
+            c.g[A1][0] = wide(WIDGET, seed);
+        });
     }
 
-    value_pair!(
-        old_top_notify,
-        new_top_notify,
-        s04,
-        f_001f80c8__generated,
-        top_times_notify_a
-    );
+    value_pair!(new_top_notify, top_times_notify_a);
 
     #[test]
     fn top_times_notify_boundary() {
-        boundary(old_top_notify, new_top_notify, 24, &|c, seed| {
+        boundary(new_top_notify, 24, &|c, seed| {
             setup(c, seed, 0x001f_80c8, 6, 0);
             c.g[A2][0] = [0, 5, 6, 7, u64::MAX, 0x1234_0000_0000_0006][(seed % 6) as usize];
         });
@@ -1659,25 +1588,20 @@ mod tests {
     // aliasing; ShowPopup observes the busy store before it runs.
     #[test]
     fn top_times_next_boundary() {
-        boundary(
-            ee::s04::f_001f8118__generated,
-            top_times_next_a,
-            64,
-            &|c, seed| {
-                setup(c, seed, 0x001f_8118, 8, 1);
-                c.bus
-                    .write32(STATE + BUSY, if seed % 8 < 4 { 0 } else { seed });
-                c.bus.write32(
-                    WIDGET + WIDGET_DATA,
-                    [0, 1, 2, u32::MAX][(seed % 4) as usize],
-                );
-                c.g[A1][0] = if seed % 7 == 6 {
-                    wide(STATE + BUSY - WIDGET_DATA, seed)
-                } else {
-                    wide(WIDGET, seed)
-                };
-            },
-        );
+        boundary(top_times_next_a, 64, &|c, seed| {
+            setup(c, seed, 0x001f_8118, 8, 1);
+            c.bus
+                .write32(STATE + BUSY, if seed % 8 < 4 { 0 } else { seed });
+            c.bus.write32(
+                WIDGET + WIDGET_DATA,
+                [0, 1, 2, u32::MAX][(seed % 4) as usize],
+            );
+            c.g[A1][0] = if seed % 7 == 6 {
+                wide(STATE + BUSY - WIDGET_DATA, seed)
+            } else {
+                wide(WIDGET, seed)
+            };
+        });
     }
 
     // Confirm retry/help/cancel; back with missing and wide low-ffff frame;
@@ -1688,7 +1612,7 @@ mod tests {
         ($test:ident, $old:ident, $adapter:ident, $entry:expr) => {
             #[test]
             fn $test() {
-                boundary(ee::s05::$old, $adapter, 32, &|c, seed| {
+                boundary($adapter, 32, &|c, seed| {
                     setup(c, seed, $entry, 4, 1);
                     c.g[A1][0] = [0, 1, 2, u64::MAX][(seed % 4) as usize];
                 });
@@ -1705,13 +1629,7 @@ mod tests {
         0x0022_0eb8
     );
 
-    value_pair!(
-        old_enter_ctor,
-        new_enter_ctor,
-        s05,
-        f_00220ee0__generated,
-        enter_lodge_ctor_a
-    );
+    value_pair!(new_enter_ctor, enter_lodge_ctor_a);
 
     fn ctor_setup(c: &mut Cpu, seed: u32, entry: u32, calls: u32) {
         setup(c, seed, entry, 4, calls);
@@ -1723,37 +1641,25 @@ mod tests {
     // before its read; derived stores precede the event-pop callback.
     #[test]
     fn enter_lodge_ctor_boundary() {
-        boundary(old_enter_ctor, new_enter_ctor, 32, &|c, seed| {
+        boundary(new_enter_ctor, 32, &|c, seed| {
             ctor_setup(c, seed, 0x0022_0ee0, 1);
         });
     }
 
-    value_pair!(
-        old_start_ctor,
-        new_start_ctor,
-        s05,
-        f_00220f48__generated,
-        bc_start_ctor_a
-    );
+    value_pair!(new_start_ctor, bc_start_ctor_a);
 
     #[test]
     fn bc_start_ctor_boundary() {
-        boundary(old_start_ctor, new_start_ctor, 32, &|c, seed| {
+        boundary(new_start_ctor, 32, &|c, seed| {
             ctor_setup(c, seed, 0x0022_0f48, 1);
         });
     }
 
-    value_pair!(
-        old_start_ctor2,
-        new_start_ctor2,
-        s05,
-        f_00220fa8__generated,
-        bc_start_ctor_with_engine_a
-    );
+    value_pair!(new_start_ctor2, bc_start_ctor_with_engine_a);
 
     #[test]
     fn bc_start_ctor_with_engine_boundary() {
-        boundary(old_start_ctor2, new_start_ctor2, 40, &|c, seed| {
+        boundary(new_start_ctor2, 40, &|c, seed| {
             ctor_setup(c, seed, 0x0022_0fa8, 2);
         });
     }
@@ -1765,32 +1671,20 @@ mod tests {
         0x0022_1018
     );
 
-    value_pair!(
-        old_fail_ctor,
-        new_fail_ctor,
-        s05,
-        f_00221040__generated,
-        bc_fail_ctor_a
-    );
+    value_pair!(new_fail_ctor, bc_fail_ctor_a);
 
     #[test]
     fn bc_fail_ctor_boundary() {
-        boundary(old_fail_ctor, new_fail_ctor, 32, &|c, seed| {
+        boundary(new_fail_ctor, 32, &|c, seed| {
             ctor_setup(c, seed, 0x0022_1040, 1);
         });
     }
 
-    value_pair!(
-        old_fail_ctor2,
-        new_fail_ctor2,
-        s05,
-        f_002210a0__generated,
-        bc_fail_ctor_with_engine_a
-    );
+    value_pair!(new_fail_ctor2, bc_fail_ctor_with_engine_a);
 
     #[test]
     fn bc_fail_ctor_with_engine_boundary() {
-        boundary(old_fail_ctor2, new_fail_ctor2, 40, &|c, seed| {
+        boundary(new_fail_ctor2, 40, &|c, seed| {
             ctor_setup(c, seed, 0x0022_10a0, 2);
         });
     }
@@ -1808,17 +1702,11 @@ mod tests {
         0x0022_1138
     );
 
-    value_pair!(
-        old_top_ctor,
-        new_top_ctor,
-        s05,
-        f_00221160__generated,
-        top_times_ctor_a
-    );
+    value_pair!(new_top_ctor, top_times_ctor_a);
 
     #[test]
     fn top_times_ctor_boundary() {
-        boundary(old_top_ctor, new_top_ctor, 32, &|c, seed| {
+        boundary(new_top_ctor, 32, &|c, seed| {
             ctor_setup(c, seed, 0x0022_1160, 1);
         });
     }
@@ -1827,28 +1715,23 @@ mod tests {
     // can alias the next APP_GAME or widget-data read, so load/store order matters.
     #[test]
     fn enter_lodge_action_boundary() {
-        boundary(
-            ee::s04::f_001f72e0__generated,
-            enter_lodge_action_a,
-            128,
-            &|c, seed| {
-                setup(c, seed, 0x001f_72e0, 16, 1);
-                c.g[A1][0] = if seed % 8 == 0 { 0 } else { wide(WIDGET, seed) };
-                c.g[A2][0] = match seed % 4 {
-                    0 | 1 => 5,
-                    2 => 6,
-                    _ => 0x1234_0000_0000_0005,
-                };
-                c.bus.write32(WIDGET + WIDGET_DATA, (seed / 4) % 4);
-                if seed % 16 == 13 {
-                    c.bus
-                        .write32(GAME + GAME_OVERLAY, WIDGET + WIDGET_DATA - OVERLAY_DONE);
-                } else if seed % 32 == 1 {
-                    c.bus
-                        .write32(GAME + GAME_OVERLAY, APPLICATION + APP_GAME - OVERLAY_DONE);
-                }
-            },
-        );
+        boundary(enter_lodge_action_a, 128, &|c, seed| {
+            setup(c, seed, 0x001f_72e0, 16, 1);
+            c.g[A1][0] = if seed % 8 == 0 { 0 } else { wide(WIDGET, seed) };
+            c.g[A2][0] = match seed % 4 {
+                0 | 1 => 5,
+                2 => 6,
+                _ => 0x1234_0000_0000_0005,
+            };
+            c.bus.write32(WIDGET + WIDGET_DATA, (seed / 4) % 4);
+            if seed % 16 == 13 {
+                c.bus
+                    .write32(GAME + GAME_OVERLAY, WIDGET + WIDGET_DATA - OVERLAY_DONE);
+            } else if seed % 32 == 1 {
+                c.bus
+                    .write32(GAME + GAME_OVERLAY, APPLICATION + APP_GAME - OVERLAY_DONE);
+            }
+        });
     }
 }
 
@@ -1863,7 +1746,6 @@ mod tests {
 mod n37_top_times {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1937,15 +1819,15 @@ mod n37_top_times {
     /// producer, on the old side as on the typed one (a replay has no generated code).
     fn run_port(c: &mut Cpu, target: u32) {
         match target {
-            SPRINTF => fakes::fall_back(c, &P_FORMAT, ee::s15::f_00417828__generated),
-            FROM_ASCII => fakes::fall_back(c, &P_FROM, ee::s08::f_002c2540__generated),
-            USPRINTF => fakes::fall_back(c, &P_USPRINTF, ee::s08::f_002c26d0__generated),
-            UCOPY => fakes::fall_back(c, &P_UCOPY, ee::s08::f_002c2508__generated),
-            HASH => fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated),
-            HIDE_OBJECT => fakes::fall_back(c, &P_HIDE, ee::s13::f_0039e8b8__generated),
-            SHOW_OBJECT => fakes::fall_back(c, &P_SHOW, ee::s13::f_0039e948__generated),
-            SET_STRING => fakes::fall_back(c, &P_SET_STRING, ee::s13::f_003a0c50__generated),
-            SET_WIDE_FN => fakes::fall_back(c, &P_SET_WIDE, ee::s13::f_003a0e90__generated),
+            SPRINTF => fakes::fall_back(c, &P_FORMAT),
+            FROM_ASCII => fakes::fall_back(c, &P_FROM),
+            USPRINTF => fakes::fall_back(c, &P_USPRINTF),
+            UCOPY => fakes::fall_back(c, &P_UCOPY),
+            HASH => fakes::fall_back(c, &P_HASH),
+            HIDE_OBJECT => fakes::fall_back(c, &P_HIDE),
+            SHOW_OBJECT => fakes::fall_back(c, &P_SHOW),
+            SET_STRING => fakes::fall_back(c, &P_SET_STRING),
+            SET_WIDE_FN => fakes::fall_back(c, &P_SET_WIDE),
             _ => unreachable!(),
         }
     }
@@ -2071,7 +1953,7 @@ mod n37_top_times {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -2411,10 +2293,6 @@ mod n37_top_times {
         ]
     }
 
-    fn old_init(c: &mut Cpu) {
-        ee::s04::f_001f7958__generated(c);
-    }
-
     fn new_init(c: &mut Cpu) {
         top_times_init_a(c);
     }
@@ -2430,7 +2308,6 @@ mod n37_top_times {
     #[test]
     fn top_times_init_boundary() {
         fakes::boundary_mapped(
-            old_init,
             new_init,
             210,
             &|c, seed| {

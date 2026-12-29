@@ -1276,7 +1276,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1360,11 +1359,7 @@ pub(crate) mod tests {
 
     fn fake_tag_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_find),
-                ssx3_ee::s14::f_003eb6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_find));
         }
         let v = c.bus.read64(CFG + CFG_FIND);
         answer(c, v);
@@ -1372,11 +1367,7 @@ pub(crate) mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let v = c.bus.read32(CFG + CFG_STRLEN);
         answer(c, sx(v));
@@ -1384,11 +1375,7 @@ pub(crate) mod tests {
 
     fn fake_memcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcmp),
-                ssx3_ee::s15::f_00415fc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcmp));
         }
         let v = c.bus.read32(CFG + CFG_MEMCMP);
         answer(c, sx(v));
@@ -1396,11 +1383,7 @@ pub(crate) mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1414,11 +1397,7 @@ pub(crate) mod tests {
 
     fn fake_memmove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memmove),
-                ssx3_ee::s15::f_0041610c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memmove));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1460,12 +1439,7 @@ pub(crate) mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:ident, $newf:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s14::$oldf(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $newf(c);
                 let v = c.g[V0][0];
@@ -1479,17 +1453,11 @@ pub(crate) mod tests {
     // multi-char names; destination carries noncanonical upper words on some seeds (null/empty
     // paths return full registers, copy paths sign-extend as the old body does).
 
-    result_pair!(
-        old_copy_tag,
-        new_copy_tag,
-        f_003eb198__generated,
-        a_tag_field_copy_tag
-    );
+    result_pair!(new_copy_tag, a_tag_field_copy_tag);
 
     #[test]
     fn tag_field_copy_tag_boundary() {
         fakes::boundary_mapped(
-            old_copy_tag,
             new_copy_tag,
             120,
             &|c, seed| {
@@ -1555,16 +1523,11 @@ pub(crate) mod tests {
     // case-insensitive match; room fail/fit; memcmp equal/non-equal; shrink/grow/equal sizeDelta
     // memmoves; final divider vs NUL rewrite; high-byte temp first byte (signed class lookup).
 
-    result_pair!(
-        old_set_raw,
-        new_set_raw,
-        f_003eb1e0__generated,
-        a_tag_field_set_raw
-    );
+    result_pair!(new_set_raw, a_tag_field_set_raw);
 
     #[test]
     fn tag_field_set_raw_boundary() {
-        fakes::boundary(old_set_raw, new_set_raw, 320, &|c, seed| {
+        fakes::boundary(new_set_raw, 320, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b1e0, 2);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x100);
@@ -1718,16 +1681,11 @@ pub(crate) mod tests {
 
     // --- TagFieldFindSkipWs. -------------------------------------------------------------------
 
-    result_pair!(
-        old_find_skip_ws,
-        new_find_skip_ws,
-        f_003eb8b8__generated,
-        a_tag_field_find_skip_ws
-    );
+    result_pair!(new_find_skip_ws, a_tag_field_find_skip_ws);
 
     #[test]
     fn tag_field_find_skip_ws_boundary() {
-        fakes::boundary(old_find_skip_ws, new_find_skip_ws, 120, &|c, seed| {
+        fakes::boundary(new_find_skip_ws, 120, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b8b8, 3);
             fill(c, &mut r, REC_BUF, 0x40);
             fill(c, &mut r, VALUE_BUF, 0x100);
@@ -1787,16 +1745,11 @@ pub(crate) mod tests {
 
     // --- TagFieldRename and TagFieldStrnzcpy old/new wrappers. ---------------------------------
 
-    result_pair!(
-        old_delete,
-        new_delete,
-        f_003eb918__generated,
-        a_tag_field_delete
-    );
+    result_pair!(new_delete, a_tag_field_delete);
 
     #[test]
     fn tag_field_delete_boundary() {
-        fakes::boundary(old_delete, new_delete, 160, &|c, seed| {
+        fakes::boundary(new_delete, 160, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b918, 4);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x40);
@@ -1868,16 +1821,11 @@ pub(crate) mod tests {
 
     // --- TagFieldStrnzcpy. ---------------------------------------------------------------------
 
-    result_pair!(
-        old_rename,
-        new_rename,
-        f_003eb9e8__generated,
-        a_tag_field_rename
-    );
+    result_pair!(new_rename, a_tag_field_rename);
 
     #[test]
     fn tag_field_rename_boundary() {
-        fakes::boundary(old_rename, new_rename, 160, &|c, seed| {
+        fakes::boundary(new_rename, 160, &|c, seed| {
             let mut r = base_setup(c, seed, 0x003e_b9e8, 5);
             fill(c, &mut r, REC_BUF, 0x200);
             fill(c, &mut r, TEMP_BUF, 0x80);
@@ -1975,17 +1923,11 @@ pub(crate) mod tests {
         });
     }
 
-    result_pair!(
-        old_strnzcpy,
-        new_strnzcpy,
-        f_003ebb60__generated,
-        a_tag_field_strnzcpy
-    );
+    result_pair!(new_strnzcpy, a_tag_field_strnzcpy);
 
     #[test]
     fn tag_field_strnzcpy_boundary() {
         fakes::boundary_mapped(
-            old_strnzcpy,
             new_strnzcpy,
             160,
             &|c, seed| {
@@ -2035,12 +1977,6 @@ pub(crate) mod tests {
     // TagFieldFind leaf wrapper and test (kept after the call-based ones because its wrapper uses
     // the generated body directly and no fake callees).
 
-    fn old_find(c: &mut Cpu) {
-        ssx3_ee::s14::f_003eb6d8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_find(c: &mut Cpu) {
         a_tag_field_find(c);
         let v = c.g[V0][0];
@@ -2050,7 +1986,6 @@ pub(crate) mod tests {
     #[test]
     fn tag_field_find_boundary() {
         fakes::boundary_mapped(
-            old_find,
             new_find,
             240,
             &|c, seed| {
@@ -2166,7 +2101,7 @@ mod writer_tests {
             ($name:ident,$slot:ident,$old:ident,$body:expr) => {{
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != BUILD {
-                        return fall_back(c, prev_cell($name), s14::$old);
+                        return fall_back(c, prev_cell($name));
                     }
                     ($body)(c)
                 }
@@ -2276,13 +2211,13 @@ mod writer_tests {
 
     fn raw_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(raw_call), s14::f_003eb1e0__generated);
+            return fall_back(c, prev_cell(raw_call));
         }
         journal_call(c, false);
     }
     fn find_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != INSPECT {
-            return fall_back(c, prev_cell(find_call), s14::f_003eb6d8__generated);
+            return fall_back(c, prev_cell(find_call));
         }
         journal_call(c, true);
     }
@@ -2346,7 +2281,6 @@ mod writer_tests {
     #[test]
     fn tag_field_find2_boundary() {
         fakes::boundary_mapped(
-            |c| capture(c, s14::f_003eb840__generated),
             |c| capture(c, a_tag_field_find2),
             32,
             &|c, seed| {
@@ -2371,7 +2305,6 @@ mod writer_tests {
             fn $test() {
                 let cases: &[u64] = &$cases;
                 fakes::boundary_mapped(
-                    |c| capture(c, s14::$old),
                     |c| capture(c, $new),
                     8 * cases.len() as u32,
                     &|c, seed| {
@@ -2436,51 +2369,44 @@ mod writer_tests {
     #[test]
     fn tag_field_set_number_events() {
         use crate::difftest::events::{driven, take_resumes};
-        driven!(reference, s14::f_003ebe40__generated);
         driven!(native, a_tag_field_set_number);
-        use crate::difftest::vectors::{Digest, check_outcome, replay, value_or_stack};
-        // A replay has no reference: the typed run alone, its outcome folded into a digest.
-        let replay = replay();
+        use crate::difftest::vectors::{Digest, check_outcome, value_or_stack};
+        // The typed run alone, its outcome folded into a digest.
         let stack = crate::difftest::SP - 0x4000..crate::difftest::SP + 1;
         for (i, head) in [DIVIDE_DIGITS, COPY_DIGITS].into_iter().enumerate() {
             let _ = take_resumes();
-            let runs = [(reference as GuestFn, false), (native, true)];
-            for (run, typed) in runs.into_iter().filter(|&(_, typed)| typed || !replay) {
-                let mut c = fresh();
-                setup(&mut c, 0x003e_be40, 0);
-                c.g[RA][0] = sx(crate::difftest::RA);
-                c.g[A3][0] = 12345;
-                c.next_event = 0;
-                c.bus.write32(MODE + 4, head);
-                c.hooks.event = |c| {
-                    if c.pc != c.bus.read32(MODE + 4) {
-                        return false;
-                    }
-                    c.next_event = u64::MAX;
-                    c.pc |= 1;
-                    true
-                };
-                run(&mut c);
-                assert_eq!(take_resumes().get(&head), Some(&1));
-                assert_eq!(c.g[SP][0], sx(crate::difftest::SP));
-                assert_eq!(
-                    &c.bus.ram[SENT as usize..SENT as usize + 10],
-                    b"TAG=12345\0"
-                );
-                if typed {
-                    // The journal's argument words, with stack addresses as one token.
-                    for at in [RESULT + 40, RESULT + 48, RESULT + 56] {
-                        let word = value_or_stack(c.ld(at), &stack);
-                        c.sd(at, word);
-                    }
-                    let mut d = Digest::default();
-                    d.u64(value_or_stack(c.g[V0][0], &stack));
-                    d.u64(c.pc.into());
-                    let sp = crate::difftest::SP;
-                    d.ram(&c, &[sp - 0x1000..sp]);
-                    check_outcome(i as u32, &d);
+            let mut c = fresh();
+            setup(&mut c, 0x003e_be40, 0);
+            c.g[RA][0] = sx(crate::difftest::RA);
+            c.g[A3][0] = 12345;
+            c.next_event = 0;
+            c.bus.write32(MODE + 4, head);
+            c.hooks.event = |c| {
+                if c.pc != c.bus.read32(MODE + 4) {
+                    return false;
                 }
+                c.next_event = u64::MAX;
+                c.pc |= 1;
+                true
+            };
+            native(&mut c);
+            assert_eq!(take_resumes().get(&head), Some(&1));
+            assert_eq!(c.g[SP][0], sx(crate::difftest::SP));
+            assert_eq!(
+                &c.bus.ram[SENT as usize..SENT as usize + 10],
+                b"TAG=12345\0"
+            );
+            // The journal's argument words, with stack addresses as one token.
+            for at in [RESULT + 40, RESULT + 48, RESULT + 56] {
+                let word = value_or_stack(c.ld(at), &stack);
+                c.sd(at, word);
             }
+            let mut d = Digest::default();
+            d.u64(value_or_stack(c.g[V0][0], &stack));
+            d.u64(c.pc.into());
+            let sp = crate::difftest::SP;
+            d.ram(&c, &[sp - 0x1000..sp]);
+            check_outcome(i as u32, &d);
         }
     }
 
@@ -2978,9 +2904,8 @@ mod writer_tests {
                 0x2112_2334,
             ),
         ];
-        for &(pc, old, new, value) in pairs {
+        for &(pc, _, new, value) in pairs {
             fakes::boundary_mapped(
-                old,
                 new,
                 1,
                 &|c, seed| {
@@ -2999,7 +2924,7 @@ mod writer_tests {
     fn guest_method_sets_call_arguments_and_depth() {
         fn deleting(c: &mut Cpu) {
             if c.bus.read32(GATE) != INSPECT {
-                return fall_back(c, prev_cell(deleting), s14::f_003eb918__generated);
+                return fall_back(c, prev_cell(deleting));
             }
             journal_call(c, true);
         }
@@ -3037,7 +2962,7 @@ mod writer_tests {
         assert_eq!(c.bus.read32(RESULT), 3);
     }
 
-    /// Both searches against the generated one, with the loop heads they pass, on every short text.
+    /// The pointer search against the owned one, with the loop heads it passes, on every short text.
     #[test]
     fn searches_on_short_texts() {
         use std::cell::RefCell;
@@ -3053,10 +2978,9 @@ mod writer_tests {
             });
             false
         };
-        use crate::difftest::vectors::{Digest, check_outcome, replay};
-        // A replay has no generated search: the pointer search is checked against the owned one,
-        // and what it finds (and the heads it passes) is folded into one digest per name.
-        let replay = replay();
+        use crate::difftest::vectors::{Digest, check_outcome};
+        // The pointer search is checked against the owned one, and what it finds (and the heads
+        // it passes) is folded into one digest per name.
         let mut found = 0;
         for (i, name) in [&b"A"[..], b"BA", b"a~B", b"\x80"].into_iter().enumerate() {
             let mut d = Digest::default();
@@ -3066,19 +2990,8 @@ mod writer_tests {
             words::<4>(|text| {
                 c.sb(RECORD - 1, 0);
                 write_text(&mut c, RECORD, text);
-                let want = (!replay).then(|| {
-                    for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
-                        c.g[r][0] = sx(word);
-                    }
-                    c.pc = 0x003e_b6d8;
-                    s14::f_003eb6d8__generated(&mut c);
-                    (c.g[V0][0] as u32, HEADS.take())
-                });
                 let pointer = tag_field_find(&mut c, RECORD, NAME);
                 let pointer = (pointer, HEADS.take());
-                if let Some(want) = want {
-                    assert_eq!(pointer, want, "{name:x?} in {text:x?}");
-                }
                 let owned = find_in_text(&mut c, text, name);
                 let owned = owned.map_or(0, |at| RECORD + at as u32);
                 assert_eq!(

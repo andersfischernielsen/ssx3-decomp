@@ -200,7 +200,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::sync::Once;
 
@@ -229,18 +228,8 @@ mod tests {
         c.bus.write64(RESULT_PC, pc);
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031d3a8__generated(c);
-        record(c);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_md5_update(c);
-        record(c);
-    }
-
-    fn old_final(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031d4d0__generated(c);
         record(c);
     }
 
@@ -269,33 +258,21 @@ mod tests {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_memcpy),
-            ssx3_ee::s15::f_0041605c__generated,
-        );
+        fall_back(c, prev_cell(fake_memcpy));
     }
 
     fn fake_transform(c: &mut Cpu) {
         if try_unwind(c, 1) {
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_transform),
-            ssx3_ee::s10::f_0031c350__generated,
-        );
+        fall_back(c, prev_cell(fake_transform));
     }
 
     fn fake_update(c: &mut Cpu) {
         if try_unwind(c, 2) {
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_update),
-            ssx3_ee::s10::f_0031d3a8__generated,
-        );
+        fall_back(c, prev_cell(fake_update));
     }
 
     fn arm(c: &mut Cpu) {
@@ -348,7 +325,7 @@ mod tests {
     /// and event back-edge delivery.
     #[test]
     fn md5_update_boundary() {
-        fakes::boundary(old_update, new_update, 192, &|c, seed| {
+        fakes::boundary(new_update, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE, 1);
             let pattern = seed % 24;
             let cycle = seed / 24;
@@ -417,7 +394,7 @@ mod tests {
     /// are varied (ignored by the 32-bit body and compared low-word where forwarded).
     #[test]
     fn md5_final_boundary() {
-        fakes::boundary(old_final, new_final, 96, &|c, seed| {
+        fakes::boundary(new_final, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FINAL, 2);
             elf_image(c);
             const IDX: [u32; 9] = [0, 1, 7, 10, 50, 55, 56, 60, 63];

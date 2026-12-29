@@ -1090,7 +1090,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// Gate word and magic for this module (`target/gate/native/n23/gates.tsv` row
@@ -1154,11 +1153,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         let a0 = c.g[A0][0];
         if c.bus.read32(CFG_TRACK_MUTATE_FLAG) != 0 {
@@ -1171,11 +1166,7 @@ mod tests {
 
     fn fake_set_num_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_num_human),
-                ssx3_ee::s01::f_00144aa8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_num_human));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ c.g[A1][0]);
         c.pc = c.g[RA][0] as u32;
@@ -1183,11 +1174,7 @@ mod tests {
 
     fn fake_set_num_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_num_ai),
-                ssx3_ee::s01::f_00144d98__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_num_ai));
         }
         if c.bus.read32(CFG_AI_MUTATE_FLAG) != 0 {
             let value = c.bus.read32(CFG_AI_MUTATE_VALUE);
@@ -1199,11 +1186,7 @@ mod tests {
 
     fn fake_set_num_extra(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_num_extra),
-                ssx3_ee::s01::f_00144af8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_num_extra));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ c.g[A1][0]);
         c.pc = c.g[RA][0] as u32;
@@ -1211,11 +1194,7 @@ mod tests {
 
     fn fake_get_player(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_player),
-                ssx3_ee::s01::f_00145970__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_player));
         }
         c.g[V0][0] = c.bus.read64(CFG_PLAYER);
         c.pc = c.g[RA][0] as u32;
@@ -1223,11 +1202,7 @@ mod tests {
 
     fn fake_share(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_share),
-                ssx3_ee::s01::f_00147828__generated,
-            );
+            return fall_back(c, prev_cell(fake_share));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0]);
         c.pc = c.g[RA][0] as u32;
@@ -1235,11 +1210,7 @@ mod tests {
 
     fn fake_is_sharing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_sharing),
-                ssx3_ee::s01::f_001477e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_sharing));
         }
         c.g[V0][0] = c.bus.read64(CFG_SHARING);
         c.pc = c.g[RA][0] as u32;
@@ -1247,11 +1218,7 @@ mod tests {
 
     fn fake_clear_shared(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_shared),
-                ssx3_ee::s01::f_00147898__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_shared));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ c.g[A1][0]);
         c.pc = c.g[RA][0] as u32;
@@ -1259,11 +1226,7 @@ mod tests {
 
     fn fake_set_event(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_event),
-                ssx3_ee::s01::f_001451e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_event));
         }
         c.g[V0][0] = fakes::mix(c.g[A0][0] ^ c.g[A1][0]);
         c.pc = c.g[RA][0] as u32;
@@ -1271,11 +1234,7 @@ mod tests {
 
     fn fake_get_special_field6(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_special_field6),
-                ssx3_ee::s01::f_00145600__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_special_field6));
         }
         c.g[V0][0] = fakes::mix(c.g[A1][0] ^ c.g[A2][0].wrapping_shl(1));
         c.pc = c.g[RA][0] as u32;
@@ -1315,12 +1274,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1330,10 +1284,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1345,17 +1296,11 @@ mod tests {
     // unaligned branch is unreachable here), both 0x20 halves, the 12-byte tail, random source
     // and destination words, and the tail qword left in v0. No guest calls.
 
-    pair_result!(
-        old_commit,
-        new_commit,
-        ssx3_ee::s01::f_00144928__generated,
-        a_be_new_race_int_commit
-    );
+    pair_result!(new_commit, a_be_new_race_int_commit);
 
     #[test]
     fn be_new_race_int_commit_boundary() {
         fakes::boundary_mapped(
-            old_commit,
             new_commit,
             60,
             &|c, seed| {
@@ -1370,17 +1315,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_001449e8__generated,
-        a_be_new_race_int_reset
-    );
+    pair_result!(new_reset, a_be_new_race_int_reset);
 
     #[test]
     fn be_new_race_int_reset_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             60,
             &|c, seed| {
@@ -1399,17 +1338,11 @@ mod tests {
     // Branches: six-iteration counter loop (both slot regions), total wrap from +0x3c/+0x38 and
     // low-word n with nonzero high bits, v0 = 0. No guest calls.
 
-    pair_result!(
-        old_set_humans,
-        new_set_humans,
-        ssx3_ee::s01::f_00144aa8__generated,
-        a_be_new_race_int_set_num_human_players
-    );
+    pair_result!(new_set_humans, a_be_new_race_int_set_num_human_players);
 
     #[test]
     fn be_new_race_int_set_num_human_players_boundary() {
         fakes::boundary_mapped(
-            old_set_humans,
             new_set_humans,
             80,
             &|c, seed| {
@@ -1436,66 +1369,50 @@ mod tests {
     // fake strcpy changes RACE_INFO+0x40 when CFG_TRACK_MUTATE_FLAG is set), nonzero high bits
     // of the name pointer forwarded whole, signed/random index, last call's v0 returned.
 
-    pair_result!(
-        old_set_track_strings,
-        new_set_track_strings,
-        ssx3_ee::s01::f_00144b20__generated,
-        a_be_new_race_int_set_track_strings
-    );
+    pair_result!(new_set_track_strings, a_be_new_race_int_set_track_strings);
 
     #[test]
     fn be_new_race_int_set_track_strings_boundary() {
-        fakes::boundary(
-            old_set_track_strings,
-            new_set_track_strings,
-            100,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_4b20);
-                let index = match seed % 4 {
-                    0 => (seed % 8) as u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000 | (seed % 16),
-                    _ => r.next_u32(),
+        fakes::boundary(new_set_track_strings, 100, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_4b20);
+            let index = match seed % 4 {
+                0 => (seed % 8) as u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000 | (seed % 16),
+                _ => r.next_u32(),
+            };
+            put32(c, RACE_INFO + RACE_TRACK_INDEX, index);
+            if seed % 3 == 0 {
+                put32(c, CFG_TRACK_MUTATE_FLAG, 1);
+                put32(
+                    c,
+                    CFG_TRACK_NEXT,
+                    match (seed / 3) % 3 {
+                        0 => 1,
+                        1 => 0xffff_fffd,
+                        _ => r.next_u32(),
+                    },
+                );
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = (NAME as u64)
+                | if seed % 2 == 0 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
                 };
-                put32(c, RACE_INFO + RACE_TRACK_INDEX, index);
-                if seed % 3 == 0 {
-                    put32(c, CFG_TRACK_MUTATE_FLAG, 1);
-                    put32(
-                        c,
-                        CFG_TRACK_NEXT,
-                        match (seed / 3) % 3 {
-                            0 => 1,
-                            1 => 0xffff_fffd,
-                            _ => r.next_u32(),
-                        },
-                    );
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = (NAME as u64)
-                    | if seed % 2 == 0 {
-                        0xdead_beef_0000_0000
-                    } else {
-                        0
-                    };
-            },
-        );
+        });
     }
 
     // --- GetTrack (0x144be0). ---------------------------------------------------------------
     // Branchless: sign-extended lw of the selected-track word at 0x535c08 (positive, negative,
     // zero, random).
 
-    pair_result!(
-        old_get_track,
-        new_get_track,
-        ssx3_ee::s01::f_00144be0__generated,
-        a_be_new_race_int_get_track
-    );
+    pair_result!(new_get_track, a_be_new_race_int_get_track);
 
     #[test]
     fn be_new_race_int_get_track_boundary() {
         fakes::boundary_mapped(
-            old_get_track,
             new_get_track,
             40,
             &|c, seed| {
@@ -1517,17 +1434,11 @@ mod tests {
     // Branchless: selected-track word sign-extended then *100 low word added to 0x43d954; tests
     // positive, negative, wrapping and random indices.
 
-    pair_result!(
-        old_get_track_name,
-        new_get_track_name,
-        ssx3_ee::s01::f_00144bf0__generated,
-        a_be_new_race_int_get_track_name
-    );
+    pair_result!(new_get_track_name, a_be_new_race_int_get_track_name);
 
     #[test]
     fn be_new_race_int_get_track_name_boundary() {
         fakes::boundary_mapped(
-            old_get_track_name,
             new_get_track_name,
             60,
             &|c, seed| {
@@ -1550,16 +1461,13 @@ mod tests {
     // Branchless: index low word *100 added to 0x43d984; nonzero high bits ignored.
 
     pair_result!(
-        old_get_track_code,
         new_get_track_code,
-        ssx3_ee::s01::f_00144c48__generated,
         a_be_new_race_int_get_track_code_by_index
     );
 
     #[test]
     fn be_new_race_int_get_track_code_by_index_boundary() {
         fakes::boundary_mapped(
-            old_get_track_code,
             new_get_track_code,
             60,
             &|c, seed| {
@@ -1581,16 +1489,13 @@ mod tests {
     // Branchless: index low word *100 added to 0x43d954; nonzero high bits ignored.
 
     pair_result!(
-        old_get_track_name_by_index,
         new_get_track_name_by_index,
-        ssx3_ee::s01::f_00144c60__generated,
         a_be_new_race_int_get_track_name_by_index
     );
 
     #[test]
     fn be_new_race_int_get_track_name_by_index_boundary() {
         fakes::boundary_mapped(
-            old_get_track_name_by_index,
             new_get_track_name_by_index,
             60,
             &|c, seed| {
@@ -1612,16 +1517,13 @@ mod tests {
     // Branchless: table word at +0x54 for indices 0..7; sign-extended lw.
 
     pair_result!(
-        old_get_track_peak,
         new_get_track_peak,
-        ssx3_ee::s01::f_00144c78__generated,
         a_be_new_race_int_get_track_peak_by_index
     );
 
     #[test]
     fn be_new_race_int_get_track_peak_by_index_boundary() {
         fakes::boundary_mapped(
-            old_get_track_peak,
             new_get_track_peak,
             60,
             &|c, seed| {
@@ -1642,17 +1544,11 @@ mod tests {
     // --- IsStationTrackByIndex (0x144cc0). --------------------------------------------------
     // Branchless: table word at +0x58 for indices 0..7; sign-extended lw.
 
-    pair_result!(
-        old_is_station,
-        new_is_station,
-        ssx3_ee::s01::f_00144cc0__generated,
-        a_benewraceint_is_station_track_by_index
-    );
+    pair_result!(new_is_station, a_benewraceint_is_station_track_by_index);
 
     #[test]
     fn benewraceint_is_station_track_by_index_boundary() {
         fakes::boundary_mapped(
-            old_is_station,
             new_is_station,
             60,
             &|c, seed| {
@@ -1675,17 +1571,11 @@ mod tests {
     // (return 22), negative id word matched by its sign-extended 64-bit value, negative word
     // not matched by a zero-extended id, high-word-only id without match.
 
-    pair_result!(
-        old_find_track,
-        new_find_track,
-        ssx3_ee::s01::f_00144ce0__generated,
-        a_be_new_race_int_find_track_by_id
-    );
+    pair_result!(new_find_track, a_be_new_race_int_find_track_by_id);
 
     #[test]
     fn be_new_race_int_find_track_by_id_boundary() {
         fakes::boundary_mapped(
-            old_find_track,
             new_find_track,
             120,
             &|c, seed| {
@@ -1733,17 +1623,11 @@ mod tests {
     // --- GetTrackField60 (0x144d18). --------------------------------------------------------
     // Branchless: table word at +0x60 for indices 0..7; sign-extended lw.
 
-    pair_result!(
-        old_get_track_field60,
-        new_get_track_field60,
-        ssx3_ee::s01::f_00144d18__generated,
-        a_benewraceint_get_track_field60
-    );
+    pair_result!(new_get_track_field60, a_benewraceint_get_track_field60);
 
     #[test]
     fn benewraceint_get_track_field60_boundary() {
         fakes::boundary_mapped(
-            old_get_track_field60,
             new_get_track_field60,
             60,
             &|c, seed| {
@@ -1764,17 +1648,11 @@ mod tests {
     // --- GetSectionEntry (0x144d38). --------------------------------------------------------
     // Branchless: 0x43e254 + index * 0x18, wrapping, sign-extended address.
 
-    pair_result!(
-        old_get_section_entry,
-        new_get_section_entry,
-        ssx3_ee::s01::f_00144d38__generated,
-        a_benewraceint_get_section_entry
-    );
+    pair_result!(new_get_section_entry, a_benewraceint_get_section_entry);
 
     #[test]
     fn benewraceint_get_section_entry_boundary() {
         fakes::boundary_mapped(
-            old_get_section_entry,
             new_get_section_entry,
             60,
             &|c, seed| {
@@ -1795,17 +1673,11 @@ mod tests {
     // --- GetSectionField10 (0x144d50). ------------------------------------------------------
     // Branchless: section-table word at +0x14 for indices 0..7; sign-extended lw.
 
-    pair_result!(
-        old_get_section_field10,
-        new_get_section_field10,
-        ssx3_ee::s01::f_00144d50__generated,
-        a_benewraceint_get_section_field10
-    );
+    pair_result!(new_get_section_field10, a_benewraceint_get_section_field10);
 
     #[test]
     fn benewraceint_get_section_field10_boundary() {
         fakes::boundary_mapped(
-            old_get_section_field10,
             new_get_section_field10,
             60,
             &|c, seed| {
@@ -1827,17 +1699,11 @@ mod tests {
     // Branchless: both slot/riders stores at low-32 slot/rider with nonzero high bits ignored,
     // random initial table words, v0 = base + slot*4 sign-extended.
 
-    pair_result!(
-        old_set_rider_slot,
-        new_set_rider_slot,
-        ssx3_ee::s01::f_00144d70__generated,
-        a_be_new_race_int_set_rider_slot
-    );
+    pair_result!(new_set_rider_slot, a_be_new_race_int_set_rider_slot);
 
     #[test]
     fn be_new_race_int_set_rider_slot_boundary() {
         fakes::boundary_mapped(
-            old_set_rider_slot,
             new_set_rider_slot,
             80,
             &|c, seed| {
@@ -1870,17 +1736,11 @@ mod tests {
     // negative signs; table limit word sign-extended compared unsigned 64-bit against count
     // (0, +1, -1, equal, high-word-only, random) -> 0 and 1.
 
-    pair_result!(
-        old_set_num_ai,
-        new_set_num_ai,
-        ssx3_ee::s01::f_00144d98__generated,
-        a_be_new_race_int_set_num_ai_riders
-    );
+    pair_result!(new_set_num_ai, a_be_new_race_int_set_num_ai_riders);
 
     #[test]
     fn be_new_race_int_set_num_ai_riders_boundary() {
         fakes::boundary_mapped(
-            old_set_num_ai,
             new_set_num_ai,
             120,
             &|c, seed| {
@@ -1939,16 +1799,11 @@ mod tests {
     // and negative 0x80); high bits of self and player forwarded whole; vtable delta sign.
     // Every allowed path's final v0 = 1, not allowed = 0.
 
-    pair_result!(
-        old_set_event_type,
-        new_set_event_type,
-        ssx3_ee::s01::f_00144df0__generated,
-        a_be_new_race_int_set_event_type
-    );
+    pair_result!(new_set_event_type, a_be_new_race_int_set_event_type);
 
     #[test]
     fn be_new_race_int_set_event_type_boundary() {
-        fakes::boundary(old_set_event_type, new_set_event_type, 240, &|c, seed| {
+        fakes::boundary(new_set_event_type, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_4df0);
             let sc = seed % 16;
             let gt_b: u8 = match (seed / 16) % 5 {
@@ -2044,16 +1899,11 @@ mod tests {
     // to the current mode byte (sign-extended both) and mismatches including 0x80 high-bit
     // asymmetry; record word captured before the AI call; self forwarded whole; result 0/1.
 
-    pair_result!(
-        old_set_event,
-        new_set_event,
-        ssx3_ee::s01::f_001451e8__generated,
-        a_be_new_race_int_set_event
-    );
+    pair_result!(new_set_event, a_be_new_race_int_set_event);
 
     #[test]
     fn be_new_race_int_set_event_boundary() {
-        fakes::boundary(old_set_event, new_set_event, 200, &|c, seed| {
+        fakes::boundary(new_set_event, 200, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_51e8);
             let event: u64 = match seed % 8 {
                 0 => 4,
@@ -2108,16 +1958,11 @@ mod tests {
     // negative (AI(0) call, reload after fake mutates it to 7 -> AI(5)), 0..5 (no AI call),
     // >=6 (AI(5)); self forwarded whole.
 
-    pair_void!(
-        old_set_game_mode,
-        new_set_game_mode,
-        ssx3_ee::s01::f_00145108__generated,
-        a_be_new_race_int_set_game_mode
-    );
+    pair_void!(new_set_game_mode, a_be_new_race_int_set_game_mode);
 
     #[test]
     fn be_new_race_int_set_game_mode_boundary() {
-        fakes::boundary(old_set_game_mode, new_set_game_mode, 140, &|c, seed| {
+        fakes::boundary(new_set_game_mode, 140, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_5108);
             for i in 0..0x14u32 {
                 put32(c, RACE_INFO + 4 * i, r.next_u32());
@@ -2163,17 +2008,11 @@ mod tests {
     // Each is branchless: signed byte index (0, 0x7f, 0x80, 0xff, random) * stride + base, address
     // sign-extended; by-index variant uses low-32 index with nonzero high bits ignored.
 
-    pair_result!(
-        old_get_event_name,
-        new_get_event_name,
-        ssx3_ee::s01::f_00145340__generated,
-        a_be_new_race_int_get_event_name
-    );
+    pair_result!(new_get_event_name, a_be_new_race_int_get_event_name);
 
     #[test]
     fn be_new_race_int_get_event_name_boundary() {
         fakes::boundary_mapped(
-            old_get_event_name,
             new_get_event_name,
             60,
             &|c, seed| {
@@ -2192,17 +2031,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_get_game_mode_name,
-        new_get_game_mode_name,
-        ssx3_ee::s01::f_00145378__generated,
-        a_be_new_race_int_get_game_mode_name
-    );
+    pair_result!(new_get_game_mode_name, a_be_new_race_int_get_game_mode_name);
 
     #[test]
     fn be_new_race_int_get_game_mode_name_boundary() {
         fakes::boundary_mapped(
-            old_get_game_mode_name,
             new_get_game_mode_name,
             60,
             &|c, seed| {
@@ -2222,16 +2055,13 @@ mod tests {
     }
 
     pair_result!(
-        old_get_event_type_name,
         new_get_event_type_name,
-        ssx3_ee::s01::f_00145398__generated,
         a_be_new_race_int_get_event_type_name
     );
 
     #[test]
     fn be_new_race_int_get_event_type_name_boundary() {
         fakes::boundary_mapped(
-            old_get_event_type_name,
             new_get_event_type_name,
             60,
             &|c, seed| {
@@ -2251,16 +2081,13 @@ mod tests {
     }
 
     pair_result!(
-        old_get_event_type_name_by_index,
         new_get_event_type_name_by_index,
-        ssx3_ee::s01::f_001453b8__generated,
         a_be_new_race_int_get_event_type_name_by_index
     );
 
     #[test]
     fn be_new_race_int_get_event_type_name_by_index_boundary() {
         fakes::boundary_mapped(
-            old_get_event_type_name_by_index,
             new_get_event_type_name_by_index,
             60,
             &|c, seed| {
@@ -2285,110 +2112,100 @@ mod tests {
     // negative key/kind sign-extended comparisons, negative value halfword, high-word-only kind
     // and id without match, second-loop gp-key match at the last entry 29, and no match (-1).
 
-    pair_result!(
-        old_get_event_target,
-        new_get_event_target,
-        ssx3_ee::s01::f_001454f8__generated,
-        a_benewraceint_get_event_target
-    );
+    pair_result!(new_get_event_target, a_benewraceint_get_event_target);
 
     #[test]
     fn benewraceint_get_event_target_boundary() {
-        fakes::boundary(
-            old_get_event_target,
-            new_get_event_target,
-            200,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_54f8);
-                if seed % 2 == 0 {
-                    let event = 6 + ((seed / 2) % 6) as u8;
-                    put8(c, RACE_INFO + RACE_EVENT_TYPE, event);
-                    c.g[A0][0] = (FIX + 0x2000) as u64
-                        | if seed % 4 == 0 {
-                            0xdead_beef_0000_0000
-                        } else {
-                            0
-                        };
-                    c.g[A1][0] = full64(&mut r);
-                    c.g[A2][0] = full64(&mut r);
-                    c.g[A3][0] = full64(&mut r);
-                    return;
-                }
-                let variant = ((seed / 2) % 6) as u8;
-                let event = match variant {
-                    0 => 0,
-                    1 => 5,
-                    2 => 12,
-                    3 => 128,
-                    _ => 255,
-                };
+        fakes::boundary(new_get_event_target, 200, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_54f8);
+            if seed % 2 == 0 {
+                let event = 6 + ((seed / 2) % 6) as u8;
                 put8(c, RACE_INFO + RACE_EVENT_TYPE, event);
-                let key_cur: i16 = [-5, 0x1234, 0x2000, 0x3333, 0x4444, 0x5555][variant as usize];
-                let key_gp: i16 = [-7, 0x5555, 0x2001, 0x3334, 0x4445, 0x5556][variant as usize];
-                put32(c, RACE_INFO + RACE_TRACK_INDEX, key_cur as i32 as u32);
-                put32(
-                    c,
-                    GAME_GP.wrapping_sub(GP_EVENT_KEY_OFFSET),
-                    key_gp as i32 as u32,
-                );
-                let kind: u64 = match variant {
-                    0 => 0,
-                    1 => sx(0xffff_fffe),
-                    2 => 5,
-                    3 => 0x0000_0001_0000_0001,
-                    4 => 5,
-                    _ => 5,
-                };
-                for i in 0..EVENT_TABLE_COUNT {
-                    let entry = EVENT_TABLE + i * EVENT_TABLE_STRIDE;
-                    put16(c, entry, 0x7777);
-                    put16(c, entry + 2, 0x7777);
-                    put16(c, entry + EVENT_TABLE_VALUE_OFF, r.next_u32() as u16);
-                }
-                match variant {
-                    0 => {
-                        put16(c, EVENT_TABLE, key_cur as u16);
-                        put16(c, EVENT_TABLE + 2, 1);
-                    }
-                    1 => {
-                        let entry = EVENT_TABLE + 7 * EVENT_TABLE_STRIDE;
-                        put16(c, entry, key_cur as u16);
-                        put16(c, entry + 2, 0xffff_fffeu32 as u16);
-                    }
-                    2 => {
-                        let e3 = EVENT_TABLE + 3 * EVENT_TABLE_STRIDE;
-                        put16(c, e3, key_cur as u16);
-                        put16(c, e3 + 2, 1);
-                        let e15 = EVENT_TABLE + 15 * EVENT_TABLE_STRIDE;
-                        put16(c, e15, key_cur as u16);
-                        put16(c, e15 + 2, 5);
-                    }
-                    3 => {
-                        let e2 = EVENT_TABLE + 2 * EVENT_TABLE_STRIDE;
-                        put16(c, e2, key_cur as u16);
-                        put16(c, e2 + 2, 1);
-                        let e4 = EVENT_TABLE + 4 * EVENT_TABLE_STRIDE;
-                        put16(c, e4, key_gp as u16);
-                        put16(c, e4 + 2, 1);
-                    }
-                    4 => {
-                        let e29 = EVENT_TABLE + 29 * EVENT_TABLE_STRIDE;
-                        put16(c, e29, key_gp as u16);
-                        put16(c, e29 + 2, 5);
-                    }
-                    _ => {}
-                }
                 c.g[A0][0] = (FIX + 0x2000) as u64
                     | if seed % 4 == 0 {
                         0xdead_beef_0000_0000
                     } else {
                         0
                     };
-                c.g[A1][0] = kind;
+                c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
-            },
-        );
+                return;
+            }
+            let variant = ((seed / 2) % 6) as u8;
+            let event = match variant {
+                0 => 0,
+                1 => 5,
+                2 => 12,
+                3 => 128,
+                _ => 255,
+            };
+            put8(c, RACE_INFO + RACE_EVENT_TYPE, event);
+            let key_cur: i16 = [-5, 0x1234, 0x2000, 0x3333, 0x4444, 0x5555][variant as usize];
+            let key_gp: i16 = [-7, 0x5555, 0x2001, 0x3334, 0x4445, 0x5556][variant as usize];
+            put32(c, RACE_INFO + RACE_TRACK_INDEX, key_cur as i32 as u32);
+            put32(
+                c,
+                GAME_GP.wrapping_sub(GP_EVENT_KEY_OFFSET),
+                key_gp as i32 as u32,
+            );
+            let kind: u64 = match variant {
+                0 => 0,
+                1 => sx(0xffff_fffe),
+                2 => 5,
+                3 => 0x0000_0001_0000_0001,
+                4 => 5,
+                _ => 5,
+            };
+            for i in 0..EVENT_TABLE_COUNT {
+                let entry = EVENT_TABLE + i * EVENT_TABLE_STRIDE;
+                put16(c, entry, 0x7777);
+                put16(c, entry + 2, 0x7777);
+                put16(c, entry + EVENT_TABLE_VALUE_OFF, r.next_u32() as u16);
+            }
+            match variant {
+                0 => {
+                    put16(c, EVENT_TABLE, key_cur as u16);
+                    put16(c, EVENT_TABLE + 2, 1);
+                }
+                1 => {
+                    let entry = EVENT_TABLE + 7 * EVENT_TABLE_STRIDE;
+                    put16(c, entry, key_cur as u16);
+                    put16(c, entry + 2, 0xffff_fffeu32 as u16);
+                }
+                2 => {
+                    let e3 = EVENT_TABLE + 3 * EVENT_TABLE_STRIDE;
+                    put16(c, e3, key_cur as u16);
+                    put16(c, e3 + 2, 1);
+                    let e15 = EVENT_TABLE + 15 * EVENT_TABLE_STRIDE;
+                    put16(c, e15, key_cur as u16);
+                    put16(c, e15 + 2, 5);
+                }
+                3 => {
+                    let e2 = EVENT_TABLE + 2 * EVENT_TABLE_STRIDE;
+                    put16(c, e2, key_cur as u16);
+                    put16(c, e2 + 2, 1);
+                    let e4 = EVENT_TABLE + 4 * EVENT_TABLE_STRIDE;
+                    put16(c, e4, key_gp as u16);
+                    put16(c, e4 + 2, 1);
+                }
+                4 => {
+                    let e29 = EVENT_TABLE + 29 * EVENT_TABLE_STRIDE;
+                    put16(c, e29, key_gp as u16);
+                    put16(c, e29 + 2, 5);
+                }
+                _ => {}
+            }
+            c.g[A0][0] = (FIX + 0x2000) as u64
+                | if seed % 4 == 0 {
+                    0xdead_beef_0000_0000
+                } else {
+                    0
+                };
+            c.g[A1][0] = kind;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Special-event table getters. -------------------------------------------------------
@@ -2398,16 +2215,13 @@ mod tests {
     // +0x8[k<<1], zero-extended, k 0..7. No branches besides the table arithmetic.
 
     pair_result!(
-        old_special_field4,
         new_special_field4,
-        ssx3_ee::s01::f_001455d0__generated,
         a_benew_race_int_get_special_event_field4
     );
 
     #[test]
     fn benew_race_int_get_special_event_field4_boundary() {
         fakes::boundary_mapped(
-            old_special_field4,
             new_special_field4,
             90,
             &|c, seed| {
@@ -2426,16 +2240,13 @@ mod tests {
     }
 
     pair_result!(
-        old_special_field6,
         new_special_field6,
-        ssx3_ee::s01::f_00145600__generated,
         a_benew_race_int_get_special_event_field6
     );
 
     #[test]
     fn benew_race_int_get_special_event_field6_boundary() {
         fakes::boundary_mapped(
-            old_special_field6,
             new_special_field6,
             90,
             &|c, seed| {
@@ -2453,17 +2264,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_special_score,
-        new_special_score,
-        ssx3_ee::s01::f_00145630__generated,
-        a_be_new_race_int_get_special_event_score
-    );
+    pair_result!(new_special_score, a_be_new_race_int_get_special_event_score);
 
     #[test]
     fn be_new_race_int_get_special_event_score_boundary() {
         fakes::boundary_mapped(
-            old_special_score,
             new_special_score,
             90,
             &|c, seed| {
@@ -2481,17 +2286,11 @@ mod tests {
         );
     }
 
-    pair_result!(
-        old_special_value,
-        new_special_value,
-        ssx3_ee::s01::f_00145668__generated,
-        a_be_new_race_int_get_special_event_value
-    );
+    pair_result!(new_special_value, a_be_new_race_int_get_special_event_value);
 
     #[test]
     fn be_new_race_int_get_special_event_value_boundary() {
         fakes::boundary_mapped(
-            old_special_value,
             new_special_value,
             90,
             &|c, seed| {

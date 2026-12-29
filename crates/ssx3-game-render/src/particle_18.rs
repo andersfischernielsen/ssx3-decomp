@@ -410,7 +410,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
 
@@ -548,11 +547,6 @@ mod tests {
         r
     }
 
-    fn old_clip(c: &mut Cpu) {
-        ssx3_ee::s12::f_00383a10__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_clip(c: &mut Cpu) {
         a_ps2_graphics_man_clip_line_segment(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -569,7 +563,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_clip_line_segment_boundary() {
         fakes::boundary_mapped(
-            old_clip,
             new_clip,
             600,
             &|c, seed| {

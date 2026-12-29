@@ -269,7 +269,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -346,10 +346,6 @@ mod tests {
         }
     }
 
-    fn old_place(c: &mut Cpu) {
-        ssx3_ee::s00::f_001234d0__generated(c);
-    }
-
     fn new_place(c: &mut Cpu) {
         a_rider_place_at_matrix(c);
     }
@@ -372,7 +368,6 @@ mod tests {
     #[test]
     fn rider_place_at_matrix_boundary() {
         fakes::boundary_mapped(
-            old_place,
             new_place,
             400,
             &|c, seed| {

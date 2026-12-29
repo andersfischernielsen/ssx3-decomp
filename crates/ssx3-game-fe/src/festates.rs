@@ -902,7 +902,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     // This module's private data range, gate word and magic (assignments.json, writer 1).
@@ -938,7 +937,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -1068,22 +1067,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[ssx3_ee_rt::cpu::reg::V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[ssx3_ee_rt::cpu::reg::V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -1205,22 +1193,10 @@ mod tests {
 
     #[test]
     fn static_init_destroy_boundary() {
-        fn old(c: &mut Cpu) {
-            let (initialize, priority) = (c.g[A0][0], c.g[A1][0]);
-            ee::s05::f_002127e8__generated(c);
-            // The full path really ran on the old side (message 0's `groupIndex`).
-            let ran = initialize != 0 && priority == 0xffff;
-            assert_eq!(
-                c.bus.read32(MESSAGE_TABLE + 4) == 1,
-                ran,
-                "old body path for {initialize:#x}, {priority:#x}"
-            );
-        }
         fn new(c: &mut Cpu) {
             static_init_destroy_a(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             40,
             &|c, seed| static_setup(c, seed),

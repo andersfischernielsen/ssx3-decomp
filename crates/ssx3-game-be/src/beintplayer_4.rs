@@ -532,7 +532,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -593,7 +592,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     if step_unwind($c) {
                         return;
@@ -662,12 +661,7 @@ mod tests {
     }
 
     macro_rules! result_fns {
-        ($old:ident, $new:ident, $gen:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($gen)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -676,60 +670,21 @@ mod tests {
         };
     }
 
+    result_fns!(new_char_pair_a, a_be_new_player_int_get_char_pair_a);
+    result_fns!(new_char_pair_b, a_be_new_player_int_get_char_pair_b);
+    result_fns!(new_set_difficulty, a_be_new_player_int_set_difficulty);
     result_fns!(
-        old_char_pair_a,
-        new_char_pair_a,
-        ssx3_ee::s01::f_00147b20__generated,
-        a_be_new_player_int_get_char_pair_a
-    );
-    result_fns!(
-        old_char_pair_b,
-        new_char_pair_b,
-        ssx3_ee::s01::f_00147bb0__generated,
-        a_be_new_player_int_get_char_pair_b
-    );
-    result_fns!(
-        old_set_difficulty,
-        new_set_difficulty,
-        ssx3_ee::s01::f_00147c40__generated,
-        a_be_new_player_int_set_difficulty
-    );
-    result_fns!(
-        old_get_difficulty_counter,
         new_get_difficulty_counter,
-        ssx3_ee::s01::f_00147f10__generated,
         a_be_new_player_int_get_difficulty_counter
     );
+    result_fns!(new_get_char_data, a_be_char_int_get_char_data);
     result_fns!(
-        old_get_char_data,
-        new_get_char_data,
-        ssx3_ee::s01::f_00148328__generated,
-        a_be_char_int_get_char_data
-    );
-    result_fns!(
-        old_set_rider_state_flag,
         new_set_rider_state_flag,
-        ssx3_ee::s01::f_00146070__generated,
         a_bne_player_int_set_rider_state_flag
     );
-    result_fns!(
-        old_get_peak_flag,
-        new_get_peak_flag,
-        ssx3_ee::s01::f_00146150__generated,
-        a_bne_player_int_get_peak_flag
-    );
-    result_fns!(
-        old_get_display_name,
-        new_get_display_name,
-        ssx3_ee::s01::f_00146f88__generated,
-        a_be_new_player_int_get_display_name
-    );
-    result_fns!(
-        old_get_saved_attrib,
-        new_get_saved_attrib,
-        ssx3_ee::s01::f_00148158__generated,
-        a_be_char_int_get_saved_attrib
-    );
+    result_fns!(new_get_peak_flag, a_bne_player_int_get_peak_flag);
+    result_fns!(new_get_display_name, a_be_new_player_int_get_display_name);
+    result_fns!(new_get_saved_attrib, a_be_char_int_get_saved_attrib);
 
     // --- 1. BENewPlayerInt_GetCharPairA. -------------------------------------------------------
     // Branches reached: profile and slot calls normal; unwind at either call; profile result
@@ -738,7 +693,7 @@ mod tests {
     #[test]
     fn be_new_player_int_get_char_pair_a_boundary() {
         const ENTRY: u32 = 0x0014_7b20;
-        fakes::boundary(old_char_pair_a, new_char_pair_a, 192, &|c, seed| {
+        fakes::boundary(new_char_pair_a, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let index = high_bits(&mut r, seed) | ((seed % 4) as u64);
             let pair = (seed / 4) % 16;
@@ -780,7 +735,7 @@ mod tests {
     #[test]
     fn be_new_player_int_get_char_pair_b_boundary() {
         const ENTRY: u32 = 0x0014_7bb0;
-        fakes::boundary(old_char_pair_b, new_char_pair_b, 192, &|c, seed| {
+        fakes::boundary(new_char_pair_b, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let index = high_bits(&mut r, seed) | ((seed % 4) as u64);
             let pair = (seed / 4) % 16;
@@ -822,7 +777,7 @@ mod tests {
     #[test]
     fn be_new_player_int_set_difficulty_boundary() {
         const ENTRY: u32 = 0x0014_7c40;
-        fakes::boundary(old_set_difficulty, new_set_difficulty, 160, &|c, seed| {
+        fakes::boundary(new_set_difficulty, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let value = full64(&mut r);
             let flag = match (seed / 3) % 4 {
@@ -855,39 +810,34 @@ mod tests {
     #[test]
     fn be_new_player_int_get_difficulty_counter_boundary() {
         const ENTRY: u32 = 0x0014_7f10;
-        fakes::boundary(
-            old_get_difficulty_counter,
-            new_get_difficulty_counter,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let kind = match (seed / 3) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => high_bits(&mut r, seed.wrapping_add(1)) | 1,
-                };
-                let chars = [0i8, 1, 2, 0x7f, -128, -1];
-                let ch = chars[((seed / 5) % chars.len() as u32) as usize];
-                let char_word = ch as i32 as u32;
-                let record = profile_record(0, char_word);
-                put32(
-                    c,
-                    record.wrapping_add(PROFILE_DIFFICULTY_A_COUNTER),
-                    r.next_u32(),
-                );
-                put32(
-                    c,
-                    record.wrapping_add(PROFILE_DIFFICULTY_B_COUNTER),
-                    r.next_u32(),
-                );
-                put64(c, CFG + CFG_CHAR, sx(char_word));
-                c.g[A1][0] = kind;
-                if seed % 29 == 28 {
-                    put32(c, CFG + CFG_UNWIND, 0);
-                }
-            },
-        );
+        fakes::boundary(new_get_difficulty_counter, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let kind = match (seed / 3) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => high_bits(&mut r, seed.wrapping_add(1)) | 1,
+            };
+            let chars = [0i8, 1, 2, 0x7f, -128, -1];
+            let ch = chars[((seed / 5) % chars.len() as u32) as usize];
+            let char_word = ch as i32 as u32;
+            let record = profile_record(0, char_word);
+            put32(
+                c,
+                record.wrapping_add(PROFILE_DIFFICULTY_A_COUNTER),
+                r.next_u32(),
+            );
+            put32(
+                c,
+                record.wrapping_add(PROFILE_DIFFICULTY_B_COUNTER),
+                r.next_u32(),
+            );
+            put64(c, CFG + CFG_CHAR, sx(char_word));
+            c.g[A1][0] = kind;
+            if seed % 29 == 28 {
+                put32(c, CFG + CFG_UNWIND, 0);
+            }
+        });
     }
 
     // --- 5. BECharInt_GetCharData. -------------------------------------------------------------
@@ -899,7 +849,7 @@ mod tests {
     #[test]
     fn be_char_int_get_char_data_boundary() {
         const ENTRY: u32 = 0x0014_8328;
-        fakes::boundary(old_get_char_data, new_get_char_data, 192, &|c, seed| {
+        fakes::boundary(new_get_char_data, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let char_mode = (seed / 3) % 18;
             let ch: i8 = match char_mode {
@@ -942,40 +892,35 @@ mod tests {
     #[test]
     fn bne_player_int_set_rider_state_flag_boundary() {
         const ENTRY: u32 = 0x0014_6070;
-        fakes::boundary(
-            old_set_rider_state_flag,
-            new_set_rider_state_flag,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let index = high_bits(&mut r, seed) | ((seed % 4) as u64);
-                let kind = match (seed / 4) % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0001,
-                    _ => 0xffff_ffff_0000_0001,
-                };
-                let value = full64(&mut r) | if seed % 3 == 0 { 1 } else { 0 };
-                let profile = high_bits(&mut r, seed.wrapping_add(1)) | ((seed / 7) % 3) as u64;
-                let slot = (seed / 3) % 6;
-                let chars = [0i8, 1, 2, -1, -128, 0x7f];
-                let ch = chars[((seed / 11) % chars.len() as u32) as usize];
-                let char_word = ch as i32 as u32;
-                put64(c, CFG + CFG_PROFILE, profile);
-                put64(c, CFG + CFG_SLOT, slot as u64);
-                c.bus
-                    .write8(temp_player(slot).wrapping_add(TEMP_PLAYER_CHAR), ch as u8);
-                let word = profile_record(profile as u32, char_word).wrapping_add(PROFILE_WORD278);
-                put64(c, word, full64(&mut r));
-                c.g[A1][0] = index;
-                c.g[A2][0] = kind;
-                c.g[A3][0] = value;
-                if seed % 37 == 36 {
-                    put32(c, CFG + CFG_UNWIND, ((seed / 37) % 2) as u32);
-                }
-            },
-        );
+        fakes::boundary(new_set_rider_state_flag, 192, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let index = high_bits(&mut r, seed) | ((seed % 4) as u64);
+            let kind = match (seed / 4) % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0001,
+                _ => 0xffff_ffff_0000_0001,
+            };
+            let value = full64(&mut r) | if seed % 3 == 0 { 1 } else { 0 };
+            let profile = high_bits(&mut r, seed.wrapping_add(1)) | ((seed / 7) % 3) as u64;
+            let slot = (seed / 3) % 6;
+            let chars = [0i8, 1, 2, -1, -128, 0x7f];
+            let ch = chars[((seed / 11) % chars.len() as u32) as usize];
+            let char_word = ch as i32 as u32;
+            put64(c, CFG + CFG_PROFILE, profile);
+            put64(c, CFG + CFG_SLOT, slot as u64);
+            c.bus
+                .write8(temp_player(slot).wrapping_add(TEMP_PLAYER_CHAR), ch as u8);
+            let word = profile_record(profile as u32, char_word).wrapping_add(PROFILE_WORD278);
+            put64(c, word, full64(&mut r));
+            c.g[A1][0] = index;
+            c.g[A2][0] = kind;
+            c.g[A3][0] = value;
+            if seed % 37 == 36 {
+                put32(c, CFG + CFG_UNWIND, ((seed / 37) % 2) as u32);
+            }
+        });
     }
 
     // --- 7. BENewPlayerInt_GetPeakFlag. --------------------------------------------------------
@@ -986,7 +931,7 @@ mod tests {
     #[test]
     fn bne_player_int_get_peak_flag_boundary() {
         const ENTRY: u32 = 0x0014_6150;
-        fakes::boundary(old_get_peak_flag, new_get_peak_flag, 384, &|c, seed| {
+        fakes::boundary(new_get_peak_flag, 384, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let index = high_bits(&mut r, seed) | ((seed % 4) as u64);
             let kind = match (seed / 4) % 5 {
@@ -1033,77 +978,72 @@ mod tests {
     #[test]
     fn be_new_player_int_get_display_name_boundary() {
         const ENTRY: u32 = 0x0014_6f88;
-        fakes::boundary(
-            old_get_display_name,
-            new_get_display_name,
-            519,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let unwind_special = (512..519).contains(&seed);
-                let idx_mode = if unwind_special { 2 } else { seed % 8 };
-                let idx_full = match idx_mode {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 5,
-                    4 => 0x0000_0001_0000_0000,
-                    5 => 0xffff_ffff_0000_0001,
-                    6 => 0xffff_ffff_0000_0000,
-                    _ => high_bits(&mut r, seed.wrapping_add(1)) | ((seed % 5) as u64),
-                };
-                let net = if unwind_special {
-                    0u32
-                } else {
-                    ((seed / 8) % 2) as u32
-                };
-                let host = if unwind_special {
-                    0u32
-                } else {
-                    ((seed / 16) % 2) as u32
-                };
-                let empty = if unwind_special {
-                    true
-                } else {
-                    ((seed / 32) % 2) != 0
-                };
-                let lang = if unwind_special {
-                    ((seed - 512) % 4) as u32
-                } else {
-                    ((seed / 64) % 8) as u32
-                };
-                let slot = (seed / 7) % 6;
-                let world = F + 0x3000;
-                let iface = F + 0x3100;
-                let world_at = (c.g[GP][0] as u32).wrapping_sub(GAME_WORLD_GP);
-                put32(c, world_at, world);
-                put32(c, world.wrapping_add(GAME_WORLD_INTERFACE), iface);
-                put32(c, NET_GLOBAL, net);
-                put32(c, NET_GLOBAL.wrapping_add(NET_HOST), host);
-                put32(
-                    c,
-                    LANGUAGE_GLOBAL,
-                    (lang << 22) | (r.next_u32() & 0x003f_ffff),
-                );
-                for i in 0..0x100u32 {
-                    c.bus
-                        .write8(TEMP_PLAYERS.wrapping_add(i), r.next_u32() as u8);
-                }
-                let slot_ptr = temp_player(slot);
-                c.bus.write8(slot_ptr, if empty { 0 } else { b'x' });
-                put64(c, CFG + CFG_SLOT, slot as u64);
-                put64(
-                    c,
-                    CFG + CFG_INSTANCE,
-                    high_bits(&mut r, seed.wrapping_add(2)) | 0x1234_5678u64,
-                );
-                put64(c, CFG + CFG_IFACE, 0);
-                c.g[A1][0] = idx_full;
-                c.g[A0][0] = full64(&mut r);
-                if unwind_special {
-                    put32(c, CFG + CFG_UNWIND, (seed - 512) as u32);
-                }
-            },
-        );
+        fakes::boundary(new_get_display_name, 519, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let unwind_special = (512..519).contains(&seed);
+            let idx_mode = if unwind_special { 2 } else { seed % 8 };
+            let idx_full = match idx_mode {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 5,
+                4 => 0x0000_0001_0000_0000,
+                5 => 0xffff_ffff_0000_0001,
+                6 => 0xffff_ffff_0000_0000,
+                _ => high_bits(&mut r, seed.wrapping_add(1)) | ((seed % 5) as u64),
+            };
+            let net = if unwind_special {
+                0u32
+            } else {
+                ((seed / 8) % 2) as u32
+            };
+            let host = if unwind_special {
+                0u32
+            } else {
+                ((seed / 16) % 2) as u32
+            };
+            let empty = if unwind_special {
+                true
+            } else {
+                ((seed / 32) % 2) != 0
+            };
+            let lang = if unwind_special {
+                ((seed - 512) % 4) as u32
+            } else {
+                ((seed / 64) % 8) as u32
+            };
+            let slot = (seed / 7) % 6;
+            let world = F + 0x3000;
+            let iface = F + 0x3100;
+            let world_at = (c.g[GP][0] as u32).wrapping_sub(GAME_WORLD_GP);
+            put32(c, world_at, world);
+            put32(c, world.wrapping_add(GAME_WORLD_INTERFACE), iface);
+            put32(c, NET_GLOBAL, net);
+            put32(c, NET_GLOBAL.wrapping_add(NET_HOST), host);
+            put32(
+                c,
+                LANGUAGE_GLOBAL,
+                (lang << 22) | (r.next_u32() & 0x003f_ffff),
+            );
+            for i in 0..0x100u32 {
+                c.bus
+                    .write8(TEMP_PLAYERS.wrapping_add(i), r.next_u32() as u8);
+            }
+            let slot_ptr = temp_player(slot);
+            c.bus.write8(slot_ptr, if empty { 0 } else { b'x' });
+            put64(c, CFG + CFG_SLOT, slot as u64);
+            put64(
+                c,
+                CFG + CFG_INSTANCE,
+                high_bits(&mut r, seed.wrapping_add(2)) | 0x1234_5678u64,
+            );
+            put64(c, CFG + CFG_IFACE, 0);
+            c.g[A1][0] = idx_full;
+            c.g[A0][0] = full64(&mut r);
+            if unwind_special {
+                put32(c, CFG + CFG_UNWIND, (seed - 512) as u32);
+            }
+        });
     }
 
     // --- 9. BECharInt_GetSavedAttrib. ----------------------------------------------------------
@@ -1125,54 +1065,49 @@ mod tests {
             0x0014_8268,
             0x0014_8290,
         ];
-        fakes::boundary(
-            old_get_saved_attrib,
-            new_get_saved_attrib,
-            180,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                for (i, target) in TARGETS.into_iter().enumerate() {
-                    put32(c, JUMP_TABLE + 4 * i as u32, target);
-                }
-                let stat_full = match seed % 10 {
-                    0..=6 => (seed % 10) as u64,
-                    7 => 7,
-                    8 => 0x0000_0001_0000_0002,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                let profile = high_bits(&mut r, seed.wrapping_add(1)) | ((seed / 10) % 3) as u64;
-                let chars = [0i8, 1, 2, 0x7f, -128, -1];
-                let ch = chars[((seed / 30) % chars.len() as u32) as usize];
-                let char_word = ch as i32 as u32;
-                put64(c, CFG + CFG_CHAR, sx(char_word));
-                let record = profile_record(profile as u32, char_word);
-                for k in 0..7u32 {
-                    c.bus.write8(
-                        record.wrapping_add(PROFILE_SAVED_ATTRIB + k),
-                        r.next_u32() as u8,
-                    );
-                }
-                let picked = if stat_full < 7 {
-                    stat_full as u32
-                } else {
-                    (seed % 7) as u32
-                };
-                let byte = match (seed / 2) % 6 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 0x7f,
-                    3 => 0x80,
-                    4 => 0xff,
-                    _ => r.next_u32() as u8,
-                };
-                c.bus
-                    .write8(record.wrapping_add(PROFILE_SAVED_ATTRIB + picked), byte);
-                c.g[A1][0] = profile;
-                c.g[A2][0] = stat_full;
-                if seed % 41 == 40 {
-                    put32(c, CFG + CFG_UNWIND, 0);
-                }
-            },
-        );
+        fakes::boundary(new_get_saved_attrib, 180, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            for (i, target) in TARGETS.into_iter().enumerate() {
+                put32(c, JUMP_TABLE + 4 * i as u32, target);
+            }
+            let stat_full = match seed % 10 {
+                0..=6 => (seed % 10) as u64,
+                7 => 7,
+                8 => 0x0000_0001_0000_0002,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            let profile = high_bits(&mut r, seed.wrapping_add(1)) | ((seed / 10) % 3) as u64;
+            let chars = [0i8, 1, 2, 0x7f, -128, -1];
+            let ch = chars[((seed / 30) % chars.len() as u32) as usize];
+            let char_word = ch as i32 as u32;
+            put64(c, CFG + CFG_CHAR, sx(char_word));
+            let record = profile_record(profile as u32, char_word);
+            for k in 0..7u32 {
+                c.bus.write8(
+                    record.wrapping_add(PROFILE_SAVED_ATTRIB + k),
+                    r.next_u32() as u8,
+                );
+            }
+            let picked = if stat_full < 7 {
+                stat_full as u32
+            } else {
+                (seed % 7) as u32
+            };
+            let byte = match (seed / 2) % 6 {
+                0 => 0u8,
+                1 => 1,
+                2 => 0x7f,
+                3 => 0x80,
+                4 => 0xff,
+                _ => r.next_u32() as u8,
+            };
+            c.bus
+                .write8(record.wrapping_add(PROFILE_SAVED_ATTRIB + picked), byte);
+            c.g[A1][0] = profile;
+            c.g[A2][0] = stat_full;
+            if seed % 41 == 40 {
+                put32(c, CFG + CFG_UNWIND, 0);
+            }
+        });
     }
 }

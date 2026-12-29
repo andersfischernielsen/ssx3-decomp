@@ -594,7 +594,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::difftest::{adopt_stale, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::{Bucket, BucketMan, NodeLinks};
@@ -690,7 +689,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -749,12 +748,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -765,11 +759,7 @@ mod tests {
 
     /// [`pair!`] for the getters, which also leave something in `a1` or `a2`.
     macro_rules! getter_pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                journal_getter(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 journal_getter(c);
@@ -817,16 +807,11 @@ mod tests {
     // GameProcess_dtor calls per bucket at +0x34/+0x24/+0x14/+0x04 in order, then EA_MemFree of
     // buckets - 0x10 with its whole return), self pointer high bits forwarded whole.
 
-    pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s11::f_00354b38__generated,
-        a_process_list_shutdown
-    );
+    pair!(new_shutdown, a_process_list_shutdown);
 
     #[test]
     fn process_list_shutdown_boundary() {
-        fakes::boundary(old_shutdown, new_shutdown, 60, &|c, seed| {
+        fakes::boundary(new_shutdown, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_4b38);
             fill(c, &mut r, PL, 8);
             let count = match seed % 6 {
@@ -864,17 +849,11 @@ mod tests {
     // entry + 8/+4 sees the first store. The nodes are typed on about half the seeds, except in
     // the aliasing shape (a typed part has no node at entry + 4).
 
-    pair!(
-        old_remove,
-        new_remove,
-        ssx3_ee::s11::f_00354e48__generated,
-        a_process_list_remove
-    );
+    pair!(new_remove, a_process_list_remove);
 
     #[test]
     fn process_list_remove_boundary() {
         fakes::boundary_mapped(
-            old_remove,
             new_remove,
             40,
             &|c, seed| {
@@ -907,17 +886,11 @@ mod tests {
     // Branches: head == l1 sentinel (returns 0), head != sentinel (returns the sign-extended
     // loaded word, including a negative-looking pointer).
 
-    getter_pair!(
-        old_first,
-        new_first,
-        ssx3_ee::s11::f_00354ea8__generated,
-        a_process_list_first
-    );
+    getter_pair!(new_first, a_process_list_first);
 
     #[test]
     fn process_list_first_boundary() {
         fakes::boundary_mapped(
-            old_first,
             new_first,
             40,
             &|c, seed| {
@@ -945,17 +918,11 @@ mod tests {
     // --- ProcessList_Last. --------------------------------------------------------------------
     // Branches: tail == l0 sentinel (returns 0), tail != sentinel (sign-extended word).
 
-    getter_pair!(
-        old_last,
-        new_last,
-        ssx3_ee::s11::f_00354ed0__generated,
-        a_process_list_last
-    );
+    getter_pair!(new_last, a_process_list_last);
 
     #[test]
     fn process_list_last_boundary() {
         fakes::boundary_mapped(
-            old_last,
             new_last,
             40,
             &|c, seed| {
@@ -983,17 +950,11 @@ mod tests {
     // --- ProcessList_Prev. --------------------------------------------------------------------
     // Branches: node + 8 == l0 sentinel (returns 0), otherwise sign-extended node + 8.
 
-    getter_pair!(
-        old_prev,
-        new_prev,
-        ssx3_ee::s11::f_00354f20__generated,
-        a_process_list_prev
-    );
+    getter_pair!(new_prev, a_process_list_prev);
 
     #[test]
     fn process_list_prev_boundary() {
         fakes::boundary_mapped(
-            old_prev,
             new_prev,
             40,
             &|c, seed| {
@@ -1022,17 +983,11 @@ mod tests {
     // --- ProcessList_PendingNext. -------------------------------------------------------------
     // Branches: node + 4 == l3 sentinel (returns 0), otherwise the sign-extended node + 4.
 
-    getter_pair!(
-        old_pending_next,
-        new_pending_next,
-        ssx3_ee::s11::f_00354f70__generated,
-        a_process_list_pending_next
-    );
+    getter_pair!(new_pending_next, a_process_list_pending_next);
 
     #[test]
     fn process_list_pending_next_boundary() {
         fakes::boundary_mapped(
-            old_pending_next,
             new_pending_next,
             40,
             &|c, seed| {
@@ -1083,16 +1038,11 @@ mod tests {
     // First/Next and v0 = last virtual answer. The old non-null guard before the purge call is
     // always true for nodes yielded by the loop.
 
-    pair!(
-        old_delete_priority,
-        new_delete_priority,
-        ssx3_ee::s11::f_00355118__generated,
-        a_process_list_delete_priority
-    );
+    pair!(new_delete_priority, a_process_list_delete_priority);
 
     #[test]
     fn process_list_delete_priority_boundary() {
-        fakes::boundary(old_delete_priority, new_delete_priority, 64, &|c, seed| {
+        fakes::boundary(new_delete_priority, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5118);
             fill(c, &mut r, PL, 8);
             fill(c, &mut r, VT, 0x20 / 4);
@@ -1148,101 +1098,88 @@ mod tests {
     // comparison where only the high word differs (no purge). Slot deltas cover 0/+/−/bounds.
 
     pair!(
-        old_delete_section_objects,
         new_delete_section_objects,
-        ssx3_ee::s11::f_003551a8__generated,
         a_process_list_delete_section_objects
     );
 
     #[test]
     fn process_list_delete_section_objects_boundary() {
-        fakes::boundary(
-            old_delete_section_objects,
-            new_delete_section_objects,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_51a8);
-                fill(c, &mut r, PL, 8);
-                fill(c, &mut r, VT, 0x70 / 4);
-                fill(c, &mut r, NODE_A, 0x20 / 4);
-                fill(c, &mut r, NODE_B, 0x20 / 4);
-                fill(c, &mut r, NODE_C, 0x20 / 4);
-                let index = (seed % 4) as u32;
-                let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_TAIL;
-                let delta_q = match (seed / 2) % 5 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    3 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                let delta_p = match (seed / 3) % 4 {
-                    0 => 0i16,
-                    1 => -8,
-                    2 => 0x7ffc,
-                    _ => i16::MIN,
-                };
-                put16(
-                    c,
-                    VT + SLOT_SECTION_QUERY as u32 * VSLOT_SIZE,
-                    delta_q as u16,
-                );
-                put32(
-                    c,
-                    VT + SLOT_SECTION_QUERY as u32 * VSLOT_SIZE + VSLOT_FN,
-                    Q_TARGET,
-                );
-                put16(c, VT + SLOT_DTOR as u32 * VSLOT_SIZE, delta_p as u16);
-                put32(c, VT + SLOT_DTOR as u32 * VSLOT_SIZE + VSLOT_FN, P_TARGET);
-                let (count, key) = match seed % 6 {
-                    0 => (0u32, 0u64),
-                    1 => (1, 1),
-                    2 => (2, miss_answer(0, Q_TARGET)),
-                    3 => (2, 1),
-                    4 => (2, miss_answer(1, Q_TARGET)),
-                    _ => (1, miss_answer(0, Q_TARGET) | 0x0000_0001_0000_0000),
-                };
-                let nodes = [NODE_A, NODE_B, NODE_C];
+        fakes::boundary(new_delete_section_objects, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_51a8);
+            fill(c, &mut r, PL, 8);
+            fill(c, &mut r, VT, 0x70 / 4);
+            fill(c, &mut r, NODE_A, 0x20 / 4);
+            fill(c, &mut r, NODE_B, 0x20 / 4);
+            fill(c, &mut r, NODE_C, 0x20 / 4);
+            let index = (seed % 4) as u32;
+            let slot = setup_bucket(c, &mut r, index);
+            let sentinel = slot + BUCKET_TAIL;
+            let delta_q = match (seed / 2) % 5 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                3 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            let delta_p = match (seed / 3) % 4 {
+                0 => 0i16,
+                1 => -8,
+                2 => 0x7ffc,
+                _ => i16::MIN,
+            };
+            put16(
+                c,
+                VT + SLOT_SECTION_QUERY as u32 * VSLOT_SIZE,
+                delta_q as u16,
+            );
+            put32(
+                c,
+                VT + SLOT_SECTION_QUERY as u32 * VSLOT_SIZE + VSLOT_FN,
+                Q_TARGET,
+            );
+            put16(c, VT + SLOT_DTOR as u32 * VSLOT_SIZE, delta_p as u16);
+            put32(c, VT + SLOT_DTOR as u32 * VSLOT_SIZE + VSLOT_FN, P_TARGET);
+            let (count, key) = match seed % 6 {
+                0 => (0u32, 0u64),
+                1 => (1, 1),
+                2 => (2, miss_answer(0, Q_TARGET)),
+                3 => (2, 1),
+                4 => (2, miss_answer(1, Q_TARGET)),
+                _ => (1, miss_answer(0, Q_TARGET) | 0x0000_0001_0000_0000),
+            };
+            let nodes = [NODE_A, NODE_B, NODE_C];
+            for n in 0..count {
+                put32(c, nodes[n as usize] + NODE_VTABLE, VT);
+            }
+            if count == 0 {
+                put32(c, slot + BUCKET_HEAD + NEXT_AT, sentinel);
+            } else {
+                put32(c, slot + BUCKET_HEAD + NEXT_AT, nodes[0]);
                 for n in 0..count {
-                    put32(c, nodes[n as usize] + NODE_VTABLE, VT);
+                    let next = if n + 1 < count {
+                        nodes[(n + 1) as usize]
+                    } else {
+                        sentinel
+                    };
+                    put32(c, nodes[n as usize] + NEXT_AT, next);
                 }
-                if count == 0 {
-                    put32(c, slot + BUCKET_HEAD + NEXT_AT, sentinel);
-                } else {
-                    put32(c, slot + BUCKET_HEAD + NEXT_AT, nodes[0]);
-                    for n in 0..count {
-                        let next = if n + 1 < count {
-                            nodes[(n + 1) as usize]
-                        } else {
-                            sentinel
-                        };
-                        put32(c, nodes[n as usize] + NEXT_AT, next);
-                    }
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
-                c.g[A2][0] = key;
-                c.g[A3][0] = full64(&mut r);
-                maybe_adopt_buckets(c, &mut r, &nodes);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
+            c.g[A2][0] = key;
+            c.g[A3][0] = full64(&mut r);
+            maybe_adopt_buckets(c, &mut r, &nodes);
+        });
     }
 
     // --- ProcessList_SetSortedInsert. ---------------------------------------------------------
     // Straight-line: flags bit 0 clear/set and sign-bit set; returns sign-extended flags | 1.
 
-    pair!(
-        old_set_sorted_insert,
-        new_set_sorted_insert,
-        ssx3_ee::s11::f_00355260__generated,
-        a_process_list_set_sorted_insert
-    );
+    pair!(new_set_sorted_insert, a_process_list_set_sorted_insert);
 
     #[test]
     fn process_list_set_sorted_insert_boundary() {
         fakes::boundary_mapped(
-            old_set_sorted_insert,
             new_set_sorted_insert,
             40,
             &|c, seed| {
@@ -1271,16 +1208,11 @@ mod tests {
     // target fields after the call, then ModObj_ctor installs the vtable, 1.0f bits, ORs bit 0
     // into the post-call half-word flags and clears the three zero fields; returns this whole.
 
-    pair!(
-        old_mod_obj_ctor,
-        new_mod_obj_ctor,
-        ssx3_ee::s11::f_00355280__generated,
-        a_mod_obj_ctor
-    );
+    pair!(new_mod_obj_ctor, a_mod_obj_ctor);
 
     #[test]
     fn mod_obj_ctor_boundary() {
-        fakes::boundary(old_mod_obj_ctor, new_mod_obj_ctor, 48, &|c, seed| {
+        fakes::boundary(new_mod_obj_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5280);
             fill(c, &mut r, SELF, 0x40 / 4);
             let flags = match seed % 5 {
@@ -1319,16 +1251,11 @@ mod tests {
     // link loop of n buckets); allocation return high bits only surface in v0 for n == 0;
     // operator_new_named's size/tag arguments match the generated body.
 
-    pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s11::f_003549e0__generated,
-        a_process_list_init
-    );
+    pair!(new_init, a_process_list_init);
 
     #[test]
     fn process_list_init_boundary() {
-        fakes::boundary(old_init, new_init, 64, &|c, seed| {
+        fakes::boundary(new_init, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_49e0);
             fill(c, &mut r, PL, 8);
             fill(c, &mut r, ALLOC, 0x200 / 4);
@@ -1348,37 +1275,27 @@ mod tests {
     // Straight-line: Remove gets both whole incoming lanes; its whole v0 passes through; the
     // node's next (+8) then prev (+4) links are cleared.
 
-    pair!(
-        old_remove_and_unlink,
-        new_remove_and_unlink,
-        ssx3_ee::s11::f_00354e78__generated,
-        a_process_list_remove_and_unlink
-    );
+    pair!(new_remove_and_unlink, a_process_list_remove_and_unlink);
 
     #[test]
     fn process_list_remove_and_unlink_boundary() {
-        fakes::boundary(
-            old_remove_and_unlink,
-            new_remove_and_unlink,
-            40,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_4e78);
-                fill(c, &mut r, PL, 8);
-                fill(c, &mut r, NODE_REMOVE, 0x20 / 4);
-                let ret = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG + CFG_REMOVE_RET, ret);
-                c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | NODE_REMOVE as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<NodeLinks>(c, &mut r, NODE_REMOVE);
-            },
-        );
+        fakes::boundary(new_remove_and_unlink, 40, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_4e78);
+            fill(c, &mut r, PL, 8);
+            fill(c, &mut r, NODE_REMOVE, 0x20 / 4);
+            let ret = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG + CFG_REMOVE_RET, ret);
+            c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | NODE_REMOVE as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<NodeLinks>(c, &mut r, NODE_REMOVE);
+        });
     }
 }

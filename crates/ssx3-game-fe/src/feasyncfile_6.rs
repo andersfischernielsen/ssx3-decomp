@@ -3809,7 +3809,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -4709,12 +4709,6 @@ mod tests {
          |$c:ident, $rng:ident, $seed:ident| $body:block) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $returns {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     if $returns {
@@ -4722,7 +4716,6 @@ mod tests {
                     }
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|$c: &mut Cpu, seed: u32| {
@@ -5449,18 +5442,12 @@ mod tests {
         ($name:ident, $old:path, $adapter:ident, $entry:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                    c.bus.write32(RESULT + 8, c.pc);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                     c.bus.write32(RESULT + 8, c.pc);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     12,
                     &|c: &mut Cpu, seed: u32| {
@@ -6469,7 +6456,7 @@ mod text_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back($c, fakes::prev_cell($name));
                     }
                     $body
                 }
@@ -6784,7 +6771,6 @@ mod text_tests {
     #[test]
     fn lobby_menu_update_players_in_room_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001be3a8__generated,
             lobby_menu_update_players_in_room_a,
             168,
             &update_setup,
@@ -6833,14 +6819,7 @@ mod text_tests {
     // -1 in the low word only, a wide room; three formats; unwinds at every call.
     #[test]
     fn lobby_menu_fill_player_list_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s03::f_001be540__generated,
-            lobby_menu_fill_player_list_a,
-            168,
-            &fill_setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(lobby_menu_fill_player_list_a, 168, &fill_setup, map, &[]);
     }
 
     const LOGIN_NAMES: [u32; 6] = [
@@ -6890,14 +6869,7 @@ mod text_tests {
     // widget lanes; unwinds at every call.
     #[test]
     fn login_on_widget_created_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s03::f_001bef60__generated,
-            login_on_widget_created_a,
-            144,
-            &login_setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(login_on_widget_created_a, 144, &login_setup, map, &[]);
     }
 }
 
@@ -6937,7 +6909,7 @@ mod room_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back($c, fakes::prev_cell($name));
                     }
                     $body
                 }
@@ -7181,13 +7153,6 @@ mod room_tests {
     // are reused from room to room).
     #[test]
     fn lobby_menu_refresh_room_lists_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s03::f_001be0a8__generated,
-            lobby_menu_refresh_room_lists_a,
-            132,
-            &room_setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(lobby_menu_refresh_room_lists_a, 132, &room_setup, map, &[]);
     }
 }

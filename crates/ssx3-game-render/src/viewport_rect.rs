@@ -138,7 +138,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, elf_image, fakes};
-    use crate::ssx3_ee::{s12, s13};
+
     use ssx3_ee_rt::cpu::reg::{RA, SP, T2, T3};
 
     const GATE: u32 = DATA + 0x6c_0000;
@@ -211,7 +211,7 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $shard::$body);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 callee(c, $target);
             })*
@@ -318,7 +318,6 @@ mod tests {
             [100.0, 0.0, 541.0, 449.0],
         ];
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00376938__generated, 2),
             |c| run(c, a_set_scissor, 2),
             8 * 6 * 18,
             &|c, seed| {
@@ -352,7 +351,6 @@ mod tests {
     fn ps2_graphics_man_set_viewport_rect_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s13::f_00395370__generated, 1),
             |c| run(c, a_set_viewport, 1),
             15,
             &|c, seed| {

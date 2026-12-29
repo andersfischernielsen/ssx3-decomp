@@ -662,21 +662,12 @@ mod tests {
             };
         }
 
-        wrap!(old_load, ssx3_ee::s12::f_00391418__generated);
         wrap!(new_load, a_vu0_load_regs_and_call);
-        wrap_void!(old_copy, ssx3_ee::s12::f_00391480__generated);
         wrap_void!(new_copy, a_vu0_copy_output_mem);
-        wrap!(old_read, ssx3_ee::s12::f_003914f8__generated);
         wrap!(new_read, a_vu0_read_vi1);
 
-        fn run(
-            old: fn(&mut Cpu),
-            typed: fn(&mut Cpu),
-            entry: u32,
-            fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-        ) {
+        fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
             fakes::boundary_mapped(
-                old,
                 typed,
                 SEEDS,
                 &|c, seed| {
@@ -703,7 +694,7 @@ mod tests {
         /// quads); every kind of value; the microprogram (its hand port) runs on the old side.
         #[test]
         fn vu0_load_regs_and_call_boundary() {
-            run(old_load, new_load, 0x0039_1418, &|c, r, seed| {
+            run(new_load, 0x0039_1418, &|c, r, seed| {
                 scramble_vu0_data(c, r);
                 install(c);
                 let at = match seed % 7 {
@@ -732,7 +723,7 @@ mod tests {
         /// low 32 bits of the destination register.
         #[test]
         fn vu0_copy_output_mem_boundary() {
-            run(old_copy, new_copy, 0x0039_1480, &|c, r, seed| {
+            run(new_copy, 0x0039_1480, &|c, r, seed| {
                 scramble_vu0_data(c, r);
                 let q = r.next_u32() % 100 + 1;
                 let dst = match seed % 9 {
@@ -757,7 +748,7 @@ mod tests {
         /// VI1 of any 16-bit value (written through the same `ctc2`).
         #[test]
         fn vu0_read_vi1_boundary() {
-            run(old_read, new_read, 0x0039_14f8, &|c, r, seed| {
+            run(new_read, 0x0039_14f8, &|c, r, seed| {
                 let v = match seed % 5 {
                     0 => 0,
                     1 => 1,

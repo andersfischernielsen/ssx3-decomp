@@ -119,7 +119,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -172,18 +172,8 @@ mod tests {
         }
     }
 
-    fn old_delete(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317e50__generated(c);
-        record_exit(c);
-    }
-
     fn new_delete(c: &mut Cpu) {
         builtin_delete_a(c);
-        record_exit(c);
-    }
-
-    fn old_mem_free(c: &mut Cpu) {
-        ssx3_ee::s10::f_00317e98__generated(c);
         record_exit(c);
     }
 
@@ -236,7 +226,6 @@ mod tests {
     #[test]
     fn builtin_delete_boundary() {
         fakes::boundary_mapped(
-            old_delete,
             new_delete,
             SEEDS,
             &|c, seed| setup(c, seed, 0x0031_7e50),
@@ -249,7 +238,6 @@ mod tests {
     #[test]
     fn ea_mem_free_boundary() {
         fakes::boundary_mapped(
-            old_mem_free,
             new_mem_free,
             SEEDS,
             &|c, seed| setup(c, seed, 0x0031_7e98),

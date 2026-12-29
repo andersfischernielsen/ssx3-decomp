@@ -1619,7 +1619,7 @@ mod update_tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back($c, fakes::prev_cell($name), $old);
+                    return fakes::fall_back($c, fakes::prev_cell($name));
                 }
                 $body
             }
@@ -2065,14 +2065,10 @@ mod update_tests {
 
     #[test]
     fn hud1p_update_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001ea930__generated(c);
-        }
         fn typed(c: &mut Cpu) {
             hud1p_update_a(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             320,
             &|c, seed| setup_update(c, seed),

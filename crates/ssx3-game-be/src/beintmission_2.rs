@@ -975,7 +975,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1028,7 +1027,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1130,12 +1129,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $gen:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($gen)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1150,17 +1144,12 @@ mod tests {
     // unwind out of IsMissionComplete. Not reached: event back-edge delivery, the outer peak
     // group test beyond the 22 sub-goals (always false).
 
-    result_wrappers!(
-        old_count_on_peak,
-        new_count_on_peak,
-        ssx3_ee::s01::f_001543e0__generated,
-        a_bemissionint_count_completed_on_peak
-    );
+    result_wrappers!(new_count_on_peak, a_bemissionint_count_completed_on_peak);
 
     #[test]
     fn bemissionint_count_completed_on_peak_boundary() {
         const ENTRY: u32 = 0x0015_43e0;
-        fakes::boundary(old_count_on_peak, new_count_on_peak, 48, &|c, seed| {
+        fakes::boundary(new_count_on_peak, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let owner = 1 + (seed % 3);
             let owner_full = if seed % 9 == 0 {
@@ -1198,80 +1187,73 @@ mod tests {
     // Not reached: event back-edge delivery.
 
     result_wrappers!(
-        old_count_on_peak_for,
         new_count_on_peak_for,
-        ssx3_ee::s01::f_001544d0__generated,
         a_be_mission_int_count_completed_on_peak_for
     );
 
     #[test]
     fn be_mission_int_count_completed_on_peak_for_boundary() {
         const ENTRY: u32 = 0x0015_44d0;
-        fakes::boundary(
-            old_count_on_peak_for,
-            new_count_on_peak_for,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let world = FIX + 0x2000;
-                put32(c, GAME_WORLD_PTR, world);
-                let forward = seed % 3 != 0;
+        fakes::boundary(new_count_on_peak_for, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let world = FIX + 0x2000;
+            put32(c, GAME_WORLD_PTR, world);
+            let forward = seed % 3 != 0;
+            put32(
+                c,
+                world.wrapping_add(WORLD_RUNNING),
+                if forward { 1 } else { 0 },
+            );
+            let profile = seed % 3;
+            let character = (seed / 3) % 4;
+            let owner_low = 1 + (seed % 4);
+            let owner_full = if seed % 5 == 0 {
+                high_bits(&mut r, seed) | owner_low as u64
+            } else {
+                sx(owner_low)
+            };
+            put64(
+                c,
+                CFG + CFG_RET_COUNT,
+                0xdead_beef_0000_0000u64 ^ ((seed as u64) << 32) ^ 0x1234_5678,
+            );
+            for i in 0..88u32 {
+                let rec = MISSION_TABLE.wrapping_add(i.wrapping_mul(MISSION_STRIDE));
+                put32(c, rec.wrapping_add(MISSION_ID), 0x1000 + i);
+                put32(c, rec.wrapping_add(MISSION_GROUP), i % 22);
+                put32(c, rec.wrapping_add(MISSION_VALUE), r.next_u32());
+            }
+            for j in 0..22u32 {
+                let own = if (j + seed) % 4 == 0 {
+                    owner_low
+                } else {
+                    owner_low + 50 + j
+                };
                 put32(
                     c,
-                    world.wrapping_add(WORLD_RUNNING),
-                    if forward { 1 } else { 0 },
+                    PEAK_OWNER_TABLE.wrapping_add(j.wrapping_mul(PEAK_STRIDE)),
+                    own,
                 );
-                let profile = seed % 3;
-                let character = (seed / 3) % 4;
-                let owner_low = 1 + (seed % 4);
-                let owner_full = if seed % 5 == 0 {
-                    high_bits(&mut r, seed) | owner_low as u64
+            }
+            let flags_base = PROFILE_LIB
+                .wrapping_add(profile.wrapping_mul(PROFILE_STRIDE))
+                .wrapping_add(character.wrapping_mul(CHARACTER_STRIDE))
+                .wrapping_add(MISSION_FLAGS_OFFSET);
+            for i in 0..88u32 {
+                let w = if (i + seed) % 5 == 0 {
+                    8
+                } else if (i + seed) % 3 == 0 {
+                    0xffff_fff7
                 } else {
-                    sx(owner_low)
+                    r.next_u32()
                 };
-                put64(
-                    c,
-                    CFG + CFG_RET_COUNT,
-                    0xdead_beef_0000_0000u64 ^ ((seed as u64) << 32) ^ 0x1234_5678,
-                );
-                for i in 0..88u32 {
-                    let rec = MISSION_TABLE.wrapping_add(i.wrapping_mul(MISSION_STRIDE));
-                    put32(c, rec.wrapping_add(MISSION_ID), 0x1000 + i);
-                    put32(c, rec.wrapping_add(MISSION_GROUP), i % 22);
-                    put32(c, rec.wrapping_add(MISSION_VALUE), r.next_u32());
-                }
-                for j in 0..22u32 {
-                    let own = if (j + seed) % 4 == 0 {
-                        owner_low
-                    } else {
-                        owner_low + 50 + j
-                    };
-                    put32(
-                        c,
-                        PEAK_OWNER_TABLE.wrapping_add(j.wrapping_mul(PEAK_STRIDE)),
-                        own,
-                    );
-                }
-                let flags_base = PROFILE_LIB
-                    .wrapping_add(profile.wrapping_mul(PROFILE_STRIDE))
-                    .wrapping_add(character.wrapping_mul(CHARACTER_STRIDE))
-                    .wrapping_add(MISSION_FLAGS_OFFSET);
-                for i in 0..88u32 {
-                    let w = if (i + seed) % 5 == 0 {
-                        8
-                    } else if (i + seed) % 3 == 0 {
-                        0xffff_fff7
-                    } else {
-                        r.next_u32()
-                    };
-                    put32(c, flags_base.wrapping_add(4 * i), w);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed.wrapping_add(1)) | (FIX + 0x3000) as u64;
-                c.g[A1][0] = high_bits(&mut r, seed.wrapping_add(2)) | profile as u64;
-                c.g[A2][0] = high_bits(&mut r, seed.wrapping_add(3)) | character as u64;
-                c.g[A3][0] = owner_full;
-            },
-        );
+                put32(c, flags_base.wrapping_add(4 * i), w);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed.wrapping_add(1)) | (FIX + 0x3000) as u64;
+            c.g[A1][0] = high_bits(&mut r, seed.wrapping_add(2)) | profile as u64;
+            c.g[A2][0] = high_bits(&mut r, seed.wrapping_add(3)) | character as u64;
+            c.g[A3][0] = owner_full;
+        });
     }
 
     // --- 3. BEMissionInt_GetNthMissionOnCurrentTrack. ------------------------------------------
@@ -1280,16 +1262,14 @@ mod tests {
     // callee result passed through. Not reached: none.
 
     result_wrappers!(
-        old_nth_current,
         new_nth_current,
-        ssx3_ee::s01::f_00154588__generated,
         a_be_mission_int_get_nth_mission_on_current_track
     );
 
     #[test]
     fn be_mission_int_get_nth_mission_on_current_track_boundary() {
         const ENTRY: u32 = 0x0015_4588;
-        fakes::boundary(old_nth_current, new_nth_current, 24, &|c, seed| {
+        fakes::boundary(new_nth_current, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let track = match seed % 4 {
                 0 => 0u32,
@@ -1308,18 +1288,12 @@ mod tests {
     // n or track (whole 64-bit compare); track not present; n past the track's count; end of table.
     // Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_nth_track,
-        new_nth_track,
-        ssx3_ee::s01::f_001545b0__generated,
-        a_be_mission_int_get_nth_mission_on_track
-    );
+    result_wrappers!(new_nth_track, a_be_mission_int_get_nth_mission_on_track);
 
     #[test]
     fn be_mission_int_get_nth_mission_on_track_boundary() {
         const ENTRY: u32 = 0x0015_45b0;
         fakes::boundary_mapped(
-            old_nth_track,
             new_nth_track,
             48,
             &|c, seed| {
@@ -1372,18 +1346,12 @@ mod tests {
     // no match (scan to end returns 0); noncanonical id high word no match. Not reached: event
     // back-edge delivery.
 
-    result_wrappers!(
-        old_session_type,
-        new_session_type,
-        ssx3_ee::s01::f_001545f8__generated,
-        a_be_mission_int_get_session_type
-    );
+    result_wrappers!(new_session_type, a_be_mission_int_get_session_type);
 
     #[test]
     fn be_mission_int_get_session_type_boundary() {
         const ENTRY: u32 = 0x0015_45f8;
         fakes::boundary_mapped(
-            old_session_type,
             new_session_type,
             40,
             &|c, seed| {
@@ -1422,18 +1390,12 @@ mod tests {
     // i64::MIN, positive huge and noncanonical high words; no match; noncanonical id high word.
     // Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_at_least,
-        new_at_least,
-        ssx3_ee::s01::f_00154630__generated,
-        a_be_mission_int_session_type_at_least
-    );
+    result_wrappers!(new_at_least, a_be_mission_int_session_type_at_least);
 
     #[test]
     fn be_mission_int_session_type_at_least_boundary() {
         const ENTRY: u32 = 0x0015_4630;
         fakes::boundary_mapped(
-            old_at_least,
             new_at_least,
             80,
             &|c, seed| {
@@ -1481,18 +1443,12 @@ mod tests {
     // destination (all 4..8 alignments), destination aliasing the source record (+4) for both
     // copy orders; whole 64-bit out pointer returned unchanged. Not reached: event back-edge.
 
-    result_wrappers!(
-        old_session_info,
-        new_session_info,
-        ssx3_ee::s01::f_00154678__generated,
-        a_be_mission_int_get_session_info
-    );
+    result_wrappers!(new_session_info, a_be_mission_int_get_session_info);
 
     #[test]
     fn be_mission_int_get_session_info_boundary() {
         const ENTRY: u32 = 0x0015_4678;
         fakes::boundary_mapped(
-            old_session_info,
             new_session_info,
             48,
             &|c, seed| {
@@ -1535,18 +1491,12 @@ mod tests {
     // Branches reached: id match (returns record+4 pointer), no match (0), noncanonical id high
     // word. Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_session_name,
-        new_session_name,
-        ssx3_ee::s01::f_00154760__generated,
-        a_be_mission_int_get_session_name
-    );
+    result_wrappers!(new_session_name, a_be_mission_int_get_session_name);
 
     #[test]
     fn be_mission_int_get_session_name_boundary() {
         const ENTRY: u32 = 0x0015_4760;
         fakes::boundary_mapped(
-            old_session_name,
             new_session_name,
             40,
             &|c, seed| {
@@ -1577,18 +1527,12 @@ mod tests {
     // Branches reached: id match (signed halfword returned, including negative and 0xffff),
     // no match (0), noncanonical id high word. Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_field22,
-        new_field22,
-        ssx3_ee::s01::f_001547a0__generated,
-        a_mission_get_field22
-    );
+    result_wrappers!(new_field22, a_mission_get_field22);
 
     #[test]
     fn mission_get_field22_boundary() {
         const ENTRY: u32 = 0x0015_47a0;
         fakes::boundary_mapped(
-            old_field22,
             new_field22,
             40,
             &|c, seed| {
@@ -1627,17 +1571,12 @@ mod tests {
     // signed delta; record block A/base, block B/+0x114 and state/+8,4 arguments. Not reached:
     // unwind from a vtable slot (the fake returns to ra).
 
-    result_wrappers!(
-        old_load_state,
-        new_load_state,
-        ssx3_ee::s01::f_00154898__generated,
-        a_bemission_int_load_state
-    );
+    result_wrappers!(new_load_state, a_bemission_int_load_state);
 
     #[test]
     fn bemission_int_load_state_boundary() {
         const ENTRY: u32 = 0x0015_4898;
-        fakes::boundary(old_load_state, new_load_state, 48, &|c, seed| {
+        fakes::boundary(new_load_state, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let char_low = match seed % 8 {
                 0 => 0u32,
@@ -1679,17 +1618,12 @@ mod tests {
     // sign-extended a0 forwarded to __builtin_delete); callee v0 left live; global word cleared.
     // Not reached: unwind from the delete call.
 
-    result_wrappers!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s01::f_0015bcd0__generated,
-        a_be_mission_int_destroy_instance
-    );
+    result_wrappers!(new_destroy, a_be_mission_int_destroy_instance);
 
     #[test]
     fn be_mission_int_destroy_instance_boundary() {
         const ENTRY: u32 = 0x0015_bcd0;
-        fakes::boundary(old_destroy, new_destroy, 24, &|c, seed| {
+        fakes::boundary(new_destroy, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let ptr = match seed % 4 {
                 0 => 0u32,
@@ -1713,17 +1647,12 @@ mod tests {
     // signed delta; block A/base, block B/+0x114 and state/+8,4 arguments. Not reached: unwind from
     // a vtable slot.
 
-    result_wrappers!(
-        old_save_state,
-        new_save_state,
-        ssx3_ee::s01::f_001547e8__generated,
-        a_be_mission_int_save_state
-    );
+    result_wrappers!(new_save_state, a_be_mission_int_save_state);
 
     #[test]
     fn be_mission_int_save_state_boundary() {
         const ENTRY: u32 = 0x0015_47e8;
-        fakes::boundary(old_save_state, new_save_state, 48, &|c, seed| {
+        fakes::boundary(new_save_state, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let char_low = match seed % 8 {
                 0 => 0u32,
@@ -1767,16 +1696,14 @@ mod tests {
     // reached: event back-edge delivery, the outer one-iteration loop's unreachable back edge.
 
     result_wrappers!(
-        old_bits_on_peak,
         new_bits_on_peak,
-        ssx3_ee::s01::f_00153708__generated,
         a_be_mission_int_count_collected_bits_on_peak
     );
 
     #[test]
     fn be_mission_int_count_collected_bits_on_peak_boundary() {
         const ENTRY: u32 = 0x0015_3708;
-        fakes::boundary(old_bits_on_peak, new_bits_on_peak, 48, &|c, seed| {
+        fakes::boundary(new_bits_on_peak, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let world = FIX + 0x2000;
             put32(c, GAME_WORLD_PTR, world);
@@ -1836,16 +1763,14 @@ mod tests {
     // alignments. Not reached: event back-edge delivery.
 
     result_wrappers!(
-        old_peak_collected,
         new_peak_collected,
-        ssx3_ee::s01::f_001533f8__generated,
         a_be_mission_int_get_peak_collected_count
     );
 
     #[test]
     fn be_mission_int_get_peak_collected_count_boundary() {
         const ENTRY: u32 = 0x0015_33f8;
-        fakes::boundary(old_peak_collected, new_peak_collected, 40, &|c, seed| {
+        fakes::boundary(new_peak_collected, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let profile = (seed % 3) as u32;
             let character = ((seed / 3) % 4) as u32;
@@ -1891,17 +1816,12 @@ mod tests {
     // already set/clear, 64-bit popcount, total byte store, live v0 pointer, three reads of
     // D_005305F0 at their original points. Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_set_collected,
-        new_set_collected,
-        ssx3_ee::s01::f_00153b00__generated,
-        a_be_mission_int_set_collected
-    );
+    result_wrappers!(new_set_collected, a_be_mission_int_set_collected);
 
     #[test]
     fn be_mission_int_set_collected_boundary() {
         const ENTRY: u32 = 0x0015_3b00;
-        fakes::boundary(old_set_collected, new_set_collected, 48, &|c, seed| {
+        fakes::boundary(new_set_collected, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let profile = (seed % 3) as u32;
             let character = ((seed / 3) % 4) as u32;
@@ -1959,17 +1879,12 @@ mod tests {
     // noncanonical high words (low word used); whole self/id forwarded and journalled; lw result
     // sign-extended. Not reached: unwind from FindMission.
 
-    result_wrappers!(
-        old_mission_value,
-        new_mission_value,
-        ssx3_ee::s01::f_00153f68__generated,
-        a_be_mission_int_get_mission_value
-    );
+    result_wrappers!(new_mission_value, a_be_mission_int_get_mission_value);
 
     #[test]
     fn be_mission_int_get_mission_value_boundary() {
         const ENTRY: u32 = 0x0015_3f68;
-        fakes::boundary(old_mission_value, new_mission_value, 40, &|c, seed| {
+        fakes::boundary(new_mission_value, 40, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, MISSION_TABLE.wrapping_sub(0x100), 0x100 / 4);
             for i in 0..88u32 {
@@ -2005,18 +1920,12 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges): returns to ra
     // without touching RAM or the incoming v0.
 
-    result_wrappers!(
-        old_stub_47d8,
-        new_stub_47d8,
-        ssx3_ee::s01::f_001547d8__generated,
-        a_be_mission_int_empty_stub_47d8
-    );
+    result_wrappers!(new_stub_47d8, a_be_mission_int_empty_stub_47d8);
 
     #[test]
     fn be_mission_int_empty_stub_47d8_boundary() {
         const ENTRY: u32 = 0x0015_47d8;
         fakes::boundary_mapped(
-            old_stub_47d8,
             new_stub_47d8,
             8,
             &|c, seed| {
@@ -2036,18 +1945,12 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges): returns to ra
     // without touching RAM or the incoming v0.
 
-    result_wrappers!(
-        old_stub_47e0,
-        new_stub_47e0,
-        ssx3_ee::s01::f_001547e0__generated,
-        a_be_mission_int_empty_stub_47e0
-    );
+    result_wrappers!(new_stub_47e0, a_be_mission_int_empty_stub_47e0);
 
     #[test]
     fn be_mission_int_empty_stub_47e0_boundary() {
         const ENTRY: u32 = 0x0015_47e0;
         fakes::boundary_mapped(
-            old_stub_47e0,
             new_stub_47e0,
             8,
             &|c, seed| {
@@ -2070,17 +1973,12 @@ mod tests {
     // byte store, live v0 pointer, D_005305F0 read before the copy and again after the count loop.
     // Not reached: event back-edge delivery.
 
-    result_wrappers!(
-        old_set_mask,
-        new_set_mask,
-        ssx3_ee::s01::f_001539a8__generated,
-        a_be_mission_int_set_collected_mask
-    );
+    result_wrappers!(new_set_mask, a_be_mission_int_set_collected_mask);
 
     #[test]
     fn be_mission_int_set_collected_mask_boundary() {
         const ENTRY: u32 = 0x0015_39a8;
-        fakes::boundary(old_set_mask, new_set_mask, 48, &|c, seed| {
+        fakes::boundary(new_set_mask, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let profile = (seed % 3) as u32;
             let character = ((seed / 3) % 4) as u32;

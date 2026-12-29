@@ -1167,7 +1167,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1244,7 +1243,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 if $target == HASH
                     && (difftest::SP - 0x4000..difftest::SP).contains(&(c.g[A0][0] as u32))
@@ -1252,7 +1251,7 @@ mod tests {
                     // Compose the actual hash of the old sprintf's private
                     // output (the hash's port, so that a replay runs it too); the
                     // owned native side hashes its Rust bytes.
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 fake_body(c, $target);
             }
@@ -1286,10 +1285,10 @@ mod tests {
     static PREV_STRING: AtomicUsize = AtomicUsize::new(0);
     fn set_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_STRING, ee::s13::f_003a0c50__generated);
+            return fakes::fall_back(c, &PREV_STRING);
         }
         if c.bus.read32(REAL_STRING) != 0 {
-            return fakes::fall_back(c, &PREV_STRING, ee::s13::f_003a0c50__generated);
+            return fakes::fall_back(c, &PREV_STRING);
         }
         fake_body(c, SET_STRING);
     }
@@ -1491,7 +1490,7 @@ mod tests {
         ($name:ident, $previous:ident, $generated:path) => {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
-                fakes::fall_back(c, &$previous, $generated);
+                fakes::fall_back(c, &$previous);
             }
         };
     }
@@ -1550,14 +1549,12 @@ mod tests {
     static PREV_REAL_SPRINTF: AtomicUsize = AtomicUsize::new(0);
     fn real_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_REAL_SPRINTF, ee::s15::f_00417828__generated);
+            return fakes::fall_back(c, &PREV_REAL_SPRINTF);
         }
         if c.bus.read32(REAL_STRING) != 0 {
-            return fakes::fold(c, |c| {
-                fakes::fall_back(c, &PREV_REAL_SPRINTF, ee::s15::f_00417828__generated)
-            });
+            return fakes::fold(c, |c| fakes::fall_back(c, &PREV_REAL_SPRINTF));
         }
-        fakes::fall_back(c, &PREV_REAL_SPRINTF, ee::s15::f_00417828__generated);
+        fakes::fall_back(c, &PREV_REAL_SPRINTF);
     }
     real!(
         real_hash_elf,
@@ -1938,7 +1935,6 @@ mod tests {
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     64,
                     &|c, seed| setup(c, seed, $entry),
@@ -2075,16 +2071,11 @@ mod tests {
         ($test:ident, $old:path, $new:path, $entry:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     80,
                     &|c, seed| transition_setup(c, seed, $entry),
@@ -2120,12 +2111,9 @@ mod tests {
     // Deletion flag clear/set, wide flags/this/context, and unwinding in the base.
     #[test]
     fn load_state_dtor_boundary() {
-        fakes::boundary(
-            ee::s06::f_00245b58__generated,
-            load_state_dtor_a,
-            64,
-            &|c, seed| dtor_setup(c, seed, 0x0024_5b58),
-        );
+        fakes::boundary(load_state_dtor_a, 64, &|c, seed| {
+            dtor_setup(c, seed, 0x0024_5b58)
+        });
     }
 
     // MP/non-MP, null/noncanonical-wide screen, captured engine, both stat calls,
@@ -2133,12 +2121,9 @@ mod tests {
 
     #[test]
     fn lodge_dtor_boundary() {
-        fakes::boundary(
-            ee::s06::f_00245d28__generated,
-            lodge_dtor_a,
-            64,
-            &|c, seed| dtor_setup(c, seed, 0x0024_5d28),
-        );
+        fakes::boundary(lodge_dtor_a, 64, &|c, seed| {
+            dtor_setup(c, seed, 0x0024_5d28)
+        });
     }
 
     boundary!(
@@ -2165,16 +2150,11 @@ mod tests {
         ($test:ident, $old:path, $new:ident, $entry:expr, $setup:ident) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     64,
                     &|c, seed| $setup(c, seed, $entry),
@@ -2211,12 +2191,9 @@ mod tests {
 
     #[test]
     fn stream_pause_dtor_boundary() {
-        fakes::boundary(
-            ee::s06::f_00245f00__generated,
-            stream_pause_dtor_a,
-            64,
-            &|c, seed| dtor_setup(c, seed, 0x0024_5f00),
-        );
+        fakes::boundary(stream_pause_dtor_a, 64, &|c, seed| {
+            dtor_setup(c, seed, 0x0024_5f00)
+        });
     }
 
     // Three peaks plus out-of-range/wide answers, all seven modes plus signed
@@ -2225,7 +2202,6 @@ mod tests {
     #[test]
     fn setup_mp_widget_boundary() {
         fakes::boundary_mapped(
-            ee::s06::f_00246278__generated,
             setup_mp_widget_a,
             160,
             &|c, seed| {
@@ -2322,12 +2298,9 @@ mod tests {
 
     #[test]
     fn progressive_dtor_boundary() {
-        fakes::boundary(
-            ee::s06::f_00245f30__generated,
-            progressive_dtor_a,
-            64,
-            &|c, seed| dtor_setup(c, seed, 0x0024_5f30),
-        );
+        fakes::boundary(progressive_dtor_a, 64, &|c, seed| {
+            dtor_setup(c, seed, 0x0024_5f30)
+        });
     }
 
     // Zero/counting/expiry/already-changed, signed countdown wrap, every optional
@@ -2335,7 +2308,6 @@ mod tests {
     #[test]
     fn progressive_update_boundary() {
         fakes::boundary(
-            ee::s06::f_00246098__generated,
             crate::festatesmisc_8::progressive_verify_ps2_update_a,
             160,
             &|c, seed| {
@@ -2358,27 +2330,21 @@ mod tests {
     // wide constructor result, and engine rereads after allocator/constructor.
     #[test]
     fn progressive_on_widget_action_boundary() {
-        fakes::boundary(
-            ee::s06::f_002461e0__generated,
-            progressive_on_widget_action_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x0024_61e0);
-                c.g[A1][0] = if seed % 8 == 0 { 0 } else { wide(WIDGET, seed) };
-                c.g[A2][0] = [5, 5, 7, 0x1_0000_0005][seed as usize % 4];
-                let hash = crate::ui_boundaries::str_hash(c, 0x004a_2ac8);
-                c.bus
-                    .write32(WIDGET + WIDGET_NAME, hash ^ u32::from(seed % 5 == 0));
-                c.bus
-                    .write32(UNWIND_AT, if seed < 48 { u32::MAX } else { seed % 4 });
-            },
-        );
+        fakes::boundary(progressive_on_widget_action_a, 96, &|c, seed| {
+            setup(c, seed, 0x0024_61e0);
+            c.g[A1][0] = if seed % 8 == 0 { 0 } else { wide(WIDGET, seed) };
+            c.g[A2][0] = [5, 5, 7, 0x1_0000_0005][seed as usize % 4];
+            let hash = crate::ui_boundaries::str_hash(c, 0x004a_2ac8);
+            c.bus
+                .write32(WIDGET + WIDGET_NAME, hash ^ u32::from(seed % 5 == 0));
+            c.bus
+                .write32(UNWIND_AT, if seed < 48 { u32::MAX } else { seed % 4 });
+        });
     }
 
     #[test]
     fn hint_on_widget_created_boundary() {
         fakes::boundary_mapped(
-            ee::s06::f_00245b50__generated,
             hint_on_widget_created_a,
             16,
             &|c, seed| setup(c, seed, 0x0024_5b50),
@@ -2390,7 +2356,6 @@ mod tests {
     #[test]
     fn lodge_on_widget_created_boundary() {
         fakes::boundary_mapped(
-            ee::s06::f_00245db8__generated,
             lodge_on_widget_created_a,
             16,
             &|c, seed| setup(c, seed, 0x0024_5db8),
@@ -2598,7 +2563,6 @@ mod tests {
             (0, 3, 3),
         ];
         fakes::boundary_mapped(
-            ee::s06::f_002464e8__generated,
             setup_qp_widget_a,
             256,
             &|c, seed| {
@@ -2643,7 +2607,6 @@ mod tests {
     #[test]
     fn update_player_ranking_boundary() {
         fakes::boundary_mapped(
-            ee::s06::f_00246cf8__generated,
             update_player_ranking_a,
             256,
             &|c, seed| {
@@ -2674,7 +2637,6 @@ mod tests {
     #[test]
     fn show_mp_player_stats_boundary() {
         fakes::boundary_mapped(
-            ee::s06::f_002472c0__generated,
             show_mp_player_stats_a,
             256,
             &|c, seed| {
@@ -2738,7 +2700,6 @@ mod tests {
             0,
         ];
         fakes::boundary_mapped(
-            ee::s06::f_00247ab0__generated,
             setup_result_widget_a,
             320,
             &|c, seed| {

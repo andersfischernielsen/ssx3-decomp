@@ -247,7 +247,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s00::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     c.g[V0][0] = 0;
                     c.pc = c.g[RA][0] as u32;
@@ -312,7 +312,6 @@ mod tests {
     #[test]
     fn rider_set_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0011fe78__generated,
             a_rider_set_main_state,
             SEEDS,
             &|c, seed| set_state_setup(c, seed, 0x0011_fe78, 0x4e38_0a01, false),
@@ -324,7 +323,6 @@ mod tests {
     #[test]
     fn rider_set_sub_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0011fec8__generated,
             a_rider_set_sub_state,
             SEEDS,
             &|c, seed| set_state_setup(c, seed, 0x0011_fec8, 0x4e38_0a02, true),
@@ -338,7 +336,6 @@ mod tests {
     #[test]
     fn rider_update_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_001216e0__generated,
             a_rider_update_main_state,
             SEEDS,
             &|c, seed| {
@@ -362,7 +359,6 @@ mod tests {
     #[test]
     fn rider_process_control_input_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00121068__generated,
             a_rider_process_control_input,
             SEEDS,
             &|c, seed| {
@@ -395,7 +391,6 @@ mod tests {
     #[test]
     fn rider_post_update_main_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00121750__generated,
             a_rider_post_update_main_state,
             600,
             &|c, seed| {

@@ -142,7 +142,7 @@ mod tests {
     static PREV_ALLOCATE: AtomicUsize = AtomicUsize::new(0);
     fn fake_allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_ALLOCATE, ssx3_ee::s10::f_00317e30__generated);
+            return fall_back(c, &PREV_ALLOCATE);
         }
         for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus.write64(ALLOCATE_ARGS + 8 * i as u32, c.g[reg][0]);
@@ -158,7 +158,7 @@ mod tests {
     static PREV_MEMSET: AtomicUsize = AtomicUsize::new(0);
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_MEMSET, ssx3_ee::s15::f_00416210__generated);
+            return fall_back(c, &PREV_MEMSET);
         }
         for (i, reg) in [A0, A1, A2].into_iter().enumerate() {
             c.bus.write64(MEMSET_ARGS + 8 * i as u32, c.g[reg][0]);
@@ -182,7 +182,7 @@ mod tests {
     static PREV_FREE: AtomicUsize = AtomicUsize::new(0);
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_FREE, ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, &PREV_FREE);
         }
         c.bus.write64(FREE_ARG, c.g[A0][0]);
         c.bus.write32(STATE + MENU_SELECTIONS, NEW_BUFFER);
@@ -240,12 +240,7 @@ mod tests {
     // whole, and observe stores around mutating, volatile-clobbering and unwinding calls.
     #[test]
     fn fe_flow_state_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a0648__generated,
-            fe_flow_state_init_a,
-            128,
-            &init_setup,
-        );
+        fakes::boundary(fe_flow_state_init_a, 128, &init_setup);
     }
 
     fn selection_setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
@@ -261,11 +256,6 @@ mod tests {
         r
     }
 
-    fn old_get_selection(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a06f0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_get_selection(c: &mut Cpu) {
         feflowstate_get_menu_selection_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -276,7 +266,6 @@ mod tests {
     #[test]
     fn feflowstate_get_menu_selection_boundary() {
         fakes::boundary_mapped(
-            old_get_selection,
             new_get_selection,
             256,
             &|c, seed| {
@@ -292,7 +281,6 @@ mod tests {
     #[test]
     fn feflowstate_set_menu_selection_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a0708__generated,
             feflowstate_set_menu_selection_a,
             256,
             &|c, seed| {
@@ -310,23 +298,18 @@ mod tests {
     // the very fields Free must clear afterwards (or leave intact when the call unwinds).
     #[test]
     fn fe_flow_state_free_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a06b0__generated,
-            fe_flow_state_free_a,
-            48,
-            &|c, seed| {
-                machine(c, seed, FREE_FLOW_STATE);
-                arm(c);
-                let owned = match seed % 4 {
-                    0 => 0,
-                    1 => OLD_BUFFER,
-                    2 => 0x8000_0000 | OLD_BUFFER,
-                    _ => 0xa000_0000 | OLD_BUFFER,
-                };
-                c.bus.write32(STATE + MENU_SELECTIONS, owned);
-                c.bus
-                    .write32(UNWIND_TARGET, if seed % 3 == 0 { FREE } else { 0 });
-            },
-        );
+        fakes::boundary(fe_flow_state_free_a, 48, &|c, seed| {
+            machine(c, seed, FREE_FLOW_STATE);
+            arm(c);
+            let owned = match seed % 4 {
+                0 => 0,
+                1 => OLD_BUFFER,
+                2 => 0x8000_0000 | OLD_BUFFER,
+                _ => 0xa000_0000 | OLD_BUFFER,
+            };
+            c.bus.write32(STATE + MENU_SELECTIONS, owned);
+            c.bus
+                .write32(UNWIND_TARGET, if seed % 3 == 0 { FREE } else { 0 });
+        });
     }
 }

@@ -2629,7 +2629,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2752,11 +2751,7 @@ mod tests {
 
     fn fake_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_block),
-                ssx3_ee::s12::f_003663d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_block));
         }
         let n = c.bus.read32(CFG + CFG_FREE_CALLS);
         c.bus.write32(CFG + CFG_FREE_CALLS, n + 1);
@@ -2782,12 +2777,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -2797,12 +2787,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -2812,14 +2797,7 @@ mod tests {
     }
 
     macro_rules! pair_v0_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let f = c.f[0];
-                c.bus.write64(RESULT, v);
-                c.bus.write32(RESULT + 8, f);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -2831,13 +2809,12 @@ mod tests {
     }
 
     macro_rules! leaf_case {
-        ($test:ident, $old:ident, $new:ident, $oldf:path, $adm:ident, $entry:expr, $kind:ident, $off:expr, $pair:ident $(, $live:ident $($of:ident)?)?) => {
-            $pair!($old, $new, $oldf, $adm);
+        ($test:ident, $new:ident, $adm:ident, $entry:expr, $kind:ident, $off:expr, $pair:ident $(, $live:ident $($of:ident)?)?) => {
+            $pair!($new, $adm);
             #[test]
             fn $test() {
                 const ENTRY: u32 = $entry;
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     24,
                     &|c, seed| {
@@ -2853,10 +2830,6 @@ mod tests {
         };
     }
 
-    fn old_vram_heap_evict_range(c: &mut Cpu) {
-        ssx3_ee::s12::f_003669f0__generated(c);
-    }
-
     fn new_vram_heap_evict_range(c: &mut Cpu) {
         a_vram_heap_evict_range(c);
     }
@@ -2870,7 +2843,6 @@ mod tests {
     #[test]
     fn vram_heap_evict_range_boundary() {
         fakes::boundary_mapped(
-            old_vram_heap_evict_range,
             new_vram_heap_evict_range,
             320,
             &|c, seed| {
@@ -2970,9 +2942,7 @@ mod tests {
 
     leaf_case!(
         rail_modifier_v04_0035cfe0_boundary,
-        old_rail_modifier_v04_0035cfe0,
         new_rail_modifier_v04_0035cfe0,
-        ssx3_ee::s11::f_0035cfe0__generated,
         a_rail_modifier_v04_0035cfe0,
         0x0035cfe0,
         None,
@@ -2981,9 +2951,7 @@ mod tests {
     );
     leaf_case!(
         sync_process_return_self_boundary,
-        old_sync_process_return_self,
         new_sync_process_return_self,
-        ssx3_ee::s12::f_0035fdd0__generated,
         a_sync_process_return_self,
         0x0035fdd0,
         None,
@@ -2992,9 +2960,7 @@ mod tests {
     );
     leaf_case!(
         game_process_update_00360720_boundary,
-        old_game_process_update_00360720,
         new_game_process_update_00360720,
-        ssx3_ee::s12::f_00360720__generated,
         a_game_process_update_00360720,
         0x00360720,
         None,
@@ -3003,9 +2969,7 @@ mod tests {
     );
     leaf_case!(
         game_process_render_00360730_boundary,
-        old_game_process_render_00360730,
         new_game_process_render_00360730,
-        ssx3_ee::s12::f_00360730__generated,
         a_game_process_render_00360730,
         0x00360730,
         None,
@@ -3014,9 +2978,7 @@ mod tests {
     );
     leaf_case!(
         game_process_v05_00360738_boundary,
-        old_game_process_v05_00360738,
         new_game_process_v05_00360738,
-        ssx3_ee::s12::f_00360738__generated,
         a_game_process_v05_00360738,
         0x00360738,
         None,
@@ -3025,9 +2987,7 @@ mod tests {
     );
     leaf_case!(
         game_process_id_less_equal_00360740_boundary,
-        old_game_process_id_less_equal_00360740,
         new_game_process_id_less_equal_00360740,
-        ssx3_ee::s12::f_00360740__generated,
         a_game_process_id_less_equal_00360740,
         0x00360740,
         None,
@@ -3036,9 +2996,7 @@ mod tests {
     );
     leaf_case!(
         game_process_id_equals_00360748_boundary,
-        old_game_process_id_equals_00360748,
         new_game_process_id_equals_00360748,
-        ssx3_ee::s12::f_00360748__generated,
         a_game_process_id_equals_00360748,
         0x00360748,
         None,
@@ -3047,9 +3005,7 @@ mod tests {
     );
     leaf_case!(
         game_process_get_id_00360750_boundary,
-        old_game_process_get_id_00360750,
         new_game_process_get_id_00360750,
-        ssx3_ee::s12::f_00360750__generated,
         a_game_process_get_id_00360750,
         0x00360750,
         None,
@@ -3058,9 +3014,7 @@ mod tests {
     );
     leaf_case!(
         game_process_v09_00360758_boundary,
-        old_game_process_v09_00360758,
         new_game_process_v09_00360758,
-        ssx3_ee::s12::f_00360758__generated,
         a_game_process_v09_00360758,
         0x00360758,
         None,
@@ -3069,9 +3023,7 @@ mod tests {
     );
     leaf_case!(
         game_process_is_type_00360760_boundary,
-        old_game_process_is_type_00360760,
         new_game_process_is_type_00360760,
-        ssx3_ee::s12::f_00360760__generated,
         a_game_process_is_type_00360760,
         0x00360760,
         None,
@@ -3080,9 +3032,7 @@ mod tests {
     );
     leaf_case!(
         game_process_save_00360778_boundary,
-        old_game_process_save_00360778,
         new_game_process_save_00360778,
-        ssx3_ee::s12::f_00360778__generated,
         a_game_process_save_00360778,
         0x00360778,
         None,
@@ -3091,9 +3041,7 @@ mod tests {
     );
     leaf_case!(
         game_process_v13_00360780_boundary,
-        old_game_process_v13_00360780,
         new_game_process_v13_00360780,
-        ssx3_ee::s12::f_00360780__generated,
         a_game_process_v13_00360780,
         0x00360780,
         None,
@@ -3102,9 +3050,7 @@ mod tests {
     );
     leaf_case!(
         typed_process_update_00360788_boundary,
-        old_typed_process_update_00360788,
         new_typed_process_update_00360788,
-        ssx3_ee::s12::f_00360788__generated,
         a_typed_process_update_00360788,
         0x00360788,
         None,
@@ -3113,9 +3059,7 @@ mod tests {
     );
     leaf_case!(
         typed_process_render_00360790_boundary,
-        old_typed_process_render_00360790,
         new_typed_process_render_00360790,
-        ssx3_ee::s12::f_00360790__generated,
         a_typed_process_render_00360790,
         0x00360790,
         None,
@@ -3124,9 +3068,7 @@ mod tests {
     );
     leaf_case!(
         typed_process_v14_00360798_boundary,
-        old_typed_process_v14_00360798,
         new_typed_process_v14_00360798,
-        ssx3_ee::s12::f_00360798__generated,
         a_typed_process_v14_00360798,
         0x00360798,
         None,
@@ -3135,9 +3077,7 @@ mod tests {
     );
     leaf_case!(
         sync_process_get_id_00360880_boundary,
-        old_sync_process_get_id_00360880,
         new_sync_process_get_id_00360880,
-        ssx3_ee::s12::f_00360880__generated,
         a_sync_process_get_id_00360880,
         0x00360880,
         Load,
@@ -3146,9 +3086,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v15_00360910_boundary,
-        old_world_obj_v15_00360910,
         new_world_obj_v15_00360910,
-        ssx3_ee::s12::f_00360910__generated,
         a_world_obj_v15_00360910,
         0x00360910,
         None,
@@ -3157,9 +3095,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v16_00360918_boundary,
-        old_world_obj_v16_00360918,
         new_world_obj_v16_00360918,
-        ssx3_ee::s12::f_00360918__generated,
         a_world_obj_v16_00360918,
         0x00360918,
         None,
@@ -3168,9 +3104,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v11_00360920_boundary,
-        old_world_obj_v11_00360920,
         new_world_obj_v11_00360920,
-        ssx3_ee::s12::f_00360920__generated,
         a_world_obj_v11_00360920,
         0x00360920,
         WorldObjV11,
@@ -3179,9 +3113,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v17_00360930_boundary,
-        old_world_obj_v17_00360930,
         new_world_obj_v17_00360930,
-        ssx3_ee::s12::f_00360930__generated,
         a_world_obj_v17_00360930,
         0x00360930,
         None,
@@ -3190,9 +3122,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v18_00360938_boundary,
-        old_world_obj_v18_00360938,
         new_world_obj_v18_00360938,
-        ssx3_ee::s12::f_00360938__generated,
         a_world_obj_v18_00360938,
         0x00360938,
         None,
@@ -3201,9 +3131,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v19_00360940_boundary,
-        old_world_obj_v19_00360940,
         new_world_obj_v19_00360940,
-        ssx3_ee::s12::f_00360940__generated,
         a_world_obj_v19_00360940,
         0x00360940,
         None,
@@ -3212,9 +3140,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v20_00360948_boundary,
-        old_world_obj_v20_00360948,
         new_world_obj_v20_00360948,
-        ssx3_ee::s12::f_00360948__generated,
         a_world_obj_v20_00360948,
         0x00360948,
         None,
@@ -3223,9 +3149,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v21_00360950_boundary,
-        old_world_obj_v21_00360950,
         new_world_obj_v21_00360950,
-        ssx3_ee::s12::f_00360950__generated,
         a_world_obj_v21_00360950,
         0x00360950,
         None,
@@ -3234,9 +3158,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v22_00360958_boundary,
-        old_world_obj_v22_00360958,
         new_world_obj_v22_00360958,
-        ssx3_ee::s12::f_00360958__generated,
         a_world_obj_v22_00360958,
         0x00360958,
         None,
@@ -3245,9 +3167,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v23_00360960_boundary,
-        old_world_obj_v23_00360960,
         new_world_obj_v23_00360960,
-        ssx3_ee::s12::f_00360960__generated,
         a_world_obj_v23_00360960,
         0x00360960,
         None,
@@ -3256,9 +3176,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v25_00360980_boundary,
-        old_world_obj_v25_00360980,
         new_world_obj_v25_00360980,
-        ssx3_ee::s12::f_00360980__generated,
         a_world_obj_v25_00360980,
         0x00360980,
         Load,
@@ -3267,9 +3185,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v28_003609a0_boundary,
-        old_world_obj_v28_003609a0,
         new_world_obj_v28_003609a0,
-        ssx3_ee::s12::f_003609a0__generated,
         a_world_obj_v28_003609a0,
         0x003609a0,
         None,
@@ -3278,9 +3194,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_get_matrix_at_003609a8_boundary,
-        old_world_obj_get_matrix_at_003609a8,
         new_world_obj_get_matrix_at_003609a8,
-        ssx3_ee::s12::f_003609a8__generated,
         a_world_obj_get_matrix_at_003609a8,
         0x003609a8,
         None,
@@ -3289,9 +3203,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v30_003609b0_boundary,
-        old_world_obj_v30_003609b0,
         new_world_obj_v30_003609b0,
-        ssx3_ee::s12::f_003609b0__generated,
         a_world_obj_v30_003609b0,
         0x003609b0,
         None,
@@ -3300,9 +3212,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v31_003609c0_boundary,
-        old_world_obj_v31_003609c0,
         new_world_obj_v31_003609c0,
-        ssx3_ee::s12::f_003609c0__generated,
         a_world_obj_v31_003609c0,
         0x003609c0,
         None,
@@ -3311,9 +3221,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v32_003609c8_boundary,
-        old_world_obj_v32_003609c8,
         new_world_obj_v32_003609c8,
-        ssx3_ee::s12::f_003609c8__generated,
         a_world_obj_v32_003609c8,
         0x003609c8,
         None,
@@ -3322,9 +3230,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_handle_event_003609d0_boundary,
-        old_world_obj_handle_event_003609d0,
         new_world_obj_handle_event_003609d0,
-        ssx3_ee::s12::f_003609d0__generated,
         a_world_obj_handle_event_003609d0,
         0x003609d0,
         None,
@@ -3333,9 +3239,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v37_003609d8_boundary,
-        old_world_obj_v37_003609d8,
         new_world_obj_v37_003609d8,
-        ssx3_ee::s12::f_003609d8__generated,
         a_world_obj_v37_003609d8,
         0x003609d8,
         None,
@@ -3344,9 +3248,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v38_003609e0_boundary,
-        old_world_obj_v38_003609e0,
         new_world_obj_v38_003609e0,
-        ssx3_ee::s12::f_003609e0__generated,
         a_world_obj_v38_003609e0,
         0x003609e0,
         None,
@@ -3355,9 +3257,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v39_003609e8_boundary,
-        old_world_obj_v39_003609e8,
         new_world_obj_v39_003609e8,
-        ssx3_ee::s12::f_003609e8__generated,
         a_world_obj_v39_003609e8,
         0x003609e8,
         None,
@@ -3366,9 +3266,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v40_003609f0_boundary,
-        old_world_obj_v40_003609f0,
         new_world_obj_v40_003609f0,
-        ssx3_ee::s12::f_003609f0__generated,
         a_world_obj_v40_003609f0,
         0x003609f0,
         None,
@@ -3377,9 +3275,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v41_003609f8_boundary,
-        old_world_obj_v41_003609f8,
         new_world_obj_v41_003609f8,
-        ssx3_ee::s12::f_003609f8__generated,
         a_world_obj_v41_003609f8,
         0x003609f8,
         None,
@@ -3388,9 +3284,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_get_contact_velocity_00360a00_boundary,
-        old_world_obj_get_contact_velocity_00360a00,
         new_world_obj_get_contact_velocity_00360a00,
-        ssx3_ee::s12::f_00360a00__generated,
         a_world_obj_get_contact_velocity_00360a00,
         0x00360a00,
         None,
@@ -3399,9 +3293,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_apply_impulse_00360a08_boundary,
-        old_world_obj_apply_impulse_00360a08,
         new_world_obj_apply_impulse_00360a08,
-        ssx3_ee::s12::f_00360a08__generated,
         a_world_obj_apply_impulse_00360a08,
         0x00360a08,
         None,
@@ -3410,9 +3302,7 @@ mod tests {
     );
     leaf_case!(
         world_obj_v46_00360a20_boundary,
-        old_world_obj_v46_00360a20,
         new_world_obj_v46_00360a20,
-        ssx3_ee::s12::f_00360a20__generated,
         a_world_obj_v46_00360a20,
         0x00360a20,
         None,
@@ -3421,9 +3311,7 @@ mod tests {
     );
     leaf_case!(
         dead_node_kill_restorable_00360a50_boundary,
-        old_dead_node_kill_restorable_00360a50,
         new_dead_node_kill_restorable_00360a50,
-        ssx3_ee::s12::f_00360a50__generated,
         a_dead_node_kill_restorable_00360a50,
         0x00360a50,
         None,
@@ -3432,9 +3320,7 @@ mod tests {
     );
     leaf_case!(
         dead_node_kill_00360a58_boundary,
-        old_dead_node_kill_00360a58,
         new_dead_node_kill_00360a58,
-        ssx3_ee::s12::f_00360a58__generated,
         a_dead_node_kill_00360a58,
         0x00360a58,
         None,
@@ -3443,9 +3329,7 @@ mod tests {
     );
     leaf_case!(
         dead_node_handle_event_00360a60_boundary,
-        old_dead_node_handle_event_00360a60,
         new_dead_node_handle_event_00360a60,
-        ssx3_ee::s12::f_00360a60__generated,
         a_dead_node_handle_event_00360a60,
         0x00360a60,
         None,
@@ -3454,9 +3338,7 @@ mod tests {
     );
     leaf_case!(
         dead_fade_handle_event_00360a68_boundary,
-        old_dead_fade_handle_event_00360a68,
         new_dead_fade_handle_event_00360a68,
-        ssx3_ee::s12::f_00360a68__generated,
         a_dead_fade_handle_event_00360a68,
         0x00360a68,
         None,
@@ -3465,9 +3347,7 @@ mod tests {
     );
     leaf_case!(
         hide_kill_restorable_00360a98_boundary,
-        old_hide_kill_restorable_00360a98,
         new_hide_kill_restorable_00360a98,
-        ssx3_ee::s12::f_00360a98__generated,
         a_hide_kill_restorable_00360a98,
         0x00360a98,
         None,
@@ -3476,9 +3356,7 @@ mod tests {
     );
     leaf_case!(
         hide_kill_00360aa0_boundary,
-        old_hide_kill_00360aa0,
         new_hide_kill_00360aa0,
-        ssx3_ee::s12::f_00360aa0__generated,
         a_hide_kill_00360aa0,
         0x00360aa0,
         None,
@@ -3487,9 +3365,7 @@ mod tests {
     );
     leaf_case!(
         hide_handle_event_00360aa8_boundary,
-        old_hide_handle_event_00360aa8,
         new_hide_handle_event_00360aa8,
-        ssx3_ee::s12::f_00360aa8__generated,
         a_hide_handle_event_00360aa8,
         0x00360aa8,
         None,
@@ -3498,9 +3374,7 @@ mod tests {
     );
     leaf_case!(
         hide_v40_00360ab0_boundary,
-        old_hide_v40_00360ab0,
         new_hide_v40_00360ab0,
-        ssx3_ee::s12::f_00360ab0__generated,
         a_hide_v40_00360ab0,
         0x00360ab0,
         None,
@@ -3509,9 +3383,7 @@ mod tests {
     );
     leaf_case!(
         restore_node_kill_restorable_00360ae0_boundary,
-        old_restore_node_kill_restorable_00360ae0,
         new_restore_node_kill_restorable_00360ae0,
-        ssx3_ee::s12::f_00360ae0__generated,
         a_restore_node_kill_restorable_00360ae0,
         0x00360ae0,
         None,
@@ -3520,9 +3392,7 @@ mod tests {
     );
     leaf_case!(
         restore_node_handle_event_00360ae8_boundary,
-        old_restore_node_handle_event_00360ae8,
         new_restore_node_handle_event_00360ae8,
-        ssx3_ee::s12::f_00360ae8__generated,
         a_restore_node_handle_event_00360ae8,
         0x00360ae8,
         None,
@@ -3531,9 +3401,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_update_00360b30_boundary,
-        old_transform_modifier_update_00360b30,
         new_transform_modifier_update_00360b30,
-        ssx3_ee::s12::f_00360b30__generated,
         a_transform_modifier_update_00360b30,
         0x00360b30,
         None,
@@ -3542,9 +3410,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_update_transform_00360b38_boundary,
-        old_transform_modifier_update_transform_00360b38,
         new_transform_modifier_update_transform_00360b38,
-        ssx3_ee::s12::f_00360b38__generated,
         a_transform_modifier_update_transform_00360b38,
         0x00360b38,
         None,
@@ -3553,9 +3419,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_post_update_00360b40_boundary,
-        old_transform_modifier_post_update_00360b40,
         new_transform_modifier_post_update_00360b40,
-        ssx3_ee::s12::f_00360b40__generated,
         a_transform_modifier_post_update_00360b40,
         0x00360b40,
         None,
@@ -3564,9 +3428,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_is_transform_finished_00360b50_boundary,
-        old_transform_modifier_is_transform_finished_00360b50,
         new_transform_modifier_is_transform_finished_00360b50,
-        ssx3_ee::s12::f_00360b50__generated,
         a_transform_modifier_is_transform_finished_00360b50,
         0x00360b50,
         None,
@@ -3575,9 +3437,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_clear_transform_finished_00360b58_boundary,
-        old_transform_modifier_clear_transform_finished_00360b58,
         new_transform_modifier_clear_transform_finished_00360b58,
-        ssx3_ee::s12::f_00360b58__generated,
         a_transform_modifier_clear_transform_finished_00360b58,
         0x00360b58,
         None,
@@ -3586,9 +3446,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v08_00360b60_boundary,
-        old_transform_modifier_v08_00360b60,
         new_transform_modifier_v08_00360b60,
-        ssx3_ee::s12::f_00360b60__generated,
         a_transform_modifier_v08_00360b60,
         0x00360b60,
         None,
@@ -3597,9 +3455,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v09_00360b68_boundary,
-        old_transform_modifier_v09_00360b68,
         new_transform_modifier_v09_00360b68,
-        ssx3_ee::s12::f_00360b68__generated,
         a_transform_modifier_v09_00360b68,
         0x00360b68,
         None,
@@ -3608,9 +3464,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v10_00360b70_boundary,
-        old_transform_modifier_v10_00360b70,
         new_transform_modifier_v10_00360b70,
-        ssx3_ee::s12::f_00360b70__generated,
         a_transform_modifier_v10_00360b70,
         0x00360b70,
         None,
@@ -3619,9 +3473,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_render_00360b78_boundary,
-        old_transform_modifier_render_00360b78,
         new_transform_modifier_render_00360b78,
-        ssx3_ee::s12::f_00360b78__generated,
         a_transform_modifier_render_00360b78,
         0x00360b78,
         None,
@@ -3630,9 +3482,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_set_transform_bounds_00360b88_boundary,
-        old_transform_modifier_set_transform_bounds_00360b88,
         new_transform_modifier_set_transform_bounds_00360b88,
-        ssx3_ee::s12::f_00360b88__generated,
         a_transform_modifier_set_transform_bounds_00360b88,
         0x00360b88,
         None,
@@ -3641,9 +3491,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_get_transform_radius_00360b90_boundary,
-        old_transform_modifier_get_transform_radius_00360b90,
         new_transform_modifier_get_transform_radius_00360b90,
-        ssx3_ee::s12::f_00360b90__generated,
         a_transform_modifier_get_transform_radius_00360b90,
         0x00360b90,
         None,
@@ -3652,9 +3500,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_set_transform_radius_00360ba0_boundary,
-        old_transform_modifier_set_transform_radius_00360ba0,
         new_transform_modifier_set_transform_radius_00360ba0,
-        ssx3_ee::s12::f_00360ba0__generated,
         a_transform_modifier_set_transform_radius_00360ba0,
         0x00360ba0,
         None,
@@ -3663,9 +3509,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v16_00360ba8_boundary,
-        old_transform_modifier_v16_00360ba8,
         new_transform_modifier_v16_00360ba8,
-        ssx3_ee::s12::f_00360ba8__generated,
         a_transform_modifier_v16_00360ba8,
         0x00360ba8,
         None,
@@ -3674,9 +3518,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_has_transform_changed_00360bb0_boundary,
-        old_transform_modifier_has_transform_changed_00360bb0,
         new_transform_modifier_has_transform_changed_00360bb0,
-        ssx3_ee::s12::f_00360bb0__generated,
         a_transform_modifier_has_transform_changed_00360bb0,
         0x00360bb0,
         None,
@@ -3685,9 +3527,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v19_00360bc0_boundary,
-        old_transform_modifier_v19_00360bc0,
         new_transform_modifier_v19_00360bc0,
-        ssx3_ee::s12::f_00360bc0__generated,
         a_transform_modifier_v19_00360bc0,
         0x00360bc0,
         None,
@@ -3696,9 +3536,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v20_00360bc8_boundary,
-        old_transform_modifier_v20_00360bc8,
         new_transform_modifier_v20_00360bc8,
-        ssx3_ee::s12::f_00360bc8__generated,
         a_transform_modifier_v20_00360bc8,
         0x00360bc8,
         None,
@@ -3707,9 +3545,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v21_00360bd0_boundary,
-        old_transform_modifier_v21_00360bd0,
         new_transform_modifier_v21_00360bd0,
-        ssx3_ee::s12::f_00360bd0__generated,
         a_transform_modifier_v21_00360bd0,
         0x00360bd0,
         None,
@@ -3718,9 +3554,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v22_00360bd8_boundary,
-        old_transform_modifier_v22_00360bd8,
         new_transform_modifier_v22_00360bd8,
-        ssx3_ee::s12::f_00360bd8__generated,
         a_transform_modifier_v22_00360bd8,
         0x00360bd8,
         None,
@@ -3729,9 +3563,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v23_00360be0_boundary,
-        old_transform_modifier_v23_00360be0,
         new_transform_modifier_v23_00360be0,
-        ssx3_ee::s12::f_00360be0__generated,
         a_transform_modifier_v23_00360be0,
         0x00360be0,
         None,
@@ -3740,9 +3572,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v24_00360be8_boundary,
-        old_transform_modifier_v24_00360be8,
         new_transform_modifier_v24_00360be8,
-        ssx3_ee::s12::f_00360be8__generated,
         a_transform_modifier_v24_00360be8,
         0x00360be8,
         None,
@@ -3751,9 +3581,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_v25_00360bf0_boundary,
-        old_transform_modifier_v25_00360bf0,
         new_transform_modifier_v25_00360bf0,
-        ssx3_ee::s12::f_00360bf0__generated,
         a_transform_modifier_v25_00360bf0,
         0x00360bf0,
         None,
@@ -3762,9 +3590,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_get_type_00360bf8_boundary,
-        old_transform_modifier_get_type_00360bf8,
         new_transform_modifier_get_type_00360bf8,
-        ssx3_ee::s12::f_00360bf8__generated,
         a_transform_modifier_get_type_00360bf8,
         0x00360bf8,
         None,
@@ -3773,9 +3599,7 @@ mod tests {
     );
     leaf_case!(
         transform_modifier_save_00360c00_boundary,
-        old_transform_modifier_save_00360c00,
         new_transform_modifier_save_00360c00,
-        ssx3_ee::s12::f_00360c00__generated,
         a_transform_modifier_save_00360c00,
         0x00360c00,
         None,
@@ -3784,9 +3608,7 @@ mod tests {
     );
     leaf_case!(
         boost_modifier_base_v02_00360c58_boundary,
-        old_boost_modifier_base_v02_00360c58,
         new_boost_modifier_base_v02_00360c58,
-        ssx3_ee::s12::f_00360c58__generated,
         a_boost_modifier_base_v02_00360c58,
         0x00360c58,
         None,
@@ -3795,9 +3617,7 @@ mod tests {
     );
     leaf_case!(
         boost_modifier_base_v04_00360c68_boundary,
-        old_boost_modifier_base_v04_00360c68,
         new_boost_modifier_base_v04_00360c68,
-        ssx3_ee::s12::f_00360c68__generated,
         a_boost_modifier_base_v04_00360c68,
         0x00360c68,
         Load,
@@ -3806,9 +3626,7 @@ mod tests {
     );
     leaf_case!(
         boost_modifier_base_get_type_00360c70_boundary,
-        old_boost_modifier_base_get_type_00360c70,
         new_boost_modifier_base_get_type_00360c70,
-        ssx3_ee::s12::f_00360c70__generated,
         a_boost_modifier_base_get_type_00360c70,
         0x00360c70,
         None,
@@ -3817,9 +3635,7 @@ mod tests {
     );
     leaf_case!(
         modifier_list_node_get_type_00360ce8_boundary,
-        old_modifier_list_node_get_type_00360ce8,
         new_modifier_list_node_get_type_00360ce8,
-        ssx3_ee::s12::f_00360ce8__generated,
         a_modifier_list_node_get_type_00360ce8,
         0x00360ce8,
         None,
@@ -3828,9 +3644,7 @@ mod tests {
     );
     leaf_case!(
         modifier_list_node_on_transfer_00360cf0_boundary,
-        old_modifier_list_node_on_transfer_00360cf0,
         new_modifier_list_node_on_transfer_00360cf0,
-        ssx3_ee::s12::f_00360cf0__generated,
         a_modifier_list_node_on_transfer_00360cf0,
         0x00360cf0,
         None,
@@ -3839,9 +3653,7 @@ mod tests {
     );
     leaf_case!(
         modifier_list_node_save_00360cf8_boundary,
-        old_modifier_list_node_save_00360cf8,
         new_modifier_list_node_save_00360cf8,
-        ssx3_ee::s12::f_00360cf8__generated,
         a_modifier_list_node_save_00360cf8,
         0x00360cf8,
         None,
@@ -3850,9 +3662,7 @@ mod tests {
     );
     leaf_case!(
         particle_modifier_base_update_00360d00_boundary,
-        old_particle_modifier_base_update_00360d00,
         new_particle_modifier_base_update_00360d00,
-        ssx3_ee::s12::f_00360d00__generated,
         a_particle_modifier_base_update_00360d00,
         0x00360d00,
         None,
@@ -3861,9 +3671,7 @@ mod tests {
     );
     leaf_case!(
         particle_modifier_base_render_00360d08_boundary,
-        old_particle_modifier_base_render_00360d08,
         new_particle_modifier_base_render_00360d08,
-        ssx3_ee::s12::f_00360d08__generated,
         a_particle_modifier_base_render_00360d08,
         0x00360d08,
         None,
@@ -3872,9 +3680,7 @@ mod tests {
     );
     leaf_case!(
         particle_modifier_get_type_00360d20_boundary,
-        old_particle_modifier_get_type_00360d20,
         new_particle_modifier_get_type_00360d20,
-        ssx3_ee::s12::f_00360d20__generated,
         a_particle_modifier_get_type_00360d20,
         0x00360d20,
         None,
@@ -3883,9 +3689,7 @@ mod tests {
     );
     leaf_case!(
         dynamic_particle_modifier_get_type_00360d28_boundary,
-        old_dynamic_particle_modifier_get_type_00360d28,
         new_dynamic_particle_modifier_get_type_00360d28,
-        ssx3_ee::s12::f_00360d28__generated,
         a_dynamic_particle_modifier_get_type_00360d28,
         0x00360d28,
         None,
@@ -3894,9 +3698,7 @@ mod tests {
     );
     leaf_case!(
         halo_modifier_get_type_00360d38_boundary,
-        old_halo_modifier_get_type_00360d38,
         new_halo_modifier_get_type_00360d38,
-        ssx3_ee::s12::f_00360d38__generated,
         a_halo_modifier_get_type_00360d38,
         0x00360d38,
         None,
@@ -3905,9 +3707,7 @@ mod tests {
     );
     leaf_case!(
         rail_modifier_list_node_v02_00360d90_boundary,
-        old_rail_modifier_list_node_v02_00360d90,
         new_rail_modifier_list_node_v02_00360d90,
-        ssx3_ee::s12::f_00360d90__generated,
         a_rail_modifier_list_node_v02_00360d90,
         0x00360d90,
         None,
@@ -3916,9 +3716,7 @@ mod tests {
     );
     leaf_case!(
         mod_obj_v47_00360dc8_boundary,
-        old_mod_obj_v47_00360dc8,
         new_mod_obj_v47_00360dc8,
-        ssx3_ee::s12::f_00360dc8__generated,
         a_mod_obj_v47_00360dc8,
         0x00360dc8,
         None,
@@ -3927,9 +3725,7 @@ mod tests {
     );
     leaf_case!(
         mod_obj_accepts_modifiers_00360dd0_boundary,
-        old_mod_obj_accepts_modifiers_00360dd0,
         new_mod_obj_accepts_modifiers_00360dd0,
-        ssx3_ee::s12::f_00360dd0__generated,
         a_mod_obj_accepts_modifiers_00360dd0,
         0x00360dd0,
         None,
@@ -3938,9 +3734,7 @@ mod tests {
     );
     leaf_case!(
         anim_object_base_v15_00361060_boundary,
-        old_anim_object_base_v15_00361060,
         new_anim_object_base_v15_00361060,
-        ssx3_ee::s12::f_00361060__generated,
         a_anim_object_base_v15_00361060,
         0x00361060,
         None,
@@ -3949,9 +3743,7 @@ mod tests {
     );
     leaf_case!(
         anim_object_base_v53_00361080_boundary,
-        old_anim_object_base_v53_00361080,
         new_anim_object_base_v53_00361080,
-        ssx3_ee::s12::f_00361080__generated,
         a_anim_object_base_v53_00361080,
         0x00361080,
         None,
@@ -3960,9 +3752,7 @@ mod tests {
     );
     leaf_case!(
         anim_object_v19_00361150_boundary,
-        old_anim_object_v19_00361150,
         new_anim_object_v19_00361150,
-        ssx3_ee::s12::f_00361150__generated,
         a_anim_object_v19_00361150,
         0x00361150,
         None,
@@ -3971,9 +3761,7 @@ mod tests {
     );
     leaf_case!(
         anim_object_v17_00361198_boundary,
-        old_anim_object_v17_00361198,
         new_anim_object_v17_00361198,
-        ssx3_ee::s12::f_00361198__generated,
         a_anim_object_v17_00361198,
         0x00361198,
         Load,
@@ -3982,9 +3770,7 @@ mod tests {
     );
     leaf_case!(
         anim_teeter_v19_00361458_boundary,
-        old_anim_teeter_v19_00361458,
         new_anim_teeter_v19_00361458,
-        ssx3_ee::s12::f_00361458__generated,
         a_anim_teeter_v19_00361458,
         0x00361458,
         None,
@@ -3993,9 +3779,7 @@ mod tests {
     );
     leaf_case!(
         boost_modifier_get_type_003614b8_boundary,
-        old_boost_modifier_get_type_003614b8,
         new_boost_modifier_get_type_003614b8,
-        ssx3_ee::s12::f_003614b8__generated,
         a_boost_modifier_get_type_003614b8,
         0x003614b8,
         None,
@@ -4004,9 +3788,7 @@ mod tests {
     );
     leaf_case!(
         debounce_v40_003614f8_boundary,
-        old_debounce_v40_003614f8,
         new_debounce_v40_003614f8,
-        ssx3_ee::s12::f_003614f8__generated,
         a_debounce_v40_003614f8,
         0x003614f8,
         None,
@@ -4015,9 +3797,7 @@ mod tests {
     );
     leaf_case!(
         conveyor_v19_00361528_boundary,
-        old_conveyor_v19_00361528,
         new_conveyor_v19_00361528,
-        ssx3_ee::s12::f_00361528__generated,
         a_conveyor_v19_00361528,
         0x00361528,
         None,
@@ -4026,9 +3806,7 @@ mod tests {
     );
     leaf_case!(
         flex_bridge_v19_00361558_boundary,
-        old_flex_bridge_v19_00361558,
         new_flex_bridge_v19_00361558,
-        ssx3_ee::s12::f_00361558__generated,
         a_flex_bridge_v19_00361558,
         0x00361558,
         None,
@@ -4037,9 +3815,7 @@ mod tests {
     );
     leaf_case!(
         flex_bridge_v38_00361560_boundary,
-        old_flex_bridge_v38_00361560,
         new_flex_bridge_v38_00361560,
-        ssx3_ee::s12::f_00361560__generated,
         a_flex_bridge_v38_00361560,
         0x00361560,
         None,
@@ -4048,9 +3824,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_v47_00361578_boundary,
-        old_flex_rail_v47_00361578,
         new_flex_rail_v47_00361578,
-        ssx3_ee::s12::f_00361578__generated,
         a_flex_rail_v47_00361578,
         0x00361578,
         None,
@@ -4059,9 +3833,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_v48_00361580_boundary,
-        old_flex_rail_v48_00361580,
         new_flex_rail_v48_00361580,
-        ssx3_ee::s12::f_00361580__generated,
         a_flex_rail_v48_00361580,
         0x00361580,
         None,
@@ -4070,9 +3842,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_apply_impulse_00361588_boundary,
-        old_flex_rail_apply_impulse_00361588,
         new_flex_rail_apply_impulse_00361588,
-        ssx3_ee::s12::f_00361588__generated,
         a_flex_rail_apply_impulse_00361588,
         0x00361588,
         None,
@@ -4081,9 +3851,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_get_contact_velocity_00361590_boundary,
-        old_flex_rail_get_contact_velocity_00361590,
         new_flex_rail_get_contact_velocity_00361590,
-        ssx3_ee::s12::f_00361590__generated,
         a_flex_rail_get_contact_velocity_00361590,
         0x00361590,
         None,
@@ -4092,9 +3860,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_v49_00361598_boundary,
-        old_flex_rail_v49_00361598,
         new_flex_rail_v49_00361598,
-        ssx3_ee::s12::f_00361598__generated,
         a_flex_rail_v49_00361598,
         0x00361598,
         None,
@@ -4103,9 +3869,7 @@ mod tests {
     );
     leaf_case!(
         flex_rail_v46_003615a0_boundary,
-        old_flex_rail_v46_003615a0,
         new_flex_rail_v46_003615a0,
-        ssx3_ee::s12::f_003615a0__generated,
         a_flex_rail_v46_003615a0,
         0x003615a0,
         None,
@@ -4114,9 +3878,7 @@ mod tests {
     );
     leaf_case!(
         floating_v19_00361768_boundary,
-        old_floating_v19_00361768,
         new_floating_v19_00361768,
-        ssx3_ee::s12::f_00361768__generated,
         a_floating_v19_00361768,
         0x00361768,
         None,
@@ -4125,9 +3887,7 @@ mod tests {
     );
     leaf_case!(
         position_modifier_update_003618f8_boundary,
-        old_position_modifier_update_003618f8,
         new_position_modifier_update_003618f8,
-        ssx3_ee::s12::f_003618f8__generated,
         a_position_modifier_update_003618f8,
         0x003618f8,
         None,
@@ -4136,9 +3896,7 @@ mod tests {
     );
     leaf_case!(
         position_modifier_has_transform_changed_00361900_boundary,
-        old_position_modifier_has_transform_changed_00361900,
         new_position_modifier_has_transform_changed_00361900,
-        ssx3_ee::s12::f_00361900__generated,
         a_position_modifier_has_transform_changed_00361900,
         0x00361900,
         Load,
@@ -4148,9 +3906,7 @@ mod tests {
     );
     leaf_case!(
         position_modifier_get_type_00361908_boundary,
-        old_position_modifier_get_type_00361908,
         new_position_modifier_get_type_00361908,
-        ssx3_ee::s12::f_00361908__generated,
         a_position_modifier_get_type_00361908,
         0x00361908,
         None,
@@ -4159,9 +3915,7 @@ mod tests {
     );
     leaf_case!(
         position_modifier_get_transform_radius_00361930_boundary,
-        old_position_modifier_get_transform_radius_00361930,
         new_position_modifier_get_transform_radius_00361930,
-        ssx3_ee::s12::f_00361930__generated,
         a_position_modifier_get_transform_radius_00361930,
         0x00361930,
         FloatLoad,
@@ -4171,9 +3925,7 @@ mod tests {
     );
     leaf_case!(
         position_modifier_set_transform_radius_00361938_boundary,
-        old_position_modifier_set_transform_radius_00361938,
         new_position_modifier_set_transform_radius_00361938,
-        ssx3_ee::s12::f_00361938__generated,
         a_position_modifier_set_transform_radius_00361938,
         0x00361938,
         Store,
@@ -4183,9 +3935,7 @@ mod tests {
     );
     leaf_case!(
         parent_modifier_update_003619b8_boundary,
-        old_parent_modifier_update_003619b8,
         new_parent_modifier_update_003619b8,
-        ssx3_ee::s12::f_003619b8__generated,
         a_parent_modifier_update_003619b8,
         0x003619b8,
         Store,
@@ -4195,9 +3945,7 @@ mod tests {
     );
     leaf_case!(
         parent_modifier_v16_003619c8_boundary,
-        old_parent_modifier_v16_003619c8,
         new_parent_modifier_v16_003619c8,
-        ssx3_ee::s12::f_003619c8__generated,
         a_parent_modifier_v16_003619c8,
         0x003619c8,
         Load,
@@ -4207,9 +3955,7 @@ mod tests {
     );
     leaf_case!(
         parent_modifier_get_type_003619d0_boundary,
-        old_parent_modifier_get_type_003619d0,
         new_parent_modifier_get_type_003619d0,
-        ssx3_ee::s12::f_003619d0__generated,
         a_parent_modifier_get_type_003619d0,
         0x003619d0,
         None,
@@ -4218,9 +3964,7 @@ mod tests {
     );
     leaf_case!(
         magnet_modifier_has_transform_changed_00361a10_boundary,
-        old_magnet_modifier_has_transform_changed_00361a10,
         new_magnet_modifier_has_transform_changed_00361a10,
-        ssx3_ee::s12::f_00361a10__generated,
         a_magnet_modifier_has_transform_changed_00361a10,
         0x00361a10,
         Magnet,
@@ -4230,9 +3974,7 @@ mod tests {
     );
     leaf_case!(
         magnet_modifier_get_transform_radius_00361a48_boundary,
-        old_magnet_modifier_get_transform_radius_00361a48,
         new_magnet_modifier_get_transform_radius_00361a48,
-        ssx3_ee::s12::f_00361a48__generated,
         a_magnet_modifier_get_transform_radius_00361a48,
         0x00361a48,
         FloatLoad,
@@ -4242,9 +3984,7 @@ mod tests {
     );
     leaf_case!(
         magnet_modifier_set_transform_radius_00361a50_boundary,
-        old_magnet_modifier_set_transform_radius_00361a50,
         new_magnet_modifier_set_transform_radius_00361a50,
-        ssx3_ee::s12::f_00361a50__generated,
         a_magnet_modifier_set_transform_radius_00361a50,
         0x00361a50,
         None,
@@ -4253,9 +3993,7 @@ mod tests {
     );
     leaf_case!(
         magnet_modifier_get_type_00361a58_boundary,
-        old_magnet_modifier_get_type_00361a58,
         new_magnet_modifier_get_type_00361a58,
-        ssx3_ee::s12::f_00361a58__generated,
         a_magnet_modifier_get_type_00361a58,
         0x00361a58,
         None,
@@ -4264,9 +4002,7 @@ mod tests {
     );
     leaf_case!(
         ava_spline_modifier_get_transform_radius_00361af8_boundary,
-        old_ava_spline_modifier_get_transform_radius_00361af8,
         new_ava_spline_modifier_get_transform_radius_00361af8,
-        ssx3_ee::s12::f_00361af8__generated,
         a_ava_spline_modifier_get_transform_radius_00361af8,
         0x00361af8,
         FloatLoad,
@@ -4276,9 +4012,7 @@ mod tests {
     );
     leaf_case!(
         ava_spline_modifier_set_transform_radius_00361b00_boundary,
-        old_ava_spline_modifier_set_transform_radius_00361b00,
         new_ava_spline_modifier_set_transform_radius_00361b00,
-        ssx3_ee::s12::f_00361b00__generated,
         a_ava_spline_modifier_set_transform_radius_00361b00,
         0x00361b00,
         Store,
@@ -4288,9 +4022,7 @@ mod tests {
     );
     leaf_case!(
         ava_spline_modifier_get_type_00361b08_boundary,
-        old_ava_spline_modifier_get_type_00361b08,
         new_ava_spline_modifier_get_type_00361b08,
-        ssx3_ee::s12::f_00361b08__generated,
         a_ava_spline_modifier_get_type_00361b08,
         0x00361b08,
         None,
@@ -4299,9 +4031,7 @@ mod tests {
     );
     leaf_case!(
         ava_spline_modifier_get_matrix_00361b10_boundary,
-        old_ava_spline_modifier_get_matrix_00361b10,
         new_ava_spline_modifier_get_matrix_00361b10,
-        ssx3_ee::s12::f_00361b10__generated,
         a_ava_spline_modifier_get_matrix_00361b10,
         0x00361b10,
         None,
@@ -4310,9 +4040,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_is_transform_finished_00361b48_boundary,
-        old_spline_modifier_is_transform_finished_00361b48,
         new_spline_modifier_is_transform_finished_00361b48,
-        ssx3_ee::s12::f_00361b48__generated,
         a_spline_modifier_is_transform_finished_00361b48,
         0x00361b48,
         Load,
@@ -4322,9 +4050,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_clear_transform_finished_00361b50_boundary,
-        old_spline_modifier_clear_transform_finished_00361b50,
         new_spline_modifier_clear_transform_finished_00361b50,
-        ssx3_ee::s12::f_00361b50__generated,
         a_spline_modifier_clear_transform_finished_00361b50,
         0x00361b50,
         Store,
@@ -4334,9 +4060,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_get_transform_radius_00361b78_boundary,
-        old_spline_modifier_get_transform_radius_00361b78,
         new_spline_modifier_get_transform_radius_00361b78,
-        ssx3_ee::s12::f_00361b78__generated,
         a_spline_modifier_get_transform_radius_00361b78,
         0x00361b78,
         FloatLoad,
@@ -4346,9 +4070,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_set_transform_radius_00361b80_boundary,
-        old_spline_modifier_set_transform_radius_00361b80,
         new_spline_modifier_set_transform_radius_00361b80,
-        ssx3_ee::s12::f_00361b80__generated,
         a_spline_modifier_set_transform_radius_00361b80,
         0x00361b80,
         Store,
@@ -4358,9 +4080,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_has_transform_changed_00361b88_boundary,
-        old_spline_modifier_has_transform_changed_00361b88,
         new_spline_modifier_has_transform_changed_00361b88,
-        ssx3_ee::s12::f_00361b88__generated,
         a_spline_modifier_has_transform_changed_00361b88,
         0x00361b88,
         Load,
@@ -4370,9 +4090,7 @@ mod tests {
     );
     leaf_case!(
         spline_modifier_get_type_00361bd8_boundary,
-        old_spline_modifier_get_type_00361bd8,
         new_spline_modifier_get_type_00361bd8,
-        ssx3_ee::s12::f_00361bd8__generated,
         a_spline_modifier_get_type_00361bd8,
         0x00361bd8,
         None,
@@ -4381,9 +4099,7 @@ mod tests {
     );
     leaf_case!(
         multi_spline_modifier_get_transform_radius_00361c10_boundary,
-        old_multi_spline_modifier_get_transform_radius_00361c10,
         new_multi_spline_modifier_get_transform_radius_00361c10,
-        ssx3_ee::s12::f_00361c10__generated,
         a_multi_spline_modifier_get_transform_radius_00361c10,
         0x00361c10,
         FloatLoad,
@@ -4393,9 +4109,7 @@ mod tests {
     );
     leaf_case!(
         multi_spline_modifier_set_transform_radius_00361c18_boundary,
-        old_multi_spline_modifier_set_transform_radius_00361c18,
         new_multi_spline_modifier_set_transform_radius_00361c18,
-        ssx3_ee::s12::f_00361c18__generated,
         a_multi_spline_modifier_set_transform_radius_00361c18,
         0x00361c18,
         Store,
@@ -4405,9 +4119,7 @@ mod tests {
     );
     leaf_case!(
         multi_spline_modifier_get_type_00361c70_boundary,
-        old_multi_spline_modifier_get_type_00361c70,
         new_multi_spline_modifier_get_type_00361c70,
-        ssx3_ee::s12::f_00361c70__generated,
         a_multi_spline_modifier_get_type_00361c70,
         0x00361c70,
         None,
@@ -4416,9 +4128,7 @@ mod tests {
     );
     leaf_case!(
         roller_modifier_v08_00361ca8_boundary,
-        old_roller_modifier_v08_00361ca8,
         new_roller_modifier_v08_00361ca8,
-        ssx3_ee::s12::f_00361ca8__generated,
         a_roller_modifier_v08_00361ca8,
         0x00361ca8,
         None,
@@ -4427,9 +4137,7 @@ mod tests {
     );
     leaf_case!(
         roller_modifier_v09_00361cf8_boundary,
-        old_roller_modifier_v09_00361cf8,
         new_roller_modifier_v09_00361cf8,
-        ssx3_ee::s12::f_00361cf8__generated,
         a_roller_modifier_v09_00361cf8,
         0x00361cf8,
         None,
@@ -4438,9 +4146,7 @@ mod tests {
     );
     leaf_case!(
         roller_modifier_get_transform_radius_00361d20_boundary,
-        old_roller_modifier_get_transform_radius_00361d20,
         new_roller_modifier_get_transform_radius_00361d20,
-        ssx3_ee::s12::f_00361d20__generated,
         a_roller_modifier_get_transform_radius_00361d20,
         0x00361d20,
         FloatLoad,
@@ -4449,9 +4155,7 @@ mod tests {
     );
     leaf_case!(
         roller_modifier_set_transform_radius_00361d28_boundary,
-        old_roller_modifier_set_transform_radius_00361d28,
         new_roller_modifier_set_transform_radius_00361d28,
-        ssx3_ee::s12::f_00361d28__generated,
         a_roller_modifier_set_transform_radius_00361d28,
         0x00361d28,
         Store,
@@ -4460,9 +4164,7 @@ mod tests {
     );
     leaf_case!(
         roller_modifier_get_type_00361d40_boundary,
-        old_roller_modifier_get_type_00361d40,
         new_roller_modifier_get_type_00361d40,
-        ssx3_ee::s12::f_00361d40__generated,
         a_roller_modifier_get_type_00361d40,
         0x00361d40,
         None,
@@ -4471,9 +4173,7 @@ mod tests {
     );
     leaf_case!(
         anim_combo_v19_00361d88_boundary,
-        old_anim_combo_v19_00361d88,
         new_anim_combo_v19_00361d88,
-        ssx3_ee::s12::f_00361d88__generated,
         a_anim_combo_v19_00361d88,
         0x00361d88,
         None,
@@ -4482,9 +4182,7 @@ mod tests {
     );
     leaf_case!(
         anim_delta_v19_00361e08_boundary,
-        old_anim_delta_v19_00361e08,
         new_anim_delta_v19_00361e08,
-        ssx3_ee::s12::f_00361e08__generated,
         a_anim_delta_v19_00361e08,
         0x00361e08,
         None,

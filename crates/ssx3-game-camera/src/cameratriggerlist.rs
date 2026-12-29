@@ -528,27 +528,13 @@ mod tests {
         };
     }
 
-    store_v0!(destroy_old, ssx3_ee::s02::f_0016c098__generated);
     store_v0!(destroy_typed, a_camera_trigger_man_destroy);
-    store_v0!(add_trigger_old, ssx3_ee::s02::f_0016c120__generated);
     store_v0!(add_trigger_typed, a_camera_trigger_man_add_trigger);
-    store_v0!(load_file_old, ssx3_ee::s02::f_0016c170__generated);
     store_v0!(load_file_typed, a_camera_trigger_man_load_file);
-    store_v0!(read_header_old, ssx3_ee::s02::f_0016c3d0__generated);
     store_v0!(read_header_typed, a_camera_trigger_man_read_header);
-    store_v0!(free_triggers_old, ssx3_ee::s02::f_0016bf40__generated);
     store_v0!(free_triggers_typed, a_camera_trigger_man_free_triggers);
-    store_v0!(clear_data_old, ssx3_ee::s02::f_0016bf20__generated);
     store_v0!(clear_data_typed, a_camera_trigger_man_clear_data);
-    store_v0!(read_version_old, ssx3_ee::s02::f_0016c3a8__generated);
     store_v0!(read_version_typed, a_camera_trigger_man_read_version);
-
-    /// `Parse` leaves its whole 64-bit answer in `v0`.
-    fn parse_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016c228__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
 
     fn parse_typed(c: &mut Cpu) {
         a_camera_trigger_man_parse(c);
@@ -583,7 +569,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -736,15 +722,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -764,32 +743,26 @@ mod tests {
     /// `FreeTriggers` and at `EA_MemFree`. Not reached: none.
     #[test]
     fn camera_trigger_man_destroy_boundary() {
-        run(
-            destroy_old,
-            destroy_typed,
-            0x0016_c098,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                fill(c, r, list, 0x10);
-                let triggers = if seed % 3 == 0 {
-                    0
-                } else {
-                    FIX + 0x6000 + 0x40 * (seed % 8)
-                };
-                put32(c, list + LIST_TRIGGERS, triggers);
-                let unwind = match seed {
-                    7 => FREE_TRIGGERS,
-                    14 => MEM_FREE,
-                    _ => 0,
-                };
-                if seed == 14 {
-                    put32(c, list + LIST_TRIGGERS, FIX + 0x6000);
-                }
-                put32(c, CTRL_UNWIND, unwind);
-                put_raw(c, A0, sx(list));
-            },
-        );
+        run(destroy_typed, 0x0016_c098, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            fill(c, r, list, 0x10);
+            let triggers = if seed % 3 == 0 {
+                0
+            } else {
+                FIX + 0x6000 + 0x40 * (seed % 8)
+            };
+            put32(c, list + LIST_TRIGGERS, triggers);
+            let unwind = match seed {
+                7 => FREE_TRIGGERS,
+                14 => MEM_FREE,
+                _ => 0,
+            };
+            if seed == 14 {
+                put32(c, list + LIST_TRIGGERS, FIX + 0x6000);
+            }
+            put32(c, CTRL_UNWIND, unwind);
+            put_raw(c, A0, sx(list));
+        });
     }
 
     // --- CameraTriggerMan_AddTrigger. ----------------------------------------------------------
@@ -799,31 +772,25 @@ mod tests {
     /// noncanonical high word (slot from the low word). Not reached: none.
     #[test]
     fn camera_trigger_man_add_trigger_boundary() {
-        run(
-            add_trigger_old,
-            add_trigger_typed,
-            0x0016_c120,
-            SEEDS,
-            &|c, r, seed| {
-                let man = FIX + 0x1000;
-                let arr = FIX + 0x2000;
-                fill(c, r, man, 0x500);
-                let counts = [0u32, 1, 119, 120, 121, 200, 0x8000_0000, 0xffff_ffff];
-                let count = counts[((seed / 4) % counts.len() as u32) as usize];
-                put32(c, man + LIST_TRIGGERS, arr);
-                put32(c, man + LIST_NUM_TRIGGERS, count);
-                let index = match seed % 4 {
-                    0 => -1i64,
-                    1 => -2i64,
-                    2 => (r.next_u32() % 119) as i64,
-                    _ => 0x1_0000_0000i64 | (r.next_u32() % 30) as i64,
-                };
-                let value = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                put_raw(c, A0, sx(man));
-                put_raw(c, A1, value);
-                put_raw(c, A2, index as u64);
-            },
-        );
+        run(add_trigger_typed, 0x0016_c120, SEEDS, &|c, r, seed| {
+            let man = FIX + 0x1000;
+            let arr = FIX + 0x2000;
+            fill(c, r, man, 0x500);
+            let counts = [0u32, 1, 119, 120, 121, 200, 0x8000_0000, 0xffff_ffff];
+            let count = counts[((seed / 4) % counts.len() as u32) as usize];
+            put32(c, man + LIST_TRIGGERS, arr);
+            put32(c, man + LIST_NUM_TRIGGERS, count);
+            let index = match seed % 4 {
+                0 => -1i64,
+                1 => -2i64,
+                2 => (r.next_u32() % 119) as i64,
+                _ => 0x1_0000_0000i64 | (r.next_u32() % 30) as i64,
+            };
+            let value = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            put_raw(c, A0, sx(man));
+            put_raw(c, A1, value);
+            put_raw(c, A2, index as u64);
+        });
     }
 
     // --- CameraTriggerMan_LoadFile. ------------------------------------------------------------
@@ -833,49 +800,43 @@ mod tests {
     /// FreeTriggers, file size, operator_new, loadpackat, Parse and EA_MemFree. Not reached: none.
     #[test]
     fn camera_trigger_man_load_file_boundary() {
-        run(
-            load_file_old,
-            load_file_typed,
-            0x0016_c170,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000;
-                let name = FIX + 0x5000;
-                fill(c, r, list, 0x20);
-                for (i, b) in b"triggers.bin\0".iter().enumerate() {
-                    c.bus.write8(name + i as u32, *b);
-                }
-                let special = seed % 20 == 19;
-                let (exists, buf, status, size, unwind): (u32, u32, u32, u32, u32) = if special {
-                    let target = match (seed / 20) % 6 {
-                        0 => FREE_TRIGGERS,
-                        1 => FILE_SIZE,
-                        2 => OPERATOR_NEW,
-                        3 => FILE_LOADPACKAT,
-                        4 => PARSE,
-                        _ => MEM_FREE,
-                    };
-                    (1, FIX + 0x6000, 7, 0x40, target)
-                } else if seed % 5 == 0 {
-                    (0, 0, 0, 0, 0)
-                } else if seed % 7 == 0 {
-                    (1, 0, 0, 0x55, 0)
-                } else {
-                    let exists = if seed % 11 == 0 { 2 } else { 1 };
-                    let size = [0, 4, 0x100, 0x1234, 0xffff_ffff][(seed as usize) % 5];
-                    let buf = FIX + 0x6000 + 0x100 * (seed % 4);
-                    let status = [0, 3, 1, 2][((seed / 3) % 4) as usize];
-                    (exists, buf, status, size, 0)
+        run(load_file_typed, 0x0016_c170, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000;
+            let name = FIX + 0x5000;
+            fill(c, r, list, 0x20);
+            for (i, b) in b"triggers.bin\0".iter().enumerate() {
+                c.bus.write8(name + i as u32, *b);
+            }
+            let special = seed % 20 == 19;
+            let (exists, buf, status, size, unwind): (u32, u32, u32, u32, u32) = if special {
+                let target = match (seed / 20) % 6 {
+                    0 => FREE_TRIGGERS,
+                    1 => FILE_SIZE,
+                    2 => OPERATOR_NEW,
+                    3 => FILE_LOADPACKAT,
+                    4 => PARSE,
+                    _ => MEM_FREE,
                 };
-                put32(c, CTRL_EXISTS, exists);
-                put32(c, CTRL_SIZE, size);
-                put32(c, CTRL_NEW, buf);
-                put32(c, CTRL_PARSE_STATUS, status);
-                put32(c, CTRL_UNWIND, unwind);
-                put_raw(c, A0, sx(list));
-                put_raw(c, A1, sx(name));
-            },
-        );
+                (1, FIX + 0x6000, 7, 0x40, target)
+            } else if seed % 5 == 0 {
+                (0, 0, 0, 0, 0)
+            } else if seed % 7 == 0 {
+                (1, 0, 0, 0x55, 0)
+            } else {
+                let exists = if seed % 11 == 0 { 2 } else { 1 };
+                let size = [0, 4, 0x100, 0x1234, 0xffff_ffff][(seed as usize) % 5];
+                let buf = FIX + 0x6000 + 0x100 * (seed % 4);
+                let status = [0, 3, 1, 2][((seed / 3) % 4) as usize];
+                (exists, buf, status, size, 0)
+            };
+            put32(c, CTRL_EXISTS, exists);
+            put32(c, CTRL_SIZE, size);
+            put32(c, CTRL_NEW, buf);
+            put32(c, CTRL_PARSE_STATUS, status);
+            put32(c, CTRL_UNWIND, unwind);
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, sx(name));
+        });
     }
 
     // --- CameraTriggerMan_ReadHeader. ----------------------------------------------------------
@@ -884,23 +845,17 @@ mod tests {
     /// unwind at the serializer. Not reached: none.
     #[test]
     fn camera_trigger_man_read_header_boundary() {
-        run(
-            read_header_old,
-            read_header_typed,
-            0x0016_c3d0,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                let stream = FIX + 0x2000 + 0x40 * (seed % 4);
-                let cursor = FIX + 0x3000 + 0x40 * (seed % 4);
-                fill(c, r, list, 0x10);
-                fill(c, r, cursor, 8);
-                put32(c, stream, cursor);
-                put32(c, CTRL_UNWIND, if seed % 32 == 31 { READ_U32 } else { 0 });
-                put_raw(c, A0, sx(list));
-                put_raw(c, A1, sx(stream));
-            },
-        );
+        run(read_header_typed, 0x0016_c3d0, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            let stream = FIX + 0x2000 + 0x40 * (seed % 4);
+            let cursor = FIX + 0x3000 + 0x40 * (seed % 4);
+            fill(c, r, list, 0x10);
+            fill(c, r, cursor, 8);
+            put32(c, stream, cursor);
+            put32(c, CTRL_UNWIND, if seed % 32 == 31 { READ_U32 } else { 0 });
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, sx(stream));
+        });
     }
 
     // --- CameraTriggerMan_FreeTriggers. --------------------------------------------------------
@@ -919,66 +874,60 @@ mod tests {
         const FT_PART: u32 = FIX + 0x5000;
         const FT_VT: u32 = FIX + 0x7000;
         const FT_VOLUME: u32 = FIX + 0x9000;
-        run(
-            free_triggers_old,
-            free_triggers_typed,
-            0x0016_bf40,
-            SEEDS,
-            &|c, r, seed| {
-                let special = seed >= 120;
-                let count: i32 = if special {
-                    let unwind =
-                        [BUILTIN_DELETE, TRIGGER_DTOR, RESET_HEADER][((seed - 120) % 3) as usize];
-                    put32(c, CTRL_UNWIND, unwind);
-                    2
-                } else {
-                    put32(c, CTRL_UNWIND, 0);
-                    [0i32, -1, 1, 2, 3][((seed / 4) % 5) as usize]
-                };
-                fill(c, r, FT_LIST, 8);
-                fill(c, r, FT_ARRAY, 8);
-                fill(c, r, FT_TRIG, 0x80);
-                fill(c, r, FT_PART, 0x100);
-                fill(c, r, FT_VOLUME, 0x20);
-                put32(c, FT_LIST + LIST_TRIGGERS, FT_ARRAY);
-                put32(c, FT_LIST + LIST_NUM_TRIGGERS, count as u32);
-                if count > 0 {
-                    for i in 0..(count as u32) {
-                        let trig_ptr = if !special && r.next_u32() % 6 == 0 {
-                            0
-                        } else {
-                            FT_TRIG + 0x40 * i
-                        };
-                        put32(c, FT_ARRAY + 4 * i, trig_ptr);
-                        if trig_ptr == 0 {
-                            continue;
-                        }
+        run(free_triggers_typed, 0x0016_bf40, SEEDS, &|c, r, seed| {
+            let special = seed >= 120;
+            let count: i32 = if special {
+                let unwind =
+                    [BUILTIN_DELETE, TRIGGER_DTOR, RESET_HEADER][((seed - 120) % 3) as usize];
+                put32(c, CTRL_UNWIND, unwind);
+                2
+            } else {
+                put32(c, CTRL_UNWIND, 0);
+                [0i32, -1, 1, 2, 3][((seed / 4) % 5) as usize]
+            };
+            fill(c, r, FT_LIST, 8);
+            fill(c, r, FT_ARRAY, 8);
+            fill(c, r, FT_TRIG, 0x80);
+            fill(c, r, FT_PART, 0x100);
+            fill(c, r, FT_VOLUME, 0x20);
+            put32(c, FT_LIST + LIST_TRIGGERS, FT_ARRAY);
+            put32(c, FT_LIST + LIST_NUM_TRIGGERS, count as u32);
+            if count > 0 {
+                for i in 0..(count as u32) {
+                    let trig_ptr = if !special && r.next_u32() % 6 == 0 {
+                        0
+                    } else {
+                        FT_TRIG + 0x40 * i
+                    };
+                    put32(c, FT_ARRAY + 4 * i, trig_ptr);
+                    if trig_ptr == 0 {
+                        continue;
+                    }
+                    if special || r.next_u32() % 2 == 0 {
+                        put32(c, trig_ptr + TRIGGER_VOLUME, FT_VOLUME + 0x40 * i);
+                    } else {
+                        put32(c, trig_ptr + TRIGGER_VOLUME, 0);
+                    }
+                    for (k, off) in [TRIGGER_ENTER_ACTION, TRIGGER_EXIT_ACTION]
+                        .into_iter()
+                        .enumerate()
+                    {
                         if special || r.next_u32() % 2 == 0 {
-                            put32(c, trig_ptr + TRIGGER_VOLUME, FT_VOLUME + 0x40 * i);
+                            let part = FT_PART + 0x40 * (i * 2 + k as u32);
+                            let vt = FT_VT + 0x40 * (i * 2 + k as u32);
+                            let delta = r.next_u32() as u16;
+                            c.bus.write16(vt + VT_PURGE, delta);
+                            put32(c, vt + PART_FN, fakes::FAKE + 0x10 * (i * 2 + k as u32 + 1));
+                            put32(c, part + PART_VTABLE, vt);
+                            put32(c, trig_ptr + off, part);
                         } else {
-                            put32(c, trig_ptr + TRIGGER_VOLUME, 0);
-                        }
-                        for (k, off) in [TRIGGER_ENTER_ACTION, TRIGGER_EXIT_ACTION]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            if special || r.next_u32() % 2 == 0 {
-                                let part = FT_PART + 0x40 * (i * 2 + k as u32);
-                                let vt = FT_VT + 0x40 * (i * 2 + k as u32);
-                                let delta = r.next_u32() as u16;
-                                c.bus.write16(vt + VT_PURGE, delta);
-                                put32(c, vt + PART_FN, fakes::FAKE + 0x10 * (i * 2 + k as u32 + 1));
-                                put32(c, part + PART_VTABLE, vt);
-                                put32(c, trig_ptr + off, part);
-                            } else {
-                                put32(c, trig_ptr + off, 0);
-                            }
+                            put32(c, trig_ptr + off, 0);
                         }
                     }
                 }
-                put_raw(c, A0, sx(FT_LIST));
-            },
-        );
+            }
+            put_raw(c, A0, sx(FT_LIST));
+        });
     }
 
     // --- CameraTriggerMan_ClearData. -----------------------------------------------------------
@@ -987,23 +936,17 @@ mod tests {
     /// Not reached: none.
     #[test]
     fn camera_trigger_man_clear_data_boundary() {
-        run(
-            clear_data_old,
-            clear_data_typed,
-            0x0016_bf20,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                fill(c, r, list, 0x10);
-                put32(c, list + LIST_TRIGGERS, FIX + 0x6000 + 0x20 * (seed % 4));
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    if seed % 32 == 31 { RESET_HEADER } else { 0 },
-                );
-                put_raw(c, A0, sx(list));
-            },
-        );
+        run(clear_data_typed, 0x0016_bf20, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            fill(c, r, list, 0x10);
+            put32(c, list + LIST_TRIGGERS, FIX + 0x6000 + 0x20 * (seed % 4));
+            put32(
+                c,
+                CTRL_UNWIND,
+                if seed % 32 == 31 { RESET_HEADER } else { 0 },
+            );
+            put_raw(c, A0, sx(list));
+        });
     }
 
     // --- CameraTriggerMan_ReadVersion. ---------------------------------------------------------
@@ -1012,23 +955,17 @@ mod tests {
     /// at the serializer. Not reached: none.
     #[test]
     fn camera_trigger_man_read_version_boundary() {
-        run(
-            read_version_old,
-            read_version_typed,
-            0x0016_c3a8,
-            SEEDS,
-            &|c, r, seed| {
-                let list = FIX + 0x1000 + 0x40 * (seed % 4);
-                let stream = FIX + 0x2000 + 0x40 * (seed % 4);
-                let cursor = FIX + 0x3000 + 0x40 * (seed % 4);
-                fill(c, r, list, 0x10);
-                fill(c, r, cursor, 4);
-                put32(c, stream, cursor);
-                put32(c, CTRL_UNWIND, if seed % 32 == 31 { READ_U32 } else { 0 });
-                put_raw(c, A0, sx(list));
-                put_raw(c, A1, sx(stream));
-            },
-        );
+        run(read_version_typed, 0x0016_c3a8, SEEDS, &|c, r, seed| {
+            let list = FIX + 0x1000 + 0x40 * (seed % 4);
+            let stream = FIX + 0x2000 + 0x40 * (seed % 4);
+            let cursor = FIX + 0x3000 + 0x40 * (seed % 4);
+            fill(c, r, list, 0x10);
+            fill(c, r, cursor, 4);
+            put32(c, stream, cursor);
+            put32(c, CTRL_UNWIND, if seed % 32 == 31 { READ_U32 } else { 0 });
+            put_raw(c, A0, sx(list));
+            put_raw(c, A1, sx(stream));
+        });
     }
 
     // --- CameraTriggerMan_Parse. ---------------------------------------------------------------
@@ -1046,7 +983,7 @@ mod tests {
     /// answer that is not zero (the fake serializer and the real body always return 0).
     #[test]
     fn camera_trigger_man_parse_boundary() {
-        run(parse_old, parse_typed, 0x0016_c228, 160, &|c, r, seed| {
+        run(parse_typed, 0x0016_c228, 160, &|c, r, seed| {
             let list = FIX + 0x1000;
             fill(c, r, list, 8);
             fill(c, r, P_TRIGGERS, 0x200 / 4);

@@ -491,10 +491,7 @@ pub fn install() -> bool {
             "cPS2GridMesh_Draw",
         ),
     ] {
-        assert!(
-            ssx3_game_base::ports::set(a, f),
-            "no override slot for {name}: list it in overrides.txt"
-        );
+        assert!(ssx3_game_base::ports::set(a, f), "no slot for {name}");
     }
     true
 }

@@ -620,11 +620,7 @@ mod tests {
     /// previous occupant: both sides call the same one, and a replay has no generated body).
     fn fake_closest(c: &mut Cpu) {
         if enter(c, &[A0, A1, A2, A3]).is_some() {
-            fall_back(
-                c,
-                prev_cell(gate_closest),
-                ssx3_ee::s11::f_00330128__generated,
-            );
+            fall_back(c, prev_cell(gate_closest));
         }
     }
 
@@ -632,11 +628,7 @@ mod tests {
     /// (its port, as above).
     fn fake_neg_dot(c: &mut Cpu) {
         if enter(c, &[A0, A1]).is_some() {
-            fall_back(
-                c,
-                prev_cell(gate_neg_dot),
-                ssx3_ee::s11::f_003300f8__generated,
-            );
+            fall_back(c, prev_cell(gate_neg_dot));
         }
     }
 
@@ -645,7 +637,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) = $body;
                     f(c)
@@ -672,14 +664,8 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, the call
     /// counter reset and no unwind scripted, then `fix` (with the seed, which the fixtures use
     /// to cycle their cases deterministically).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -789,7 +775,6 @@ mod tests {
         [this, other, hit]
     }
 
-    wrapped!(old_hull_tree, ssx3_ee::s11::f_0032fa30__generated);
     wrapped!(typed_hull_tree, a_coll_hull_collide_sphere_tree);
 
     // Branches: the callee answering 0, nonzero, or nonzero with a zero low word (the whole
@@ -802,13 +787,12 @@ mod tests {
     // the call log and the fake's register log.
     #[test]
     fn coll_hull_collide_sphere_tree_boundary() {
-        run(old_hull_tree, typed_hull_tree, 0x0032_fa30, &|c, r, k| {
+        run(typed_hull_tree, 0x0032_fa30, &|c, r, k| {
             let a = tree_fixture(c, r, k, 0x50);
             args64(c, &a);
         });
     }
 
-    wrapped64!(old_ctor, ssx3_ee::s11::f_0032fb48__generated);
     wrapped64!(typed_ctor, a_coll_sphere_ctor);
 
     // Branches: the flag (the whole register) zero (state 1) or nonzero (state 0, including
@@ -821,7 +805,7 @@ mod tests {
     // lanes. The returned `this` is compared whole.
     #[test]
     fn coll_sphere_ctor_boundary() {
-        run(old_ctor, typed_ctor, 0x0032_fb48, &|c, r, k| {
+        run(typed_ctor, 0x0032_fb48, &|c, r, k| {
             fill(c, r, SELF, 0x30);
             fill(c, r, SRC, 0x10);
             if k % 2 == 0 {
@@ -853,7 +837,6 @@ mod tests {
         });
     }
 
-    wrapped!(old_overlaps, ssx3_ee::s11::f_0032fc08__generated);
     wrapped!(typed_overlaps, a_coll_sphere_overlaps_aabb);
 
     // Branches (no calls, no stores): per axis x, y, z and chosen independently by the seed
@@ -867,7 +850,7 @@ mod tests {
     // axis needs the earlier ones to pass.
     #[test]
     fn coll_sphere_overlaps_aabb_boundary() {
-        run(old_overlaps, typed_overlaps, 0x0032_fc08, &|c, r, k| {
+        run(typed_overlaps, 0x0032_fc08, &|c, r, k| {
             fill(c, r, SELF, 0x30);
             fill(c, r, MN, 0x10);
             let rad = [1.0f32, -0.5, 0.0][(k / 7 % 3) as usize];
@@ -916,54 +899,43 @@ mod tests {
     // store); the flag, centre and radius are compared in RAM.
     #[test]
     fn coll_sphere_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_0032fd40__generated,
-            a_coll_sphere_transform,
-            0x0032_fd40,
-            &|c, r, k| {
-                fill(c, r, SELF, 0x30);
-                let this_lo = SELF + skew(k / 3);
-                if k % 4 != 0 {
-                    let q = vec_of(r, &VALS);
-                    put_vec(c, SELF + WS_CENTER0, q);
-                    let rad0 = fpick(r, &[1.0, 0.5, 2.0, 0.0, -1.0]);
-                    put32(c, this_lo + WS_RADIUS0, rad0);
-                }
-                let mat = if k % 5 == 2 {
-                    SELF + 0x10 * (k / 5 % 7)
+        run(a_coll_sphere_transform, 0x0032_fd40, &|c, r, k| {
+            fill(c, r, SELF, 0x30);
+            let this_lo = SELF + skew(k / 3);
+            if k % 4 != 0 {
+                let q = vec_of(r, &VALS);
+                put_vec(c, SELF + WS_CENTER0, q);
+                let rad0 = fpick(r, &[1.0, 0.5, 2.0, 0.0, -1.0]);
+                put32(c, this_lo + WS_RADIUS0, rad0);
+            }
+            let mat = if k % 5 == 2 {
+                SELF + 0x10 * (k / 5 % 7)
+            } else {
+                if k % 4 == 0 {
+                    fill(c, r, MAT, 0x10);
                 } else {
-                    if k % 4 == 0 {
-                        fill(c, r, MAT, 0x10);
-                    } else {
-                        for row in 0..4 {
-                            let v = vec_of(r, &VALS);
-                            put_vec(c, MAT + 16 * row, v);
-                        }
+                    for row in 0..4 {
+                        let v = vec_of(r, &VALS);
+                        put_vec(c, MAT + 16 * row, v);
                     }
-                    MAT
-                };
-                c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0]);
-                args64(c, &[this_lo as u64, mat as u64]);
-            },
-        );
+                }
+                MAT
+            };
+            c.f[12] = fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.0, 3.0]);
+            args64(c, &[this_lo as u64, mat as u64]);
+        });
     }
 
     // Leaf. Random untransformed centre and radius, `this` skewed; the centre and radius
     // copied and the flag cleared (previously random) are compared in RAM.
     #[test]
     fn coll_sphere_reset_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_0032fd98__generated,
-            a_coll_sphere_reset_transform,
-            0x0032_fd98,
-            &|c, r, k| {
-                fill(c, r, SELF, 0x30);
-                args64(c, &[(SELF + skew(k)) as u64]);
-            },
-        );
+        run(a_coll_sphere_reset_transform, 0x0032_fd98, &|c, r, k| {
+            fill(c, r, SELF, 0x30);
+            args64(c, &[(SELF + skew(k)) as u64]);
+        });
     }
 
-    wrapped!(old_sphere_tree, ssx3_ee::s11::f_0032fdb0__generated);
     wrapped!(typed_sphere_tree, a_coll_sphere_collide_sphere_tree);
 
     // The hull's branches (callee answering 0, nonzero, nonzero with a zero low word; the
@@ -972,20 +944,14 @@ mod tests {
     // word; the call log compares `f12`) and the centre's address, not a load, in `a1`.
     #[test]
     fn coll_sphere_collide_sphere_tree_boundary() {
-        run(
-            old_sphere_tree,
-            typed_sphere_tree,
-            0x0032_fdb0,
-            &|c, r, k| {
-                let a = tree_fixture(c, r, k, 0x60);
-                let radius = fpick(r, &[0.5, 1.0, 2.0, 0.0, -1.0, 100.0]);
-                put32(c, a[0] as u32 + WS_RADIUS, radius);
-                args64(c, &a);
-            },
-        );
+        run(typed_sphere_tree, 0x0032_fdb0, &|c, r, k| {
+            let a = tree_fixture(c, r, k, 0x60);
+            let radius = fpick(r, &[0.5, 1.0, 2.0, 0.0, -1.0, 100.0]);
+            put32(c, a[0] as u32 + WS_RADIUS, radius);
+            args64(c, &a);
+        });
     }
 
-    wrapped!(old_aabb, ssx3_ee::s11::f_0032fe40__generated);
     wrapped!(typed_aabb, a_coll_sphere_collide_aabb);
 
     // Branches: the callee's whole `v0` zero (answer 0) or nonzero (answer 1), including 1, 2,
@@ -996,7 +962,7 @@ mod tests {
     // `t1` and `f12` are compared through the fake's log.
     #[test]
     fn coll_sphere_collide_aabb_boundary() {
-        run(old_aabb, typed_aabb, 0x0032_fe40, &|c, r, k| {
+        run(typed_aabb, 0x0032_fe40, &|c, r, k| {
             fill(c, r, SELF, 0x30);
             fill(c, r, BOX, 0x20);
             let this_lo = SELF + skew(k / 3);
@@ -1034,7 +1000,6 @@ mod tests {
         });
     }
 
-    wrapped!(old_edges, ssx3_ee::s11::f_00330250__generated);
     wrapped!(typed_edges, a_coll_sphere_hits_triangle_edges);
 
     // Branches: triangle (0,0,0), (4,0,0), (0,4,0) and a sphere hitting only edge 0 (the first
@@ -1050,7 +1015,7 @@ mod tests {
     // log; the radius is read after each call.
     #[test]
     fn coll_sphere_hits_triangle_edges_boundary() {
-        run(old_edges, typed_edges, 0x0033_0250, &|c, r, k| {
+        run(typed_edges, 0x0033_0250, &|c, r, k| {
             fill(c, r, SELF, 0x30);
             let tri: [[f32; 4]; 3] = [
                 [0.0, 0.0, 0.0, 1.0],
@@ -1117,7 +1082,6 @@ mod tests {
         });
     }
 
-    wrapped!(old_plane, ssx3_ee::s11::f_00330360__generated);
     wrapped!(typed_plane, a_coll_sphere_plane_distance);
 
     // Branches: the distance's magnitude below the radius (answer 1) or not (answer 0: larger,
@@ -1130,7 +1094,7 @@ mod tests {
     // compared through the fake's log (its stale `a2` and `a3` are not reproduced).
     #[test]
     fn coll_sphere_plane_distance_boundary() {
-        run(old_plane, typed_plane, 0x0033_0360, &|c, r, k| {
+        run(typed_plane, 0x0033_0360, &|c, r, k| {
             fill(c, r, SELF, 0x30);
             fill(c, r, OUT, 0x10);
             let this_lo = SELF + skew(k / 3);

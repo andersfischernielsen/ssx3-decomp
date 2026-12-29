@@ -1031,7 +1031,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $addr);
                 }
@@ -1092,10 +1092,6 @@ mod tests {
         fk_reset s00 OVERRIDE_0011D390 f_0011d390__generated 0x0011_d390;
     }
 
-    fn old_body(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011c298__generated(c);
-    }
-
     fn new_body(c: &mut Cpu) {
         a_rider_load_step(c);
     }
@@ -1114,7 +1110,6 @@ mod tests {
     /// load state `state` with its model and bone table, then `fix`.
     fn run(seeds: u32, state_of: &dyn Fn(u32) -> u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old_body,
             new_body,
             seeds,
             &|c, seed| {

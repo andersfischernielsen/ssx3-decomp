@@ -376,7 +376,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -430,7 +429,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $body:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 $body(c);
             }
@@ -589,7 +588,6 @@ mod tests {
         // .lit4 slots per preset); mode >= 6, low-word 0..5 with high bits set, and 0xffff...
         // (whole-64 check: only mPreset stored, no calls).
         fakes::boundary_mapped(
-            ee::s07::f_00288f60__generated,
             a_set_debug_mode,
             72,
             &|c, seed| {
@@ -663,7 +661,6 @@ mod tests {
         // FILESYS_delbigsync); history array zero/nonzero (free call); flags bit 1 (virtual base
         // destructors, each with a0 from the current chain), flags bit 0 (operator delete).
         fakes::boundary_mapped(
-            ee::s07::f_00285210__generated,
             a_dtor,
             60,
             &|c, seed| {
@@ -737,7 +734,6 @@ mod tests {
         // No branches: one indirect call with this+0x118+lh(obj+0x20) and a1=1 for positive,
         // negative and wrap-around short deltas; f12/f13 untouched.
         fakes::boundary_mapped(
-            ee::s07::f_002861d0__generated,
             a_set_music_event1,
             32,
             &|c, seed| {

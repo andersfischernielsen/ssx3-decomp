@@ -670,7 +670,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{GameModeMan, RaceHandler};
@@ -748,7 +747,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -845,7 +844,6 @@ mod tests {
     #[test]
     fn gm_handler1_pick_opponents_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_0023a4f0__generated,
             a_gm_handler1_pick_opponents,
             120,
             &|c, seed| {
@@ -894,7 +892,6 @@ mod tests {
     #[test]
     fn gm_handler1_setup_rider_slots_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_0023a668__generated,
             a_gm_handler1_setup_rider_slots,
             36,
             &|c, seed| {
@@ -943,7 +940,6 @@ mod tests {
     #[test]
     fn game_mode_man_on_rider_finished_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00238358__generated,
             a_game_mode_man_on_rider_finished,
             48,
             &|c, seed| {
@@ -1026,7 +1022,6 @@ mod tests {
     #[test]
     fn ov_screen_yn_dialog_copy_default_choice_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00238348__generated,
             a_ov_screen_yn_dialog_copy_default_choice,
             24,
             &|c, seed| {
@@ -1096,21 +1091,15 @@ mod tests {
 
     #[test]
     fn game_mode_man_save_state_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002385d0__generated,
-            a_game_mode_man_save_state,
-            24,
-            &|c, seed| state_setup(c, seed, 0x0023_85d0),
-        );
+        fakes::boundary(a_game_mode_man_save_state, 24, &|c, seed| {
+            state_setup(c, seed, 0x0023_85d0)
+        });
     }
 
     #[test]
     fn game_mode_man_load_state_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_002388a0__generated,
-            a_game_mode_man_load_state,
-            24,
-            &|c, seed| state_setup(c, seed, 0x0023_88a0),
-        );
+        fakes::boundary(a_game_mode_man_load_state, 24, &|c, seed| {
+            state_setup(c, seed, 0x0023_88a0)
+        });
     }
 }

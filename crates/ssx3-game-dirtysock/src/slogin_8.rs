@@ -856,7 +856,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -948,7 +947,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1096,14 +1095,8 @@ mod tests {
         fake_get_file_state s14 OVERRIDE_003F95E8 f_003f95e8__generated |c| answer(c, 0);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1115,12 +1108,7 @@ mod tests {
     }
 
     macro_rules! wrapped_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1133,16 +1121,11 @@ mod tests {
     // Branches: HashDirectory writes the hash word into the directory; StartClose answers zero and
     // nonzero (mapped through MapMcError); state hash/step/operation/count/data-end writes.
 
-    wrapped_pair!(
-        old_close,
-        new_close,
-        ssx3_ee::s15::f_003fc4e8__generated,
-        a_slogin_store_close
-    );
+    wrapped_pair!(new_close, a_slogin_store_close);
 
     #[test]
     fn slogin_store_close_boundary() {
-        run(old_close, new_close, 0x003f_c4e8, 120, &|c, r, seed| {
+        run(new_close, 0x003f_c4e8, 120, &|c, r, seed| {
             fill(c, r, DIR_BUF, 0x70 / 4);
             fill(c, r, STATE_BUF, 0x100 / 4);
             put32(c, GAME_GP + STATE_GP, STATE_BUF);
@@ -1167,16 +1150,11 @@ mod tests {
     // (returns 0x6e), and a present record of matching size seeking to its offset and mapping the
     // card result (zero/nonzero).
 
-    wrapped_pair!(
-        old_read,
-        new_read,
-        ssx3_ee::s15::f_003fc708__generated,
-        a_slogin_store_read
-    );
+    wrapped_pair!(new_read, a_slogin_store_read);
 
     #[test]
     fn slogin_store_read_boundary() {
-        run(old_read, new_read, 0x003f_c708, 120, &|c, r, seed| {
+        run(new_read, 0x003f_c708, 120, &|c, r, seed| {
             let dir = DIR_BUF + 4 * ((seed / 2) % 2);
             let state = STATE_BUF + 4 * (seed % 2);
             fill(c, r, DIR_BUF, 0x70 / 4);
@@ -1215,107 +1193,79 @@ mod tests {
     // Branches: uninitialised (2), null store (4), null count (4), empty directory (0), records of
     // matching and other kinds counted into *count (the kind comparison is whole-register).
 
-    wrapped_pair!(
-        old_count_records,
-        new_count_records,
-        ssx3_ee::s15::f_003fc850__generated,
-        a_slogin_store_count_records
-    );
+    wrapped_pair!(new_count_records, a_slogin_store_count_records);
 
     #[test]
     fn slogin_store_count_records_boundary() {
-        run(
-            old_count_records,
-            new_count_records,
-            0x003f_c850,
-            120,
-            &|c, r, seed| {
-                fill(c, r, STATE_BUF, 0x100 / 4);
-                put32(c, GAME_GP + STATE_GP, STATE_BUF);
-                let records = DATA + 0x16000;
-                let n = (seed % 5) as u32;
-                put32(c, STATE_BUF + ST_RECORDS, records);
-                put32(c, STATE_BUF + ST_RECORD_COUNT, n);
-                let kinds = [1u32, 2, 1, 3, 1];
-                for i in 0..5u32 {
-                    put32(c, records + 0x10 * i, kinds[i as usize]);
-                }
-                let kind_u = match seed % 4 {
-                    0 => 1u64,
-                    1 => 2u64,
-                    2 => 3u64,
-                    _ => (seed as u64) << 32 | 1,
-                };
-                let init = if seed % 7 == 0 { 0 } else { 1 };
-                put32(c, CFG + CFG_INIT, init);
-                let store = if seed % 11 == 0 { 0 } else { STATE_BUF };
-                let out = if seed % 13 == 0 { 0 } else { WORD_BUF };
-                if out != 0 {
-                    put32(c, WORD_BUF, r.next_u32());
-                }
-                c.g[A0][0] = sx(store);
-                c.g[A1][0] = kind_u;
-                c.g[A2][0] = sx(out);
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_count_records, 0x003f_c850, 120, &|c, r, seed| {
+            fill(c, r, STATE_BUF, 0x100 / 4);
+            put32(c, GAME_GP + STATE_GP, STATE_BUF);
+            let records = DATA + 0x16000;
+            let n = (seed % 5) as u32;
+            put32(c, STATE_BUF + ST_RECORDS, records);
+            put32(c, STATE_BUF + ST_RECORD_COUNT, n);
+            let kinds = [1u32, 2, 1, 3, 1];
+            for i in 0..5u32 {
+                put32(c, records + 0x10 * i, kinds[i as usize]);
+            }
+            let kind_u = match seed % 4 {
+                0 => 1u64,
+                1 => 2u64,
+                2 => 3u64,
+                _ => (seed as u64) << 32 | 1,
+            };
+            let init = if seed % 7 == 0 { 0 } else { 1 };
+            put32(c, CFG + CFG_INIT, init);
+            let store = if seed % 11 == 0 { 0 } else { STATE_BUF };
+            let out = if seed % 13 == 0 { 0 } else { WORD_BUF };
+            if out != 0 {
+                put32(c, WORD_BUF, r.next_u32());
+            }
+            c.g[A0][0] = sx(store);
+            c.g[A1][0] = kind_u;
+            c.g[A2][0] = sx(out);
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SLoginStore_GetRecordSize. ------------------------------------------------------------
     // Branches: uninitialised (2), null store (4), null size (4), record missing (7, *size cleared),
     // record present (size written, returns 0).
 
-    wrapped_pair!(
-        old_get_record_size,
-        new_get_record_size,
-        ssx3_ee::s15::f_003fc8f8__generated,
-        a_slogin_store_get_record_size
-    );
+    wrapped_pair!(new_get_record_size, a_slogin_store_get_record_size);
 
     #[test]
     fn slogin_store_get_record_size_boundary() {
-        run(
-            old_get_record_size,
-            new_get_record_size,
-            0x003f_c8f8,
-            120,
-            &|c, r, seed| {
-                fill(c, r, STATE_BUF, 0x100 / 4);
-                fill(c, r, RECORD_BUF, 0x10 / 4);
-                put32(c, GAME_GP + STATE_GP, STATE_BUF);
-                put32(c, RECORD_BUF + ENTRY_SIZE, r.next_u32());
-                let init = if seed % 6 == 0 { 0 } else { 1 };
-                put32(c, CFG + CFG_INIT, init);
-                let found = if seed % 5 == 0 { 0 } else { RECORD_BUF };
-                put32(c, CFG + CFG_FIND, found);
-                let store = if seed % 7 == 0 { 0 } else { STATE_BUF };
-                let out = if seed % 11 == 0 { 0 } else { WORD_BUF };
-                if out != 0 {
-                    put32(c, WORD_BUF, r.next_u32());
-                }
-                c.g[A0][0] = sx(store);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(out);
-            },
-        );
+        run(new_get_record_size, 0x003f_c8f8, 120, &|c, r, seed| {
+            fill(c, r, STATE_BUF, 0x100 / 4);
+            fill(c, r, RECORD_BUF, 0x10 / 4);
+            put32(c, GAME_GP + STATE_GP, STATE_BUF);
+            put32(c, RECORD_BUF + ENTRY_SIZE, r.next_u32());
+            let init = if seed % 6 == 0 { 0 } else { 1 };
+            put32(c, CFG + CFG_INIT, init);
+            let found = if seed % 5 == 0 { 0 } else { RECORD_BUF };
+            put32(c, CFG + CFG_FIND, found);
+            let store = if seed % 7 == 0 { 0 } else { STATE_BUF };
+            let out = if seed % 11 == 0 { 0 } else { WORD_BUF };
+            if out != 0 {
+                put32(c, WORD_BUF, r.next_u32());
+            }
+            c.g[A0][0] = sx(store);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(out);
+        });
     }
 
     // --- SLoginStore_GetInfo. ------------------------------------------------------------------
     // Branches: null out (4); aligned and unaligned 0x64-byte copies of the store header to out
     // (returns 0). Leaf: no guest calls.
 
-    wrapped_pair!(
-        old_get_info,
-        new_get_info,
-        ssx3_ee::s15::f_003fc990__generated,
-        a_slogin_store_get_info
-    );
+    wrapped_pair!(new_get_info, a_slogin_store_get_info);
 
     #[test]
     fn slogin_store_get_info_boundary() {
         fakes::boundary_mapped(
-            old_get_info,
             new_get_info,
             120,
             &|c, seed| {
@@ -1348,46 +1298,35 @@ mod tests {
     // Branches: uninitialised (returns 2, no icon call); initialised (hands the icon to the card
     // layer, maps the result).
 
-    wrapped_pair!(
-        old_set_icon_sys,
-        new_set_icon_sys,
-        ssx3_ee::s15::f_003fcdc8__generated,
-        a_slogin_store_set_icon_sys
-    );
+    wrapped_pair!(new_set_icon_sys, a_slogin_store_set_icon_sys);
 
     #[test]
     fn slogin_store_set_icon_sys_boundary() {
-        run(
-            old_set_icon_sys,
-            new_set_icon_sys,
-            0x003f_cdc8,
-            120,
-            &|c, r, seed| {
-                fill(c, r, STATE_BUF, 0x100 / 4);
-                put32(c, GAME_GP + STATE_GP, STATE_BUF);
-                let init = if seed % 5 == 0 { 0 } else { 1 };
-                put32(c, CFG + CFG_INIT, init);
-                let icon = match seed % 4 {
+        run(new_set_icon_sys, 0x003f_cdc8, 120, &|c, r, seed| {
+            fill(c, r, STATE_BUF, 0x100 / 4);
+            put32(c, GAME_GP + STATE_GP, STATE_BUF);
+            let init = if seed % 5 == 0 { 0 } else { 1 };
+            put32(c, CFG + CFG_INIT, init);
+            let icon = match seed % 4 {
+                0 => 0,
+                1 => r.next_u32() | 1,
+                2 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(
+                c,
+                CFG + CFG_ICON,
+                match seed % 3 {
                     0 => 0,
-                    1 => r.next_u32() | 1,
-                    2 => 0xffff_ffff,
+                    1 => 0xffff_ffff,
                     _ => r.next_u32(),
-                };
-                put32(
-                    c,
-                    CFG + CFG_ICON,
-                    match seed % 3 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                c.g[A0][0] = sx(icon);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                },
+            );
+            c.g[A0][0] = sx(icon);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SLoginStore_FreeBlock. ----------------------------------------------------------------
@@ -1395,89 +1334,67 @@ mod tests {
     // then TibExtMemFree(heap, payload-12, computed size), returns 0). The alignment out word is
     // filled in the lent stack scratch and not read back; the old dead a3 load of it is omitted.
 
-    wrapped_pair!(
-        old_free_block,
-        new_free_block,
-        ssx3_ee::s15::f_003fcf00__generated,
-        a_slogin_store_free_block
-    );
+    wrapped_pair!(new_free_block, a_slogin_store_free_block);
 
     #[test]
     fn slogin_store_free_block_boundary() {
-        run(
-            old_free_block,
-            new_free_block,
-            0x003f_cf00,
-            120,
-            &|c, r, seed| {
-                fill(c, r, PAYLOAD_BUF, 0x100 / 4);
-                put32(c, CFG + CFG_ALIGN_A, if seed % 2 == 0 { 4 } else { 8 });
-                put32(c, CFG + CFG_ALIGN_B, 1);
-                put32(
-                    c,
-                    CFG + CFG_CALC,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0x40,
-                        2 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                let payload = if seed % 5 == 0 {
-                    0
-                } else {
-                    PAYLOAD_BUF + 0xc + 0x10 * (seed % 4)
-                };
-                let heap = DATA + 0x1b000;
-                let bytes = r.next_u32() | 1;
-                let format = (seed % 7) as u32;
-                c.g[A0][0] = sx(payload);
-                c.g[A1][0] = sx(heap);
-                c.g[A2][0] = sx(bytes);
-                c.g[A3][0] = sx(format);
-            },
-        );
+        run(new_free_block, 0x003f_cf00, 120, &|c, r, seed| {
+            fill(c, r, PAYLOAD_BUF, 0x100 / 4);
+            put32(c, CFG + CFG_ALIGN_A, if seed % 2 == 0 { 4 } else { 8 });
+            put32(c, CFG + CFG_ALIGN_B, 1);
+            put32(
+                c,
+                CFG + CFG_CALC,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 0x40,
+                    2 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                },
+            );
+            let payload = if seed % 5 == 0 {
+                0
+            } else {
+                PAYLOAD_BUF + 0xc + 0x10 * (seed % 4)
+            };
+            let heap = DATA + 0x1b000;
+            let bytes = r.next_u32() | 1;
+            let format = (seed % 7) as u32;
+            c.g[A0][0] = sx(payload);
+            c.g[A1][0] = sx(heap);
+            c.g[A2][0] = sx(bytes);
+            c.g[A3][0] = sx(format);
+        });
     }
 
     // --- SLoginStore_GetBlockSize. -------------------------------------------------------------
     // Branches: null size pointer (returns 4, no call); non-null out (calls CalcAllocSize with
     // format 2, writes the size, returns 0).
 
-    wrapped_pair!(
-        old_get_block_size,
-        new_get_block_size,
-        ssx3_ee::s15::f_003fcf98__generated,
-        a_slogin_store_get_block_size
-    );
+    wrapped_pair!(new_get_block_size, a_slogin_store_get_block_size);
 
     #[test]
     fn slogin_store_get_block_size_boundary() {
-        run(
-            old_get_block_size,
-            new_get_block_size,
-            0x003f_cf98,
-            120,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    CFG + CFG_CALC,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0x40,
-                        2 => 0xffff_ffff,
-                        _ => r.next_u32(),
-                    },
-                );
-                let out = if seed % 5 == 0 { 0 } else { WORD_BUF };
-                if out != 0 {
-                    put32(c, WORD_BUF, r.next_u32());
-                }
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(out);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_get_block_size, 0x003f_cf98, 120, &|c, r, seed| {
+            put32(
+                c,
+                CFG + CFG_CALC,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 0x40,
+                    2 => 0xffff_ffff,
+                    _ => r.next_u32(),
+                },
+            );
+            let out = if seed % 5 == 0 { 0 } else { WORD_BUF };
+            if out != 0 {
+                put32(c, WORD_BUF, r.next_u32());
+            }
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(out);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }
 
@@ -1487,7 +1404,6 @@ mod store_tests {
     use crate::difftest::Rng;
     use crate::login_fakes::*;
     use crate::slogin_7::checksum_tests::checksum;
-    use crate::ssx3_ee::s15;
 
     const RESET: u32 = CHECKSUM_RESET;
     const UPDATE: u32 = CHECKSUM_UPDATE;
@@ -1525,7 +1441,6 @@ mod store_tests {
         const MAP_HASH: u32 = 0x003f_b840;
         check(Row {
             entry: 0x003f_c548,
-            old: s15::f_003fc548__generated,
             table: TYPED,
             seeds: 144,
             fixture: write,
@@ -1569,7 +1484,6 @@ mod store_tests {
         const SIZE: u32 = SLOGIN_STORE_CALC_ALLOC_SIZE;
         check(Row {
             entry: 0x003f_ce10,
-            old: s15::f_003fce10__generated,
             table: TYPED,
             seeds: 21,
             fixture: alloc_block,
@@ -1641,7 +1555,6 @@ mod store_tests {
         const VERIFY: u32 = SLOGIN_STORE_VERIFY_RECORD;
         check(Row {
             entry: 0x003f_ca40,
-            old: s15::f_003fca40__generated,
             table: TYPED,
             seeds: 49 * SHAPES + 4,
             fixture: poll,

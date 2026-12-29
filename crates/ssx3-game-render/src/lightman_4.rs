@@ -714,11 +714,7 @@ mod tests {
     /// The gated fake of `Font_Load`: returns to `ra` (the constructor overwrites `v0`).
     fn fake_font_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_load),
-                ssx3_ee::s12::f_00391708__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_load));
         }
         c.pc = c.g[RA][0] as u32;
         fakes::may_unwind(c);
@@ -727,11 +723,7 @@ mod tests {
     /// The gated fake of `Render2D_DrawQuad`: returns to `ra` (the sprite draw ignores `v0`).
     fn fake_draw_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad),
-                ssx3_ee::s12::f_0038e118__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -739,11 +731,7 @@ mod tests {
     /// The gated fake of `Render2D_DrawQuadRot90`: returns to `ra`.
     fn fake_draw_quad_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_rot90),
-                ssx3_ee::s12::f_0038e200__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_rot90));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -789,47 +777,42 @@ mod tests {
     #[test]
     fn render2d_draw_filled_rect_boundary() {
         install_fakes();
-        fakes::boundary(
-            ssx3_ee::s12::f_0038ec40__generated,
-            a_render2d_draw_filled_rect,
-            32,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ec40, 0);
-                c.pc = ENTRY_FILLED_RECT;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                c.bus.write32(GATE, MAGIC);
-                for base in [FR_P0, FR_P1, FR_COL] {
-                    for i in 0..4u32 {
-                        let v = if seed % 3 == 0 {
-                            r.edge_f32()
-                        } else if base == FR_COL {
-                            r.f32(1.2)
-                        } else {
-                            r.f32(64.0)
-                        };
-                        c.bus.write32(base + 4 * i, v);
-                    }
+        fakes::boundary(a_render2d_draw_filled_rect, 32, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ec40, 0);
+            c.pc = ENTRY_FILLED_RECT;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write32(GATE, MAGIC);
+            for base in [FR_P0, FR_P1, FR_COL] {
+                for i in 0..4u32 {
+                    let v = if seed % 3 == 0 {
+                        r.edge_f32()
+                    } else if base == FR_COL {
+                        r.f32(1.2)
+                    } else {
+                        r.f32(64.0)
+                    };
+                    c.bus.write32(base + 4 * i, v);
                 }
-                c.f[12] = if seed % 4 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(64.0)
-                };
-                c.f[13] = r.next_u32();
-                let delta = signed_delta(seed, &mut r);
-                c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, FR_GFX);
-                c.bus.write32(FR_GFX + GFX_VTABLE, FR_VT);
-                c.bus.write16(FR_VT + SLOT_DRAW_TRI_STRIP * 8, delta as u16);
-                c.bus.write32(
-                    FR_VT + SLOT_DRAW_TRI_STRIP * 8 + 4,
-                    if seed % 5 == 0 { FAKE + 0x10 } else { FAKE },
-                );
-                c.g[A0][0] = high64(&mut r) | FR_GFX as u64;
-                c.g[A1][0] = high64(&mut r) | FR_P0 as u64;
-                c.g[A2][0] = high64(&mut r) | FR_P1 as u64;
-                c.g[A3][0] = high64(&mut r) | FR_COL as u64;
-            },
-        );
+            }
+            c.f[12] = if seed % 4 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(64.0)
+            };
+            c.f[13] = r.next_u32();
+            let delta = signed_delta(seed, &mut r);
+            c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, FR_GFX);
+            c.bus.write32(FR_GFX + GFX_VTABLE, FR_VT);
+            c.bus.write16(FR_VT + SLOT_DRAW_TRI_STRIP * 8, delta as u16);
+            c.bus.write32(
+                FR_VT + SLOT_DRAW_TRI_STRIP * 8 + 4,
+                if seed % 5 == 0 { FAKE + 0x10 } else { FAKE },
+            );
+            c.g[A0][0] = high64(&mut r) | FR_GFX as u64;
+            c.g[A1][0] = high64(&mut r) | FR_P0 as u64;
+            c.g[A2][0] = high64(&mut r) | FR_P1 as u64;
+            c.g[A3][0] = high64(&mut r) | FR_COL as u64;
+        });
     }
 
     // --- Font_ctor. ---------------------------------------------------------------------------
@@ -857,17 +840,9 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(ssx3_ee::s12::f_003915e8__generated, a_font_ctor, 32, &setup);
+        fakes::boundary(a_font_ctor, 32, &setup);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            ssx3_ee::s12::f_003915e8__generated,
-            a_font_ctor,
-            8,
-            1,
-            &setup,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(a_font_ctor, 8, 1, &setup, |_, _| fakes::Map::Keep, &[]);
     }
 
     // --- Dma_SendGifChain. --------------------------------------------------------------------
@@ -883,7 +858,6 @@ mod tests {
     #[test]
     fn dma_send_gif_chain_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00371f98__generated,
             a_dma_send_gif_chain,
             32,
             &|c, seed| {
@@ -921,53 +895,48 @@ mod tests {
     #[test]
     fn render2d_draw_line_boundary() {
         install_fakes();
-        fakes::boundary(
-            ssx3_ee::s12::f_0038ed90__generated,
-            a_render2d_draw_line,
-            32,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ed90, 0);
-                c.pc = ENTRY_DRAW_LINE;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, LINE_P0, 8);
-                fill(c, &mut r, LINE_P1, 8);
-                for i in 0..4u32 {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else if i == 0 {
-                        r.f32(1.0)
-                    } else {
-                        r.f32(255.0)
-                    };
-                    c.bus.write32(LINE_COL + 4 * i, v);
-                }
-                for i in 0..4u32 {
-                    let v = if seed % 2 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(2048.0)
-                    };
-                    c.bus.write32(LINE_P0 + 4 * i, v);
-                    c.bus.write32(LINE_P1 + 4 * i, v);
-                }
-                let delta = signed_delta(seed, &mut r);
-                c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, LINE_GFX);
-                c.bus.write32(LINE_GFX + GFX_VTABLE, LINE_VT);
-                c.bus
-                    .write16(LINE_VT + SLOT_DRAW_LINE_STRIP * 8, delta as u16);
-                c.bus.write32(
-                    LINE_VT + SLOT_DRAW_LINE_STRIP * 8 + 4,
-                    if seed % 5 == 0 { FAKE + 0x10 } else { FAKE },
-                );
-                let p0 = LINE_P0 + 4 * (seed % 4);
-                let p1 = LINE_P1 + 4 * ((seed / 2) % 4);
-                c.g[A0][0] = high64(&mut r) | LINE_GFX as u64;
-                c.g[A1][0] = high64(&mut r) | p0 as u64;
-                c.g[A2][0] = high64(&mut r) | p1 as u64;
-                c.g[A3][0] = high64(&mut r) | LINE_COL as u64;
-            },
-        );
+        fakes::boundary(a_render2d_draw_line, 32, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0038_ed90, 0);
+            c.pc = ENTRY_DRAW_LINE;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, LINE_P0, 8);
+            fill(c, &mut r, LINE_P1, 8);
+            for i in 0..4u32 {
+                let v = if seed % 3 == 0 {
+                    r.edge_f32()
+                } else if i == 0 {
+                    r.f32(1.0)
+                } else {
+                    r.f32(255.0)
+                };
+                c.bus.write32(LINE_COL + 4 * i, v);
+            }
+            for i in 0..4u32 {
+                let v = if seed % 2 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(2048.0)
+                };
+                c.bus.write32(LINE_P0 + 4 * i, v);
+                c.bus.write32(LINE_P1 + 4 * i, v);
+            }
+            let delta = signed_delta(seed, &mut r);
+            c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, LINE_GFX);
+            c.bus.write32(LINE_GFX + GFX_VTABLE, LINE_VT);
+            c.bus
+                .write16(LINE_VT + SLOT_DRAW_LINE_STRIP * 8, delta as u16);
+            c.bus.write32(
+                LINE_VT + SLOT_DRAW_LINE_STRIP * 8 + 4,
+                if seed % 5 == 0 { FAKE + 0x10 } else { FAKE },
+            );
+            let p0 = LINE_P0 + 4 * (seed % 4);
+            let p1 = LINE_P1 + 4 * ((seed / 2) % 4);
+            c.g[A0][0] = high64(&mut r) | LINE_GFX as u64;
+            c.g[A1][0] = high64(&mut r) | p0 as u64;
+            c.g[A2][0] = high64(&mut r) | p1 as u64;
+            c.g[A3][0] = high64(&mut r) | LINE_COL as u64;
+        });
     }
 
     // --- Render2D_DrawSprite. -----------------------------------------------------------------
@@ -987,52 +956,47 @@ mod tests {
     #[test]
     fn render2d_draw_sprite_boundary() {
         install_fakes();
-        fakes::boundary(
-            ssx3_ee::s13::f_003a20a0__generated,
-            a_render2d_draw_sprite,
-            56,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003a_20a0, 0);
-                c.pc = ENTRY_DRAW_SPRITE;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                c.bus.write32(GATE, MAGIC);
-                fill(c, &mut r, SPR_O, 0x10);
-                c.bus.write32(
-                    SPR_O,
-                    if seed % 7 == 0 {
-                        0xffff_ffff
-                    } else if seed % 13 == 0 {
-                        0x8000_0000
-                    } else {
-                        (seed % 16) as u32
-                    },
-                );
-                for off in [0x0cu32, 0x10, 0x14, 0x18] {
-                    c.bus.write32(SPR_O + off, r.edge_f32());
-                }
-                let rect = SPR_R + 4 * (seed % 4);
-                let col = SPR_C + 4 * ((seed / 2) % 4);
-                fill(c, &mut r, SPR_R, 8);
-                fill(c, &mut r, SPR_C, 8);
-                for i in 0..4u32 {
-                    c.bus.write32(rect + 4 * i, r.edge_f32());
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(1.2)
-                    };
-                    c.bus.write32(col + 4 * i, v);
-                }
-                c.bus.write32(GAME_GP.wrapping_sub(0x854), SPR_GFX);
-                c.bus.write32(SPR_GFX + 0xe84, SPR_TOP);
-                c.bus.write32(SPR_TOP + 0x10, 0);
-                c.bus.write32(GAME_GP.wrapping_sub(0x844), SPR_CTX);
-                c.g[A0][0] = high64(&mut r) | SPR_O as u64;
-                c.g[A1][0] = high64(&mut r) | rect as u64;
-                c.g[A2][0] = high64(&mut r) | col as u64;
-                c.g[A3][0] = (high64(&mut r) & !7) | (seed % 8) as u64;
-            },
-        );
+        fakes::boundary(a_render2d_draw_sprite, 56, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x003a_20a0, 0);
+            c.pc = ENTRY_DRAW_SPRITE;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            c.bus.write32(GATE, MAGIC);
+            fill(c, &mut r, SPR_O, 0x10);
+            c.bus.write32(
+                SPR_O,
+                if seed % 7 == 0 {
+                    0xffff_ffff
+                } else if seed % 13 == 0 {
+                    0x8000_0000
+                } else {
+                    (seed % 16) as u32
+                },
+            );
+            for off in [0x0cu32, 0x10, 0x14, 0x18] {
+                c.bus.write32(SPR_O + off, r.edge_f32());
+            }
+            let rect = SPR_R + 4 * (seed % 4);
+            let col = SPR_C + 4 * ((seed / 2) % 4);
+            fill(c, &mut r, SPR_R, 8);
+            fill(c, &mut r, SPR_C, 8);
+            for i in 0..4u32 {
+                c.bus.write32(rect + 4 * i, r.edge_f32());
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(1.2)
+                };
+                c.bus.write32(col + 4 * i, v);
+            }
+            c.bus.write32(GAME_GP.wrapping_sub(0x854), SPR_GFX);
+            c.bus.write32(SPR_GFX + 0xe84, SPR_TOP);
+            c.bus.write32(SPR_TOP + 0x10, 0);
+            c.bus.write32(GAME_GP.wrapping_sub(0x844), SPR_CTX);
+            c.g[A0][0] = high64(&mut r) | SPR_O as u64;
+            c.g[A1][0] = high64(&mut r) | rect as u64;
+            c.g[A2][0] = high64(&mut r) | col as u64;
+            c.g[A3][0] = (high64(&mut r) & !7) | (seed % 8) as u64;
+        });
     }
 
     // --- TexMan_SwizzleT4Block. ---------------------------------------------------------------
@@ -1049,7 +1013,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t4_block_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038f820__generated,
             a_tex_man_swizzle_t4_block,
             8,
             &|c, seed| {
@@ -1087,33 +1050,21 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
     }
 
     fn fake_t4_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_t4_block),
-                ssx3_ee::s12::f_0038f820__generated,
-            );
+            return fall_back(c, prev_cell(fake_t4_block));
         }
         fakes::fold(c, ssx3_ee::s12::f_0038f820__generated)
     }
 
     fn fake_t8_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_t8_block),
-                ssx3_ee::s12::f_0038f930__generated,
-            );
+            return fall_back(c, prev_cell(fake_t8_block));
         }
         fakes::fold(c, ssx3_ee::s12::f_0038f930__generated)
     }
@@ -1199,7 +1150,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t4_page_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038f9c0__generated,
             a_tex_man_swizzle_t4_page,
             32,
             &|c, seed| page_setup(c, seed, 0x0038_f9c0),
@@ -1211,7 +1161,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t8_page_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038fc48__generated,
             a_tex_man_swizzle_t8_page,
             32,
             &|c, seed| page_setup(c, seed, 0x0038_fc48),

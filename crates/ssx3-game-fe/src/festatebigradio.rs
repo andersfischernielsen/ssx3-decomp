@@ -950,7 +950,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1219,7 +1218,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     respond(c, $target);
                 }
@@ -1703,7 +1702,7 @@ mod tests {
             $(
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $real(c: &mut Cpu) {
-                    fakes::fall_back(c, &$previous, $generated);
+                    fakes::fall_back(c, &$previous);
                 }
             )*
             fn install_real() {
@@ -2099,14 +2098,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:path) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0] as u32;
-                $generated(c);
-                if c.pc == ra {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adapter:path) => {
             fn $new(c: &mut Cpu) {
                 let ra = c.g[RA][0] as u32;
                 $adapter(c);
@@ -2117,48 +2109,17 @@ mod tests {
         };
     }
 
-    result_pair!(
-        old_ctor,
-        new_ctor,
-        ee::s03::f_001bfbb8__generated,
-        online_main_menu_ctor_adapter
-    );
-    result_pair!(
-        old_notify,
-        new_notify,
-        ee::s02::f_00193cf8__generated,
-        on_widget_notify_adapter
-    );
-    result_pair!(
-        old_default,
-        new_default,
-        ee::s02::f_00193f38__generated,
-        get_row_default_adapter
-    );
-    result_pair!(
-        old_net_event,
-        new_net_event,
-        ee::s02::f_00194138__generated,
-        net_event_adapter
-    );
-    result_pair!(
-        old_message,
-        new_message,
-        ee::s02::f_001941b0__generated,
-        on_net_message_adapter
-    );
-    result_pair!(
-        old_transition,
-        new_transition,
-        ee::s02::f_00193310__generated,
-        transition_in_adapter
-    );
+    result_pair!(new_ctor, online_main_menu_ctor_adapter);
+    result_pair!(new_notify, on_widget_notify_adapter);
+    result_pair!(new_default, get_row_default_adapter);
+    result_pair!(new_net_event, net_event_adapter);
+    result_pair!(new_message, on_net_message_adapter);
+    result_pair!(new_transition, transition_in_adapter);
 
     #[test]
     fn on_activate_boundary() {
         // Online forwarding; all panel-confirmation combinations; missing/wide frame.
         fakes::boundary_mapped(
-            ee::s02::f_00193568__generated,
             on_activate_adapter,
             48,
             &|c, seed| {
@@ -2179,7 +2140,6 @@ mod tests {
     fn start_wait_anim_boundary() {
         // No confirmation, either waiting label, both confirmed; 0xffff vs wide 0xffff.
         fakes::boundary_mapped(
-            ee::s02::f_00194080__generated,
             start_wait_anim_adapter,
             36,
             &|c, seed| {
@@ -2200,7 +2160,6 @@ mod tests {
     fn on_child_event_quit_boundary() {
         // Quit with/without setup; nonquit forwarding including a wide low-word 15.
         fakes::boundary_mapped(
-            ee::s02::f_00194440__generated,
             on_child_event_quit_adapter,
             36,
             &|c, seed| {
@@ -2219,7 +2178,6 @@ mod tests {
     fn net_on_widget_action_boundary() {
         // Null widget, other message, allocation failure, popup callback/engine mutation.
         fakes::boundary_mapped(
-            ee::s03::f_001a8918__generated,
             net_on_widget_action_adapter,
             48,
             &|c, seed| {
@@ -2240,7 +2198,6 @@ mod tests {
     fn net_show_popup_boundary() {
         // Existing top, new top, active-popup rebuild; alias popup with state.
         fakes::boundary_mapped(
-            ee::s03::f_001a9bc0__generated,
             net_show_popup_adapter,
             36,
             &|c, seed| {
@@ -2259,7 +2216,6 @@ mod tests {
     fn online_main_menu_ctor_boundary() {
         // Full-width returned self and parent, aliased engine, base-constructor mutations.
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             24,
             &|c, seed| {
@@ -2276,7 +2232,6 @@ mod tests {
     fn ui_state_on_activate_boundary() {
         // Empty and nonempty screen list, production BraggingRights slot 0x68.
         fakes::boundary_mapped(
-            ee::s13::f_0039e4c0__generated,
             ui_state_on_activate_adapter,
             24,
             &|c, seed| {
@@ -2298,7 +2253,6 @@ mod tests {
         // Locale absence is exercised; localized allocations belong to
         // AddItemStrId's own boundary.
         fakes::boundary_mapped(
-            ee::s02::f_00192d80__generated,
             init_adapter,
             42,
             &|c, seed| {
@@ -2352,7 +2306,6 @@ mod tests {
     fn render_boundary() {
         // Empty/nonempty screen lists; hidden roots avoid unrelated renderer work.
         fakes::boundary_mapped(
-            ee::s02::f_00193318__generated,
             render_adapter,
             24,
             &|c, seed| {
@@ -2371,11 +2324,7 @@ mod tests {
     /// Stands in for what the host puts in the slot of `UIState_Render` (the wide menu layout).
     fn host_render(c: &mut Cpu) {
         if c.bus.read32(HOST_RENDER) != HOST_RENDER_MAGIC {
-            fakes::fall_back(
-                c,
-                fakes::prev_cell(host_render),
-                ee::s13::f_0039e6b8__generated,
-            );
+            fakes::fall_back(c, fakes::prev_cell(host_render));
             return;
         }
         let state = c.g[A0][0];
@@ -2402,7 +2351,6 @@ mod tests {
         // One/two panels, confirm/cancel/neither, already confirmed/unconfirmed,
         // both labels, frame sentinel, state rereads after row callbacks.
         fakes::boundary_mapped(
-            ee::s02::f_00193338__generated,
             update_adapter,
             72,
             &|c, seed| {
@@ -2421,7 +2369,6 @@ mod tests {
         // Both menus and names, both text fields, every 2x8 grid slot,
         // unmatched widget; style callbacks change later grid comparisons.
         fakes::boundary_mapped(
-            ee::s02::f_00193650__generated,
             on_widget_created_adapter,
             75,
             &|c, seed| {
@@ -2471,7 +2418,6 @@ mod tests {
         // Every dispatch arm, online/offline, found/not-found, next-state
         // null/non-null, both confirmations, sentinel rules and callback mutations.
         fakes::boundary_mapped(
-            ee::s02::f_001938f8__generated,
             on_widget_action_adapter,
             180,
             &|c, seed| {
@@ -2496,7 +2442,6 @@ mod tests {
     fn configure_popup_boundary() {
         // Every title/option and all four action values; popup/state aliasing.
         fakes::boundary_mapped(
-            ee::s02::f_00193c00__generated,
             configure_popup_adapter,
             24,
             &|c, seed| {
@@ -2513,7 +2458,6 @@ mod tests {
         // All messages, first/second/neither control, online/offline and
         // all ready combinations. Null panel reaches the legacy color callback.
         fakes::boundary_mapped(
-            old_notify,
             new_notify,
             144,
             &|c, seed| {
@@ -2545,7 +2489,6 @@ mod tests {
         // All eight rules; ignored invalid/wide kinds; full-width other-player
         // test and low-word own-player indexing; both bit values.
         fakes::boundary_mapped(
-            ee::s02::f_00193de0__generated,
             dispatch_row_action_adapter,
             80,
             &|c, seed| row_fixture(c, seed, 0x0019_3de0),
@@ -2558,7 +2501,6 @@ mod tests {
     fn get_row_default_boundary() {
         // All eight rules, sign-extended word results, every flag and invalid kind.
         fakes::boundary_mapped(
-            old_default,
             new_default,
             80,
             &|c, seed| row_fixture(c, seed, 0x0019_3f38),
@@ -2571,7 +2513,6 @@ mod tests {
     fn net_event_boundary() {
         // Online forwards three wide values and the entire v0; offline returns zero.
         fakes::boundary_mapped(
-            old_net_event,
             new_net_event,
             24,
             &|c, seed| {
@@ -2588,7 +2529,6 @@ mod tests {
     fn on_child_event_boundary() {
         // Offline noop, cancel-popup event (quit/nonquit) and base child handler.
         fakes::boundary_mapped(
-            ee::s02::f_00194168__generated,
             on_child_event_adapter,
             48,
             &|c, seed| {
@@ -2613,7 +2553,6 @@ mod tests {
             251, 252, 253, 254, 238, 241, 248, 250, 274, 275, 268, 237, 276,
         ];
         fakes::boundary_mapped(
-            old_message,
             new_message,
             156,
             &|c, seed| {
@@ -2654,7 +2593,6 @@ mod tests {
     #[test]
     fn transition_in_boundary() {
         fakes::boundary_mapped(
-            old_transition,
             new_transition,
             12,
             &|c, seed| {

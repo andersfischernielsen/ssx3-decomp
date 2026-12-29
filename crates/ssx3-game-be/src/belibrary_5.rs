@@ -1093,7 +1093,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -1195,7 +1194,7 @@ mod tests {
         ($fake:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $fake($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($fake), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($fake));
                 }
                 $body
             }
@@ -1479,11 +1478,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1497,16 +1492,11 @@ mod tests {
     // forwarded to both callees. Not reached: event back-edge delivery (60 Hz fixtures never make
     // an event due).
 
-    pair!(
-        old_available_bolts,
-        new_available_bolts,
-        ssx3_ee::s01::f_0014b378__generated,
-        a_bolt_int_get_available_bolts
-    );
+    pair!(new_available_bolts, a_bolt_int_get_available_bolts);
 
     #[test]
     fn bolt_int_get_available_bolts_boundary() {
-        fakes::boundary(old_available_bolts, new_available_bolts, 96, &|c, seed| {
+        fakes::boundary(new_available_bolts, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_b378);
             let src_off = r.next_u32() % 8;
             let out_off = r.next_u32() % 8;
@@ -1541,12 +1531,7 @@ mod tests {
     // (0x14b7a4, a negative sign-extended word, 0) leave through jump_out with the loaded word in
     // a0. Not reached: none.
 
-    pair!(
-        old_dispatch_category,
-        new_dispatch_category,
-        ssx3_ee::s01::f_0014b700__generated,
-        a_bolt_int_dispatch_category
-    );
+    pair!(new_dispatch_category, a_bolt_int_dispatch_category);
 
     #[test]
     fn bolt_int_dispatch_category_boundary() {
@@ -1562,45 +1547,39 @@ mod tests {
             0x0014_b784,
             0x0014_b790,
         ];
-        fakes::boundary(
-            old_dispatch_category,
-            new_dispatch_category,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_b700);
-                c.pc = 0x0014_b700;
-                for (i, h) in HANDLERS.iter().enumerate() {
-                    put32(c, CATEGORY_TABLE + 4 * i as u32, *h);
-                }
-                let handler_idx = (seed % 10) as u32;
-                if seed % 3 == 0 {
-                    let unknown =
-                        [0x0014_b7a4u32, 0x8f00_0001, 0x0000_0000][((seed / 3) % 3) as usize];
-                    put32(c, CATEGORY_TABLE + 4 * handler_idx, unknown);
-                }
-                let category = if seed % 11 == 0 {
-                    let out = [
-                        10u64,
-                        11,
-                        0x11,
-                        u64::MAX,
-                        0x1_0000_0000,
-                        0xffff_ffff_ffff_ffff,
-                        0xdead_beef_0000_0005,
-                        0x0000_0002_0000_0001,
-                    ];
-                    out[((seed / 11) as usize) % out.len()]
-                } else if seed % 3 == 0 {
-                    handler_idx as u64
-                } else {
-                    (seed % 10) as u64
-                };
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = category;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_dispatch_category, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_b700);
+            c.pc = 0x0014_b700;
+            for (i, h) in HANDLERS.iter().enumerate() {
+                put32(c, CATEGORY_TABLE + 4 * i as u32, *h);
+            }
+            let handler_idx = (seed % 10) as u32;
+            if seed % 3 == 0 {
+                let unknown = [0x0014_b7a4u32, 0x8f00_0001, 0x0000_0000][((seed / 3) % 3) as usize];
+                put32(c, CATEGORY_TABLE + 4 * handler_idx, unknown);
+            }
+            let category = if seed % 11 == 0 {
+                let out = [
+                    10u64,
+                    11,
+                    0x11,
+                    u64::MAX,
+                    0x1_0000_0000,
+                    0xffff_ffff_ffff_ffff,
+                    0xdead_beef_0000_0005,
+                    0x0000_0002_0000_0001,
+                ];
+                out[((seed / 11) as usize) % out.len()]
+            } else if seed % 3 == 0 {
+                handler_idx as u64
+            } else {
+                (seed % 10) as u64
+            };
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = category;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_CollectRiderEquippedTextureNames (0x14b920). -------------------------------
@@ -1609,29 +1588,22 @@ mod tests {
     // them), high halves in the ignored a3 lane, and the whole returned v0.
 
     pair!(
-        old_rider_texture_names,
         new_rider_texture_names,
-        ssx3_ee::s01::f_0014b920__generated,
         a_bolt_int_collect_rider_equipped_texture_names
     );
 
     #[test]
     fn bolt_int_collect_rider_equipped_texture_names_boundary() {
-        fakes::boundary(
-            old_rider_texture_names,
-            new_rider_texture_names,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_b920);
-                put32(c, CFG_MODE, 0);
-                put64(c, CFG_PROFILE, full_lane(&mut r, seed, 0x1234));
-                put64(c, CFG_CHARACTER, full_lane(&mut r, seed / 2, 0x5678));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rider_texture_names, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_b920);
+            put32(c, CFG_MODE, 0);
+            put64(c, CFG_PROFILE, full_lane(&mut r, seed, 0x1234));
+            put64(c, CFG_CHARACTER, full_lane(&mut r, seed / 2, 0x5678));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_GetRiderBoltTextureName (0x14bba0). ----------------------------------------
@@ -1640,30 +1612,23 @@ mod tests {
     // whole).
 
     pair!(
-        old_rider_texture_name,
         new_rider_texture_name,
-        ssx3_ee::s01::f_0014bba0__generated,
         a_bolt_int_get_rider_bolt_texture_name
     );
 
     #[test]
     fn bolt_int_get_rider_bolt_texture_name_boundary() {
-        fakes::boundary(
-            old_rider_texture_name,
-            new_rider_texture_name,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_bba0);
-                put32(c, CFG_MODE, 0);
-                put64(c, CFG_PROFILE, full_lane(&mut r, seed, 0x1111));
-                put64(c, CFG_CHARACTER, full_lane(&mut r, seed / 2, 0x2222));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rider_texture_name, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_bba0);
+            put32(c, CFG_MODE, 0);
+            put64(c, CFG_PROFILE, full_lane(&mut r, seed, 0x1111));
+            put64(c, CFG_CHARACTER, full_lane(&mut r, seed / 2, 0x2222));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+        });
     }
 
     fn collector_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1726,16 +1691,11 @@ mod tests {
     // scan starting at cnt-1 (zero prior slots, match found, all differ), strcpy into a new slot;
     // loop-tail continue and break. Not reached: event back-edge delivery (60 Hz fixtures).
 
-    pair!(
-        old_file_names,
-        new_file_names,
-        ssx3_ee::s01::f_0014bc18__generated,
-        a_bolt_int_collect_equipped_file_names
-    );
+    pair!(new_file_names, a_bolt_int_collect_equipped_file_names);
 
     #[test]
     fn bolt_int_collect_equipped_file_names_boundary() {
-        fakes::boundary(old_file_names, new_file_names, 96, &|c, seed| {
+        fakes::boundary(new_file_names, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_bc18);
             collector_fixture(c, &mut r, seed);
             put32(c, CFG_MODE, 1);
@@ -1768,17 +1728,11 @@ mod tests {
         }
     }
 
-    pair!(
-        old_collect_children,
-        new_collect_children,
-        ssx3_ee::s01::f_0014d608__generated,
-        a_bolts_collect_children
-    );
+    pair!(new_collect_children, a_bolts_collect_children);
 
     #[test]
     fn bolts_collect_children_boundary() {
         fakes::boundary_mapped(
-            old_collect_children,
             new_collect_children,
             160,
             &|c, seed| {
@@ -1883,17 +1837,11 @@ mod tests {
     // negative / 0..3; second character id negative (skip) and 0..3 (copy); all blocks' loop
     // tails. Not reached: event back-edge delivery (60 Hz fixtures).
 
-    pair!(
-        old_serialize_save,
-        new_serialize_save,
-        ssx3_ee::s01::f_0014a188__generated,
-        a_be_library_serialize_save
-    );
+    pair!(new_serialize_save, a_be_library_serialize_save);
 
     #[test]
     fn be_library_serialize_save_boundary() {
         fakes::boundary_mapped(
-            old_serialize_save,
             new_serialize_save,
             96,
             &|c, seed| {
@@ -1926,15 +1874,13 @@ mod tests {
     // continue/break. Not reached: event back-edge delivery (60 Hz fixtures).
 
     pair!(
-        old_texture_names,
         new_texture_names,
-        ssx3_ee::s01::f_0014b7a8__generated,
         a_bolt_int_collect_equipped_texture_names_2
     );
 
     #[test]
     fn bolt_int_collect_equipped_texture_names_2_boundary() {
-        fakes::boundary(old_texture_names, new_texture_names, 96, &|c, seed| {
+        fakes::boundary(new_texture_names, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_b7a8);
             collector_fixture(c, &mut r, seed);
             put32(c, CFG_MODE, 1);

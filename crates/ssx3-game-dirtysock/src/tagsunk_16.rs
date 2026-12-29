@@ -638,7 +638,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA};
     use ssx3_ee_rt::cpu::sx;
 
@@ -715,7 +714,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -838,12 +837,6 @@ mod tests {
 
     // --- LobbyMan_Update. ----------------------------------------------------------------------
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s06::f_0025ac50__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_lobby_man_update(c);
         let v = c.g[V0][0];
@@ -864,7 +857,7 @@ mod tests {
     // node+8==0 skip (allocator answer 0xfffffff8), and the event-due back edge.
     #[test]
     fn lobby_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 256, &|c, seed| {
+        fakes::boundary(new_update, 256, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x25ac50, 0);
             c.pc = 0x0025_ac50;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1230,12 +1223,6 @@ mod tests {
 
     // --- LobbyMan_Connect. ---------------------------------------------------------------------
 
-    fn old_connect(c: &mut Cpu) {
-        ssx3_ee::s06::f_0025b6d8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_connect(c: &mut Cpu) {
         a_lobby_man_connect(c);
         let v = c.g[V0][0];
@@ -1248,7 +1235,7 @@ mod tests {
     // message with node link and sentinel result. Unreached: node+8==0 skip (answer 0xfffffff8).
     #[test]
     fn lobby_man_connect_boundary() {
-        fakes::boundary(old_connect, new_connect, 32, &|c, seed| {
+        fakes::boundary(new_connect, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x25b6d8, 0);
             c.pc = 0x0025_b6d8;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

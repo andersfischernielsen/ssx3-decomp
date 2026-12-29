@@ -1143,15 +1143,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1209,7 +1202,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1261,9 +1254,8 @@ mod tests {
     /// for kinds above zero.
     #[test]
     fn skip_finish_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027a9f0__generated);
         store_v0!(t, a_skip_finish_script);
-        run(o, t, 0x0027_a9f0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_a9f0, SEEDS, &|c, r, _| {
             arm(c);
             // The old body's jump table (types 12..=20; `.rodata` is zero in the test machine).
             for (i, w) in [
@@ -1311,65 +1303,59 @@ mod tests {
     /// random vector; the pool constants at `gp - 0x47cc..` are distinct floats.
     #[test]
     fn get_rider_pose_boundary() {
-        run(
-            ssx3_ee::s07::f_0027b948__generated,
-            a_get_rider_pose,
-            0x0027_b948,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let sub = POSE_OBJ + POSE_SUB;
-                put32(c, sub, POSE_VT);
-                let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
-                c.bus.write16(POSE_VT + 0x28, delta as u16);
-                put32(c, POSE_VT + 0x2c, fakes::FAKE);
-                put32(c, ANS_VCALL, POSE_VEC);
-                noise(c, r, POSE_VEC, 4);
-                noise(c, r, POSE_POS, 4);
-                let values = [
-                    0u32,
-                    0x8000_0000,
-                    0x3f80_0000,
-                    0xbf80_0000,
-                    0x4020_0000,
-                    0xc040_0000,
-                    0x0000_0001,
-                    0x7f7f_ffff,
-                    0xff7f_ffff,
-                ];
-                for k in 0..4 {
-                    let v = if k < 3 {
-                        pick(r, &values)
-                    } else {
-                        r.next_u32()
-                    };
-                    put32(c, POSE_OBJ + POSE_ROW + 4 * k, v);
-                }
-                for (k, off) in [
-                    GP_POSE_YAW_NEG,
-                    GP_POSE_YAW_POS,
-                    GP_POSE_YAW_ADD,
-                    GP_POSE_YAW_SUB,
-                    GP_POSE_PITCH_NEG,
-                    GP_POSE_PITCH_POS,
-                    GP_POSE_PITCH_ADD,
-                    GP_POSE_PITCH_SUB,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    put32(c, GAME_GP - off, FpuF32::from_f32(0.5 + 0.25 * k as f32).0);
-                }
-                for a in [POSE_ROLL, POSE_PITCH, POSE_YAW] {
-                    put32(c, a, 0xdead_beef);
-                }
-                let this = r.next_u32() & !3;
-                args(
-                    c,
-                    &[this, POSE_OBJ, POSE_POS, POSE_ROLL, POSE_PITCH, POSE_YAW],
-                );
-            },
-        );
+        run(a_get_rider_pose, 0x0027_b948, SEEDS, &|c, r, _| {
+            arm(c);
+            let sub = POSE_OBJ + POSE_SUB;
+            put32(c, sub, POSE_VT);
+            let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
+            c.bus.write16(POSE_VT + 0x28, delta as u16);
+            put32(c, POSE_VT + 0x2c, fakes::FAKE);
+            put32(c, ANS_VCALL, POSE_VEC);
+            noise(c, r, POSE_VEC, 4);
+            noise(c, r, POSE_POS, 4);
+            let values = [
+                0u32,
+                0x8000_0000,
+                0x3f80_0000,
+                0xbf80_0000,
+                0x4020_0000,
+                0xc040_0000,
+                0x0000_0001,
+                0x7f7f_ffff,
+                0xff7f_ffff,
+            ];
+            for k in 0..4 {
+                let v = if k < 3 {
+                    pick(r, &values)
+                } else {
+                    r.next_u32()
+                };
+                put32(c, POSE_OBJ + POSE_ROW + 4 * k, v);
+            }
+            for (k, off) in [
+                GP_POSE_YAW_NEG,
+                GP_POSE_YAW_POS,
+                GP_POSE_YAW_ADD,
+                GP_POSE_YAW_SUB,
+                GP_POSE_PITCH_NEG,
+                GP_POSE_PITCH_POS,
+                GP_POSE_PITCH_ADD,
+                GP_POSE_PITCH_SUB,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                put32(c, GAME_GP - off, FpuF32::from_f32(0.5 + 0.25 * k as f32).0);
+            }
+            for a in [POSE_ROLL, POSE_PITCH, POSE_YAW] {
+                put32(c, a, 0xdead_beef);
+            }
+            let this = r.next_u32() & !3;
+            args(
+                c,
+                &[this, POSE_OBJ, POSE_POS, POSE_ROLL, POSE_PITCH, POSE_YAW],
+            );
+        });
     }
 
     // --- Getters. -------------------------------------------------------------------------------
@@ -1386,12 +1372,6 @@ mod tests {
         thread_local! {
             static PAIR: Cell<(fn(&mut Cpu), fn(&mut Cpu))> = Cell::new((nop, nop));
         }
-        fn oldv(c: &mut Cpu) {
-            let f = PAIR.with(|p| p.get()).0;
-            f(c);
-            let v = c.g[V0][0] as u32;
-            c.bus.write32(RES, v);
-        }
         fn typedv(c: &mut Cpu) {
             let f = PAIR.with(|p| p.get()).1;
             f(c);
@@ -1399,7 +1379,7 @@ mod tests {
             c.bus.write32(RES, v);
         }
         PAIR.with(|p| p.set((old, typed)));
-        run(oldv, typedv, entry, 60, fix);
+        run(typedv, entry, 60, fix);
     }
 
     /// The six key-block getters: one call with the entry's four argument registers (random).
@@ -1467,43 +1447,30 @@ mod tests {
     /// typed (stale block) on odd seeds.
     #[test]
     fn obj_cam_set_weight_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d788__generated,
-            a_obj_cam_set_weight,
-            0x0027_d788,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                noise(c, r, WRAP_OBJ, 16);
-                c.f[12] = r.edge_f32();
-                args(c, &[WRAP_OBJ]);
-                if seed % 2 == 1 {
-                    adopt_stale::<ScriptObjCamera>(c, WRAP_OBJ);
-                }
-            },
-        );
+        run(a_obj_cam_set_weight, 0x0027_d788, SEEDS, &|c, r, seed| {
+            arm(c);
+            noise(c, r, WRAP_OBJ, 16);
+            c.f[12] = r.edge_f32();
+            args(c, &[WRAP_OBJ]);
+            if seed % 2 == 1 {
+                adopt_stale::<ScriptObjCamera>(c, WRAP_OBJ);
+            }
+        });
     }
 
     /// Both sound-bank getters: the entry pointer at `+0x20` / `+0xf8`, its second word to
     /// `*a3`, `a1` to `*a2`; the event object typed (stale block) on odd seeds.
     #[test]
     fn sound_bank_entry_boundary() {
+        run(a_rider_sound_bank_entry, 0x0028_0548, SEEDS, &|c, r, _| {
+            arm(c);
+            noise(c, r, WRAP_OBJ, 64);
+            put32(c, WRAP_OBJ + RIDER_BANK_ENTRY, ENTRY);
+            noise(c, r, ENTRY, 4);
+            let id = r.next_u32();
+            args(c, &[WRAP_OBJ, id, OUT_A, OUT_B]);
+        });
         run(
-            ssx3_ee::s07::f_00280548__generated,
-            a_rider_sound_bank_entry,
-            0x0028_0548,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                noise(c, r, WRAP_OBJ, 64);
-                put32(c, WRAP_OBJ + RIDER_BANK_ENTRY, ENTRY);
-                noise(c, r, ENTRY, 4);
-                let id = r.next_u32();
-                args(c, &[WRAP_OBJ, id, OUT_A, OUT_B]);
-            },
-        );
-        run(
-            ssx3_ee::s07::f_00281000__generated,
             a_audio_sound_bank_entry,
             0x0028_1000,
             SEEDS,
@@ -1658,35 +1625,29 @@ mod tests {
     /// audio system's virtual-base words are typed on every other pair of seeds.
     #[test]
     fn audio_obj_apply_boundary() {
-        run(
-            ssx3_ee::s07::f_002808e8__generated,
-            a_audio_apply,
-            0x0028_08e8,
-            SEEDS,
-            &|c, r, seed| {
-                apply_fixture(c, r);
-                let flags = r.next_u32() & 0xf;
-                c.f[12] = pick(
-                    r,
-                    &[
-                        FpuF32::from_f32(0.0).0,
-                        FpuF32::from_f32(4.0).0,
-                        FpuF32::from_f32(9.5).0,
-                        FpuF32::from_f32(-3.0).0,
-                        FpuF32::from_f32(200.0).0,
-                    ],
-                );
-                let ety = r.next_u32();
-                args(c, &[SELF, AOBJ, ety, flags]);
-                if seed % 2 == 1 {
-                    adopt_stale::<ScriptObjEvent>(c, SELF);
-                    adopt_stale::<ScriptPlayerEntity>(c, AOBJ);
-                }
-                if (seed / 2) % 2 == 1 {
-                    apply_records_stale(c);
-                }
-            },
-        );
+        run(a_audio_apply, 0x0028_08e8, SEEDS, &|c, r, seed| {
+            apply_fixture(c, r);
+            let flags = r.next_u32() & 0xf;
+            c.f[12] = pick(
+                r,
+                &[
+                    FpuF32::from_f32(0.0).0,
+                    FpuF32::from_f32(4.0).0,
+                    FpuF32::from_f32(9.5).0,
+                    FpuF32::from_f32(-3.0).0,
+                    FpuF32::from_f32(200.0).0,
+                ],
+            );
+            let ety = r.next_u32();
+            args(c, &[SELF, AOBJ, ety, flags]);
+            if seed % 2 == 1 {
+                adopt_stale::<ScriptObjEvent>(c, SELF);
+                adopt_stale::<ScriptPlayerEntity>(c, AOBJ);
+            }
+            if (seed / 2) % 2 == 1 {
+                apply_records_stale(c);
+            }
+        });
     }
 
     /// The InSeq records of the event frame (the event pairs and the sound list entries) and the

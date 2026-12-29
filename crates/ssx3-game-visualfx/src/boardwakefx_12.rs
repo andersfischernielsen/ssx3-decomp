@@ -258,7 +258,6 @@ mod tests {
     const ENABLE_9B4: u32 = 0x174 + ELEMENT_9B4 * SPRAY_STRIDE;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -326,15 +325,11 @@ mod tests {
 
     // --- Gated fakes (all check this module's gate and fall back to the real body). ----------
 
-    /// Journal the whole incoming `a0`/`a1`/`a2` lanes and either run the real
-    /// `LensFX_AddSource` leaf (0x2e2fa8) or unwind on the fixture's flag.
+    /// Journal the whole incoming `a0`/`a1`/`a2` lanes and either run the
+    /// `LensFX_AddSource` leaf's port (0x2e2fa8) or unwind on the fixture's flag.
     fn fake_add_source(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_source),
-                ssx3_ee::s09::f_002e2fa8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_source));
         }
         let n = c.bus.read32(CFG + CFG_ADD_CALLS);
         c.bus.write32(CFG + CFG_ADD_CALLS, n.wrapping_add(1));
@@ -347,25 +342,14 @@ mod tests {
             c.pc = 0xdead_0000;
             return;
         }
-        // Without the oracle (replay, record) the leaf's port stands in for its generated body.
-        if crate::difftest::vectors::replay() {
-            return fall_back(
-                c,
-                prev_cell(fake_add_source),
-                ssx3_ee::s09::f_002e2fa8__generated,
-            );
-        }
-        ssx3_ee::s09::f_002e2fa8__generated(c);
+        // The leaf's port runs.
+        fall_back(c, prev_cell(fake_add_source));
     }
 
     /// Journal the whole incoming `a0` self lane, then answer `v0` or unwind.
     fn fake_update_visibility(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_visibility),
-                ssx3_ee::s09::f_002e3130__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_visibility));
         }
         c.bus.write64(JOURNAL, c.g[A0][0]);
         c.g[V0][0] = c.bus.read64(CFG + CFG_UPDATE_RET);
@@ -389,12 +373,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -404,10 +383,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -422,18 +398,12 @@ mod tests {
     // remaining-count check). The event back edge is not reached (no cycles charged in the
     // 60 Hz fixture).
 
-    pair_v0!(
-        old_add_sources,
-        new_add_sources,
-        ssx3_ee::s09::f_002e2ff8__generated,
-        a_lens_fx_add_sources
-    );
+    pair_v0!(new_add_sources, a_lens_fx_add_sources);
 
     #[test]
     fn lens_fx_add_sources_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_add_sources,
             new_add_sources,
             96,
             &|c, seed| {
@@ -472,18 +442,12 @@ mod tests {
     // lane (noncanonical high words journalled) is forwarded and the callee's whole `v0` is
     // returned; f12/f13 are left untouched for the call log.
 
-    pair_v0!(
-        old_update_callback,
-        new_update_callback,
-        ssx3_ee::s09::f_002e3110__generated,
-        a_lens_fx_update_callback
-    );
+    pair_v0!(new_update_callback, a_lens_fx_update_callback);
 
     #[test]
     fn lens_fx_update_callback_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_update_callback,
             new_update_callback,
             48,
             &|c, seed| {
@@ -510,17 +474,11 @@ mod tests {
     // block pointer itself between stores. Leaf: no guest calls. The incidental v0 is not
     // compared (void body).
 
-    pair_void!(
-        old_enables,
-        new_enables,
-        ssx3_ee::s09::f_002e2550__generated,
-        a_dynamic_spray_fx_update_emitter_enables
-    );
+    pair_void!(new_enables, a_dynamic_spray_fx_update_emitter_enables);
 
     #[test]
     fn dynamic_spray_fx_update_emitter_enables_boundary() {
         fakes::boundary_mapped(
-            old_enables,
             new_enables,
             90,
             &|c, seed| {

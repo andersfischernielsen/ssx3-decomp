@@ -549,7 +549,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous, ssx3_ee::$shard::$old);
+                        return fall_back(c, &$previous);
                     }
                     fake(c, $target, $arguments);
                 }
@@ -843,11 +843,6 @@ mod tests {
         }
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a0720__generated(c);
-        capture(c);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         feui_custom_ctor_a(c);
         capture(c);
@@ -859,7 +854,7 @@ mod tests {
     // and repoint both push arguments. The return and continuation ABI retain full words.
     #[test]
     fn feui_custom_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 80, &|c, seed| {
+        fakes::boundary(new_ctor, 80, &|c, seed| {
             setup(c, seed, 0x001a_0720);
             // The real transition vtable's Init slot (delta 0, `TRANSITION_INIT`), written here:
             // the synthetic image has hash words there.
@@ -1081,11 +1076,6 @@ mod tests {
             .write64(BACKEND_RESULT, 0xfeed_face_0000_0000 | FIRST_OWNER as u64);
     }
 
-    fn old_action(c: &mut Cpu) {
-        ssx3_ee::s03::f_001a16c0__generated(c);
-        capture(c);
-    }
-
     fn new_action(c: &mut Cpu) {
         feui_custom_v05_a(c);
         capture(c);
@@ -1111,7 +1101,7 @@ mod tests {
     #[test]
     fn feui_custom_v05_boundary() {
         let cases = action_cases();
-        fakes::boundary(old_action, new_action, cases.len() as u32, &|c, seed| {
+        fakes::boundary(new_action, cases.len() as u32, &|c, seed| {
             action_setup(c, seed, cases[seed as usize % cases.len()])
         });
     }

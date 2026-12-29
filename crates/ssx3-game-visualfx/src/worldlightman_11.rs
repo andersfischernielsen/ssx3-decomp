@@ -11,7 +11,7 @@
 //! generated body's.
 //!
 //! The debug-printf stubs spill their register/float varargs below `sp` and return their
-//! whole 64-bit first argument; those saves are inside the stack window the boundary oracle
+//! whole 64-bit first argument; those saves are inside the stack window the boundary test
 //! skips and are not reproduced. The four empty virtual methods leave `v0` and RAM untouched.
 //! `cTransitionMan_Script_v09` returns the signed word at `this + 0x74`.
 //!
@@ -237,10 +237,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
+    use ssx3_game_base::lighting::adopt_world_light_man;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_11`).
@@ -297,7 +296,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -320,11 +319,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -337,14 +332,7 @@ mod tests {
     // clear/set (seed % 2) crossed with both query branches; signed virtual-slot deltas 0,
     // +4, -4, 0x7ffc, i16::MIN and random aligned; virtual targets FAKE and FAKE+0x10; whole
     // 64-bit `this` and `flags` with zero/noncanonical upper words. All branches reached.
-    // Half of the seeds adopt the manager before the typed side runs; the old wrapper writes
-    // the adopted parts back first, because the generated body reads guest words.
-
-    fn old_world_light_man_dtor(c: &mut Cpu) {
-        release_world_light_man(c, WLM);
-        ssx3_ee::s09::f_002f5230__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
+    // Half of the seeds adopt the manager before the typed side runs.
 
     fn new_world_light_man_dtor(c: &mut Cpu) {
         a_world_light_man_dtor(c);
@@ -396,7 +384,6 @@ mod tests {
     #[test]
     fn world_light_man_dtor_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_dtor,
             new_world_light_man_dtor,
             64,
             &|c, seed| dtor_fixture(c, seed),
@@ -429,16 +416,13 @@ mod tests {
     }
 
     pair_v0!(
-        old_world_light_man_debug_printf,
         new_world_light_man_debug_printf,
-        ssx3_ee::s09::f_002f6b48__generated,
         a_world_light_man_debug_printf
     );
 
     #[test]
     fn world_light_man_debug_printf_boundary() {
         fakes::boundary_mapped(
-            old_world_light_man_debug_printf,
             new_world_light_man_debug_printf,
             48,
             &|c, seed| debug_printf_fixture(c, seed, ENTRY_DEBUG_PRINTF),
@@ -459,17 +443,11 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_v0!(
-        old_vfx_component_update,
-        new_vfx_component_update,
-        ssx3_ee::s09::f_002f7c20__generated,
-        a_vfx_component_update_002f7c20
-    );
+    pair_v0!(new_vfx_component_update, a_vfx_component_update_002f7c20);
 
     #[test]
     fn vfx_component_update_002f7c20_boundary() {
         fakes::boundary_mapped(
-            old_vfx_component_update,
             new_vfx_component_update,
             24,
             &|c, seed| empty_leaf_fixture(c, seed, ENTRY_UPDATE),
@@ -478,17 +456,11 @@ mod tests {
         );
     }
 
-    pair_v0!(
-        old_vfx_component_render,
-        new_vfx_component_render,
-        ssx3_ee::s09::f_002f7c28__generated,
-        a_vfx_component_render_002f7c28
-    );
+    pair_v0!(new_vfx_component_render, a_vfx_component_render_002f7c28);
 
     #[test]
     fn vfx_component_render_002f7c28_boundary() {
         fakes::boundary_mapped(
-            old_vfx_component_render,
             new_vfx_component_render,
             24,
             &|c, seed| empty_leaf_fixture(c, seed, ENTRY_RENDER),
@@ -497,17 +469,11 @@ mod tests {
         );
     }
 
-    pair_v0!(
-        old_vfx_component_v04,
-        new_vfx_component_v04,
-        ssx3_ee::s09::f_002f7c30__generated,
-        a_vfx_component_v04_002f7c30
-    );
+    pair_v0!(new_vfx_component_v04, a_vfx_component_v04_002f7c30);
 
     #[test]
     fn vfx_component_v04_002f7c30_boundary() {
         fakes::boundary_mapped(
-            old_vfx_component_v04,
             new_vfx_component_v04,
             24,
             &|c, seed| empty_leaf_fixture(c, seed, ENTRY_DEFERRED),
@@ -516,17 +482,11 @@ mod tests {
         );
     }
 
-    pair_v0!(
-        old_snow_fall_save,
-        new_snow_fall_save,
-        ssx3_ee::s09::f_002f8168__generated,
-        a_snow_fall_save_002f8168
-    );
+    pair_v0!(new_snow_fall_save, a_snow_fall_save_002f8168);
 
     #[test]
     fn snow_fall_save_002f8168_boundary() {
         fakes::boundary_mapped(
-            old_snow_fall_save,
             new_snow_fall_save,
             24,
             &|c, seed| empty_leaf_fixture(c, seed, ENTRY_SNOW_SAVE),
@@ -541,9 +501,7 @@ mod tests {
     // this aligned within the filled object; a1..a3 varied. No branches.
 
     pair_v0!(
-        old_c_transition_man_script_v09,
         new_c_transition_man_script_v09,
-        ssx3_ee::s09::f_002f7ff0__generated,
         a_c_transition_man_script_v09_002f7ff0
     );
 
@@ -570,7 +528,6 @@ mod tests {
     #[test]
     fn c_transition_man_script_v09_002f7ff0_boundary() {
         fakes::boundary_mapped(
-            old_c_transition_man_script_v09,
             new_c_transition_man_script_v09,
             48,
             &|c, seed| view_index_fixture(c, seed),
@@ -582,16 +539,13 @@ mod tests {
     // --- AttachedEmitterFX_DebugPrintf / _2 (0x2f9000, 0x2fa600). ------------------------------
 
     pair_v0!(
-        old_attached_emitter_fx_debug_printf,
         new_attached_emitter_fx_debug_printf,
-        ssx3_ee::s09::f_002f9000__generated,
         a_attached_emitter_fx_debug_printf
     );
 
     #[test]
     fn attached_emitter_fx_debug_printf_boundary() {
         fakes::boundary_mapped(
-            old_attached_emitter_fx_debug_printf,
             new_attached_emitter_fx_debug_printf,
             48,
             &|c, seed| debug_printf_fixture(c, seed, ENTRY_EMITTER_DEBUG),
@@ -601,16 +555,13 @@ mod tests {
     }
 
     pair_v0!(
-        old_attached_emitter_fx_debug_printf_2,
         new_attached_emitter_fx_debug_printf_2,
-        ssx3_ee::s10::f_002fa600__generated,
         a_attached_emitter_fx_debug_printf_2
     );
 
     #[test]
     fn attached_emitter_fx_debug_printf_2_boundary() {
         fakes::boundary_mapped(
-            old_attached_emitter_fx_debug_printf_2,
             new_attached_emitter_fx_debug_printf_2,
             48,
             &|c, seed| debug_printf_fixture(c, seed, ENTRY_EMITTER_DEBUG_2),

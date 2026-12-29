@@ -732,7 +732,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -1017,13 +1017,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident, $result:expr) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                if $result {
-                    store_result(c);
-                }
-            }
+        ($new:ident, $adapter:ident, $result:expr) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if $result {
@@ -1033,81 +1027,21 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_force,
-        new_force,
-        ee::s09::f_002ea820__generated,
-        force_off_a,
-        false
-    );
-    oracle!(
-        old_ascii,
-        new_ascii,
-        ee::s13::f_00397ad8__generated,
-        ascii_to_wide_a,
-        false
-    );
-    oracle!(
-        old_input,
-        new_input,
-        ee::s13::f_0039d758__generated,
-        screen_input_a,
-        true
-    );
-    oracle!(
-        old_refresh,
-        new_refresh,
-        ee::s13::f_003a0528__generated,
-        refresh_text_a,
-        false
-    );
-    oracle!(
-        old_wide,
-        new_wide,
-        ee::s13::f_003a0e90__generated,
-        wide_string_a,
-        false
-    );
-    oracle!(
-        old_internal,
-        new_internal,
-        ee::s13::f_003a0eb0__generated,
-        wide_string_internal_a,
-        false
-    );
-    oracle!(
-        old_scroll,
-        new_scroll,
-        ee::s13::f_003a1d30__generated,
-        scroll_wide_string_a,
-        false
-    );
-    oracle!(
-        old_get_size,
-        new_get_size,
-        ee::s13::f_003a3d70__generated,
-        vector_get_size_a,
-        false
-    );
-    oracle!(
-        old_set_size,
-        new_set_size,
-        ee::s13::f_003a3e38__generated,
-        vector_set_size_a,
-        false
-    );
-    oracle!(
-        old_length,
-        new_length,
-        ee::s14::f_003dbca0__generated,
-        wide_length_a,
-        true
-    );
+    oracle!(new_force, force_off_a, false);
+    oracle!(new_ascii, ascii_to_wide_a, false);
+    oracle!(new_input, screen_input_a, true);
+    oracle!(new_refresh, refresh_text_a, false);
+    oracle!(new_wide, wide_string_a, false);
+    oracle!(new_internal, wide_string_internal_a, false);
+    oracle!(new_scroll, scroll_wide_string_a, false);
+    oracle!(new_get_size, vector_get_size_a, false);
+    oracle!(new_set_size, vector_set_size_a, false);
+    oracle!(new_length, wide_length_a, true);
 
     #[test]
     fn cut_scene_transition_man_force_off_boundary() {
         // Off/active, nonzero signed modes, adjusted virtual this, and unwind.
-        fakes::boundary(old_force, new_force, 24, &|c, seed| {
+        fakes::boundary(new_force, 24, &|c, seed| {
             setup(c, seed, 0x002e_a820);
             c.bus
                 .write32(SELF + TRANSITION_MODE, [0, 1, u32::MAX][seed as usize % 3]);
@@ -1141,7 +1075,6 @@ mod tests {
     fn ui_ascii_to_wide_boundary() {
         // Empty/all signed bytes; pointer overlap writes the future input byte.
         fakes::boundary_mapped(
-            old_ascii,
             new_ascii,
             32,
             &|c, seed| {
@@ -1159,7 +1092,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_ascii,
             owned_ascii,
             32,
             &|c, seed| {
@@ -1179,7 +1111,7 @@ mod tests {
     fn ui_screen_handle_input_boundary() {
         // Noncanonical high input/result words and a callee that clobbers all
         // volatile arguments; preserve its complete answer, including unwind.
-        fakes::boundary(old_input, new_input, 24, &|c, seed| {
+        fakes::boundary(new_input, 24, &|c, seed| {
             setup(c, seed, 0x0039_d758);
             if seed % 3 == 0 {
                 c.bus.write32(UNWIND_AT, 0);
@@ -1192,7 +1124,6 @@ mod tests {
         // No id/locale/string, both wrapping flags, unwrapped text, callback
         // mutations of the live flags/vtable, and all external-call unwinds.
         fakes::boundary_mapped(
-            old_refresh,
             new_refresh,
             96,
             &|c, seed| {
@@ -1301,7 +1232,6 @@ mod tests {
     fn ui_text_set_wide_string_boundary() {
         // Compose the actual private setter and length, not fake answers.
         fakes::boundary_mapped(
-            old_wide,
             new_wide,
             108,
             &|c, seed| {
@@ -1311,7 +1241,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_wide,
             owned_wide,
             24,
             &|c, seed| {
@@ -1327,7 +1256,6 @@ mod tests {
         // Empty/800/801 length, one/multiple/signed-wide line counts, both line
         // separators, live allocator mutations, pointer aliasing and unwinds.
         fakes::boundary_mapped(
-            old_internal,
             new_internal,
             108,
             &|c, seed| {
@@ -1337,7 +1265,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_internal,
             owned_internal,
             24,
             &|c, seed| {
@@ -1393,16 +1320,8 @@ mod tests {
         // Missing font/empty/null allocation, explicit breaks and trailing break,
         // whitespace and no-whitespace wrapping (including last<=0), callback
         // changes to input/scaling/characters, final line/free and call unwinds.
+        fakes::boundary_mapped(new_scroll, 160, &scroll_setup, map_internal, &[]);
         fakes::boundary_mapped(
-            old_scroll,
-            new_scroll,
-            160,
-            &scroll_setup,
-            map_internal,
-            &[],
-        );
-        fakes::boundary_mapped(
-            old_scroll,
             owned_scroll,
             24,
             &|c, seed| {
@@ -1456,7 +1375,6 @@ mod tests {
         // Missing/empty geometry, either extrema branch, beyond sentinel bounds,
         // signed zeros, and output overlapping points/count/pointer fields.
         fakes::boundary_mapped(
-            old_get_size,
             new_get_size,
             60,
             &|c, seed| {
@@ -1477,7 +1395,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_get_size,
             value_get_size,
             24,
             &|c, seed| {
@@ -1507,7 +1424,6 @@ mod tests {
         // Four-vertex path and other counts, source overwritten by origin copies,
         // source changed by x/y additions, and final object/source overlap.
         fakes::boundary_mapped(
-            old_set_size,
             new_set_size,
             48,
             &|c, seed| {
@@ -1529,7 +1445,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_set_size,
             value_set_size,
             24,
             &|c, seed| {
@@ -1550,7 +1465,6 @@ mod tests {
     fn ustr_len_boundary() {
         // Empty/nonempty, high-bit UTF-16 units and noncanonical input high words.
         fakes::boundary_mapped(
-            old_length,
             new_length,
             32,
             &|c, seed| {

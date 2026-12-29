@@ -633,7 +633,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_22`).
     const GATE: u32 = DATA + 0x2a40;
@@ -731,7 +730,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -883,12 +882,11 @@ mod tests {
     // both nodes; simple path posts one node. BE_GetInterface is called with a sign-extended
     // interface pointer and id 7; final v0 is the head word.
 
-    wrapped!(old_rank_reply, ssx3_ee::s06::f_00260c68__generated);
     wrapped!(new_rank_reply, a_lobby_man_on_rank_reply);
 
     #[test]
     fn lobby_man_on_rank_reply_boundary() {
-        fakes::boundary(old_rank_reply, new_rank_reply, 120, &|c, seed| {
+        fakes::boundary(new_rank_reply, 120, &|c, seed| {
             let mut r = base(c, seed, 0x0026_0c68);
             put64(c, CFG + CFG_BE_RET, rnd64(&mut r));
             let be = (r.next_u32() & 0x7fff_ffff) | 0x8000_0000;
@@ -927,12 +925,11 @@ mod tests {
     // out record and is reached on the not-found branch. The dispatcher's event-unwind
     // back edge is not reached in the 60 Hz boundary fixture.
 
-    wrapped!(old_add_senders, ssx3_ee::s06::f_002610d0__generated);
     wrapped!(new_add_senders, a_buddy_man_add_message_senders_to_roster);
 
     #[test]
     fn buddy_man_add_message_senders_to_roster_boundary() {
-        fakes::boundary(old_add_senders, new_add_senders, 144, &|c, seed| {
+        fakes::boundary(new_add_senders, 144, &|c, seed| {
             let mut r = base(c, seed, 0x0026_10d0);
             let init_mgr = if seed % 4 == 0 { 0 } else { MGR };
             put32(c, gpo(GP_BUDDY_MAN), init_mgr);
@@ -1002,12 +999,11 @@ mod tests {
     // mbRosterDone, and unknown statuses producing v0 = 3; unknown msg[0] producing v0 =
     // 'conn'. `self` high words are forwarded whole.
 
-    wrapped!(old_on_connect, ssx3_ee::s06::f_002615c8__generated);
     wrapped!(new_on_connect, a_buddy_man_on_connect_event);
 
     #[test]
     fn buddy_man_on_connect_event_boundary() {
-        fakes::boundary(old_on_connect, new_on_connect, 144, &|c, seed| {
+        fakes::boundary(new_on_connect, 144, &|c, seed| {
             let mut r = base(c, seed, 0x0026_15c8);
             let self_full = full_lane(SELF, seed, &mut r);
             let api = match seed % 3 {
@@ -1084,12 +1080,11 @@ mod tests {
     // and posts a 0x107 event; already-done 'endr' and non-'endr' messages post a 0x106 event;
     // both allocate an event and a node, splice into the lobby list, and return the head word.
 
-    wrapped!(old_on_roster, ssx3_ee::s06::f_00261770__generated);
     wrapped!(new_on_roster, a_buddy_man_on_roster_event);
 
     #[test]
     fn buddy_man_on_roster_event_boundary() {
-        fakes::boundary(old_on_roster, new_on_roster, 96, &|c, seed| {
+        fakes::boundary(new_on_roster, 96, &|c, seed| {
             let mut r = base(c, seed, 0x0026_1770);
             let endr = seed % 3 != 2;
             let done = if endr {
@@ -1123,12 +1118,11 @@ mod tests {
     // 8-byte allocation and a 12-byte node spliced into the lobby list; incoming arguments are
     // ignored; final v0 is the head word.
 
-    wrapped!(old_on_add, ssx3_ee::s06::f_002618c0__generated);
     wrapped!(new_on_add, a_buddy_man_on_roster_add_reply);
 
     #[test]
     fn buddy_man_on_roster_add_reply_boundary() {
-        fakes::boundary(old_on_add, new_on_add, 64, &|c, seed| {
+        fakes::boundary(new_on_add, 64, &|c, seed| {
             let mut r = base(c, seed, 0x0026_18c0);
             c.g[A0][0] = rnd64(&mut r);
             c.g[A1][0] = rnd64(&mut r);
@@ -1138,12 +1132,11 @@ mod tests {
         });
     }
 
-    wrapped!(old_on_remove, ssx3_ee::s06::f_00261970__generated);
     wrapped!(new_on_remove, a_buddy_man_on_roster_remove_reply);
 
     #[test]
     fn buddy_man_on_roster_remove_reply_boundary() {
-        fakes::boundary(old_on_remove, new_on_remove, 64, &|c, seed| {
+        fakes::boundary(new_on_remove, 64, &|c, seed| {
             let mut r = base(c, seed, 0x0026_1970);
             c.g[A0][0] = rnd64(&mut r);
             c.g[A1][0] = rnd64(&mut r);
@@ -1159,7 +1152,6 @@ mod connect_tests {
     use super::*;
     use crate::buddy_fakes::*;
     use crate::difftest::Rng;
-    use crate::ssx3_ee::s06;
 
     const MAN: u32 = OBJECT;
     /// The longest server, user name and password that the original has room for.
@@ -1216,7 +1208,6 @@ mod connect_tests {
 
     const CONNECT: Row = Row {
         entry: 0x0026_1248,
-        old: s06::f_00261248__generated,
         table: TYPED,
         seeds: 8,
         fixture: connect,

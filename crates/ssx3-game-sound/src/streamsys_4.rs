@@ -733,8 +733,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Returns, Row, Script, UNLOCK};
-    use crate::ssx3_ee;
+    use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -873,7 +872,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = $ans(c);
                 c.g[V0][0] = sx(v);
@@ -910,11 +909,7 @@ mod tests {
     /// A float-returning callee: the answer bits are the next script word in `f0`.
     fn fake_002aa260_float(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002aa260_float),
-                ssx3_ee::s08::f_002aa260__generated,
-            );
+            return fall_back(c, prev_cell(fake_002aa260_float));
         }
         c.f[0] = next_script(c);
         c.g[V0][0] = 0;
@@ -987,15 +982,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, fakes armed, a fresh script, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1013,12 +1001,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1032,24 +1015,17 @@ mod tests {
 
     #[test]
     fn stream_array_pause_all_boundary() {
-        run(
-            ssx3_ee::s08::f_002aac98__generated,
-            a_stream_array_pause_all,
-            0x002a_ac98,
-            120,
-            &|c, r, seed| {
-                setup_array(c, r, seed);
-                let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
-                c.bus.write32(ARRAY.wrapping_add(SA_COUNT), count);
-                c.g[A0][0] = sx(ARRAY);
-            },
-        );
+        run(a_stream_array_pause_all, 0x002a_ac98, 120, &|c, r, seed| {
+            setup_array(c, r, seed);
+            let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
+            c.bus.write32(ARRAY.wrapping_add(SA_COUNT), count);
+            c.g[A0][0] = sx(ARRAY);
+        });
     }
 
     #[test]
     fn stream_array_resume_all_boundary() {
         run(
-            ssx3_ee::s08::f_002aad08__generated,
             a_stream_array_resume_all,
             0x002a_ad08,
             120,
@@ -1065,36 +1041,21 @@ mod tests {
     // --- StreamArray_QueueFromBig. -------------------------------------------------------------
     // Branches: empty slot (-1), non-null slot with scripted result; index 0..3.
 
-    v0_pair!(
-        old_sa_queue_from_big,
-        new_sa_queue_from_big,
-        ssx3_ee::s08::f_002aadc0__generated,
-        a_stream_array_queue_from_big
-    );
+    v0_pair!(new_sa_queue_from_big, a_stream_array_queue_from_big);
 
     #[test]
     fn stream_array_queue_from_big_boundary() {
-        run(
-            old_sa_queue_from_big,
-            new_sa_queue_from_big,
-            0x002a_adc0,
-            120,
-            &|c, r, seed| {
-                setup_array(c, r, seed);
-                let index = seed % 4;
-                set_args(c, &[ARRAY, index, r.next_u32(), r.next_u32(), r.next_u32()]);
-            },
-        );
+        run(new_sa_queue_from_big, 0x002a_adc0, 120, &|c, r, seed| {
+            setup_array(c, r, seed);
+            let index = seed % 4;
+            set_args(c, &[ARRAY, index, r.next_u32(), r.next_u32(), r.next_u32()]);
+        });
     }
 
     // --- StreamArray_GetRequestLength. ---------------------------------------------------------
     // Branches: negative full 64-bit index, empty slot, non-null slot with scripted f0 bits;
     // noncanonical positive high word with a small low word.
 
-    fn old_sa_get_request_length(c: &mut Cpu) {
-        ssx3_ee::s08::f_002aaec0__generated(c);
-        c.bus.write32(RES, c.f[0]);
-    }
     fn new_sa_get_request_length(c: &mut Cpu) {
         a_stream_array_get_request_length(c);
         c.bus.write32(RES, c.f[0]);
@@ -1103,7 +1064,6 @@ mod tests {
     #[test]
     fn stream_array_get_request_length_boundary() {
         run(
-            old_sa_get_request_length,
             new_sa_get_request_length,
             0x002a_aec0,
             120,
@@ -1129,48 +1089,31 @@ mod tests {
     // --- StreamArray_HasBuffered. --------------------------------------------------------------
     // Branches: empty slot (0), non-null slot with scripted result; min values around 0.
 
-    v0_pair!(
-        old_sa_has_buffered,
-        new_sa_has_buffered,
-        ssx3_ee::s08::f_002aaf08__generated,
-        a_stream_array_has_buffered
-    );
+    v0_pair!(new_sa_has_buffered, a_stream_array_has_buffered);
 
     #[test]
     fn stream_array_has_buffered_boundary() {
-        run(
-            old_sa_has_buffered,
-            new_sa_has_buffered,
-            0x002a_af08,
-            120,
-            &|c, r, seed| {
-                setup_array(c, r, seed);
-                let index = seed % 4;
-                let min = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                set_args(c, &[ARRAY, index, min]);
-            },
-        );
+        run(new_sa_has_buffered, 0x002a_af08, 120, &|c, r, seed| {
+            setup_array(c, r, seed);
+            let index = seed % 4;
+            let min = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            set_args(c, &[ARRAY, index, min]);
+        });
     }
 
     // --- StreamArray_IsRequestPending. ---------------------------------------------------------
     // Branches: empty slot (0), non-null slot with scripted result.
 
-    v0_pair!(
-        old_sa_is_request_pending,
-        new_sa_is_request_pending,
-        ssx3_ee::s08::f_002aaf40__generated,
-        a_stream_array_is_request_pending
-    );
+    v0_pair!(new_sa_is_request_pending, a_stream_array_is_request_pending);
 
     #[test]
     fn stream_array_is_request_pending_boundary() {
         run(
-            old_sa_is_request_pending,
             new_sa_is_request_pending,
             0x002a_af40,
             120,
@@ -1195,9 +1138,7 @@ mod tests {
     fn stream_array_is_request_done_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_af78,
-            old: ssx3_ee::s08::f_002aaf78__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 96,
             unwind_seeds: 24,
             fixture: request_fixture,
@@ -1211,9 +1152,7 @@ mod tests {
     fn stream_array_is_request_playing_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_afd0,
-            old: ssx3_ee::s08::f_002aafd0__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 96,
             unwind_seeds: 24,
             fixture: request_fixture,
@@ -1229,7 +1168,6 @@ mod tests {
     #[test]
     fn stream_array_clear_prebuffer_boundary() {
         run(
-            ssx3_ee::s08::f_002ab060__generated,
             a_stream_array_clear_prebuffer,
             0x002a_b060,
             120,
@@ -1243,7 +1181,6 @@ mod tests {
     #[test]
     fn stream_array_clear_prebuffer_handle_boundary() {
         run(
-            ssx3_ee::s08::f_002ab098__generated,
             a_stream_array_clear_prebuffer_handle,
             0x002a_b098,
             120,
@@ -1266,7 +1203,6 @@ mod tests {
     #[test]
     fn stream_array_set_stream_volume_boundary() {
         run(
-            ssx3_ee::s08::f_002ab0f0__generated,
             a_stream_array_set_stream_volume,
             0x002a_b0f0,
             120,
@@ -1284,25 +1220,14 @@ mod tests {
         );
     }
 
-    v0_pair!(
-        old_sa_set_stream_param,
-        new_sa_set_stream_param,
-        ssx3_ee::s08::f_002ab1c8__generated,
-        a_stream_array_set_stream_param
-    );
+    v0_pair!(new_sa_set_stream_param, a_stream_array_set_stream_param);
 
     #[test]
     fn stream_array_set_stream_param_boundary() {
-        run(
-            old_sa_set_stream_param,
-            new_sa_set_stream_param,
-            0x002a_b1c8,
-            120,
-            &|c, r, seed| {
-                setup_array(c, r, seed);
-                set_args(c, &[ARRAY, seed % 4, r.next_u32()]);
-            },
-        );
+        run(new_sa_set_stream_param, 0x002a_b1c8, 120, &|c, r, seed| {
+            setup_array(c, r, seed);
+            set_args(c, &[ARRAY, seed % 4, r.next_u32()]);
+        });
     }
 
     // --- SoundRequest_SetBankSample_2. ---------------------------------------------------------
@@ -1311,7 +1236,6 @@ mod tests {
     #[test]
     fn sound_request_set_bank_sample_2_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002abd38__generated,
             a_sound_request_set_bank_sample_2,
             120,
             &|c, seed| {
@@ -1335,7 +1259,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_pause_boundary() {
         run(
-            ssx3_ee::s08::f_002acac8__generated,
             a_bank_monitor_instance_pause,
             0x002a_cac8,
             80,
@@ -1373,47 +1296,41 @@ mod tests {
 
     #[test]
     fn stream_array_dtor_boundary() {
-        run(
-            ssx3_ee::s08::f_002aa648__generated,
-            a_stream_array_dtor,
-            0x002a_a648,
-            120,
-            &|c, r, seed| {
-                write_dtor_rodata(c);
-                fill(c, r, SA_SELF, 0x20);
-                fill(c, r, ROOT, 0x300);
-                fill(c, r, SUB, 0x40);
-                fill(c, r, TABLE, 0x40);
-                fill(c, r, STREAMS, 0x100);
-                c.bus.write32(SA_SELF, ROOT);
-                c.bus
-                    .write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
-                let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
-                c.bus.write32(SA_SELF.wrapping_add(SA_COUNT), count);
-                let table = if seed % 9 == 0 { 0 } else { TABLE };
-                c.bus.write32(SA_SELF.wrapping_add(SA_BUFFERS), table);
-                for i in 0..6u32 {
-                    let stream = if (seed + i) % 3 == 0 {
-                        0
-                    } else {
-                        STREAMS + 0x40 * (i % 4)
-                    };
-                    c.bus.write32(TABLE.wrapping_add(4 * i), stream);
-                }
-                let flags: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x1_0000_0000,
-                    5 => 0xffff_ffff_ffff_ffff,
-                    6 => 4,
-                    _ => 0,
+        run(a_stream_array_dtor, 0x002a_a648, 120, &|c, r, seed| {
+            write_dtor_rodata(c);
+            fill(c, r, SA_SELF, 0x20);
+            fill(c, r, ROOT, 0x300);
+            fill(c, r, SUB, 0x40);
+            fill(c, r, TABLE, 0x40);
+            fill(c, r, STREAMS, 0x100);
+            c.bus.write32(SA_SELF, ROOT);
+            c.bus
+                .write32(ROOT.wrapping_add(ROOT_SOUND_MANAGER_REF), SUB);
+            let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
+            c.bus.write32(SA_SELF.wrapping_add(SA_COUNT), count);
+            let table = if seed % 9 == 0 { 0 } else { TABLE };
+            c.bus.write32(SA_SELF.wrapping_add(SA_BUFFERS), table);
+            for i in 0..6u32 {
+                let stream = if (seed + i) % 3 == 0 {
+                    0
+                } else {
+                    STREAMS + 0x40 * (i % 4)
                 };
-                c.g[A0][0] = sx(SA_SELF);
-                c.g[A1][0] = flags;
-            },
-        );
+                c.bus.write32(TABLE.wrapping_add(4 * i), stream);
+            }
+            let flags: u64 = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x1_0000_0000,
+                5 => 0xffff_ffff_ffff_ffff,
+                6 => 4,
+                _ => 0,
+            };
+            c.g[A0][0] = sx(SA_SELF);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- SSXAudioSystem_BaseDtor. --------------------------------------------------------------
@@ -1423,7 +1340,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_base_dtor_boundary() {
         run(
-            ssx3_ee::s08::f_002ab478__generated,
             a_ssx_audio_system_base_dtor,
             0x002a_b478,
             100,

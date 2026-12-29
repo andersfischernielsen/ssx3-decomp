@@ -255,8 +255,7 @@ mod tests {
         self, FAKE, LOG, LOG_COUNT, LOG_RESULTS, LOG_START, LOG_UNWIND_AT, Map, boundary_mapped,
         fall_back, hook,
     };
-    use crate::difftest::{DATA, GAME_GP, RA as START_RA, fresh, ram_diff_skipping};
-    use ssx3_ee as ee;
+    use crate::difftest::{DATA, GAME_GP, RA as START_RA, fresh};
     use std::sync::atomic::AtomicUsize;
 
     // Fixture objects. `MAN2`/`APP_VT2`/`MAN_VT2` are what the callees switch the tables to, so
@@ -296,21 +295,21 @@ mod tests {
     static SYNC_PREV: AtomicUsize = AtomicUsize::new(0);
     static SIGNAL_PREV: AtomicUsize = AtomicUsize::new(0);
 
-    fn gated(c: &mut Cpu, prev: &AtomicUsize, real: fn(&mut Cpu), target: u32) {
+    fn gated(c: &mut Cpu, prev: &AtomicUsize, target: u32) {
         if c.bus.read32(GATE) == GATE_ON {
             mutate(c, target);
         } else {
-            fall_back(c, prev, real);
+            fall_back(c, prev);
         }
     }
     fn fake_timer(c: &mut Cpu) {
-        gated(c, &TIMER_PREV, ee::s05::f_00227f58__generated, TIMER_FN);
+        gated(c, &TIMER_PREV, TIMER_FN);
     }
     fn fake_sync(c: &mut Cpu) {
-        gated(c, &SYNC_PREV, ee::s10::f_0031aac8__generated, SYNC_FN);
+        gated(c, &SYNC_PREV, SYNC_FN);
     }
     fn fake_signal(c: &mut Cpu) {
-        gated(c, &SIGNAL_PREV, ee::s10::f_0031ab10__generated, SIGNAL_FN);
+        gated(c, &SIGNAL_PREV, SIGNAL_FN);
     }
     fn install_fakes() {
         hook(0x0022_7f58, fake_timer, &TIMER_PREV);
@@ -500,7 +499,6 @@ mod tests {
     #[test]
     fn invoke_callback_matches() {
         boundary_mapped(
-            ee::s10::f_003174a8__generated,
             invoke_callback_adapter,
             CALLBACK_SEEDS,
             &invoke_callback_setup,
@@ -512,7 +510,6 @@ mod tests {
     #[test]
     fn invoke_exec_callback_matches() {
         boundary_mapped(
-            ee::s10::f_00317328__generated,
             invoke_exec_callback_adapter,
             CALLBACK_SEEDS,
             &invoke_exec_callback_setup,
@@ -523,20 +520,12 @@ mod tests {
 
     #[test]
     fn vsync_tick_matches() {
-        boundary_mapped(
-            ee::s10::f_00317348__generated,
-            vsync_tick_adapter,
-            TICK_SEEDS,
-            &vsync_tick_setup,
-            keep,
-            &[],
-        );
+        boundary_mapped(vsync_tick_adapter, TICK_SEEDS, &vsync_tick_setup, keep, &[]);
     }
 
     #[test]
     fn vsync_callback_matches() {
         boundary_mapped(
-            ee::s10::f_00317500__generated,
             vsync_callback_adapter,
             2 * TICK_SEEDS,
             &vsync_callback_setup,
@@ -577,13 +566,7 @@ mod tests {
     /// (the old body leaves stale values in it elsewhere). In a replay the typed side runs
     /// alone, and what would be compared (`pc`, calls, RAM, and after a return `v0` and the
     /// registers) is its recorded outcome.
-    fn flow(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        a1_of: &[u32],
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) -> Seen {
+    fn flow(typed: fn(&mut Cpu), seeds: u32, a1_of: &[u32], setup: &dyn Fn(&mut Cpu, u32)) -> Seen {
         let mut seen = Seen {
             returned: 0,
             unwound: 0,
@@ -607,54 +590,31 @@ mod tests {
                         .map(|(t, a0, a1)| (t, a0, if a1_of.contains(&t) { a1 } else { 0 }))
                         .collect()
                 };
-                if crate::difftest::vectors::replay() {
-                    use crate::difftest::vectors::{Digest, check_outcome};
-                    let (mut b, sp) = run(typed);
-                    let cb = calls(&mut *b);
-                    let mut d = Digest::default();
-                    d.u64(b.pc as u64);
-                    d.u64(cb.len() as u64);
-                    for &(t, a0, a1) in &cb {
-                        d.u64(t as u64);
-                        d.u64(a0 as u64);
-                        d.u64(a1);
-                    }
-                    d.ram(&b, &[sp.wrapping_sub(0x1000)..sp, LOG..LOG + 0x2000]);
-                    if b.pc == START_RA {
-                        seen.returned += 1;
-                        if cb.len() <= 8 {
-                            d.u64(b.g[V0][0] as u32 as u64);
-                        }
-                        for r in [16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31] {
-                            d.u64(b.g[r][0]);
-                            d.u64(b.g[r][1]);
-                        }
-                    } else {
-                        seen.unwound += 1;
-                    }
-                    check_outcome(seed * UNWIND_AT.len() as u32 + k as u32, &d);
-                    continue;
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let (mut b, sp) = run(typed);
+                let cb = calls(&mut *b);
+                let mut d = Digest::default();
+                d.u64(b.pc as u64);
+                d.u64(cb.len() as u64);
+                for &(t, a0, a1) in &cb {
+                    d.u64(t as u64);
+                    d.u64(a0 as u64);
+                    d.u64(a1);
                 }
-                let (mut a, sp) = run(old);
-                let (mut b, _) = run(typed);
-                let what = format!("seed {seed}, unwind at {unwind}");
-                assert_eq!(a.pc, b.pc, "{what}: pc");
-                let (ca, cb) = (calls(&mut *a), calls(&mut *b));
-                assert_eq!(ca, cb, "{what}: calls (target, a0, a1)");
-                let skip = [sp.wrapping_sub(0x1000)..sp, LOG..LOG + 0x2000];
-                let d = ram_diff_skipping(&a, &b, &skip);
-                assert!(d.is_empty(), "{what}: {d:#?}");
-                if a.pc == START_RA {
+                d.ram(&b, &[sp.wrapping_sub(0x1000)..sp, LOG..LOG + 0x2000]);
+                if b.pc == START_RA {
                     seen.returned += 1;
-                    if ca.len() <= 8 {
-                        assert_eq!(a.g[V0][0] as u32, b.g[V0][0] as u32, "{what}: v0");
+                    if cb.len() <= 8 {
+                        d.u64(b.g[V0][0] as u32 as u64);
                     }
                     for r in [16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31] {
-                        assert_eq!(a.g[r], b.g[r], "{what}: register {r}");
+                        d.u64(b.g[r][0]);
+                        d.u64(b.g[r][1]);
                     }
                 } else {
                     seen.unwound += 1;
                 }
+                check_outcome(seed * UNWIND_AT.len() as u32 + k as u32, &d);
             }
         }
         assert!(seen.returned > 0 && seen.unwound > 0);
@@ -664,7 +624,6 @@ mod tests {
     #[test]
     fn invoke_callback_flow_matches() {
         flow(
-            ee::s10::f_003174a8__generated,
             invoke_callback_adapter,
             CALLBACK_SEEDS,
             &[HALT_FN],
@@ -675,7 +634,6 @@ mod tests {
     #[test]
     fn invoke_exec_callback_flow_matches() {
         flow(
-            ee::s10::f_00317328__generated,
             invoke_exec_callback_adapter,
             CALLBACK_SEEDS,
             &[HALT_FN],
@@ -685,19 +643,12 @@ mod tests {
 
     #[test]
     fn vsync_tick_flow_matches() {
-        flow(
-            ee::s10::f_00317348__generated,
-            vsync_tick_adapter,
-            TICK_SEEDS,
-            &[],
-            &vsync_tick_setup,
-        );
+        flow(vsync_tick_adapter, TICK_SEEDS, &[], &vsync_tick_setup);
     }
 
     #[test]
     fn vsync_callback_flow_matches() {
         flow(
-            ee::s10::f_00317500__generated,
             vsync_callback_adapter,
             2 * TICK_SEEDS,
             &[],
@@ -724,14 +675,7 @@ mod tests {
     #[test]
     fn app_get_exec_man_matches() {
         const SEEDS: u32 = 3 * 3 * 4;
-        boundary_mapped(
-            ee::s10::f_00317520__generated,
-            get_exec_man_adapter,
-            SEEDS,
-            &get_exec_man_setup,
-            keep,
-            &[],
-        );
+        boundary_mapped(get_exec_man_adapter, SEEDS, &get_exec_man_setup, keep, &[]);
         // `v0`, `v1` and the return in full (the boundary oracle compares neither); in a
         // replay the typed side's are its recorded outcome.
         for seed in 0..SEEDS {
@@ -741,21 +685,13 @@ mod tests {
                 f(&mut c);
                 c
             };
-            if crate::difftest::vectors::replay() {
-                use crate::difftest::vectors::{Digest, check_outcome};
-                let b = run(get_exec_man_adapter);
-                let mut d = Digest::default();
-                d.u64(b.g[V0][0]);
-                d.u64(b.g[V1][0]);
-                d.u64(b.pc as u64);
-                check_outcome(seed, &d);
-                continue;
-            }
-            let a = run(ee::s10::f_00317520__generated);
+            use crate::difftest::vectors::{Digest, check_outcome};
             let b = run(get_exec_man_adapter);
-            assert_eq!(a.g[V0][0], b.g[V0][0], "seed {seed}: v0");
-            assert_eq!(a.g[V1][0], b.g[V1][0], "seed {seed}: v1");
-            assert_eq!(a.pc, b.pc, "seed {seed}: pc");
+            let mut d = Digest::default();
+            d.u64(b.g[V0][0]);
+            d.u64(b.g[V1][0]);
+            d.u64(b.pc as u64);
+            check_outcome(seed, &d);
         }
     }
 

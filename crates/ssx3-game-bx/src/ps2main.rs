@@ -705,7 +705,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `ps2main`).
@@ -794,7 +793,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -956,36 +955,25 @@ mod tests {
 
     #[test]
     fn mat4_adjoint_boundary() {
-        fakes::boundary(
-            ssx3_ee::s10::f_0031b310__generated,
-            a_mat4_adjoint,
-            96,
-            &|c, seed| {
-                c.pc = 0x0031_b310;
-                let mut r = Rng(0x31b3_10 ^ seed as u64);
-                let _ = fakes::machine(c, seed, 0x0031_b310, 0);
-                for i in 0..16u32 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(4.0)
-                    };
-                    put32(c, MAT + 4 * i, v);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | MAT as u64;
-            },
-        );
+        fakes::boundary(a_mat4_adjoint, 96, &|c, seed| {
+            c.pc = 0x0031_b310;
+            let mut r = Rng(0x31b3_10 ^ seed as u64);
+            let _ = fakes::machine(c, seed, 0x0031_b310, 0);
+            for i in 0..16u32 {
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(4.0)
+                };
+                put32(c, MAT + 4 * i, v);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | MAT as u64;
+        });
     }
 
     // --- Mat4_Determinant. ---------------------------------------------------------------------
     // Straight line: input matrix words random/edge floats, pointer high bits ignored; the four
     // Math_Det3x3 calls and the signed 4x4 determinant returned in f0 are compared.
-
-    fn old_mat4_determinant(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031b178__generated(c);
-        let v = c.f[0];
-        put32(c, RESULT, v);
-    }
 
     fn new_mat4_determinant(c: &mut Cpu) {
         a_mat4_determinant(c);
@@ -995,25 +983,20 @@ mod tests {
 
     #[test]
     fn mat4_determinant_boundary() {
-        fakes::boundary(
-            old_mat4_determinant,
-            new_mat4_determinant,
-            120,
-            &|c, seed| {
-                c.pc = 0x0031_b178;
-                let mut r = Rng(0x31b1_7800 ^ seed as u64);
-                let _ = fakes::machine(c, seed, 0x0031_b178, 0);
-                for i in 0..16u32 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(4.0)
-                    };
-                    put32(c, MAT + 4 * i, v);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | MAT as u64;
-            },
-        );
+        fakes::boundary(new_mat4_determinant, 120, &|c, seed| {
+            c.pc = 0x0031_b178;
+            let mut r = Rng(0x31b1_7800 ^ seed as u64);
+            let _ = fakes::machine(c, seed, 0x0031_b178, 0);
+            for i in 0..16u32 {
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(4.0)
+                };
+                put32(c, MAT + 4 * i, v);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | MAT as u64;
+        });
     }
 
     // --- ssx_SystemInit. -----------------------------------------------------------------------
@@ -1024,7 +1007,6 @@ mod tests {
     #[test]
     fn ssx_system_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_0031adb0__generated,
             a_ssx_system_init,
             64,
             &|c, seed| {
@@ -1079,24 +1061,9 @@ mod tests {
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = full64(&mut r);
         };
-        fakes::boundary_mapped(
-            ssx3_ee::s10::f_0031af80__generated,
-            a_ssx_main,
-            64,
-            &setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_ssx_main, 64, &setup, fakes::kernel_map, &[]);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            ssx3_ee::s10::f_0031af80__generated,
-            a_ssx_main,
-            60,
-            5,
-            &setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(a_ssx_main, 60, 5, &setup, fakes::kernel_map, &[]);
     }
 
     // --- ssx_LoadExecPS2. ----------------------------------------------------------------------
@@ -1107,7 +1074,6 @@ mod tests {
     #[test]
     fn ssx_load_exec_ps2_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_0031b008__generated,
             a_ssx_load_exec_ps2,
             64,
             &|c, seed| {
@@ -1152,7 +1118,6 @@ mod tests {
     #[test]
     fn quat_rotate_towards_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_0031b9b0__generated,
             a_quat_rotate_towards,
             96,
             &|c, seed| {
@@ -1210,12 +1175,6 @@ mod tests {
     // boundary values, whole dst returned in v0 (with high garbage in the returned pointer).
     // Math_Asin/Math_Sin run for real with ELF constants; dst aliases a/b on some seeds.
 
-    fn old_quat_slerp(c: &mut Cpu) {
-        ssx3_ee::s10::f_0031bcb0__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-    }
-
     fn new_quat_slerp(c: &mut Cpu) {
         a_quat_slerp(c);
         let v = c.g[V0][0];
@@ -1243,12 +1202,12 @@ mod tests {
 
     #[test]
     fn quat_slerp_boundary() {
-        fakes::boundary(old_quat_slerp, new_quat_slerp, 96, &slerp_fixture);
+        fakes::boundary(new_quat_slerp, 96, &slerp_fixture);
     }
 
     #[test]
     fn quat_slerp_value_boundary() {
-        fakes::boundary(old_quat_slerp, core_quat_slerp, 96, &slerp_fixture);
+        fakes::boundary(core_quat_slerp, 96, &slerp_fixture);
     }
 
     fn slerp_fixture(c: &mut Cpu, seed: u32) {

@@ -641,7 +641,6 @@ mod tests {
     const RIDER_LISTENER: u32 = 0x870;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -725,7 +724,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -887,11 +886,7 @@ mod tests {
 
     fn fake_get_channel_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_channel_volume),
-                ssx3_ee::s07::f_00287920__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_channel_volume));
         }
         let this = c.g[A0][0] as u32;
         let channel = c.g[A1][0] as u32;
@@ -1031,47 +1026,42 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_start_board_edge_loop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00292508__generated,
-            a_ssx_audio_system_start_board_edge_loop,
-            144,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0029_2508);
-                let count = (r.next_u32() % 3) as u32;
-                setup_common(c, &mut r, count);
-                zero_words(c, RIDER, 0x900 / 4);
-                put32(c, RIDER + RIDER_LISTENER, r.next_u32() % 4);
-                put64(c, CFG_SURFACE_BANK, (r.next_u32() & 0xffff) as u64);
-                put64(c, CFG_LISTENER, (r.next_u32() % 4) as u64);
-                put64(c, CFG_PLAY, r.next_u32() as u64);
-                let case = seed % 12;
-                let (human, local, mode, replay): (u32, u32, u8, u64) = match case {
-                    0 => (0, 1, 2, 0),
-                    1 => (1, 0, 2, 0),
-                    2 => (1, 1, 1, 0),
-                    3 => (1, 1, 2, 0),
-                    4 => (1, 1, 2, 1),
-                    5 => (1, 1, 2, 0x1_0000_0000),
-                    6 => (0x8000_0000, 1, 2, 0),
-                    7 => (1, 0x8000_0000, 1, 0),
-                    8 => (1, 1, 0xfe, 0),
-                    9 => (1, 1, 2, 0xffff_ffff_ffff_ffff),
-                    10 => (1, 1, 0, 0),
-                    _ => (1, 1, 2, 0),
-                };
-                c.bus.write8(MODE_ADDR, mode);
-                put64(c, CFG_REPLAY, replay);
-                put32(c, RIDER + RIDER_HUMAN, human);
-                put32(c, RIDER + RIDER_LOCAL, local);
-                fill(c, &mut r, RIDER + RIDER_SOUND_POS, 4);
-                let surface = (seed as u32) % 6;
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(RIDER);
-                c.g[A2][0] = sx(surface);
-                c.g[A3][0] = 0;
-                adopt_vbases(c, seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_start_board_edge_loop, 144, &|c, seed| {
+            let mut r = base(c, seed, 0x0029_2508);
+            let count = (r.next_u32() % 3) as u32;
+            setup_common(c, &mut r, count);
+            zero_words(c, RIDER, 0x900 / 4);
+            put32(c, RIDER + RIDER_LISTENER, r.next_u32() % 4);
+            put64(c, CFG_SURFACE_BANK, (r.next_u32() & 0xffff) as u64);
+            put64(c, CFG_LISTENER, (r.next_u32() % 4) as u64);
+            put64(c, CFG_PLAY, r.next_u32() as u64);
+            let case = seed % 12;
+            let (human, local, mode, replay): (u32, u32, u8, u64) = match case {
+                0 => (0, 1, 2, 0),
+                1 => (1, 0, 2, 0),
+                2 => (1, 1, 1, 0),
+                3 => (1, 1, 2, 0),
+                4 => (1, 1, 2, 1),
+                5 => (1, 1, 2, 0x1_0000_0000),
+                6 => (0x8000_0000, 1, 2, 0),
+                7 => (1, 0x8000_0000, 1, 0),
+                8 => (1, 1, 0xfe, 0),
+                9 => (1, 1, 2, 0xffff_ffff_ffff_ffff),
+                10 => (1, 1, 0, 0),
+                _ => (1, 1, 2, 0),
+            };
+            c.bus.write8(MODE_ADDR, mode);
+            put64(c, CFG_REPLAY, replay);
+            put32(c, RIDER + RIDER_HUMAN, human);
+            put32(c, RIDER + RIDER_LOCAL, local);
+            fill(c, &mut r, RIDER + RIDER_SOUND_POS, 4);
+            let surface = (seed as u32) % 6;
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = sx(RIDER);
+            c.g[A2][0] = sx(surface);
+            c.g[A3][0] = 0;
+            adopt_vbases(c, seed);
+        });
     }
 
     // --- SSXAudioSystem_StartObjectLoop --------------------------------------------------------
@@ -1083,132 +1073,125 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_start_object_loop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00297950__generated,
-            a_ssx_audio_system_start_object_loop,
-            240,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0029_7950);
-                let count = (r.next_u32() % 3) as u32;
-                setup_common(c, &mut r, count);
-                // Object, node, vtable and positions.
-                zero_words(c, OBJ, 0x200 / 4);
-                zero_words(c, NODE, 0x200 / 4);
-                zero_words(c, VT, 0x200 / 4);
-                fill(c, &mut r, OBJ + OBJ_POSITION, 4);
-                fill(c, &mut r, POS_A, 4);
-                fill(c, &mut r, POS_B, 4);
-                let delta = ((r.next_u32() % 9) as i16) - 4;
-                put16(c, VT + VT_TRANSFORM, delta as u16);
-                put32(c, VT + VT_TRANSFORM + 4, VT_TRANSFORM_FN);
-                put16(c, VT + VT_HAS_BONE, (delta ^ 8) as u16);
-                put32(c, VT + VT_HAS_BONE + 4, VT_HAS_BONE_FN);
-                put16(c, VT + VT_BONE_TRANSFORM, (delta ^ 0x10) as u16);
-                put32(c, VT + VT_BONE_TRANSFORM + 4, VT_BONE_TRANSFORM_FN);
-                put32(c, OBJ + OBJ_NODE, NODE);
-                put32(c, NODE + NODE_VTABLE, VT);
+        fakes::boundary(a_ssx_audio_system_start_object_loop, 240, &|c, seed| {
+            let mut r = base(c, seed, 0x0029_7950);
+            let count = (r.next_u32() % 3) as u32;
+            setup_common(c, &mut r, count);
+            // Object, node, vtable and positions.
+            zero_words(c, OBJ, 0x200 / 4);
+            zero_words(c, NODE, 0x200 / 4);
+            zero_words(c, VT, 0x200 / 4);
+            fill(c, &mut r, OBJ + OBJ_POSITION, 4);
+            fill(c, &mut r, POS_A, 4);
+            fill(c, &mut r, POS_B, 4);
+            let delta = ((r.next_u32() % 9) as i16) - 4;
+            put16(c, VT + VT_TRANSFORM, delta as u16);
+            put32(c, VT + VT_TRANSFORM + 4, VT_TRANSFORM_FN);
+            put16(c, VT + VT_HAS_BONE, (delta ^ 8) as u16);
+            put32(c, VT + VT_HAS_BONE + 4, VT_HAS_BONE_FN);
+            put16(c, VT + VT_BONE_TRANSFORM, (delta ^ 0x10) as u16);
+            put32(c, VT + VT_BONE_TRANSFORM + 4, VT_BONE_TRANSFORM_FN);
+            put32(c, OBJ + OBJ_NODE, NODE);
+            put32(c, NODE + NODE_VTABLE, VT);
 
-                let case = seed % 24;
-                let sound: u64 = match case {
-                    0 => 0,
-                    1 | 2 | 3 | 19 | 21 => 0x66,
-                    4 | 5 | 6 | 23 => 5,
-                    7 => 99,
-                    8 => 100,
-                    9 => 149,
-                    10 => 150,
-                    11 => 199,
-                    12 => 200,
-                    13 => 250,
-                    14 => (-3i64) as u64,
-                    15 | 16 | 17 | 18 => 201,
-                    20 => 42,
-                    22 => 0x1_0000_0000,
-                    _ => 5,
-                };
-                let bone: u64 = match case {
-                    3 | 7 | 10 | 13 | 15 | 18 | 19 | 20 | 21 | 22 => u64::MAX,
-                    8 => 0,
-                    9 => 1,
-                    11 => 2,
-                    12 => 3,
-                    14 => (-2i64) as u64,
-                    16 => 0,
-                    17 => 1,
-                    23 => 0x1_0000_0001,
-                    _ => u64::MAX,
-                };
-                let has_bone =
-                    matches!(case, 8 | 11 | 14 | 16 | 23) && !matches!(case, 9 | 12 | 17);
-                put64(c, CFG_HAS_BONE, has_bone as u64);
-                let (record, gate_nonneg, node_null, slot_mode): (u32, bool, bool, u32) = match case
-                {
-                    1 => (0, false, false, 0),
-                    2 => (1, true, false, 0),
-                    3 => (1, false, false, 0),
-                    4 => (0, true, false, 0),
-                    5 => (0, false, true, 0),
-                    6 => (0, false, false, 1),       // full
-                    10 | 18 => (0, false, false, 2), // stop existing
-                    13 => (0, false, false, 3),      // free later
-                    15 | 17 => (8, false, false, 0),
-                    16 => (3, false, false, 0),
-                    19 => (1, false, false, 1), // full
-                    21 => (0x100, false, false, 0),
-                    _ => (0, false, false, 0),
-                };
-                put32(c, TRACK_RECORD, record);
-                let gate = if gate_nonneg {
-                    if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() & 0x7fff_ffff
-                    }
+            let case = seed % 24;
+            let sound: u64 = match case {
+                0 => 0,
+                1 | 2 | 3 | 19 | 21 => 0x66,
+                4 | 5 | 6 | 23 => 5,
+                7 => 99,
+                8 => 100,
+                9 => 149,
+                10 => 150,
+                11 => 199,
+                12 => 200,
+                13 => 250,
+                14 => (-3i64) as u64,
+                15 | 16 | 17 | 18 => 201,
+                20 => 42,
+                22 => 0x1_0000_0000,
+                _ => 5,
+            };
+            let bone: u64 = match case {
+                3 | 7 | 10 | 13 | 15 | 18 | 19 | 20 | 21 | 22 => u64::MAX,
+                8 => 0,
+                9 => 1,
+                11 => 2,
+                12 => 3,
+                14 => (-2i64) as u64,
+                16 => 0,
+                17 => 1,
+                23 => 0x1_0000_0001,
+                _ => u64::MAX,
+            };
+            let has_bone = matches!(case, 8 | 11 | 14 | 16 | 23) && !matches!(case, 9 | 12 | 17);
+            put64(c, CFG_HAS_BONE, has_bone as u64);
+            let (record, gate_nonneg, node_null, slot_mode): (u32, bool, bool, u32) = match case {
+                1 => (0, false, false, 0),
+                2 => (1, true, false, 0),
+                3 => (1, false, false, 0),
+                4 => (0, true, false, 0),
+                5 => (0, false, true, 0),
+                6 => (0, false, false, 1),       // full
+                10 | 18 => (0, false, false, 2), // stop existing
+                13 => (0, false, false, 3),      // free later
+                15 | 17 => (8, false, false, 0),
+                16 => (3, false, false, 0),
+                19 => (1, false, false, 1), // full
+                21 => (0x100, false, false, 0),
+                _ => (0, false, false, 0),
+            };
+            put32(c, TRACK_RECORD, record);
+            let gate = if gate_nonneg {
+                if r.next_u32() % 2 == 0 {
+                    0
                 } else {
-                    0x8000_0000 | (r.next_u32() & 0x7fff_ffff)
-                };
-                put32(c, SYS + SYS_LOOP_GATE, gate);
-                put32(c, OBJ + OBJ_NODE, if node_null { 0 } else { NODE });
+                    r.next_u32() & 0x7fff_ffff
+                }
+            } else {
+                0x8000_0000 | (r.next_u32() & 0x7fff_ffff)
+            };
+            put32(c, SYS + SYS_LOOP_GATE, gate);
+            put32(c, OBJ + OBJ_NODE, if node_null { 0 } else { NODE });
 
-                // Slots.
-                match slot_mode {
-                    1 => {
-                        // All 30 active, never matching this object+sound.
-                        for i in 0..30u32 {
-                            let object = if i % 3 == 0 { OBJ + 0x100 } else { OBJ };
-                            set_slot(c, i, 1, object, 0x7777, r.next_u32() % 0x100);
-                        }
+            // Slots.
+            match slot_mode {
+                1 => {
+                    // All 30 active, never matching this object+sound.
+                    for i in 0..30u32 {
+                        let object = if i % 3 == 0 { OBJ + 0x100 } else { OBJ };
+                        set_slot(c, i, 1, object, 0x7777, r.next_u32() % 0x100);
                     }
-                    2 => {
-                        // Slot 2 already plays this object+sound (stop it); slot 1 matches the
-                        // object but not the sound.
-                        set_slot(c, 0, 1, OBJ + 0x200, 0x1234, r.next_u32() % 0x100);
-                        set_slot(c, 1, 1, OBJ, 0x5678, r.next_u32() % 0x100);
-                        set_slot(c, 2, 1, OBJ, sound as u32, r.next_u32() % 0x100);
-                    }
-                    3 => {
-                        // Slots 0 and 1 busy, slot 2 free.
-                        set_slot(c, 0, 1, OBJ + 0x200, 0x1234, r.next_u32() % 0x100);
-                        set_slot(c, 1, 1, OBJ, 0x5678, r.next_u32() % 0x100);
-                    }
-                    _ => {
-                        // Slot 0 free; a few other active non-matching slots exercise the scan.
-                        for i in 1..30u32 {
-                            if r.next_u32() % 5 == 0 {
-                                let object = if i % 2 == 0 { OBJ } else { OBJ + 0x100 };
-                                let snd = if object == OBJ { 0x7777 } else { 0x1234 };
-                                set_slot(c, i, 1, object, snd, r.next_u32() % 0x100);
-                            }
+                }
+                2 => {
+                    // Slot 2 already plays this object+sound (stop it); slot 1 matches the
+                    // object but not the sound.
+                    set_slot(c, 0, 1, OBJ + 0x200, 0x1234, r.next_u32() % 0x100);
+                    set_slot(c, 1, 1, OBJ, 0x5678, r.next_u32() % 0x100);
+                    set_slot(c, 2, 1, OBJ, sound as u32, r.next_u32() % 0x100);
+                }
+                3 => {
+                    // Slots 0 and 1 busy, slot 2 free.
+                    set_slot(c, 0, 1, OBJ + 0x200, 0x1234, r.next_u32() % 0x100);
+                    set_slot(c, 1, 1, OBJ, 0x5678, r.next_u32() % 0x100);
+                }
+                _ => {
+                    // Slot 0 free; a few other active non-matching slots exercise the scan.
+                    for i in 1..30u32 {
+                        if r.next_u32() % 5 == 0 {
+                            let object = if i % 2 == 0 { OBJ } else { OBJ + 0x100 };
+                            let snd = if object == OBJ { 0x7777 } else { 0x1234 };
+                            set_slot(c, i, 1, object, snd, r.next_u32() % 0x100);
                         }
                     }
                 }
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(OBJ);
-                c.g[A2][0] = sound;
-                c.g[A3][0] = bone;
-                adopt_vbases(c, seed);
-            },
-        );
+            }
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = sx(OBJ);
+            c.g[A2][0] = sound;
+            c.g[A3][0] = bone;
+            adopt_vbases(c, seed);
+        });
     }
 
     // --- SSXAudioSystem_IsSpeechVolumeOn -------------------------------------------------------
@@ -1217,15 +1200,11 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_speech_volume_on_boundary() {
-        fn old_is_speech(c: &mut Cpu) {
-            ssx3_ee::s08::f_0029f0a0__generated(c);
-            put32(c, RESULT, c.g[V0][0] as u32);
-        }
         fn new_is_speech(c: &mut Cpu) {
             a_ssx_audio_system_is_speech_volume_on(c);
             put32(c, RESULT, c.g[V0][0] as u32);
         }
-        fakes::boundary(old_is_speech, new_is_speech, 120, &|c, seed| {
+        fakes::boundary(new_is_speech, 120, &|c, seed| {
             let mut r = base(c, seed, 0x0029_f0a0);
             let volume = match seed % 6 {
                 0 => 0,

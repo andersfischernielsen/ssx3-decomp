@@ -315,7 +315,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -370,11 +369,7 @@ mod tests {
 
     fn fake_is_hull_resident(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_hull_resident),
-                ssx3_ee::s13::f_003a8618__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_hull_resident));
         }
         let id = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG + CFG_RESIDENT);
@@ -384,7 +379,7 @@ mod tests {
 
     fn fake_logf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_logf), ssx3_ee::s15::f_0040da10__generated);
+            return fall_back(c, prev_cell(fake_logf));
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_LOG_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -392,7 +387,7 @@ mod tests {
 
     fn fake_expf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expf), ssx3_ee::s15::f_0040d758__generated);
+            return fall_back(c, prev_cell(fake_expf));
         }
         c.f[0] = c.f[12] ^ c.bus.read32(CFG + CFG_EXP_XOR);
         c.pc = c.g[RA][0] as u32;
@@ -425,10 +420,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -436,12 +428,7 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.f[0];
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.f[0];
@@ -451,13 +438,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -475,12 +456,7 @@ mod tests {
     // non-negative; both children recursed. Whole incoming world/box/ok lanes (and signed child
     // pointers) are forwarded; the recursive call executes the generated body on both sides.
 
-    pair_void!(
-        old_check_node_box,
-        new_check_node_box,
-        ssx3_ee::s13::f_003a9bb8__generated,
-        a_cworld_cache_streamer_check_node_box
-    );
+    pair_void!(new_check_node_box, a_cworld_cache_streamer_check_node_box);
 
     fn init_box(c: &mut Cpu, at: u32) {
         for i in 0..3u32 {
@@ -593,7 +569,7 @@ mod tests {
 
     #[test]
     fn cworld_cache_streamer_check_node_box_boundary() {
-        fakes::boundary(old_check_node_box, new_check_node_box, 64, &|c, seed| {
+        fakes::boundary(new_check_node_box, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_9bb8);
             setup_check_node_box(c, seed, &mut r);
         });
@@ -605,16 +581,11 @@ mod tests {
     // 0x7f, 0xff (-1) (returning the word read from gp-0x23b0). Inputs include edge floats,
     // zero and negative divisors; the gp constants vary too.
 
-    pair_f0!(
-        old_calc_percent,
-        new_calc_percent,
-        ssx3_ee::s13::f_003aace0__generated,
-        a_cps2_chunk_resolve_calc_percent
-    );
+    pair_f0!(new_calc_percent, a_cps2_chunk_resolve_calc_percent);
 
     #[test]
     fn cps2_chunk_resolve_calc_percent_boundary() {
-        fakes::boundary(old_calc_percent, new_calc_percent, 72, &|c, seed| {
+        fakes::boundary(new_calc_percent, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ace0);
             const KINDS: [u8; 12] = [0, 1, 2, 3, 4, 0xff, 0x80, 0x7f, 3, 1, 3, 2];
             let a = match (seed / 12) % 4 {
@@ -669,17 +640,11 @@ mod tests {
     // One path: returns to `ra` and leaves every register (v0 included) untouched. No guest
     // calls (boundary_mapped).
 
-    pair_result!(
-        old_dtor_stub,
-        new_dtor_stub,
-        ssx3_ee::s13::f_003aae60__generated,
-        a_cps2_chunk_resolve_dtor_stub
-    );
+    pair_result!(new_dtor_stub, a_cps2_chunk_resolve_dtor_stub);
 
     #[test]
     fn cps2_chunk_resolve_dtor_stub_boundary() {
         fakes::boundary_mapped(
-            old_dtor_stub,
             new_dtor_stub,
             32,
             &|c, seed| {

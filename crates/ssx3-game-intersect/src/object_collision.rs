@@ -830,7 +830,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || (c.bus.read32(ENABLED) >> $id) & 1 == 0 {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     behave(c, $id)
                 }
@@ -1014,14 +1014,8 @@ mod tests {
     }
 
     // A scrambled machine at `entry`, no fake unwinding unless the fixture arms one, then `fix`.
-    fn run(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1037,26 +1031,19 @@ mod tests {
 
     // --- Floating_v26 (`hasAnimMats`). -----------------------------------------------------------
 
-    wrapped!(old_has_anim_mats, ssx3_ee::s12::f_003617b0__generated);
     wrapped!(typed_has_anim_mats, a_floating_has_anim_mats);
 
     // The only path: a leaf that answers the whole `v0 = 1` and reads nothing (`a0` a whole
     // random word, as a call site's `this`).
     #[test]
     fn floating_has_anim_mats_boundary() {
-        run(
-            0x0036_17b0,
-            old_has_anim_mats,
-            typed_has_anim_mats,
-            &|c, r, _| {
-                c.g[A0][0] = word64(r);
-            },
-        );
+        run(0x0036_17b0, typed_has_anim_mats, &|c, r, _| {
+            c.g[A0][0] = word64(r);
+        });
     }
 
     // --- ModObj_v38 (`hasIntersect`). ------------------------------------------------------------
 
-    wrapped!(old_has_intersect, ssx3_ee::s11::f_00356a28__generated);
     wrapped!(typed_has_intersect, a_mod_obj_has_intersect);
 
     // Branches: no modifier block (0, nothing called); a block without a root transform (0);
@@ -1068,23 +1055,17 @@ mod tests {
     // unwinds and the body must stop. `a0` has a random upper half on one seed in four.
     #[test]
     fn mod_obj_has_intersect_boundary() {
-        run(
-            0x0035_6a28,
-            old_has_intersect,
-            typed_has_intersect,
-            &|c, r, seed| {
-                let (node, _) = move_nodes(c, r, seed);
-                script(c, r, ID_SLOT20);
-                arm_random(c, r, &[ID_SLOT20], &[]);
-                c.g[A0][0] = junk(r, node);
-                c.g[A1][0] = word64(r);
-            },
-        );
+        run(0x0035_6a28, typed_has_intersect, &|c, r, seed| {
+            let (node, _) = move_nodes(c, r, seed);
+            script(c, r, ID_SLOT20);
+            arm_random(c, r, &[ID_SLOT20], &[]);
+            c.g[A0][0] = junk(r, node);
+            c.g[A1][0] = word64(r);
+        });
     }
 
     // --- ModObj_v25 (`getRootTransform1`). -------------------------------------------------------
 
-    wrapped!(old_root_transform, ssx3_ee::s11::f_00356128__generated);
     wrapped!(typed_root_transform, a_mod_obj_get_root_transform1);
 
     // Branches: no modifier object (no block, or no root transform): the instance pointer plus
@@ -1100,31 +1081,25 @@ mod tests {
     // `a1` is a whole random word.
     #[test]
     fn mod_obj_get_root_transform1_boundary() {
-        run(
-            0x0035_6128,
-            old_root_transform,
-            typed_root_transform,
-            &|c, r, seed| {
-                let (node, object) = move_nodes(c, r, seed);
-                for id in [ID_SLOT19, ID_SLOT18] {
-                    script(c, r, id);
-                }
-                arm_random(c, r, &[ID_SLOT19, ID_SLOT18], &[]);
-                if object != 0 && r.next_u32() % 2 == 0 {
-                    mutate(c, ID_SLOT19, object + OBJECT_VTABLE, MVT[1]);
-                }
-                if object != 0 && r.next_u32() % 2 == 0 {
-                    scramble(c, r, ID_SLOT19);
-                }
-                c.g[A0][0] = junk(r, node);
-                c.g[A1][0] = word64(r);
-            },
-        );
+        run(0x0035_6128, typed_root_transform, &|c, r, seed| {
+            let (node, object) = move_nodes(c, r, seed);
+            for id in [ID_SLOT19, ID_SLOT18] {
+                script(c, r, id);
+            }
+            arm_random(c, r, &[ID_SLOT19, ID_SLOT18], &[]);
+            if object != 0 && r.next_u32() % 2 == 0 {
+                mutate(c, ID_SLOT19, object + OBJECT_VTABLE, MVT[1]);
+            }
+            if object != 0 && r.next_u32() % 2 == 0 {
+                scramble(c, r, ID_SLOT19);
+            }
+            c.g[A0][0] = junk(r, node);
+            c.g[A1][0] = word64(r);
+        });
     }
 
     // --- ModObj_v28 (`getInstAnimMats`). ---------------------------------------------------------
 
-    wrapped!(old_anim_mats, ssx3_ee::s11::f_003560c0__generated);
     wrapped!(typed_anim_mats, a_mod_obj_get_inst_anim_mats);
 
     // Branches: no modifier object (no block or no root transform): straight to the node's own
@@ -1141,31 +1116,25 @@ mod tests {
     // four.
     #[test]
     fn mod_obj_get_inst_anim_mats_boundary() {
-        run(
-            0x0035_60c0,
-            old_anim_mats,
-            typed_anim_mats,
-            &|c, r, seed| {
-                let (node, object) = move_nodes(c, r, seed);
-                for id in [ID_SLOT23, ID_NODE_ANIM_MATS] {
-                    script(c, r, id);
-                }
-                arm_random(c, r, &[ID_SLOT23, ID_NODE_ANIM_MATS], &[]);
-                if object != 0 && r.next_u32() % 2 == 0 {
-                    mutate(c, ID_SLOT23, node + NODE_VTABLE, NVT[1]);
-                }
-                if object != 0 && r.next_u32() % 2 == 0 {
-                    scramble(c, r, ID_SLOT23);
-                }
-                c.g[A0][0] = junk(r, node);
-                c.g[A1][0] = word64(r);
-            },
-        );
+        run(0x0035_60c0, typed_anim_mats, &|c, r, seed| {
+            let (node, object) = move_nodes(c, r, seed);
+            for id in [ID_SLOT23, ID_NODE_ANIM_MATS] {
+                script(c, r, id);
+            }
+            arm_random(c, r, &[ID_SLOT23, ID_NODE_ANIM_MATS], &[]);
+            if object != 0 && r.next_u32() % 2 == 0 {
+                mutate(c, ID_SLOT23, node + NODE_VTABLE, NVT[1]);
+            }
+            if object != 0 && r.next_u32() % 2 == 0 {
+                scramble(c, r, ID_SLOT23);
+            }
+            c.g[A0][0] = junk(r, node);
+            c.g[A1][0] = word64(r);
+        });
     }
 
     // --- FlexBridge_Intersect. -------------------------------------------------------------------
 
-    wrapped!(old_flex_intersect, ssx3_ee::s11::f_00347268__generated);
     wrapped!(typed_flex_intersect, a_flex_bridge_intersect);
 
     // A bridge node: the node v-table, the instance pointer at +0x18 and (for the real matrix
@@ -1251,80 +1220,75 @@ mod tests {
     // three with a random upper half on one seed in four).
     #[test]
     fn flex_bridge_intersect_boundary() {
-        run(
-            0x0034_7268,
-            old_flex_intersect,
-            typed_flex_intersect,
-            &|c, r, _| {
-                let node = flex_node(c, r);
-                query(c, r);
-                for i in 0..0x44 {
+        run(0x0034_7268, typed_flex_intersect, &|c, r, _| {
+            let node = flex_node(c, r);
+            query(c, r);
+            for i in 0..0x44 {
+                let w = small_f(r);
+                put32(c, MATS + 4 * i, w);
+            }
+            for i in 0..0x120 {
+                let w = small_f(r);
+                put32(c, HITS + 4 * i, w);
+            }
+            fill(c, r, HITSRC, 0x100);
+            for rec in 0..8 {
+                for lane in 0..8 {
                     let w = small_f(r);
-                    put32(c, MATS + 4 * i, w);
+                    put32(c, HITSRC + HIT_SIZE * rec + 4 * lane, w);
                 }
-                for i in 0..0x120 {
-                    let w = small_f(r);
-                    put32(c, HITS + 4 * i, w);
-                }
-                fill(c, r, HITSRC, 0x100);
-                for rec in 0..8 {
-                    for lane in 0..8 {
-                        let w = small_f(r);
-                        put32(c, HITSRC + HIT_SIZE * rec + 4 * lane, w);
-                    }
-                }
-                let hits = pick(
-                    r,
-                    &[
-                        HITS,
-                        HITS,
-                        HITS + 4,
-                        HITS + 8,
-                        HITS,
-                        HITS + 0x10,
-                        HITS + 4,
-                        ZERO_VECTOR - 0x20,
-                    ],
-                );
-                let matrices = [
-                    MATS,
-                    MATS + 0x40,
-                    MATS + 4,
-                    INST + INST_MATRIX,
-                    hits,
-                    hits + 0x30,
-                    MATS,
-                    INST + INST_MATRIX,
-                ];
-                for n in 0..16 {
-                    let at = pick(r, &matrices);
-                    let v = junk(r, at);
-                    put64(c, SCRIPT + 0x80 * ID_NODE_MATRIX + 8 * n, v);
-                    let found = pick(r, &FOUND);
-                    put64(c, SCRIPT + 0x80 * ID_MESH + 8 * n, found);
-                }
-                arm_random(
-                    c,
-                    r,
-                    &[ID_NODE_MATRIX],
-                    &[ID_TRANSFORM, ID_UNTRANSFORM, ID_MESH],
-                );
-                if r.next_u32() % 3 == 0 {
-                    mutate(c, ID_TRANSFORM, QUERY + VOLUME_VTABLE, QVT[1]);
-                }
-                if r.next_u32() % 3 == 0 {
-                    mutate(c, ID_MESH, node + NODE_INSTANCE, INST2);
-                }
-                c.g[A0][0] = junk(r, node);
-                c.g[A1][0] = junk(r, QUERY);
-                c.g[A2][0] = junk(r, hits);
-                c.g[A3][0] = match r.next_u32() % 3 {
-                    0 => word64(r),
-                    _ => pick(r, &[0, 1, 8, 0xffff_ffff, 0x1_0000_0001]),
-                };
-                c.g[T0][0] = pick(r, &FLAGS);
-            },
-        );
+            }
+            let hits = pick(
+                r,
+                &[
+                    HITS,
+                    HITS,
+                    HITS + 4,
+                    HITS + 8,
+                    HITS,
+                    HITS + 0x10,
+                    HITS + 4,
+                    ZERO_VECTOR - 0x20,
+                ],
+            );
+            let matrices = [
+                MATS,
+                MATS + 0x40,
+                MATS + 4,
+                INST + INST_MATRIX,
+                hits,
+                hits + 0x30,
+                MATS,
+                INST + INST_MATRIX,
+            ];
+            for n in 0..16 {
+                let at = pick(r, &matrices);
+                let v = junk(r, at);
+                put64(c, SCRIPT + 0x80 * ID_NODE_MATRIX + 8 * n, v);
+                let found = pick(r, &FOUND);
+                put64(c, SCRIPT + 0x80 * ID_MESH + 8 * n, found);
+            }
+            arm_random(
+                c,
+                r,
+                &[ID_NODE_MATRIX],
+                &[ID_TRANSFORM, ID_UNTRANSFORM, ID_MESH],
+            );
+            if r.next_u32() % 3 == 0 {
+                mutate(c, ID_TRANSFORM, QUERY + VOLUME_VTABLE, QVT[1]);
+            }
+            if r.next_u32() % 3 == 0 {
+                mutate(c, ID_MESH, node + NODE_INSTANCE, INST2);
+            }
+            c.g[A0][0] = junk(r, node);
+            c.g[A1][0] = junk(r, QUERY);
+            c.g[A2][0] = junk(r, hits);
+            c.g[A3][0] = match r.next_u32() % 3 {
+                0 => word64(r),
+                _ => pick(r, &[0, 1, 8, 0xffff_ffff, 0x1_0000_0001]),
+            };
+            c.g[T0][0] = pick(r, &FLAGS);
+        });
     }
 
     // A positive whole hit count of the mesh leaf whose low word is zero, or above the 16-bit

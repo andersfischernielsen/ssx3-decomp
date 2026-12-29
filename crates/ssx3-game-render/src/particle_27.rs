@@ -1203,7 +1203,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_27`).
     const GATE: u32 = DATA + 0x3a40;
@@ -1296,7 +1295,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let serial = bump(c, CTRL_SERIAL);
                 fakes::fake_call(c, $addr);
@@ -1335,10 +1334,6 @@ mod tests {
             0x0037_e120 | 0x0037_e040 | 0x0037_e098 => fakes::Map::Drop(0),
             _ => fakes::kernel_map(c, r),
         }
-    }
-
-    fn old_draw(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037e238__generated(c);
     }
 
     fn new_draw(c: &mut Cpu) {
@@ -1583,7 +1578,6 @@ mod tests {
     fn ps2_graphics_man_draw_model_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_draw,
             new_draw,
             480,
             &|c, seed| {

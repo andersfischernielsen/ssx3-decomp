@@ -370,7 +370,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -426,12 +425,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -447,70 +441,60 @@ mod tests {
     // floats; high bits in the incoming self; setter targets FAKE and FAKE+0x10; live v0 from the
     // setter compared through RESULT.
 
-    pair!(
-        old_fence_update_verts,
-        new_fence_update_verts,
-        ssx3_ee::s11::f_0034cf98__generated,
-        a_fence_update_verts
-    );
+    pair!(new_fence_update_verts, a_fence_update_verts);
 
     #[test]
     fn fence_update_verts_boundary() {
         const ENTRY: u32 = 0x0034_cf98;
-        fakes::boundary(
-            old_fence_update_verts,
-            new_fence_update_verts,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, FENCE, 0x120 / 4);
-                fill(c, &mut r, VT, 0x40 / 4);
-                put32(c, FENCE + FENCE_MESH, if seed % 8 == 0 { 0 } else { MESH });
-                put32(c, FENCE + FENCE_MODE, if seed % 2 == 0 { 1 } else { 2 });
-                put32(c, FENCE + FENCE_WIND, r.edge_f32());
-                put32(c, FENCE + FENCE_SCALE, r.edge_f32());
-                for i in 0..FENCE_BEND_ROWS {
-                    put32(
-                        c,
-                        FENCE_BEND_TABLE + 4 * i,
-                        if seed % 5 == 0 {
-                            r.next_u32()
-                        } else {
-                            r.edge_f32()
-                        },
-                    );
-                }
-                for i in 0..EDGE_POINTS {
-                    for k in 0..3u32 {
-                        put32(
-                            c,
-                            FENCE + FENCE_TOP + POINT_STRIDE * i + 4 * k,
-                            r.edge_f32(),
-                        );
-                        put32(
-                            c,
-                            FENCE + FENCE_BOTTOM + POINT_STRIDE * i + 4 * k,
-                            r.edge_f32(),
-                        );
-                    }
-                }
-                put32(c, MESH + MESH_VTABLE, VT);
-                put16(c, VT + MESH_VERTS_SLOT, delta_for(seed, &mut r) as u16);
+        fakes::boundary(new_fence_update_verts, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, FENCE, 0x120 / 4);
+            fill(c, &mut r, VT, 0x40 / 4);
+            put32(c, FENCE + FENCE_MESH, if seed % 8 == 0 { 0 } else { MESH });
+            put32(c, FENCE + FENCE_MODE, if seed % 2 == 0 { 1 } else { 2 });
+            put32(c, FENCE + FENCE_WIND, r.edge_f32());
+            put32(c, FENCE + FENCE_SCALE, r.edge_f32());
+            for i in 0..FENCE_BEND_ROWS {
                 put32(
                     c,
-                    VT + MESH_VERTS_SLOT + 4,
-                    if seed % 3 == 0 {
-                        fakes::FAKE
+                    FENCE_BEND_TABLE + 4 * i,
+                    if seed % 5 == 0 {
+                        r.next_u32()
                     } else {
-                        fakes::FAKE + 0x10
+                        r.edge_f32()
                     },
                 );
-                c.g[A0][0] = high_bits(&mut r, seed) | FENCE as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            for i in 0..EDGE_POINTS {
+                for k in 0..3u32 {
+                    put32(
+                        c,
+                        FENCE + FENCE_TOP + POINT_STRIDE * i + 4 * k,
+                        r.edge_f32(),
+                    );
+                    put32(
+                        c,
+                        FENCE + FENCE_BOTTOM + POINT_STRIDE * i + 4 * k,
+                        r.edge_f32(),
+                    );
+                }
+            }
+            put32(c, MESH + MESH_VTABLE, VT);
+            put16(c, VT + MESH_VERTS_SLOT, delta_for(seed, &mut r) as u16);
+            put32(
+                c,
+                VT + MESH_VERTS_SLOT + 4,
+                if seed % 3 == 0 {
+                    fakes::FAKE
+                } else {
+                    fakes::FAKE + 0x10
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | FENCE as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- n47: Fence_BuildMesh. -----------------------------------------------------------------
@@ -538,7 +522,7 @@ mod tests {
 
     fn fake_fill(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
-            return fall_back(c, prev_cell(fake_fill), ssx3_ee::s11::f_0034c2e0__generated);
+            return fall_back(c, prev_cell(fake_fill));
         }
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             let v = stack_token(c.g[r][0]);
@@ -567,10 +551,6 @@ mod tests {
         c.bus.write32(GATE2, MAGIC2);
     }
 
-    fn old_fence_build_mesh(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034d1e8__generated(c);
-    }
-
     fn new_fence_build_mesh(c: &mut Cpu) {
         a_fence_build_mesh(c);
     }
@@ -588,74 +568,69 @@ mod tests {
     fn fence_build_mesh_boundary() {
         const ENTRY: u32 = 0x0034_d1e8;
         const CREATE_TARGET: u32 = fakes::FAKE;
-        fakes::boundary(
-            old_fence_build_mesh,
-            new_fence_build_mesh,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                arm2(c);
-                fill(c, &mut r, BM_FENCE, 0x120 / 4);
-                fill(c, &mut r, BM_NODE, 0x20 / 4);
-                put32(c, BM_FENCE + FENCE_NODE, BM_NODE);
-                put32(c, BM_FENCE + FENCE_LEFT_NEIGHBOUR, r.next_u32());
-                put32(c, BM_FENCE + FENCE_RIGHT_NEIGHBOUR, r.next_u32());
-                put32(c, GAME_GP + GP_RENDER_CTX, BM_CTX);
-                put32(c, BM_CTX + CTX_VTABLE, BM_CVT);
-                put16(
-                    c,
-                    BM_CVT + CTX_SLOT_CREATE_MESH,
-                    delta_for(seed, &mut r) as u16,
-                );
-                put32(c, BM_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_TARGET);
-                put16(
-                    c,
-                    BM_CVT + CTX_SLOT_GET_QUAD,
-                    delta_for(seed / 2, &mut r) as u16,
-                );
-                put32(c, BM_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE + 0x10);
-                // The first fake call answers `DATA + (mix(target) & 0x3fff0)`: that is the mesh.
-                let mesh = DATA + (fakes::mix(CREATE_TARGET as u64) & 0x3fff0) as u32;
-                put32(c, mesh + MESH_VTABLE, BM_MVT);
-                put16(
-                    c,
-                    BM_MVT + MESH_VERTS_SLOT,
-                    delta_for(seed / 3, &mut r) as u16,
-                );
-                put32(c, BM_MVT + MESH_VERTS_SLOT + 4, fakes::FAKE + 0x20);
-                put16(
-                    c,
-                    BM_MVT + MESH_FILL_SLOT,
-                    delta_for(seed / 5, &mut r) as u16,
-                );
-                put32(c, BM_MVT + MESH_FILL_SLOT + 4, FILL_FN);
+        fakes::boundary(new_fence_build_mesh, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            arm2(c);
+            fill(c, &mut r, BM_FENCE, 0x120 / 4);
+            fill(c, &mut r, BM_NODE, 0x20 / 4);
+            put32(c, BM_FENCE + FENCE_NODE, BM_NODE);
+            put32(c, BM_FENCE + FENCE_LEFT_NEIGHBOUR, r.next_u32());
+            put32(c, BM_FENCE + FENCE_RIGHT_NEIGHBOUR, r.next_u32());
+            put32(c, GAME_GP + GP_RENDER_CTX, BM_CTX);
+            put32(c, BM_CTX + CTX_VTABLE, BM_CVT);
+            put16(
+                c,
+                BM_CVT + CTX_SLOT_CREATE_MESH,
+                delta_for(seed, &mut r) as u16,
+            );
+            put32(c, BM_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_TARGET);
+            put16(
+                c,
+                BM_CVT + CTX_SLOT_GET_QUAD,
+                delta_for(seed / 2, &mut r) as u16,
+            );
+            put32(c, BM_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE + 0x10);
+            // The first fake call answers `DATA + (mix(target) & 0x3fff0)`: that is the mesh.
+            let mesh = DATA + (fakes::mix(CREATE_TARGET as u64) & 0x3fff0) as u32;
+            put32(c, mesh + MESH_VTABLE, BM_MVT);
+            put16(
+                c,
+                BM_MVT + MESH_VERTS_SLOT,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, BM_MVT + MESH_VERTS_SLOT + 4, fakes::FAKE + 0x20);
+            put16(
+                c,
+                BM_MVT + MESH_FILL_SLOT,
+                delta_for(seed / 5, &mut r) as u16,
+            );
+            put32(c, BM_MVT + MESH_FILL_SLOT + 4, FILL_FN);
 
-                // What GetMeshQuad would have written: pos[4], quv[4] and qcol[4], at the old
-                // body's frame (`sp - 0x300`) and in the block the typed side lends
-                // (`sp - BUILD_BYTES`, aligned).
-                let sp = c.g[SP][0] as u32;
-                let frame = sp.wrapping_sub(0x300);
-                let lent = sp.wrapping_sub(BUILD_BYTES) & !0xf;
-                for i in 0..BUILD_UV / 4 {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(200.0)
-                    };
-                    put32(c, frame + 4 * i, v);
-                    put32(c, lent + 4 * i, v);
-                }
-                let step = if seed % 4 == 0 {
+            // What GetMeshQuad would have written: pos[4], quv[4] and qcol[4], at the old
+            // body's frame (`sp - 0x300`) and in the block the typed side lends
+            // (`sp - BUILD_BYTES`, aligned).
+            let sp = c.g[SP][0] as u32;
+            let frame = sp.wrapping_sub(0x300);
+            let lent = sp.wrapping_sub(BUILD_BYTES) & !0xf;
+            for i in 0..BUILD_UV / 4 {
+                let v = if seed % 3 == 0 {
                     r.edge_f32()
                 } else {
-                    (1.0f32 / 7.0).to_bits()
+                    r.f32(200.0)
                 };
-                put32(c, GAME_GP - GP_COLUMN_STEP, step);
-                c.g[A0][0] = high_bits(&mut r, seed) | BM_FENCE as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put32(c, frame + 4 * i, v);
+                put32(c, lent + 4 * i, v);
+            }
+            let step = if seed % 4 == 0 {
+                r.edge_f32()
+            } else {
+                (1.0f32 / 7.0).to_bits()
+            };
+            put32(c, GAME_GP - GP_COLUMN_STEP, step);
+            c.g[A0][0] = high_bits(&mut r, seed) | BM_FENCE as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

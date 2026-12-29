@@ -839,7 +839,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
@@ -895,7 +894,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1077,12 +1076,7 @@ mod tests {
 
     #[test]
     fn ini_parser_expect_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a7ef0__generated,
-            a_ini_parser_expect,
-            140,
-            &|c, seed| setup_expect(c, seed),
-        );
+        fakes::boundary(a_ini_parser_expect, 140, &|c, seed| setup_expect(c, seed));
     }
 
     // --- IniParser_NextSection. ----------------------------------------------------------------
@@ -1148,12 +1142,9 @@ mod tests {
 
     #[test]
     fn ini_parser_next_section_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a7b08__generated,
-            a_ini_parser_next_section,
-            160,
-            &|c, seed| setup_next_section(c, seed),
-        );
+        fakes::boundary(a_ini_parser_next_section, 160, &|c, seed| {
+            setup_next_section(c, seed)
+        });
     }
 
     // --- MIDIBanks_BaseCtor. -------------------------------------------------------------------
@@ -1193,12 +1184,9 @@ mod tests {
 
     #[test]
     fn midi_banks_base_ctor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_0028fd00__generated,
-            a_midi_banks_base_ctor,
-            48,
-            &|c, seed| setup_midi_base(c, seed),
-        );
+        fakes::boundary(a_midi_banks_base_ctor, 48, &|c, seed| {
+            setup_midi_base(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_SetTrackedSoundExpiry. -------------------------------------------------
@@ -1275,7 +1263,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_set_tracked_sound_expiry_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00295950__generated,
             a_ssx_audio_system_set_tracked_sound_expiry,
             200,
             &|c, seed| setup_tracked_expiry(c, seed),
@@ -1299,7 +1286,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_clear_object_loops_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_00297f70__generated,
             a_ssx_audio_system_clear_object_loops,
             20,
             &|c, seed| setup_clear_loops(c, seed),
@@ -1395,11 +1381,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_play_rider_bump_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00298138__generated,
-            a_ssx_audio_system_play_rider_bump_sound,
-            160,
-            &|c, seed| setup_rider_bump(c, seed),
-        );
+        fakes::boundary(a_ssx_audio_system_play_rider_bump_sound, 160, &|c, seed| {
+            setup_rider_bump(c, seed)
+        });
     }
 }

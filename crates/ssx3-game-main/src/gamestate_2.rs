@@ -1230,7 +1230,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptEngine;
@@ -1319,7 +1318,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1770,9 +1769,8 @@ mod tests {
             .write32(CFG_UNWIND, if seed % 4 == 0 { 0 } else { u32::MAX });
     }
 
-    fn save_wrapper_boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
+    fn save_wrapper_boundary(typed: fn(&mut Cpu), entry: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             48,
             &|c, seed| save_wrapper_setup(c, seed, entry),
@@ -1788,7 +1786,6 @@ mod tests {
     #[test]
     fn gamestaterestartrace_load_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00235fd0__generated,
             a_gamestaterestartrace_load_state,
             96,
             &|c, seed| save_state_setup(c, seed, 0x0023_5fd0, true, 5),
@@ -1803,7 +1800,6 @@ mod tests {
     #[test]
     fn game_state_warp_to_event_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236198__generated,
             a_game_state_warp_to_event_update,
             32,
             &|c, seed| {
@@ -1826,7 +1822,6 @@ mod tests {
     #[test]
     fn game_state_event_select_ctor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236208__generated,
             a_game_state_event_select_ctor,
             64,
             &|c, seed| {
@@ -1855,7 +1850,6 @@ mod tests {
     #[test]
     fn game_state_event_select_load_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_002367c8__generated,
             a_game_state_event_select_load_state,
             96,
             &|c, seed| save_state_setup(c, seed, 0x0023_67c8, true, 6),
@@ -1870,7 +1864,6 @@ mod tests {
     #[test]
     fn game_state_event_switch_load_ctor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236868__generated,
             a_game_state_event_switch_load_ctor,
             64,
             &|c, seed| {
@@ -1898,7 +1891,6 @@ mod tests {
     #[test]
     fn game_state_reset_ai_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236b38__generated,
             a_game_state_reset_ai_exit,
             64,
             &|c, seed| {
@@ -1928,7 +1920,6 @@ mod tests {
     #[test]
     fn game_state_prerace_menu_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236bb0__generated,
             a_game_state_prerace_menu_enter,
             96,
             &|c, seed| {
@@ -1990,7 +1981,6 @@ mod tests {
     #[test]
     fn game_state_pre_race_menu_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236c48__generated,
             a_game_state_pre_race_menu_update,
             48,
             &|c, seed| {
@@ -2033,7 +2023,6 @@ mod tests {
     #[test]
     fn game_state_pre_race_menu_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236c88__generated,
             a_game_state_pre_race_menu_exit,
             48,
             &|c, seed| {
@@ -2074,7 +2063,6 @@ mod tests {
     #[test]
     fn gamestatepreracemenu_resume_race_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236cd8__generated,
             a_gamestatepreracemenu_resume_race,
             96,
             &|c, seed| {
@@ -2117,7 +2105,6 @@ mod tests {
     #[test]
     fn game_state_results_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236e60__generated,
             a_game_state_results_update,
             48,
             &|c, seed| {
@@ -2154,7 +2141,6 @@ mod tests {
     #[test]
     fn game_state_results_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236ea0__generated,
             a_game_state_results_exit,
             48,
             &|c, seed| {
@@ -2185,7 +2171,6 @@ mod tests {
     #[test]
     fn game_state_finish_cinematic_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236f08__generated,
             a_game_state_finish_cinematic_enter,
             48,
             &|c, seed| {
@@ -2219,7 +2204,6 @@ mod tests {
     #[test]
     fn game_state_finish_cinematic_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236f40__generated,
             a_game_state_finish_cinematic_update,
             80,
             &|c, seed| {
@@ -2255,7 +2239,6 @@ mod tests {
     #[test]
     fn game_state_finish_cinematic_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236f90__generated,
             a_game_state_finish_cinematic_exit,
             32,
             &|c, seed| {
@@ -2283,7 +2266,6 @@ mod tests {
     #[test]
     fn game_state_replay_playback_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236fe8__generated,
             a_game_state_replay_playback_enter,
             80,
             &|c, seed| {
@@ -2314,7 +2296,6 @@ mod tests {
     #[test]
     fn game_state_replay_playback_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237038__generated,
             a_game_state_replay_playback_exit,
             48,
             &|c, seed| {
@@ -2341,7 +2322,6 @@ mod tests {
     #[test]
     fn input_sync_ctor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237060__generated,
             a_input_sync_ctor,
             128,
             &|c, seed| {
@@ -2380,7 +2360,6 @@ mod tests {
     #[test]
     fn input_sync_is_ready_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237950__generated,
             a_input_sync_is_ready,
             200,
             &|c, seed| {
@@ -2432,7 +2411,6 @@ mod tests {
     #[test]
     fn inputsync_apply_input_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_002379c8__generated,
             a_inputsync_apply_input,
             200,
             &|c, seed| {
@@ -2491,7 +2469,6 @@ mod tests {
     #[test]
     fn input_sync_pack_sample_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237b28__generated,
             a_input_sync_pack_sample,
             128,
             &|c, seed| {
@@ -2538,7 +2515,6 @@ mod tests {
     #[test]
     fn input_sync_unpack_sample_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237be8__generated,
             a_input_sync_unpack_sample,
             64,
             &|c, seed| {
@@ -2581,7 +2557,6 @@ mod tests {
     #[test]
     fn game_rand_seed_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237cb0__generated,
             a_game_rand_seed,
             48,
             &|c, seed| {
@@ -2609,7 +2584,6 @@ mod tests {
     #[test]
     fn game_rand_next_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237cd8__generated,
             a_game_rand_next,
             48,
             &|c, seed| {
@@ -2632,7 +2606,6 @@ mod tests {
     #[test]
     fn script_engine_list_prepare_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00278f38__generated,
             a_script_engine_list_prepare,
             48,
             &|c, seed| {
@@ -2674,7 +2647,6 @@ mod tests {
     #[test]
     fn game_state_reset_save_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00235990__generated,
             a_game_state_reset_save_state,
             96,
             &|c, seed| save_state_setup(c, seed, 0x0023_5990, false, 5),
@@ -2688,7 +2660,6 @@ mod tests {
     #[test]
     fn game_state_restart_race_save_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00235f48__generated,
             a_game_state_restart_race_save_state,
             96,
             &|c, seed| save_state_setup(c, seed, 0x0023_5f48, false, 5),
@@ -2703,7 +2674,6 @@ mod tests {
     #[test]
     fn game_state_event_select_save_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00236728__generated,
             a_game_state_event_select_save_state,
             96,
             &|c, seed| save_state_setup(c, seed, 0x0023_6728, false, 6),
@@ -2717,73 +2687,41 @@ mod tests {
     // has an unwind on that call for some seeds.
     #[test]
     fn game_state_countdown_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00234de0__generated,
-            a_game_state_countdown_save_state,
-            0x0023_4de0,
-        );
+        save_wrapper_boundary(a_game_state_countdown_save_state, 0x0023_4de0);
     }
 
     #[test]
     fn game_state_race_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00234eb8__generated,
-            a_game_state_race_save_state,
-            0x0023_4eb8,
-        );
+        save_wrapper_boundary(a_game_state_race_save_state, 0x0023_4eb8);
     }
 
     #[test]
     fn game_state_warp_to_event_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_002361c8__generated,
-            a_game_state_warp_to_event_save_state,
-            0x0023_61c8,
-        );
+        save_wrapper_boundary(a_game_state_warp_to_event_save_state, 0x0023_61c8);
     }
 
     #[test]
     fn game_state_event_switch_load_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00236af8__generated,
-            a_game_state_event_switch_load_save_state,
-            0x0023_6af8,
-        );
+        save_wrapper_boundary(a_game_state_event_switch_load_save_state, 0x0023_6af8);
     }
 
     #[test]
     fn game_state_reset_ai_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00236b70__generated,
-            a_game_state_reset_ai_save_state,
-            0x0023_6b70,
-        );
+        save_wrapper_boundary(a_game_state_reset_ai_save_state, 0x0023_6b70);
     }
 
     #[test]
     fn game_state_pre_race_menu_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00236d60__generated,
-            a_game_state_pre_race_menu_save_state,
-            0x0023_6d60,
-        );
+        save_wrapper_boundary(a_game_state_pre_race_menu_save_state, 0x0023_6d60);
     }
 
     #[test]
     fn game_state_results_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00236ec8__generated,
-            a_game_state_results_save_state,
-            0x0023_6ec8,
-        );
+        save_wrapper_boundary(a_game_state_results_save_state, 0x0023_6ec8);
     }
 
     #[test]
     fn game_state_finish_cinematic_save_state_boundary() {
-        save_wrapper_boundary(
-            ssx3_ee::s06::f_00236fa8__generated,
-            a_game_state_finish_cinematic_save_state,
-            0x0023_6fa8,
-        );
+        save_wrapper_boundary(a_game_state_finish_cinematic_save_state, 0x0023_6fa8);
     }
 }

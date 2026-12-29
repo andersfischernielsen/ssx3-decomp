@@ -885,7 +885,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -967,7 +966,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -1060,12 +1059,7 @@ mod tests {
     }
 
     macro_rules! pair64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1099,7 +1093,6 @@ mod tests {
             [1, 2, 3, 8],
         ];
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038b190__generated,
             a_ps2_bezier_man_v22,
             280,
             &|c, seed| {
@@ -1150,38 +1143,33 @@ mod tests {
 
     #[test]
     fn ps2bezier_man_v21_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0038b338__generated,
-            a_ps2bezier_man_v21,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_b338);
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(GP_DISABLE_PATCHES),
-                    if seed % 4 == 0 { 1 } else { 0 },
-                );
-                put32(c, V21_SELF + SELF_VTABLE, V21_VT);
-                let delta: i16 = match seed % 6 {
-                    0 => 0,
-                    1 => 8,
-                    2 => -8,
-                    3 => 0x7ff0,
-                    4 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                put16(c, V21_VT + SLOT22, delta as u16);
-                put32(c, V21_VT + SLOT22 + 4, FAKE);
-                c.g[A0][0] = high_bits(&mut r, seed) | V21_SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-                c.g[T1][0] = full64(&mut r);
-                c.g[T2][0] = full64(&mut r);
-                c.g[T3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_ps2bezier_man_v21, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_b338);
+            put32(
+                c,
+                GAME_GP.wrapping_add(GP_DISABLE_PATCHES),
+                if seed % 4 == 0 { 1 } else { 0 },
+            );
+            put32(c, V21_SELF + SELF_VTABLE, V21_VT);
+            let delta: i16 = match seed % 6 {
+                0 => 0,
+                1 => 8,
+                2 => -8,
+                3 => 0x7ff0,
+                4 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            put16(c, V21_VT + SLOT22, delta as u16);
+            put32(c, V21_VT + SLOT22 + 4, FAKE);
+            c.g[A0][0] = high_bits(&mut r, seed) | V21_SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+            c.g[T1][0] = full64(&mut r);
+            c.g[T2][0] = full64(&mut r);
+            c.g[T3][0] = full64(&mut r);
+        });
     }
 
     // --- PS2BezierMan_TestPatchBounds. ---------------------------------------------------------
@@ -1189,16 +1177,11 @@ mod tests {
     // words are hashed by the cull fake, so the stack buffer contents are compared through the
     // return value; the callee's whole v0 is preserved.
 
-    pair64!(
-        old_bounds,
-        new_bounds,
-        ssx3_ee::s12::f_0038ca08__generated,
-        a_ps2_bezier_man_test_patch_bounds
-    );
+    pair64!(new_bounds, a_ps2_bezier_man_test_patch_bounds);
 
     #[test]
     fn ps2_bezier_man_test_patch_bounds_boundary() {
-        fakes::boundary(old_bounds, new_bounds, 64, &|c, seed| {
+        fakes::boundary(new_bounds, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_ca08);
             arm(c);
             put32(c, GAME_GP + GP_GRAPHICS_MAN, BOUNDS_GFX);
@@ -1216,16 +1199,11 @@ mod tests {
     // Branches: none (one virtual slot 17 call); signed delta zero/positive/negative/edge; whole
     // adjusted `this` pointer; callee's whole v0 preserved.
 
-    pair64!(
-        old_call_v17,
-        new_call_v17,
-        ssx3_ee::s12::f_0038d638__generated,
-        a_ps2_bezier_man_call_v17
-    );
+    pair64!(new_call_v17, a_ps2_bezier_man_call_v17);
 
     #[test]
     fn ps2_bezier_man_call_v17_boundary() {
-        fakes::boundary(old_call_v17, new_call_v17, 64, &|c, seed| {
+        fakes::boundary(new_call_v17, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_d638);
             put32(c, V17_SELF + SELF_VTABLE, V17_VT);
             let delta: i16 = match seed % 5 {
@@ -1253,7 +1231,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_build_patch_packet_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038c788__generated,
             a_ps2_bezier_man_build_patch_packet,
             240,
             &|c, seed| {
@@ -1313,74 +1290,64 @@ mod tests {
 
     #[test]
     fn ps2_bezier_man_render_patch_fx_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0038d968__generated,
-            a_ps2_bezier_man_render_patch_fx,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_d968);
-                arm(c);
-                put32(
-                    c,
-                    GAME_GP + GP_DISABLE_FX,
-                    if seed % 8 == 0 { 1 } else { 0 },
-                );
-                put32(c, GAME_GP + GP_GRAPHICS_MAN, FX_GFX);
-                put32(c, FX_GFX + VIEW_VALID, if seed % 3 == 0 { 0 } else { 1 });
-                let tex_sel = r.next_u32() % 4;
-                put32(c, FX_GFX + TEX_SEL, tex_sel);
-                for i in 0..4u32 {
-                    put32(c, FX_GFX + TEX_IDS + 4 * i, 0xabcd_0000 ^ r.next_u32());
-                }
-                let top = FX_TOP + 4 * (seed % 4);
-                put32(c, FX_GFX + STATE_TOP, top);
-                for i in 0..8u32 {
-                    put32(c, top + 4 * i, r.next_u32());
-                }
-                let n8 = r.next_u32() % 4;
-                let nmix = (seed / 3) % 4;
-                put32(c, FX_BM + LIST8_COUNT, n8);
-                put32(c, FX_BM + MIX_COUNT, nmix);
-                for i in 0..4u32 {
-                    let obj = FX_OBJS + 0x100 * i;
-                    put32(c, obj + 0x1000, r.next_u32());
-                    // Use bit31-set object pointers so the sign-extended lw lane is tested.
-                    let obj_full = 0x8000_0000 | obj;
-                    put32(c, FX_BM + LIST8 + 0x10 * i, obj_full);
-                    put32(c, FX_BM + LIST8 + 0x10 * i + 4, r.next_u32());
-                    put32(c, FX_BM + LIST8 + 0x10 * i + 8, r.next_u32());
-                    put32(c, FX_BM + LIST8 + 0x10 * i + 0xc, r.next_u32());
-                    put32(c, FX_BM + MIX + 0x14 * i, obj_full ^ 0x100);
-                    put32(c, FX_BM + MIX + 0x14 * i + 4, r.next_u32());
-                    let kind: i32 = match (seed + i) % 3 {
-                        0 => 0,
-                        1 => 1 + (r.next_u32() % 3) as i32,
-                        _ => -(1 + (r.next_u32() % 3) as i32),
-                    };
-                    put32(c, FX_BM + MIX + 0x14 * i + 8, kind as u32);
-                    put32(c, FX_BM + MIX + 0x14 * i + 0xc, r.next_u32());
-                    put32(c, FX_BM + MIX + 0x14 * i + 0x10, r.next_u32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | FX_BM as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_ps2_bezier_man_render_patch_fx, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_d968);
+            arm(c);
+            put32(
+                c,
+                GAME_GP + GP_DISABLE_FX,
+                if seed % 8 == 0 { 1 } else { 0 },
+            );
+            put32(c, GAME_GP + GP_GRAPHICS_MAN, FX_GFX);
+            put32(c, FX_GFX + VIEW_VALID, if seed % 3 == 0 { 0 } else { 1 });
+            let tex_sel = r.next_u32() % 4;
+            put32(c, FX_GFX + TEX_SEL, tex_sel);
+            for i in 0..4u32 {
+                put32(c, FX_GFX + TEX_IDS + 4 * i, 0xabcd_0000 ^ r.next_u32());
+            }
+            let top = FX_TOP + 4 * (seed % 4);
+            put32(c, FX_GFX + STATE_TOP, top);
+            for i in 0..8u32 {
+                put32(c, top + 4 * i, r.next_u32());
+            }
+            let n8 = r.next_u32() % 4;
+            let nmix = (seed / 3) % 4;
+            put32(c, FX_BM + LIST8_COUNT, n8);
+            put32(c, FX_BM + MIX_COUNT, nmix);
+            for i in 0..4u32 {
+                let obj = FX_OBJS + 0x100 * i;
+                put32(c, obj + 0x1000, r.next_u32());
+                // Use bit31-set object pointers so the sign-extended lw lane is tested.
+                let obj_full = 0x8000_0000 | obj;
+                put32(c, FX_BM + LIST8 + 0x10 * i, obj_full);
+                put32(c, FX_BM + LIST8 + 0x10 * i + 4, r.next_u32());
+                put32(c, FX_BM + LIST8 + 0x10 * i + 8, r.next_u32());
+                put32(c, FX_BM + LIST8 + 0x10 * i + 0xc, r.next_u32());
+                put32(c, FX_BM + MIX + 0x14 * i, obj_full ^ 0x100);
+                put32(c, FX_BM + MIX + 0x14 * i + 4, r.next_u32());
+                let kind: i32 = match (seed + i) % 3 {
+                    0 => 0,
+                    1 => 1 + (r.next_u32() % 3) as i32,
+                    _ => -(1 + (r.next_u32() % 3) as i32),
+                };
+                put32(c, FX_BM + MIX + 0x14 * i + 8, kind as u32);
+                put32(c, FX_BM + MIX + 0x14 * i + 0xc, r.next_u32());
+                put32(c, FX_BM + MIX + 0x14 * i + 0x10, r.next_u32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | FX_BM as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- PS2BezierMan_Create. ------------------------------------------------------------------
     // Branches: none (allocator then constructor); the allocator's whole v0 is passed whole to the
     // constructor and the constructor's whole v0 is returned.
 
-    pair64!(
-        old_create,
-        new_create,
-        ssx3_ee::s12::f_0038aef8__generated,
-        a_ps2_bezier_man_create
-    );
+    pair64!(new_create, a_ps2_bezier_man_create);
 
     #[test]
     fn ps2_bezier_man_create_boundary() {
-        fakes::boundary(old_create, new_create, 48, &|c, seed| {
+        fakes::boundary(new_create, 48, &|c, seed| {
             let _ = prepare(c, seed, 0x0038_aef8);
             arm(c);
         });
@@ -1393,35 +1360,25 @@ mod tests {
 
     #[test]
     fn cps2_bezier_man_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0038af30__generated,
-            a_cps2_bezier_man_init,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_af30);
-                arm(c);
-                c.g[A0][0] = high_bits(&mut r, seed) | INIT_SELF as u64;
-                put32(c, GAME_GP.wrapping_sub(0x26cc), F32_NEAR_LOD);
-                put32(c, GAME_GP.wrapping_sub(0x26c8), F32_FAR_LOD);
-                put32(c, GAME_GP.wrapping_sub(0x26c4), F32_TWO_TENTHS);
-                put32(c, GAME_GP.wrapping_sub(0x26c0), F32_ONE_SEVENTH);
-            },
-        );
+        fakes::boundary(a_cps2_bezier_man_init, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_af30);
+            arm(c);
+            c.g[A0][0] = high_bits(&mut r, seed) | INIT_SELF as u64;
+            put32(c, GAME_GP.wrapping_sub(0x26cc), F32_NEAR_LOD);
+            put32(c, GAME_GP.wrapping_sub(0x26c8), F32_FAR_LOD);
+            put32(c, GAME_GP.wrapping_sub(0x26c4), F32_TWO_TENTHS);
+            put32(c, GAME_GP.wrapping_sub(0x26c0), F32_ONE_SEVENTH);
+        });
     }
 
     // --- PS2BezierMan_v04. ---------------------------------------------------------------------
     // Branches: none (one reset call on man + 0x10); the callee's whole v0 is preserved.
 
-    pair64!(
-        old_v04,
-        new_v04,
-        ssx3_ee::s12::f_0038b158__generated,
-        a_ps2_bezier_man_v04
-    );
+    pair64!(new_v04, a_ps2_bezier_man_v04);
 
     #[test]
     fn ps2_bezier_man_v04_boundary() {
-        fakes::boundary(old_v04, new_v04, 64, &|c, seed| {
+        fakes::boundary(new_v04, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_b158);
             arm(c);
             c.g[A0][0] = high_bits(&mut r, seed) | INIT_SELF as u64;
@@ -1437,26 +1394,21 @@ mod tests {
 
     #[test]
     fn ps2_bezier_man_free_caches_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0038b0f8__generated,
-            a_ps2_bezier_man_free_caches_2,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_b0f8);
-                arm(c);
-                for (i, off) in [VIF_CACHE0, VIF_CACHE1, VIF_CACHE2].into_iter().enumerate() {
-                    let block = if (seed >> i) & 1 == 1 {
-                        BASE + 0xb000 + 0x100 * i as u32
-                    } else {
-                        0
-                    };
-                    put32(c, FREE_SELF + off, block);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | FREE_SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_ps2_bezier_man_free_caches_2, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_b0f8);
+            arm(c);
+            for (i, off) in [VIF_CACHE0, VIF_CACHE1, VIF_CACHE2].into_iter().enumerate() {
+                let block = if (seed >> i) & 1 == 1 {
+                    BASE + 0xb000 + 0x100 * i as u32
+                } else {
+                    0
+                };
+                put32(c, FREE_SELF + off, block);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | FREE_SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

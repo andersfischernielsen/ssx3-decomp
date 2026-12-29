@@ -957,7 +957,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -1121,19 +1121,12 @@ mod tests {
     /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool), the fakes armed with a
     /// script of random words, the stack window zeroed (the old body reads stack words it never
     /// wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix);
     }
 
     /// [`run`] with the old body's calls through `map`.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1141,7 +1134,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1226,10 +1218,6 @@ mod tests {
 
     // --- Player_ApplyRumble. -------------------------------------------------------------------
 
-    fn old_apply_rumble(c: &mut Cpu) {
-        ssx3_ee::s00::f_00125b18__generated(c);
-    }
-
     fn new_apply_rumble(c: &mut Cpu) {
         a_player_apply_rumble(c);
     }
@@ -1254,53 +1242,42 @@ mod tests {
     /// vtable deltas signed. Not reachable: none.
     #[test]
     fn player_apply_rumble_boundary() {
-        run(
-            old_apply_rumble,
-            new_apply_rumble,
-            0x0012_5b18,
-            1200,
-            &|c, r, seed| {
-                let (h, l) = (level(r), level(r));
-                put32(c, RUMBLE, h);
-                put32(c, RUMBLE + 4, l);
-                put32(c, PAD, PAD_VT);
-                let d1 = (r.next_u32() % 0x200) as i16 - 0x100;
-                let d2 = (r.next_u32() % 0x200) as i16 - 0x100;
-                put32(
-                    c,
-                    PAD_VT + 0x18,
-                    d1 as u16 as u32 | (r.next_u32() & 0xffff_0000),
-                );
-                put32(c, PAD_VT + 0x1c, FN_STATUS);
-                put32(
-                    c,
-                    PAD_VT + 0x20,
-                    d2 as u16 as u32 | (r.next_u32() & 0xffff_0000),
-                );
-                put32(c, PAD_VT + 0x24, FN_MOTOR);
-                put32(
-                    c,
-                    ANS_STATUS,
-                    if seed % 4 == 3 { r.next_u32() % 4 } else { 2 },
-                );
-                c.g[A0][0] = sx(RUMBLE);
-                c.g[A1][0] = sx(PAD);
-                c.g[A2][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1 << 32,
-                    _ => r.next_u32() as u64 | 1,
-                };
-            },
-        );
+        run(new_apply_rumble, 0x0012_5b18, 1200, &|c, r, seed| {
+            let (h, l) = (level(r), level(r));
+            put32(c, RUMBLE, h);
+            put32(c, RUMBLE + 4, l);
+            put32(c, PAD, PAD_VT);
+            let d1 = (r.next_u32() % 0x200) as i16 - 0x100;
+            let d2 = (r.next_u32() % 0x200) as i16 - 0x100;
+            put32(
+                c,
+                PAD_VT + 0x18,
+                d1 as u16 as u32 | (r.next_u32() & 0xffff_0000),
+            );
+            put32(c, PAD_VT + 0x1c, FN_STATUS);
+            put32(
+                c,
+                PAD_VT + 0x20,
+                d2 as u16 as u32 | (r.next_u32() & 0xffff_0000),
+            );
+            put32(c, PAD_VT + 0x24, FN_MOTOR);
+            put32(
+                c,
+                ANS_STATUS,
+                if seed % 4 == 3 { r.next_u32() % 4 } else { 2 },
+            );
+            c.g[A0][0] = sx(RUMBLE);
+            c.g[A1][0] = sx(PAD);
+            c.g[A2][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 1 << 32,
+                _ => r.next_u32() as u64 | 1,
+            };
+        });
     }
 
     // --- Rider_UpdateSphereTree / Rider_IsOnGround_Wrapper / Player_SaveState. -----------------
-
-    fn old_sphere(c: &mut Cpu) {
-        ssx3_ee::s00::f_00106828__generated(c);
-        store_v0(c);
-    }
 
     fn new_sphere(c: &mut Cpu) {
         a_rider_update_sphere_tree(c);
@@ -1311,18 +1288,13 @@ mod tests {
     /// reach the callee (recorded). Branches: none (straight line).
     #[test]
     fn rider_update_sphere_tree_boundary() {
-        run(old_sphere, new_sphere, 0x0010_6828, 200, &|c, r, _| {
+        run(new_sphere, 0x0010_6828, 200, &|c, r, _| {
             put32(c, RIDER + R_SPHERE_TREE, TREE + 16 * (r.next_u32() % 8));
             c.g[A0][0] = sx(RIDER);
             for reg in [A1, A2, A3] {
                 c.g[reg][0] = sx(r.next_u32());
             }
         });
-    }
-
-    fn old_on_ground(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122cd0__generated(c);
-        store_v0(c);
     }
 
     fn new_on_ground(c: &mut Cpu) {
@@ -1334,21 +1306,11 @@ mod tests {
     /// comes back. Branches: none (straight line).
     #[test]
     fn rider_is_on_ground_wrapper_boundary() {
-        run(
-            old_on_ground,
-            new_on_ground,
-            0x0012_2cd0,
-            200,
-            &|c, r, _| {
-                for reg in [A0, A1, A2, A3] {
-                    c.g[reg][0] = sx(r.next_u32());
-                }
-            },
-        );
-    }
-
-    fn old_save_state(c: &mut Cpu) {
-        ssx3_ee::s00::f_00128660__generated(c);
+        run(new_on_ground, 0x0012_2cd0, 200, &|c, r, _| {
+            for reg in [A0, A1, A2, A3] {
+                c.g[reg][0] = sx(r.next_u32());
+            }
+        });
     }
 
     fn new_save_state(c: &mut Cpu) {
@@ -1358,25 +1320,14 @@ mod tests {
     /// `Player_SaveState`: the registers reach the callee unchanged. Branches: none.
     #[test]
     fn player_save_state_boundary() {
-        run(
-            old_save_state,
-            new_save_state,
-            0x0012_8660,
-            200,
-            &|c, r, _| {
-                for reg in [A0, A1, A2, A3] {
-                    c.g[reg][0] = sx(r.next_u32());
-                }
-            },
-        );
+        run(new_save_state, 0x0012_8660, 200, &|c, r, _| {
+            for reg in [A0, A1, A2, A3] {
+                c.g[reg][0] = sx(r.next_u32());
+            }
+        });
     }
 
     // --- Rider_GetTrickSkillFactor. ------------------------------------------------------------
-
-    fn old_trick(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120038__generated(c);
-        store_f0(c);
-    }
 
     fn new_trick(c: &mut Cpu) {
         a_rider_get_trick_skill_factor(c);
@@ -1388,7 +1339,7 @@ mod tests {
     /// the image's `.lit4`. Branches: none (straight line).
     #[test]
     fn rider_get_trick_skill_factor_boundary() {
-        run(old_trick, new_trick, 0x0012_0038, 500, &|c, r, _| {
+        run(new_trick, 0x0012_0038, 500, &|c, r, _| {
             put32(c, RIDER + R_AI_INDEX, r.next_u32() % 8);
             put32(c, RIDER + R_STATS_INDEX, r.next_u32() % 40);
             c.g[A0][0] = sx(RIDER);
@@ -1396,11 +1347,6 @@ mod tests {
     }
 
     // --- Rider_GetCharacter / Rider_GetPlayerCharacterInfo. ------------------------------------
-
-    fn old_get_character(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123128__generated(c);
-        store_v0(c);
-    }
 
     fn new_get_character(c: &mut Cpu) {
         a_rider_get_character(c);
@@ -1411,21 +1357,10 @@ mod tests {
     /// Branches: none (straight line).
     #[test]
     fn rider_get_character_boundary() {
-        run(
-            old_get_character,
-            new_get_character,
-            0x0012_3128,
-            300,
-            &|c, r, _| {
-                put32(c, RIDER + R_AI_INDEX, r.next_u32());
-                c.g[A0][0] = sx(RIDER);
-            },
-        );
-    }
-
-    fn old_get_info(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123168__generated(c);
-        store_v0(c);
+        run(new_get_character, 0x0012_3128, 300, &|c, r, _| {
+            put32(c, RIDER + R_AI_INDEX, r.next_u32());
+            c.g[A0][0] = sx(RIDER);
+        });
     }
 
     fn new_get_info(c: &mut Cpu) {
@@ -1436,17 +1371,13 @@ mod tests {
     /// `Rider_GetPlayerCharacterInfo`: as `Rider_GetCharacter`, another callee. Branches: none.
     #[test]
     fn rider_get_player_character_info_boundary() {
-        run(old_get_info, new_get_info, 0x0012_3168, 300, &|c, r, _| {
+        run(new_get_info, 0x0012_3168, 300, &|c, r, _| {
             put32(c, RIDER + R_AI_INDEX, r.next_u32());
             c.g[A0][0] = sx(RIDER);
         });
     }
 
     // --- Player_UpdateRumble. ------------------------------------------------------------------
-
-    fn old_update_rumble(c: &mut Cpu) {
-        ssx3_ee::s00::f_001278e8__generated(c);
-    }
 
     fn new_update_rumble(c: &mut Cpu) {
         a_player_update_rumble(c);
@@ -1460,7 +1391,6 @@ mod tests {
     #[test]
     fn player_update_rumble_boundary() {
         run_mapped(
-            old_update_rumble,
             new_update_rumble,
             0x0012_78e8,
             800,
@@ -1520,10 +1450,6 @@ mod tests {
 
     // --- Rider_ToggleStance. -------------------------------------------------------------------
 
-    fn old_toggle(c: &mut Cpu) {
-        ssx3_ee::s00::f_00115168__generated(c);
-    }
-
     fn new_toggle(c: &mut Cpu) {
         a_rider_toggle_stance(c);
     }
@@ -1534,7 +1460,7 @@ mod tests {
     /// cosine come from the host through the pointers. Not reachable: none.
     #[test]
     fn rider_toggle_stance_boundary() {
-        run(old_toggle, new_toggle, 0x0011_5168, 800, &|c, r, seed| {
+        run(new_toggle, 0x0011_5168, 800, &|c, r, seed| {
             fill_rider(c, r);
             for off in (0..0x100).step_by(4) {
                 let w = r.next_u32();
@@ -1585,8 +1511,8 @@ mod tests {
     /// reachable: none (a count above five reads past the typed lights, as the old body).
     #[test]
     fn rider_build_light_set_boundary() {
-        let (old, typed) = (old_lights as fn(&mut Cpu), new_lights as fn(&mut Cpu));
-        run_mapped(old, typed, 0x0012_20d8, 1000, native_map, &|c, r, seed| {
+        let (_, typed) = (old_lights as fn(&mut Cpu), new_lights as fn(&mut Cpu));
+        run_mapped(typed, 0x0012_20d8, 1000, native_map, &|c, r, seed| {
             fill_rider(c, r);
             for off in (0..0xa0).step_by(4) {
                 let w = r.next_u32();
@@ -1636,11 +1562,6 @@ mod tests {
 
     // --- Rider_TryAirReverse. ------------------------------------------------------------------
 
-    fn old_reverse(c: &mut Cpu) {
-        ssx3_ee::s00::f_00114db8__generated(c);
-        store_v0(c);
-    }
-
     fn new_reverse(c: &mut Cpu) {
         a_rider_try_air_reverse(c);
         store_v0(c);
@@ -1657,77 +1578,71 @@ mod tests {
     /// by roughly one seed in six).
     #[test]
     fn rider_try_air_reverse_boundary() {
-        run(
-            old_reverse,
-            new_reverse,
-            0x0011_4db8,
-            3000,
-            &|c, r, seed| {
-                fill_rider(c, r);
-                set_world(c);
-                put32(c, GAME + 0x44, TABLE);
-                for off in (0..0x1000).step_by(4) {
-                    let w = r.next_u32();
-                    put32(c, TABLE + off, w);
-                }
-                let surface = match seed % 4 {
-                    0 => SURFACE_OWN_PLANE,
-                    _ => r.next_u32() % 8,
-                };
-                let entry = TABLE + surface * SURFACE_SIZE;
-                put32(
-                    c,
-                    entry + SURFACE_PLANE,
-                    if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    },
-                );
-                for off in (0..0x100).step_by(4) {
-                    let w = r.next_u32();
-                    put32(c, PRED + off, w);
-                }
-                let state = match r.next_u32() % 8 {
-                    0 => r.next_u32() % 6,
-                    1..=3 => 1,
-                    _ => 3,
-                };
-                put32(c, PRED + PRED_STATE, state);
-                put32(c, PRED + PRED_SURFACE, surface);
-                put32(c, RIDER + R_PREDICTOR, PRED);
-                let w_zero = seed % 5 != 0;
-                let up = vec4(r, 1.0, w_zero);
-                put_quad(c, RIDER + R_UP, up);
-                let range = if seed % 9 == 0 { 800.0 } else { 3.0 };
-                let vel = vec4(r, range, w_zero);
-                put_quad(c, RIDER + R_VEL, vel);
-                let ground = vec4(r, 1.0, w_zero);
-                put_quad(c, RIDER + R_GROUND, ground);
-                let point = vec4(r, 1.0, w_zero);
-                put_quad(c, PRED + PRED_POINT, point);
-                let normal = vec4(r, 1.0, w_zero);
-                put_quad(c, PRED + PRED_NORMAL, normal);
-                let pos = vec4(r, 100.0, false);
-                put_quad(c, RIDER + R_POS, pos);
-                let rot = vec4(r, 1.0, false);
-                put_quad(c, RIDER + R_ROT, rot);
-                put32(c, RIDER + R_CHARACTER, CHAR);
-                put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
-                put32(c, CHAR + CH_BONES, BONES);
-                c.note_block(BONES, 16 * 4);
-                for off in [CH_SCALE_X, CH_SCALE_Y, CH_SCALE_Z, CH_SCALE_W] {
-                    let w = rf(r, 2.0);
-                    put32(c, CHAR + off, w);
-                }
-                for k in 0..4 {
-                    let q = vec4(r, 3.0, false);
-                    put_quad(c, BONES + 16 * k, q);
-                }
-                let origin = vec4(r, 1.0, false);
-                put_quad(c, ORIGIN, origin);
-                c.g[A0][0] = sx(RIDER);
-            },
-        );
+        run(new_reverse, 0x0011_4db8, 3000, &|c, r, seed| {
+            fill_rider(c, r);
+            set_world(c);
+            put32(c, GAME + 0x44, TABLE);
+            for off in (0..0x1000).step_by(4) {
+                let w = r.next_u32();
+                put32(c, TABLE + off, w);
+            }
+            let surface = match seed % 4 {
+                0 => SURFACE_OWN_PLANE,
+                _ => r.next_u32() % 8,
+            };
+            let entry = TABLE + surface * SURFACE_SIZE;
+            put32(
+                c,
+                entry + SURFACE_PLANE,
+                if r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                },
+            );
+            for off in (0..0x100).step_by(4) {
+                let w = r.next_u32();
+                put32(c, PRED + off, w);
+            }
+            let state = match r.next_u32() % 8 {
+                0 => r.next_u32() % 6,
+                1..=3 => 1,
+                _ => 3,
+            };
+            put32(c, PRED + PRED_STATE, state);
+            put32(c, PRED + PRED_SURFACE, surface);
+            put32(c, RIDER + R_PREDICTOR, PRED);
+            let w_zero = seed % 5 != 0;
+            let up = vec4(r, 1.0, w_zero);
+            put_quad(c, RIDER + R_UP, up);
+            let range = if seed % 9 == 0 { 800.0 } else { 3.0 };
+            let vel = vec4(r, range, w_zero);
+            put_quad(c, RIDER + R_VEL, vel);
+            let ground = vec4(r, 1.0, w_zero);
+            put_quad(c, RIDER + R_GROUND, ground);
+            let point = vec4(r, 1.0, w_zero);
+            put_quad(c, PRED + PRED_POINT, point);
+            let normal = vec4(r, 1.0, w_zero);
+            put_quad(c, PRED + PRED_NORMAL, normal);
+            let pos = vec4(r, 100.0, false);
+            put_quad(c, RIDER + R_POS, pos);
+            let rot = vec4(r, 1.0, false);
+            put_quad(c, RIDER + R_ROT, rot);
+            put32(c, RIDER + R_CHARACTER, CHAR);
+            put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
+            put32(c, CHAR + CH_BONES, BONES);
+            c.note_block(BONES, 16 * 4);
+            for off in [CH_SCALE_X, CH_SCALE_Y, CH_SCALE_Z, CH_SCALE_W] {
+                let w = rf(r, 2.0);
+                put32(c, CHAR + off, w);
+            }
+            for k in 0..4 {
+                let q = vec4(r, 3.0, false);
+                put_quad(c, BONES + 16 * k, q);
+            }
+            let origin = vec4(r, 1.0, false);
+            put_quad(c, ORIGIN, origin);
+            c.g[A0][0] = sx(RIDER);
+        });
     }
 }

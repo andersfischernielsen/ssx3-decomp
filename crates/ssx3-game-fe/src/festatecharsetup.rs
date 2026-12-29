@@ -638,7 +638,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, &$previous, $generated);
+                        return fakes::fall_back($c, &$previous);
                     }
                     let ($args, $n) = record($c, $target, $argc);
                     let _ = (&$args, $n);
@@ -907,7 +907,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 $generated(c);
             }
@@ -1033,13 +1033,7 @@ mod tests {
             .write32(GAME_GP.wrapping_add(PREVIEW_FOV as u32), 0x3edf_66f3);
     }
 
-    fn boundary(
-        old: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        seeds: u32,
-        extra: &dyn Fn(&mut Cpu, u32),
-    ) {
+    fn boundary(typed: GuestFn, entry: u32, seeds: u32, extra: &dyn Fn(&mut Cpu, u32)) {
         let fixture = |c: &mut Cpu, seed| {
             setup(c, seed, entry);
             extra(c, seed);
@@ -1048,27 +1042,16 @@ mod tests {
             }
         };
         if matches!(entry, UPDATE_PREVIEW | INIT_PREVIEW) {
-            fakes::boundary_mapped(old, typed, seeds, &fixture, preview_internal_call, &[]);
+            fakes::boundary_mapped(typed, seeds, &fixture, preview_internal_call, &[]);
         } else {
-            fakes::boundary(old, typed, seeds, &fixture);
+            fakes::boundary(typed, seeds, &fixture);
         }
     }
 
     #[test]
     fn update_boundary() {
         // Base update followed by preview update, and unwinding from either call.
-        boundary(
-            ee::s02::f_00182c38__generated,
-            update_a,
-            UPDATE,
-            96,
-            &|_, _| {},
-        );
-    }
-
-    fn notify_old(c: &mut Cpu) {
-        ee::s02::f_00182c68__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        boundary(update_a, UPDATE, 96, &|_, _| {});
     }
 
     fn notify_typed(c: &mut Cpu) {
@@ -1080,7 +1063,6 @@ mod tests {
     fn on_widget_notify_boundary() {
         // Nine, other keys, and noncanonical whole-register values with low word nine.
         fakes::boundary_mapped(
-            notify_old,
             notify_typed,
             32,
             &|c, seed| {
@@ -1096,23 +1078,12 @@ mod tests {
     fn set_preview_active_boundary() {
         // Missing manager, zero/nonzero/wide-only active values, signed player ids;
         // visibility callbacks change flags before the compatibility writes.
-        boundary(
-            ee::s02::f_001831d0__generated,
-            set_active_a,
-            SET_PREVIEW_ACTIVE,
-            120,
-            &|c, seed| {
-                c.g[A1][0] = [0, 1, 0x1_0000_0000, u64::MAX][seed as usize % 4];
-                if seed % 5 == 0 {
-                    c.bus.write32(APP + APP_FRONT_END, 0);
-                }
-            },
-        );
-    }
-
-    fn ctor_old(c: &mut Cpu) {
-        ee::s02::f_00183238__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        boundary(set_active_a, SET_PREVIEW_ACTIVE, 120, &|c, seed| {
+            c.g[A1][0] = [0, 1, 0x1_0000_0000, u64::MAX][seed as usize % 4];
+            if seed % 5 == 0 {
+                c.bus.write32(APP + APP_FRONT_END, 0);
+            }
+        });
     }
 
     fn ctor_typed(c: &mut Cpu) {
@@ -1123,21 +1094,15 @@ mod tests {
     #[test]
     fn rider_detail_ctor_boundary() {
         // Signed-byte truncation, live engine reload after the base ctor, full return pointer.
-        boundary(ctor_old, ctor_typed, RIDER_DETAIL_CTOR, 96, &|_, _| {});
+        boundary(ctor_typed, RIDER_DETAIL_CTOR, 96, &|_, _| {});
     }
 
     #[test]
     fn dtor_boundary() {
         // Vtable installed before base destruction; retain all deletion-flag bits.
-        boundary(
-            ee::s04::f_001dd8a0__generated,
-            dtor_a,
-            CHAR_SETUP_DTOR,
-            96,
-            &|c, seed| {
-                c.g[A1][0] = [0, 1, 3, 0x1234_5678_0000_0001][seed as usize % 4];
-            },
-        );
+        boundary(dtor_a, CHAR_SETUP_DTOR, 96, &|c, seed| {
+            c.g[A1][0] = [0, 1, 3, 0x1234_5678_0000_0001][seed as usize % 4];
+        });
     }
 
     /// The `.lit4` constants of the real old `Math_SinCos` the old side composes (`gp - 0x2ec0`:
@@ -1162,50 +1127,32 @@ mod tests {
         // ordinary update, first frame with/without an animation; real trigonometry covers
         // both angle signs/quadrants. Callbacks mutate height, live transform rotation,
         // first-frame state and animation pointers.
-        boundary(
-            ee::s02::f_00182ec0__generated,
-            update_preview_a,
-            UPDATE_PREVIEW,
-            192,
-            &|c, seed| {
-                sin_cos_constants(c);
-                match seed % 8 {
-                    0 => c.bus.write32(RIDER + RIDER_KIND, 10),
-                    1 => c.bus.write32(RIDER + RIDER_KIND, u32::MAX),
-                    2 => c.bus.write32(RIDER + RIDER_TEXTURES, 0),
-                    3 => c.bus.write32(RIDER + RIDER_MODELS, 0),
-                    4 => c.bus.write32(SELF + PREVIEW_ACTIVE, 0),
-                    5 => c.bus.write32(SELF + PREVIEW_FIRST_FRAME, 0),
-                    6 => c.bus.write32(RIDER + RIDER_ANIMATION, 0),
-                    _ => {}
-                }
-            },
-        );
+        boundary(update_preview_a, UPDATE_PREVIEW, 192, &|c, seed| {
+            sin_cos_constants(c);
+            match seed % 8 {
+                0 => c.bus.write32(RIDER + RIDER_KIND, 10),
+                1 => c.bus.write32(RIDER + RIDER_KIND, u32::MAX),
+                2 => c.bus.write32(RIDER + RIDER_TEXTURES, 0),
+                3 => c.bus.write32(RIDER + RIDER_MODELS, 0),
+                4 => c.bus.write32(SELF + PREVIEW_ACTIVE, 0),
+                5 => c.bus.write32(SELF + PREVIEW_FIRST_FRAME, 0),
+                6 => c.bus.write32(RIDER + RIDER_ANIMATION, 0),
+                _ => {}
+            }
+        });
     }
 
     #[test]
     fn init_boundary() {
         // Null/non-null screens, each widget missing/present, player 0/1/other and both
         // game paths; live manager/player/screen and visibility-vtable changes.
-        boundary(
-            ee::s02::f_00182928__generated,
-            init_a,
-            INIT,
-            240,
-            &|_, _| {},
-        );
+        boundary(init_a, INIT, 240, &|_, _| {});
     }
 
     #[test]
     fn shutdown_boundary() {
         // Preview disabled before base shutdown, with unwinds at either call.
-        boundary(
-            ee::s02::f_00182c08__generated,
-            shutdown_a,
-            SHUTDOWN,
-            96,
-            &|_, _| {},
-        );
+        boundary(shutdown_a, SHUTDOWN, 96, &|_, _| {});
     }
 
     #[test]
@@ -1213,32 +1160,20 @@ mod tests {
         // Null item, 5/6 with null/non-null factory results, 7 with null/non-null
         // allocations, ignored and wide events, signed deltas and live engine reloads.
         const EVENTS: [u64; 12] = [5, 6, 7, 5, 6, 7, 0, 4, 8, 0x1_0000_0005, u64::MAX, 7];
-        boundary(
-            ee::s02::f_00182c80__generated,
-            widget_action_a,
-            WIDGET_ACTION,
-            240,
-            &|c, seed| {
-                c.g[A1][0] = if seed % 13 == 0 {
-                    0
-                } else {
-                    wide(seed, WIDGETS)
-                };
-                c.g[A2][0] = EVENTS[seed as usize % EVENTS.len()];
-            },
-        );
+        boundary(widget_action_a, WIDGET_ACTION, 240, &|c, seed| {
+            c.g[A1][0] = if seed % 13 == 0 {
+                0
+            } else {
+                wide(seed, WIDGETS)
+            };
+            c.g[A2][0] = EVENTS[seed as usize % EVENTS.len()];
+        });
     }
 
     #[test]
     fn init_preview_boundary() {
         // Positive/negative character bytes and player indices, exact constant camera vectors,
         // live manager and FOV after callbacks, first-frame store before the final update.
-        boundary(
-            ee::s02::f_00182db8__generated,
-            init_preview_a,
-            INIT_PREVIEW,
-            144,
-            &|_, _| {},
-        );
+        boundary(init_preview_a, INIT_PREVIEW, 144, &|_, _| {});
     }
 }

@@ -671,7 +671,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -742,20 +741,8 @@ mod tests {
         c.bus.write32(a, v.to_bits());
     }
 
-    fn old_vec3(c: &mut Cpu) {
-        ssx3_ee::s12::f_00389558__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_vec3(c: &mut Cpu) {
         a_vec3_add_to(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_add_scaled(c: &mut Cpu) {
-        ssx3_ee::s12::f_00389590__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -766,20 +753,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_add_scaled_w(c: &mut Cpu) {
-        ssx3_ee::s12::f_00389620__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_add_scaled_w(c: &mut Cpu) {
         a_irradiance_add_scaled_w(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_scale(c: &mut Cpu) {
-        ssx3_ee::s12::f_003897a0__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -790,32 +765,14 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_spot(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038a530__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_spot(c: &mut Cpu) {
         a_irradiance_spot_light_vector(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_point(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038a618__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_point(c: &mut Cpu) {
         a_irradiance_point_light_vector(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
-    fn old_v58(c: &mut Cpu) {
-        ssx3_ee::s12::f_003889f0__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
@@ -831,7 +788,6 @@ mod tests {
     #[test]
     fn vec3_add_to_boundary() {
         fakes::boundary_mapped(
-            old_vec3,
             new_vec3,
             240,
             &|c, seed| {
@@ -864,7 +820,6 @@ mod tests {
     #[test]
     fn irradiance_add_scaled_boundary() {
         fakes::boundary_mapped(
-            old_add_scaled,
             new_add_scaled,
             240,
             &|c, seed| {
@@ -904,7 +859,6 @@ mod tests {
     #[test]
     fn irradiance_add_scaled_w_boundary() {
         fakes::boundary_mapped(
-            old_add_scaled_w,
             new_add_scaled_w,
             240,
             &|c, seed| {
@@ -943,7 +897,6 @@ mod tests {
     #[test]
     fn irradiance_scale_boundary() {
         fakes::boundary_mapped(
-            old_scale,
             new_scale,
             240,
             &|c, seed| {
@@ -1082,7 +1035,6 @@ mod tests {
     #[test]
     fn irradiance_spot_light_vector_boundary() {
         fakes::boundary_mapped(
-            old_spot,
             new_spot,
             240,
             &|c, seed| {
@@ -1147,7 +1099,6 @@ mod tests {
     #[test]
     fn irradiance_point_light_vector_boundary() {
         fakes::boundary_mapped(
-            old_point,
             new_point,
             240,
             &|c, seed| {
@@ -1184,7 +1135,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v58_boundary() {
         fakes::boundary_mapped(
-            old_v58,
             new_v58,
             288,
             &|c, seed| {

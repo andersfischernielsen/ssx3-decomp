@@ -1631,7 +1631,7 @@ mod tests {
         ($name:ident, $slot:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ans = c.bus.read32(CONTROL + 4 * $slot);
                 c.g[V0][0] = sx(ans);
@@ -1672,11 +1672,7 @@ mod tests {
     );
     fn fake_mc_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mc_sync),
-                ssx3_ee::s15::f_0040a360__generated,
-            );
+            return fall_back(c, prev_cell(fake_mc_sync));
         }
         let ans = c.bus.read32(CONTROL + 4 * SLOT_MC_SYNC);
         let out = c.g[A2][0] as u32;
@@ -1742,11 +1738,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         let mut p = c.g[A0][0] as u32;
         let mut n = 0u32;
@@ -1760,11 +1752,7 @@ mod tests {
 
     fn fake_mc_get_dir(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mc_get_dir),
-                ssx3_ee::s15::f_0040a688__generated,
-            );
+            return fall_back(c, prev_cell(fake_mc_get_dir));
         }
         put32(c, JOURNAL, c.g[T0][0] as u32);
         put32(c, JOURNAL + 4, c.g[T1][0] as u32);
@@ -1775,7 +1763,7 @@ mod tests {
 
     fn fake_v67(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v67), ssx3_ee::s08::f_002c5588__generated);
+            return fall_back(c, prev_cell(fake_v67));
         }
         let idx = (c.g[A1][0] as u32) & 7;
         let ans = c.bus.read32(V67_TABLE + 4 * idx);
@@ -1843,13 +1831,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let f: fn(&mut Cpu) = $gen;
-                f(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let f: fn(&mut Cpu) = $adapter;
                 f(c);
@@ -1861,19 +1843,13 @@ mod tests {
 
     // --- cPS2MemCard_IsPortCardError. ----------------------------------------------------------
 
-    pair!(
-        old_is_port_card_error,
-        new_is_port_card_error,
-        ssx3_ee::s08::f_002c5168__generated,
-        a_c_ps2_mem_card_is_port_card_error
-    );
+    pair!(new_is_port_card_error, a_c_ps2_mem_card_is_port_card_error);
 
     /// Branches: e == -1, -3, -8..-10, -10001, -10002 (true) and -2, -4..-7, -11,
     /// -10000, -10003, positive, high-bit, zero (false); port index 0..3; high pointer bits ignored.
     #[test]
     fn c_ps2_mem_card_is_port_card_error_boundary() {
         fakes::boundary_mapped(
-            old_is_port_card_error,
             new_is_port_card_error,
             72,
             &|c, seed| {
@@ -1916,19 +1892,13 @@ mod tests {
 
     // --- cPS2MemCard_GetPortError. -------------------------------------------------------------
 
-    pair!(
-        old_get_port_error,
-        new_get_port_error,
-        ssx3_ee::s08::f_002c51d0__generated,
-        a_cps2memcard_get_port_error
-    );
+    pair!(new_get_port_error, a_cps2memcard_get_port_error);
 
     /// Branches: e in -7..0 and -10002/-10001 return e; e positive, -8..-10, -11..-10000,
     /// below -10002 and zero return -10 (zero also hits the -7..0 return path); ports 0..3.
     #[test]
     fn cps2memcard_get_port_error_boundary() {
         fakes::boundary_mapped(
-            old_get_port_error,
             new_get_port_error,
             72,
             &|c, seed| {
@@ -1972,12 +1942,7 @@ mod tests {
 
     // --- cPS2MemCard_ClearPortInfo. ------------------------------------------------------------
 
-    pair!(
-        old_clear_port_info,
-        new_clear_port_info,
-        ssx3_ee::s08::f_002c5250__generated,
-        a_cps2memcard_clear_port_info
-    );
+    pair!(new_clear_port_info, a_cps2memcard_clear_port_info);
 
     /// Branches: ports 0..3 write at +0x17c and +0x180; the alias port
     /// 0x2666_6654 makes the first store land on `this+0x0c`, exercising the reload of the port
@@ -1985,7 +1950,6 @@ mod tests {
     #[test]
     fn cps2memcard_clear_port_info_boundary() {
         fakes::boundary_mapped(
-            old_clear_port_info,
             new_clear_port_info,
             64,
             &|c, seed| {
@@ -2010,12 +1974,7 @@ mod tests {
 
     // --- cPS2MemCard_ClearDirCache. ------------------------------------------------------------
 
-    pair!(
-        old_clear_dir_cache,
-        new_clear_dir_cache,
-        ssx3_ee::s08::f_002c5278__generated,
-        a_ps2_mem_card_clear_dir_cache
-    );
+    pair!(new_clear_dir_cache, a_ps2_mem_card_clear_dir_cache);
 
     /// Branches: three `EA_Memset` calls with `this+0x480/0x1a4/0x4c0`, sizes `0x40/0x2d0/0x1000`,
     /// then `ClearDirEntry(this)`; the two result fields are cleared first; unwind at the first
@@ -2023,7 +1982,6 @@ mod tests {
     #[test]
     fn ps2_mem_card_clear_dir_cache_boundary() {
         fakes::boundary_mapped(
-            old_clear_dir_cache,
             new_clear_dir_cache,
             48,
             &|c, seed| {
@@ -2049,19 +2007,13 @@ mod tests {
 
     // --- cPS2MemCard_ClearDirEntry. ------------------------------------------------------------
 
-    pair!(
-        old_clear_dir_entry,
-        new_clear_dir_entry,
-        ssx3_ee::s08::f_002c52d8__generated,
-        a_c_ps2_mem_card_clear_dir_entry
-    );
+    pair!(new_clear_dir_entry, a_c_ps2_mem_card_clear_dir_entry);
 
     /// Straight-line call: `EA_Memset(this+0x480, 0, 0x40)`, including an unwind at the call and
     /// high garbage in the incoming pointer register (ignored by the low-address arithmetic).
     #[test]
     fn c_ps2_mem_card_clear_dir_entry_boundary() {
         fakes::boundary_mapped(
-            old_clear_dir_entry,
             new_clear_dir_entry,
             32,
             &|c, seed| {
@@ -2085,9 +2037,7 @@ mod tests {
     // --- cPS2MemCard_IsPortNotPS2Card. ---------------------------------------------------------
 
     pair!(
-        old_is_port_not_ps2_card,
         new_is_port_not_ps2_card,
-        ssx3_ee::s08::f_002c5300__generated,
         a_c_ps2_mem_card_is_port_not_ps2_card
     );
 
@@ -2096,7 +2046,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_is_port_not_ps2_card_boundary() {
         fakes::boundary_mapped(
-            old_is_port_not_ps2_card,
             new_is_port_not_ps2_card,
             64,
             &|c, seed| {
@@ -2129,19 +2078,13 @@ mod tests {
 
     // --- cPS2MemCard_GetFreeSpaceForPort. ------------------------------------------------------
 
-    pair!(
-        old_get_free_space,
-        new_get_free_space,
-        ssx3_ee::s08::f_002c5320__generated,
-        a_cps2memcard_get_free_space_for_port
-    );
+    pair!(new_get_free_space, a_cps2memcard_get_free_space_for_port);
 
     /// Straight-line load: free-space word at `+0x180` returned sign-extended, including values
     /// with the high bit set and random words; ports 0..3.
     #[test]
     fn cps2memcard_get_free_space_for_port_boundary() {
         fakes::boundary_mapped(
-            old_get_free_space,
             new_get_free_space,
             48,
             &|c, seed| {
@@ -2172,19 +2115,13 @@ mod tests {
 
     // --- cPS2MemCard_v52. ----------------------------------------------------------------------
 
-    pair!(
-        old_v52,
-        new_v52,
-        ssx3_ee::s08::f_002c5358__generated,
-        a_c_ps2_mem_card_v52
-    );
+    pair!(new_v52, a_c_ps2_mem_card_v52);
 
     /// Branches: e == -7, e == -10001, e in -5..0 (true); e == -6, e <= -8 other than -10001,
     /// positive and high-bit values (false); ports 0..3.
     #[test]
     fn c_ps2_mem_card_v52_boundary() {
         fakes::boundary_mapped(
-            old_v52,
             new_v52,
             72,
             &|c, seed| {
@@ -2227,19 +2164,13 @@ mod tests {
 
     // --- cPS2MemCard_IsPortFormatted. ----------------------------------------------------------
 
-    pair!(
-        old_is_port_formatted,
-        new_is_port_formatted,
-        ssx3_ee::s08::f_002c53b0__generated,
-        a_c_ps2_mem_card_is_port_formatted
-    );
+    pair!(new_is_port_formatted, a_c_ps2_mem_card_is_port_formatted);
 
     /// Branches: zero word (false) and positive/high-bit negative/non-zero words (true), ports
     /// 0..3; exercises the generated unsigned 64-bit compare after sign-extending `lw`.
     #[test]
     fn c_ps2_mem_card_is_port_formatted_boundary() {
         fakes::boundary_mapped(
-            old_is_port_formatted,
             new_is_port_formatted,
             56,
             &|c, seed| {
@@ -2272,9 +2203,7 @@ mod tests {
     // --- cPS2MemCard_GetPortChangedFlag. -------------------------------------------------------
 
     pair!(
-        old_get_port_changed_flag,
         new_get_port_changed_flag,
-        ssx3_ee::s08::f_002c53c8__generated,
         a_cps2_mem_card_get_port_changed_flag
     );
 
@@ -2283,7 +2212,6 @@ mod tests {
     #[test]
     fn cps2_mem_card_get_port_changed_flag_boundary() {
         fakes::boundary_mapped(
-            old_get_port_changed_flag,
             new_get_port_changed_flag,
             56,
             &|c, seed| {
@@ -2314,12 +2242,7 @@ mod tests {
 
     // --- cPS2MemCard_HasSlotName. --------------------------------------------------------------
 
-    pair!(
-        old_has_slot_name,
-        new_has_slot_name,
-        ssx3_ee::s08::f_002c5528__generated,
-        a_c_ps2_mem_card_has_slot_name
-    );
+    pair!(new_has_slot_name, a_c_ps2_mem_card_has_slot_name);
 
     /// Branches: empty name (strlen 0 -> false) and non-empty names of lengths 1/5/12 (true);
     /// slots 0..3; unwind at the strlen call; the fake scans the real NUL-terminated fixture
@@ -2327,7 +2250,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_has_slot_name_boundary() {
         fakes::boundary_mapped(
-            old_has_slot_name,
             new_has_slot_name,
             48,
             &|c, seed| {
@@ -2357,19 +2279,13 @@ mod tests {
 
     // --- cPS2MemCard_MarkSlotUsed / MarkSaveInvalid. -------------------------------------------
 
-    pair!(
-        old_mark_slot_used,
-        new_mark_slot_used,
-        ssx3_ee::s08::f_002c5558__generated,
-        a_c_ps2_mem_card_mark_slot_used
-    );
+    pair!(new_mark_slot_used, a_c_ps2_mem_card_mark_slot_used);
 
     /// Straight-line store of 1 at `slot*0x78 + 0x1a4` for slots 0..3; the old body leaves `0x78`
     /// in `v0` (compared through the result store).
     #[test]
     fn c_ps2_mem_card_mark_slot_used_boundary() {
         fakes::boundary_mapped(
-            old_mark_slot_used,
             new_mark_slot_used,
             32,
             &|c, seed| {
@@ -2387,19 +2303,13 @@ mod tests {
         );
     }
 
-    pair!(
-        old_mark_save_invalid,
-        new_mark_save_invalid,
-        ssx3_ee::s08::f_002c5570__generated,
-        a_cps2memcard_mark_save_invalid
-    );
+    pair!(new_mark_save_invalid, a_cps2memcard_mark_save_invalid);
 
     /// Straight-line store of 1 at `slot*0x78 + 0x1a8` for slots 0..3; the old body leaves `0x78`
     /// in `v0`.
     #[test]
     fn cps2memcard_mark_save_invalid_boundary() {
         fakes::boundary_mapped(
-            old_mark_save_invalid,
             new_mark_save_invalid,
             32,
             &|c, seed| {
@@ -2419,19 +2329,13 @@ mod tests {
 
     // --- cPS2MemCard_IsSlotEmpty. --------------------------------------------------------------
 
-    pair!(
-        old_is_slot_empty,
-        new_is_slot_empty,
-        ssx3_ee::s08::f_002c5588__generated,
-        a_c_ps2_mem_card_is_slot_empty
-    );
+    pair!(new_is_slot_empty, a_c_ps2_mem_card_is_slot_empty);
 
     /// Branches: `+0x1a8` non-zero (returns 1 without reading `+0x1a4`) and zero with `+0x1a4`
     /// zero (0) or non-zero (1), including high-bit values; slots 0..3.
     #[test]
     fn c_ps2_mem_card_is_slot_empty_boundary() {
         fakes::boundary_mapped(
-            old_is_slot_empty,
             new_is_slot_empty,
             64,
             &|c, seed| {
@@ -2466,18 +2370,12 @@ mod tests {
 
     // --- cPS2MemCard_SlotHas1AC. ---------------------------------------------------------------
 
-    pair!(
-        old_slot_has_1ac,
-        new_slot_has_1ac,
-        ssx3_ee::s08::f_002c55c0__generated,
-        a_c_ps2_mem_card_slot_has_1ac
-    );
+    pair!(new_slot_has_1ac, a_c_ps2_mem_card_slot_has_1ac);
 
     /// Branches: zero word (false) and positive/high-bit non-zero words (true), slots 0..3.
     #[test]
     fn c_ps2_mem_card_slot_has_1ac_boundary() {
         fakes::boundary_mapped(
-            old_slot_has_1ac,
             new_slot_has_1ac,
             56,
             &|c, seed| {
@@ -2501,9 +2399,7 @@ mod tests {
     // --- cPS2MemCard_MarkSlotsWithoutSpace. ----------------------------------------------------
 
     pair!(
-        old_mark_slots_without_space,
         new_mark_slots_without_space,
-        ssx3_ee::s08::f_002c6280__generated,
         a_cps2memcard_mark_slots_without_space
     );
 
@@ -2515,7 +2411,6 @@ mod tests {
     #[test]
     fn cps2memcard_mark_slots_without_space_boundary() {
         fakes::boundary_mapped(
-            old_mark_slots_without_space,
             new_mark_slots_without_space,
             80,
             &|c, seed| {
@@ -2597,12 +2492,7 @@ mod tests {
 
     // --- cPS2MemCard_Close. --------------------------------------------------------------------
 
-    pair!(
-        old_close,
-        new_close,
-        ssx3_ee::s08::f_002c6360__generated,
-        a_c_ps2_mem_card_close
-    );
+    pair!(new_close, a_c_ps2_mem_card_close);
 
     /// Branches: idle (`+0x40` zero, no sync call), busy with `gp+0x850` -1 (sets current
     /// port's `+0x18c` and clears two stores), busy with other result (including -2 and positive,
@@ -2611,7 +2501,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_close_boundary() {
         fakes::boundary_mapped(
-            old_close,
             new_close,
             72,
             &|c, seed| {
@@ -2650,19 +2539,13 @@ mod tests {
 
     // --- cPS2MemCard_IsMcError. ----------------------------------------------------------------
 
-    pair!(
-        old_is_mc_error,
-        new_is_mc_error,
-        ssx3_ee::s08::f_002c63e8__generated,
-        a_cps2memcard_is_mc_error
-    );
+    pair!(new_is_mc_error, a_cps2memcard_is_mc_error);
 
     /// Branches: `(err + 0x270f)` unsigned low word in `0..=0x2705` (true), 6, 0x100,
     /// 0x7fff_ffff and wrapped negative values (false); high bits of the argument ignored.
     #[test]
     fn cps2memcard_is_mc_error_boundary() {
         fakes::boundary_mapped(
-            old_is_mc_error,
             new_is_mc_error,
             64,
             &|c, seed| {
@@ -2697,12 +2580,7 @@ mod tests {
 
     // --- cPS2MemCard_v15 / v16. ----------------------------------------------------------------
 
-    pair!(
-        old_v15,
-        new_v15,
-        ssx3_ee::s08::f_002c64a8__generated,
-        a_c_ps2_mem_card_v15
-    );
+    pair!(new_v15, a_c_ps2_mem_card_v15);
 
     /// Straight-line call `UStr_FromAscii_2(ascii, 0x004a3968)`: whole incoming `a2` pointer with
     /// high garbage forwarded as `a0`, constant source, negative answer sign-extended and left in
@@ -2710,7 +2588,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_v15_boundary() {
         fakes::boundary_mapped(
-            old_v15,
             new_v15,
             32,
             &|c, seed| {
@@ -2729,12 +2606,7 @@ mod tests {
         );
     }
 
-    pair!(
-        old_v16,
-        new_v16,
-        ssx3_ee::s08::f_002c64d0__generated,
-        a_c_ps2_mem_card_v16
-    );
+    pair!(new_v16, a_c_ps2_mem_card_v16);
 
     /// Straight-line call `UStr_FromAscii_2(ascii, 0x004a3968)`: whole incoming `a2` pointer with
     /// high garbage forwarded as `a0`, constant source, negative answer sign-extended and left in
@@ -2742,7 +2614,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_v16_boundary() {
         fakes::boundary_mapped(
-            old_v16,
             new_v16,
             32,
             &|c, seed| {
@@ -2763,12 +2634,7 @@ mod tests {
 
     // --- cPS2MemCard_v39. ----------------------------------------------------------------------
 
-    pair!(
-        old_v39,
-        new_v39,
-        ssx3_ee::s08::f_002c66b8__generated,
-        a_c_ps2_mem_card_v39
-    );
+    pair!(new_v39, a_c_ps2_mem_card_v39);
 
     /// Branches: whole flag word zero (copies name to `this+0x14c0`, with high garbage in the
     /// name lane), flag low word zero with only high bits set (skips the copy, preserving `v0`,
@@ -2776,7 +2642,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_v39_boundary() {
         fakes::boundary_mapped(
-            old_v39,
             new_v39,
             56,
             &|c, seed| {
@@ -2805,19 +2670,13 @@ mod tests {
 
     // --- cPS2MemCard_IsPortResultM11. ----------------------------------------------------------
 
-    pair!(
-        old_is_port_result_m11,
-        new_is_port_result_m11,
-        ssx3_ee::s08::f_002c66d8__generated,
-        a_c_ps2_mem_card_is_port_result_m11
-    );
+    pair!(new_is_port_result_m11, a_c_ps2_mem_card_is_port_result_m11);
 
     /// Branches: current-level error word equal to -11 (true) and neighbours/positive/random
     /// (false); port index 0..3.
     #[test]
     fn c_ps2_mem_card_is_port_result_m11_boundary() {
         fakes::boundary_mapped(
-            old_is_port_result_m11,
             new_is_port_result_m11,
             60,
             &|c, seed| {
@@ -2850,12 +2709,7 @@ mod tests {
 
     // --- cPS2MemCard_CalcSaveSizeKB. -----------------------------------------------------------
 
-    pair!(
-        old_calc_save_size_kb,
-        new_calc_save_size_kb,
-        ssx3_ee::s08::f_002c6758__generated,
-        a_c_ps2_mem_card_calc_save_size_kb
-    );
+    pair!(new_calc_save_size_kb, a_c_ps2_mem_card_calc_save_size_kb);
 
     /// Branches: `(size + 0x3ff)` non-negative (uses `size + 0x3ff`, including 0, 1, 0x3ff,
     /// 0x400) and with the high bit set (uses `size + 0x7fe` then the signed shift, e.g.
@@ -2863,7 +2717,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_calc_save_size_kb_boundary() {
         fakes::boundary_mapped(
-            old_calc_save_size_kb,
             new_calc_save_size_kb,
             64,
             &|c, seed| {
@@ -2899,9 +2752,7 @@ mod tests {
     // --- cPS2MemCard_RequestListDirAll. --------------------------------------------------------
 
     pair!(
-        old_request_list_dir_all,
         new_request_list_dir_all,
-        ssx3_ee::s08::f_002c6810__generated,
         a_c_ps2_mem_card_request_list_dir_all
     );
 
@@ -2910,7 +2761,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_request_list_dir_all_boundary() {
         fakes::boundary_mapped(
-            old_request_list_dir_all,
             new_request_list_dir_all,
             40,
             &|c, seed| {
@@ -2937,12 +2787,7 @@ mod tests {
 
     // --- cPS2MemCard_DoListDirAll. -------------------------------------------------------------
 
-    pair!(
-        old_do_list_dir_all,
-        new_do_list_dir_all,
-        ssx3_ee::s08::f_002c6848__generated,
-        a_c_ps2_mem_card_do_list_dir_all
-    );
+    pair!(new_do_list_dir_all, a_c_ps2_mem_card_do_list_dir_all);
 
     /// Branches: memset of `this+0x4c0` then `sceMcGetDir(fd, 0, path, 0, 0x40, buffer)`
     /// (journaling `t0`/`t1`), result negative (SetState 1) and non-negative (SetState 0x3d),
@@ -2950,7 +2795,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_do_list_dir_all_boundary() {
         fakes::boundary_mapped(
-            old_do_list_dir_all,
             new_do_list_dir_all,
             64,
             &|c, seed| {
@@ -2988,19 +2832,13 @@ mod tests {
 
     // --- cPS2MemCard_GetDirEntryName. ----------------------------------------------------------
 
-    pair!(
-        old_get_dir_entry_name,
-        new_get_dir_entry_name,
-        ssx3_ee::s08::f_002c68c8__generated,
-        a_cps2memcard_get_dir_entry_name
-    );
+    pair!(new_get_dir_entry_name, a_cps2memcard_get_dir_entry_name);
 
     /// Straight-line call: strcpy from `this + (index << 6) + 0x4e0` to the whole `dst` lane with
     /// high garbage, indices 0..3, and unwind at the call.
     #[test]
     fn cps2memcard_get_dir_entry_name_boundary() {
         fakes::boundary_mapped(
-            old_get_dir_entry_name,
             new_get_dir_entry_name,
             40,
             &|c, seed| {
@@ -3024,19 +2862,13 @@ mod tests {
 
     // --- cPS2MemCard_CountSaves. ---------------------------------------------------------------
 
-    pair!(
-        old_count_saves,
-        new_count_saves,
-        ssx3_ee::s08::f_002c68f0__generated,
-        a_cps2_mem_card_count_saves
-    );
+    pair!(new_count_saves, a_cps2_mem_card_count_saves);
 
     /// Branches: slot count 0 and negative (returns 0), counts 1..4 with empty/non-empty names
     /// (strlen 0 vs 1/5), re-reading the count each iteration; unwind at a strlen call.
     #[test]
     fn cps2_mem_card_count_saves_boundary() {
         fakes::boundary_mapped(
-            old_count_saves,
             new_count_saves,
             48,
             &|c, seed| {
@@ -3078,12 +2910,7 @@ mod tests {
 
     // --- cPS2MemCard_RequestOpen. --------------------------------------------------------------
 
-    pair!(
-        old_request_open,
-        new_request_open,
-        ssx3_ee::s08::f_002c6968__generated,
-        a_c_ps2_mem_card_request_open
-    );
+    pair!(new_request_open, a_c_ps2_mem_card_request_open);
 
     /// Branches: store the low 32 bits of the mode at `+0x14e0` (with high garbage in the mode
     /// register), strcpy the whole name lane to `+0xf9`, SetState(this, 0x3f); unwind at strcpy
@@ -3091,7 +2918,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_request_open_boundary() {
         fakes::boundary_mapped(
-            old_request_open,
             new_request_open,
             40,
             &|c, seed| {
@@ -3118,12 +2944,7 @@ mod tests {
 
     // --- cPS2MemCard_DoOpen. -------------------------------------------------------------------
 
-    pair!(
-        old_do_open,
-        new_do_open,
-        ssx3_ee::s08::f_002c69a0__generated,
-        a_cps2_mem_card_do_open
-    );
+    pair!(new_do_open, a_cps2_mem_card_do_open);
 
     /// Branches: result negative (SetState 1) and non-negative (SetState 0x40); port and mode
     /// words with the high bit set (sign-extended `lw` lanes), `+0x18` set to -1 before the call,
@@ -3131,7 +2952,6 @@ mod tests {
     #[test]
     fn cps2_mem_card_do_open_boundary() {
         fakes::boundary_mapped(
-            old_do_open,
             new_do_open,
             64,
             &|c, seed| {
@@ -3185,12 +3005,7 @@ mod tests {
 
     // --- cPS2MemCard_DoClose. ------------------------------------------------------------------
 
-    pair!(
-        old_do_close,
-        new_do_close,
-        ssx3_ee::s08::f_002c6a28__generated,
-        a_c_ps2_mem_card_do_close
-    );
+    pair!(new_do_close, a_c_ps2_mem_card_do_close);
 
     /// Branches: close result stored into `gp+0x850` (low 32 bits), SetState(this, 0x4a); whole
     /// `this` lane with high garbage; file descriptor with high bit set (sign-extended `lw`) and
@@ -3198,7 +3013,6 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_do_close_boundary() {
         fakes::boundary_mapped(
-            old_do_close,
             new_do_close,
             48,
             &|c, seed| {
@@ -3231,19 +3045,13 @@ mod tests {
 
     // --- cPS2MemCard_DoSeek. -------------------------------------------------------------------
 
-    pair!(
-        old_do_seek,
-        new_do_seek,
-        ssx3_ee::s08::f_002c6a88__generated,
-        a_c_ps2_mem_card_do_seek
-    );
+    pair!(new_do_seek, a_c_ps2_mem_card_do_seek);
 
     /// Branches: seek result negative (SetState 1) and non-negative (SetState 0x42), three
     /// sign-extended loaded arguments, global store, unwind at sceMcSeek/SetState.
     #[test]
     fn c_ps2_mem_card_do_seek_boundary() {
         fakes::boundary_mapped(
-            old_do_seek,
             new_do_seek,
             56,
             &|c, seed| {
@@ -3281,19 +3089,13 @@ mod tests {
 
     // --- cPS2MemCard_DoFlush. ------------------------------------------------------------------
 
-    pair!(
-        old_do_flush,
-        new_do_flush,
-        ssx3_ee::s08::f_002c6b00__generated,
-        a_c_ps2_mem_card_do_flush
-    );
+    pair!(new_do_flush, a_c_ps2_mem_card_do_flush);
 
     /// Branches: flush result non-negative (SetState 0x48) and negative (SetState 1), global
     /// store, sign-extended fd lane, unwind at sceMcFlush/SetState.
     #[test]
     fn c_ps2_mem_card_do_flush_boundary() {
         fakes::boundary_mapped(
-            old_do_flush,
             new_do_flush,
             56,
             &|c, seed| {
@@ -3329,19 +3131,13 @@ mod tests {
 
     // --- cPS2MemCard_DoRead. -------------------------------------------------------------------
 
-    pair!(
-        old_do_read,
-        new_do_read,
-        ssx3_ee::s08::f_002c6b78__generated,
-        a_c_ps2_mem_card_do_read
-    );
+    pair!(new_do_read, a_c_ps2_mem_card_do_read);
 
     /// Branches: read result negative (SetState 1) and non-negative (SetState 0x44), three
     /// sign-extended loaded arguments, global store, unwind at sceMcRead/SetState.
     #[test]
     fn c_ps2_mem_card_do_read_boundary() {
         fakes::boundary_mapped(
-            old_do_read,
             new_do_read,
             56,
             &|c, seed| {
@@ -3379,19 +3175,13 @@ mod tests {
 
     // --- cPS2MemCard_DoWrite. ------------------------------------------------------------------
 
-    pair!(
-        old_do_write,
-        new_do_write,
-        ssx3_ee::s08::f_002c6bf8__generated,
-        a_c_ps2_mem_card_do_write
-    );
+    pair!(new_do_write, a_c_ps2_mem_card_do_write);
 
     /// Branches: write result negative (SetState 1) and non-negative (SetState 0x46), three
     /// sign-extended loaded arguments, global store, unwind at sceMcWrite/SetState.
     #[test]
     fn c_ps2_mem_card_do_write_boundary() {
         fakes::boundary_mapped(
-            old_do_write,
             new_do_write,
             56,
             &|c, seed| {
@@ -3429,19 +3219,13 @@ mod tests {
 
     // --- cPS2MemCard_RequestMkdir. -------------------------------------------------------------
 
-    pair!(
-        old_request_mkdir,
-        new_request_mkdir,
-        ssx3_ee::s08::f_002c6c50__generated,
-        a_c_ps2_mem_card_request_mkdir
-    );
+    pair!(new_request_mkdir, a_c_ps2_mem_card_request_mkdir);
 
     /// Branches: store the low 32 bits of the mode at `+0x20`, strcpy the whole name lane to
     /// `+0xf9`, SetState(this, 0x4b), unwind at strcpy and SetState.
     #[test]
     fn c_ps2_mem_card_request_mkdir_boundary() {
         fakes::boundary_mapped(
-            old_request_mkdir,
             new_request_mkdir,
             40,
             &|c, seed| {
@@ -3468,19 +3252,13 @@ mod tests {
 
     // --- cPS2MemCard_DoMkdir. ------------------------------------------------------------------
 
-    pair!(
-        old_do_mkdir,
-        new_do_mkdir,
-        ssx3_ee::s08::f_002c6c88__generated,
-        a_c_ps2_mem_card_do_mkdir
-    );
+    pair!(new_do_mkdir, a_c_ps2_mem_card_do_mkdir);
 
     /// Branches: mkdir result negative (SetState 1) and non-negative (SetState 0x4c),
     /// `sceMcMkdir(port, 0, name)` argument lanes, global store, unwind at sceMcMkdir/SetState.
     #[test]
     fn c_ps2_mem_card_do_mkdir_boundary() {
         fakes::boundary_mapped(
-            old_do_mkdir,
             new_do_mkdir,
             56,
             &|c, seed| {
@@ -3516,19 +3294,13 @@ mod tests {
 
     // --- cPS2MemCard_RequestDelete. ------------------------------------------------------------
 
-    pair!(
-        old_request_delete,
-        new_request_delete,
-        ssx3_ee::s08::f_002c6ce0__generated,
-        a_c_ps2_mem_card_request_delete
-    );
+    pair!(new_request_delete, a_c_ps2_mem_card_request_delete);
 
     /// Branches: strcpy the whole name lane to `+0xf9`, SetState(this, 0x4d), unwind at strcpy
     /// and SetState.
     #[test]
     fn c_ps2_mem_card_request_delete_boundary() {
         fakes::boundary_mapped(
-            old_request_delete,
             new_request_delete,
             36,
             &|c, seed| {
@@ -3554,19 +3326,13 @@ mod tests {
 
     // --- cPS2MemCard_DoDelete. -----------------------------------------------------------------
 
-    pair!(
-        old_do_delete,
-        new_do_delete,
-        ssx3_ee::s08::f_002c6d18__generated,
-        a_c_ps2_mem_card_do_delete
-    );
+    pair!(new_do_delete, a_c_ps2_mem_card_do_delete);
 
     /// Branches: delete result negative (SetState 1) and non-negative (SetState 0x4e),
     /// `sceMcDelete(port, 0, name)` argument lanes, global store, unwind at sceMcDelete/SetState.
     #[test]
     fn c_ps2_mem_card_do_delete_boundary() {
         fakes::boundary_mapped(
-            old_do_delete,
             new_do_delete,
             56,
             &|c, seed| {
@@ -3602,12 +3368,7 @@ mod tests {
 
     // --- LocStringTable_dtor. ------------------------------------------------------------------
 
-    pair!(
-        old_string_table_dtor,
-        new_string_table_dtor,
-        ssx3_ee::s08::f_002c6d70__generated,
-        a_loc_string_table_dtor
-    );
+    pair!(new_string_table_dtor, a_loc_string_table_dtor);
 
     /// Branches: owned pointer zero (no free) and non-zero (free with sign-extended pointer),
     /// flags bit 0 clear (returns `v0 = 0` even after a nonzero free answer) and set (delete with
@@ -3615,7 +3376,6 @@ mod tests {
     #[test]
     fn loc_string_table_dtor_boundary() {
         fakes::boundary_mapped(
-            old_string_table_dtor,
             new_string_table_dtor,
             72,
             &|c, seed| {
@@ -3656,12 +3416,7 @@ mod tests {
 
     // --- LocStringTable_Find. ------------------------------------------------------------------
 
-    pair!(
-        old_string_table_find,
-        new_string_table_find,
-        ssx3_ee::s08::f_002c6de0__generated,
-        a_loc_string_table_find
-    );
+    pair!(new_string_table_find, a_loc_string_table_find);
 
     /// Branches: empty table (count 0), one-entry hit, four-entry table hits and misses
     /// (immediate midpoint hit, search-loop hit, above/below bounds, converged miss), `last`
@@ -3671,7 +3426,6 @@ mod tests {
     #[test]
     fn loc_string_table_find_boundary() {
         fakes::boundary_mapped(
-            old_string_table_find,
             new_string_table_find,
             80,
             &|c, seed| {
@@ -3815,29 +3569,21 @@ mod tests {
 
     fn sn_from_ascii(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(
-                c,
-                prev_cell(sn_from_ascii),
-                ssx3_ee::s08::f_002c2540__generated,
-            );
+            return fall_back(c, prev_cell(sn_from_ascii));
         }
         fakes::fold(c, ssx3_ee::s08::f_002c2540__generated)
     }
 
     fn sn_sprintf(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(
-                c,
-                prev_cell(sn_sprintf),
-                ssx3_ee::s08::f_002c26d0__generated,
-            );
+            return fall_back(c, prev_cell(sn_sprintf));
         }
         fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated)
     }
 
     fn sn_hash(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_hash), ssx3_ee::s10::f_00317670__generated);
+            return fall_back(c, prev_cell(sn_hash));
         }
         fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
     }
@@ -3846,7 +3592,7 @@ mod tests {
     /// (with garbage in the high word), or unwinds.
     fn sn_lookup(c: &mut Cpu) {
         if !sn_on(c) {
-            return fall_back(c, prev_cell(sn_lookup), ssx3_ee::s08::f_002c5168__generated);
+            return fall_back(c, prev_cell(sn_lookup));
         }
         fakes::fake_call(c, SN_FN);
         let ptr = c.bus.read32(SN_CONTROL + 4) as u64;
@@ -3858,9 +3604,6 @@ mod tests {
     }
 
     // A void function: `v0` is not compared (no `pair!` store of it).
-    fn old_get_slot_name(c: &mut Cpu) {
-        ssx3_ee::s08::f_002c63f8__generated(c);
-    }
 
     fn new_get_slot_name(c: &mut Cpu) {
         a_c_ps2_mem_card_get_slot_name(c);
@@ -3875,19 +3618,22 @@ mod tests {
     #[test]
     fn c_ps2_mem_card_get_slot_name_boundary() {
         fakes::boundary_mapped(
-            old_get_slot_name,
             new_get_slot_name,
             120,
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, (SN_MAGIC as u64) << 32 ^ 0x002c_63f8, 0);
                 crate::difftest::elf_image(c);
-                for (slot, f) in [
-                    (0x002c_2540, sn_from_ascii as fn(&mut Cpu)),
-                    (0x002c_26d0, sn_sprintf),
-                    (0x0031_7670, sn_hash),
-                    (0x002c_5168, sn_lookup),
+                for (slot, f, prev) in [
+                    (
+                        0x002c_2540,
+                        sn_from_ascii as fn(&mut Cpu),
+                        prev_cell(sn_from_ascii),
+                    ),
+                    (0x002c_26d0, sn_sprintf, prev_cell(sn_sprintf)),
+                    (0x0031_7670, sn_hash, prev_cell(sn_hash)),
+                    (0x002c_5168, sn_lookup, prev_cell(sn_lookup)),
                 ] {
-                    hook(slot, f, prev_cell(f));
+                    hook(slot, f, prev);
                 }
                 c.bus.write32(SN_GATE, SN_MAGIC);
                 c.pc = 0x002c_63f8;

@@ -829,7 +829,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu_14`).
@@ -902,11 +901,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_ctor),
-                ssx3_ee::s09::f_002caa58__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -918,11 +913,7 @@ mod tests {
 
     fn fake_label_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_label_ctor),
-                ssx3_ee::s09::f_002cd2a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_label_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -934,11 +925,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spacer_ctor),
-                ssx3_ee::s09::f_002cd350__generated,
-            );
+            return fall_back(c, prev_cell(fake_spacer_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -950,11 +937,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_int_ctor),
-                ssx3_ee::s09::f_002cd8f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_int_ctor));
         }
         let n = next_call(c);
         record(
@@ -977,11 +960,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_float_ctor),
-                ssx3_ee::s09::f_002cdce8__generated,
-            );
+            return fall_back(c, prev_cell(fake_float_ctor));
         }
         let n = next_call(c);
         record(
@@ -1004,11 +983,7 @@ mod tests {
 
     fn fake_argb_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_argb_ctor),
-                ssx3_ee::s09::f_002d02b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_argb_ctor));
         }
         let n = next_call(c);
         record(
@@ -1029,11 +1004,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_item),
-                ssx3_ee::s09::f_002cbcc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_item));
         }
         let n = next_call(c);
         record(
@@ -1066,12 +1037,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1083,7 +1049,6 @@ mod tests {
     /// Run the boundary over `seeds` base fixtures, each once for the normal path and once
     /// unwinding at every one of the `calls` call sites in turn.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         calls: u32,
@@ -1091,7 +1056,7 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let total = seeds * (calls + 1);
-        fakes::boundary(old, typed, total, &|c, n| {
+        fakes::boundary(typed, total, &|c, n| {
             let (seed, unwind_at) = (n / (calls + 1), n % (calls + 1));
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
@@ -1131,16 +1096,13 @@ mod tests {
     // as scrambled by the fixture.
 
     pair!(
-        old_visual_effects_test_menu_ctor,
         new_visual_effects_test_menu_ctor,
-        ssx3_ee::s06::f_00248970__generated,
         a_visual_effects_test_menu_ctor
     );
 
     #[test]
     fn visual_effects_test_menu_ctor_boundary() {
         run(
-            old_visual_effects_test_menu_ctor,
             new_visual_effects_test_menu_ctor,
             0x0024_8970,
             39,
@@ -1158,25 +1120,13 @@ mod tests {
     // the page constructor and every addItem and returned in v0. The direction float bounds come
     // from the seeded gp-relative `.lit4` word at gp-0x5004.
 
-    pair!(
-        old_plants_menu_ctor,
-        new_plants_menu_ctor,
-        ssx3_ee::s06::f_00248dc8__generated,
-        a_plants_menu_ctor
-    );
+    pair!(new_plants_menu_ctor, a_plants_menu_ctor);
 
     #[test]
     fn plants_menu_ctor_boundary() {
-        run(
-            old_plants_menu_ctor,
-            new_plants_menu_ctor,
-            0x0024_8dc8,
-            29,
-            8,
-            &|c, r, _| {
-                put32(c, GAME_GP.wrapping_sub(LIT_PLANTS_ANGLE_MAX), r.edge_f32());
-            },
-        );
+        run(new_plants_menu_ctor, 0x0024_8dc8, 29, 8, &|c, r, _| {
+            put32(c, GAME_GP.wrapping_sub(LIT_PLANTS_ANGLE_MAX), r.edge_f32());
+        });
     }
 
     // --- DepthFogMenu_ctor. ------------------------------------------------------------------
@@ -1188,25 +1138,13 @@ mod tests {
     // the page constructor and every addItem and returned in v0. The near/far plane maximum
     // comes from the seeded gp-relative `.lit4` word at gp-0x5000.
 
-    pair!(
-        old_depth_fog_menu_ctor,
-        new_depth_fog_menu_ctor,
-        ssx3_ee::s06::f_002498a0__generated,
-        a_depth_fog_menu_ctor
-    );
+    pair!(new_depth_fog_menu_ctor, a_depth_fog_menu_ctor);
 
     #[test]
     fn depth_fog_menu_ctor_boundary() {
-        run(
-            old_depth_fog_menu_ctor,
-            new_depth_fog_menu_ctor,
-            0x0024_98a0,
-            21,
-            8,
-            &|c, r, _| {
-                put32(c, GAME_GP.wrapping_sub(LIT_DEPTH_FAR_MAX), r.edge_f32());
-            },
-        );
+        run(new_depth_fog_menu_ctor, 0x0024_98a0, 21, 8, &|c, r, _| {
+            put32(c, GAME_GP.wrapping_sub(LIT_DEPTH_FAR_MAX), r.edge_f32());
+        });
     }
 
     // --- HeightFogMenu_ctor. -----------------------------------------------------------------
@@ -1217,27 +1155,15 @@ mod tests {
     // the page constructor and every addItem and returned in v0. The float bounds come from the
     // four seeded gp-relative `.lit4` words at gp-0x4ffc..0x4ff0.
 
-    pair!(
-        old_height_fog_menu_ctor,
-        new_height_fog_menu_ctor,
-        ssx3_ee::s06::f_00249b28__generated,
-        a_height_fog_menu_ctor
-    );
+    pair!(new_height_fog_menu_ctor, a_height_fog_menu_ctor);
 
     #[test]
     fn height_fog_menu_ctor_boundary() {
-        run(
-            old_height_fog_menu_ctor,
-            new_height_fog_menu_ctor,
-            0x0024_9b28,
-            11,
-            8,
-            &|c, r, _| {
-                put32(c, GAME_GP.wrapping_sub(LIT_START_HEIGHT_MIN), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(LIT_START_HEIGHT_MAX), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(LIT_THICKNESS_MIN), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(LIT_THICKNESS_MAX), r.edge_f32());
-            },
-        );
+        run(new_height_fog_menu_ctor, 0x0024_9b28, 11, 8, &|c, r, _| {
+            put32(c, GAME_GP.wrapping_sub(LIT_START_HEIGHT_MIN), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(LIT_START_HEIGHT_MAX), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(LIT_THICKNESS_MIN), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(LIT_THICKNESS_MAX), r.edge_f32());
+        });
     }
 }

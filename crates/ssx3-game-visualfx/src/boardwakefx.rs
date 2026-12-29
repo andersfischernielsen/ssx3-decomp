@@ -797,7 +797,6 @@ mod tests {
     const RIDER_BONE: u32 = 0x8a4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
@@ -860,11 +859,7 @@ mod tests {
 
     fn fake_script_engine_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_script_engine_get_instance),
-                ssx3_ee::s07::f_0027d2e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_script_engine_get_instance));
         }
         c.g[V0][0] = c.lw(GAME_GP.wrapping_add(GP_SCRIPT_ENGINE));
         c.pc = c.g[RA][0] as u32;
@@ -872,11 +867,7 @@ mod tests {
 
     fn fake_rider_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_main_state));
         }
         let n = c.bus.read32(CFG_RIDER_N);
         c.bus.write32(CFG_RIDER_N, n.wrapping_add(1));
@@ -891,11 +882,7 @@ mod tests {
 
     fn fake_advance_ring(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_advance_ring),
-                ssx3_ee::s09::f_002de058__generated,
-            );
+            return fall_back(c, prev_cell(fake_advance_ring));
         }
         let n = c.bus.read32(CFG_ADV_N);
         c.bus.write32(CFG_ADV_N, n.wrapping_add(1));
@@ -904,11 +891,7 @@ mod tests {
 
     fn fake_build_trail(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_trail),
-                ssx3_ee::s09::f_002ddd30__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_trail));
         }
         let n = c.bus.read32(CFG_BUILD_N);
         c.bus.write32(CFG_BUILD_N, n.wrapping_add(1));
@@ -937,17 +920,13 @@ mod tests {
     // points slot 3 at `ScriptEngine_GetInstance` itself so both calls are real generated wrapper
     // entries (profiled) and the method ignores its arguments.
 
-    fn old_unregister(c: &mut Cpu) {
-        ssx3_ee::s07::f_002832d8__generated(c);
-    }
-
     fn new_unregister(c: &mut Cpu) {
         a_script_obj_unregister(c);
     }
 
     #[test]
     fn script_obj_unregister_boundary() {
-        fakes::boundary(old_unregister, new_unregister, 64, &|c, seed| {
+        fakes::boundary(new_unregister, 64, &|c, seed| {
             c.pc = 0x0028_32d8;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0028_32d8, 0);
             c.g[RA][0] = sx_test(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1004,17 +983,13 @@ mod tests {
     // d3c8 `slow` arm (sqrt is never negative), event delivery at the three back edges (no fixture
     // makes an event due), and call unwind arms (the fakes always return).
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dd0b8__generated(c);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_c_board_wake_fx_update(c);
     }
 
     #[test]
     fn board_wake_fx_update_boundary() {
-        fakes::boundary(old_update, new_update, 96, &|c, seed| {
+        fakes::boundary(new_update, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_d0b8, 0);
             c.pc = 0x002d_d0b8;
             c.g[RA][0] = sx_test(0x0040_0000u32.wrapping_add(8 * seed));

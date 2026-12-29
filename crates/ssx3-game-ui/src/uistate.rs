@@ -581,7 +581,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uistate`).
@@ -624,12 +623,7 @@ mod tests {
     }
 
     macro_rules! pair_res {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -642,55 +636,35 @@ mod tests {
 
     fn fake_destroy_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_destroy_all),
-                ssx3_ee::s13::f_0039f8c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_destroy_all));
         }
         answer(c, 0x1111_0000_0000_39f8);
     }
 
     fn fake_list_delete_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_delete_all),
-                ssx3_ee::s13::f_00397948__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_delete_all));
         }
         answer(c, 0x2222_0000_0000_7948);
     }
 
     fn fake_list_node_dtor_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_node_dtor_body),
-                ssx3_ee::s13::f_003a4868__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_node_dtor_body));
         }
         answer(c, 0x3333_0000_0000_4868);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         answer(c, 0x4444_0000_0000_7e50);
     }
 
     fn fake_list_first(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_first),
-                ssx3_ee::s13::f_00397840__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_first));
         }
         let value = c.bus.read64(CFG_FIRST);
         answer(c, value);
@@ -698,11 +672,7 @@ mod tests {
 
     fn fake_list_sentinel(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_sentinel),
-                ssx3_ee::s13::f_00397718__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_sentinel));
         }
         let node = c.g[A0][0] as u32;
         let sentinel = c.bus.read32(CFG_SENTINEL);
@@ -711,44 +681,28 @@ mod tests {
 
     fn fake_list_unlink(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_unlink),
-                ssx3_ee::s13::f_00397740__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_unlink));
         }
         answer(c, 0);
     }
 
     fn fake_update_screens(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_screens),
-                ssx3_ee::s13::f_0039e868__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_screens));
         }
         answer(c, 0);
     }
 
     fn fake_set_parent_chain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_parent_chain),
-                ssx3_ee::s13::f_0039f7b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_parent_chain));
         }
         answer(c, 0);
     }
 
     fn fake_has_state_in_phase(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_has_state_in_phase),
-                ssx3_ee::s13::f_0039eb60__generated,
-            );
+            return fall_back(c, prev_cell(fake_has_state_in_phase));
         }
         let value = c.bus.read64(CFG_HAS_STATE);
         answer(c, value);
@@ -756,11 +710,7 @@ mod tests {
 
     fn fake_get_active_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_active_state),
-                ssx3_ee::s13::f_0039fa88__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_active_state));
         }
         let value = c.bus.read64(CFG_ACTIVE);
         answer(c, value);
@@ -768,11 +718,7 @@ mod tests {
 
     fn fake_restart_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_restart_state),
-                ssx3_ee::s13::f_0039ea90__generated,
-            );
+            return fall_back(c, prev_cell(fake_restart_state));
         }
         let phase = c.g[A1][0] as u32;
         let v = if phase == 1 {
@@ -861,16 +807,11 @@ mod tests {
     // incoming `this` forwarded to DestroyAll, main DeleteAll, main dtorBody and delete while
     // the list/node addresses are sign-extended low+offset; high garbage in flags ignored.
 
-    pair_res!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s13::f_0039e9d8__generated,
-        a_ui_state_mgr_dtor
-    );
+    pair_res!(new_dtor, a_ui_state_mgr_dtor);
 
     #[test]
     fn ui_state_mgr_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 32, &|c, seed| {
+        fakes::boundary(new_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_e9d8, 0x39e9d8);
             put32(c, GATE, MAGIC);
             let this = BASE + 0x1000;
@@ -896,16 +837,11 @@ mod tests {
     // bits and varied mode bits; event head checked (not due at 60 Hz); high incoming pointer
     // bits forwarded whole to UIList_First.
 
-    pair_res!(
-        old_close_top,
-        new_close_top,
-        ssx3_ee::s13::f_0039f190__generated,
-        a_ui_state_mgr_close_top_states
-    );
+    pair_res!(new_close_top, a_ui_state_mgr_close_top_states);
 
     #[test]
     fn ui_state_mgr_close_top_states_boundary() {
-        fakes::boundary(old_close_top, new_close_top, 32, &|c, seed| {
+        fakes::boundary(new_close_top, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_f190, 0x39f190);
             let list = BASE + 0x1000;
             let n0 = BASE + 0x1400;
@@ -1012,12 +948,7 @@ mod tests {
     // and closed combinations. Not reached at 60 Hz: a due event at the 0x0039_ed00 back edge
     // (the adapter accepts only the entry).
 
-    pair_res!(
-        old_process_states,
-        new_process_states,
-        ssx3_ee::s13::f_0039ecb0__generated,
-        a_ui_state_mgr_process_states
-    );
+    pair_res!(new_process_states, a_ui_state_mgr_process_states);
 
     const NODE0: u32 = BASE + 0x1000;
     const NODE1: u32 = BASE + 0x1040;
@@ -1119,7 +1050,6 @@ mod tests {
     #[test]
     fn ui_state_mgr_process_states_boundary() {
         fakes::boundary_mapped(
-            old_process_states,
             new_process_states,
             56,
             &|c, seed| {
@@ -1363,17 +1293,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with kernel_map). No branches; high bits in `ra` are
     // truncated to pc as the generated body does.
 
-    pair_res!(
-        old_render_stub,
-        new_render_stub,
-        ssx3_ee::s13::f_0039eca8__generated,
-        a_uistatemgr_render_stub
-    );
+    pair_res!(new_render_stub, a_uistatemgr_render_stub);
 
     #[test]
     fn uistatemgr_render_stub_boundary() {
         fakes::boundary_mapped(
-            old_render_stub,
             new_render_stub,
             16,
             &|c, seed| {

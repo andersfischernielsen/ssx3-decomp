@@ -1017,10 +1017,8 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::driver_fakes::{
-        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES, Returns, Row, STREAM_SHAPES,
-        Script, UNLOCK,
+        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, REQUEST_SHAPES, Row, STREAM_SHAPES, Script, UNLOCK,
     };
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1078,11 +1076,7 @@ mod tests {
 
     fn fake_csound_sys_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_csound_sys_ctor),
-                ee::s08::f_002ade88__generated,
-            );
+            return fall_back(c, prev_cell(fake_csound_sys_ctor));
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1091,11 +1085,7 @@ mod tests {
 
     fn fake_bank_manager_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bank_manager_ctor),
-                ee::s07::f_0028b9b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_bank_manager_ctor));
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1104,11 +1094,7 @@ mod tests {
 
     fn fake_stream_array_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_array_ctor),
-                ee::s08::f_002aa490__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_array_ctor));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1118,11 +1104,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let n = next_call(c);
         c.g[V0][0] = ALLOC as u64;
@@ -1131,11 +1113,7 @@ mod tests {
 
     fn fake_mem_man_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_man_alloc),
-                ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_man_alloc));
         }
         let n = next_call(c);
         c.g[V0][0] = ALLOC as u64;
@@ -1144,7 +1122,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_memset), ee::s15::f_00416210__generated);
+            return fall_back(c, prev_cell(fake_memset));
         }
         let n = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -1158,11 +1136,7 @@ mod tests {
 
     fn fake_create_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create_stream),
-                ee::s08::f_002aa7f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_stream));
         }
         let n = next_call(c);
         if c.bus.read32(CREATE_MUTATE) != 0 {
@@ -1179,11 +1153,7 @@ mod tests {
 
     fn fake_crowd_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crowd_ctor),
-                ee::s08::f_002a69a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_crowd_ctor));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1193,11 +1163,7 @@ mod tests {
 
     fn fake_music_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_music_ctor),
-                ee::s08::f_002b28c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_music_ctor));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1207,11 +1173,7 @@ mod tests {
 
     fn fake_speech_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_speech_ctor),
-                ee::s08::f_002b07f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_speech_ctor));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1221,11 +1183,7 @@ mod tests {
 
     fn fake_sndstrm_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sndstrm_create),
-                ee::s13::f_003b7818__generated,
-            );
+            return fall_back(c, prev_cell(fake_sndstrm_create));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1236,7 +1194,7 @@ mod tests {
 
     fn fake_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor_2), ee::s08::f_002a9c00__generated);
+            return fall_back(c, prev_cell(fake_ctor_2));
         }
         let n = next_call(c);
         log_t0(c, n);
@@ -1248,11 +1206,7 @@ mod tests {
 
     fn fake_modify_hold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_modify_hold),
-                ee::s13::f_003b7d80__generated,
-            );
+            return fall_back(c, prev_cell(fake_modify_hold));
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1261,7 +1215,7 @@ mod tests {
 
     fn fake_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_lock), ee::s13::f_003b58a0__generated);
+            return fall_back(c, prev_cell(fake_lock));
         }
         let n = next_call(c);
         let target = c.bus.read32(LOCK_TARGET);
@@ -1275,7 +1229,7 @@ mod tests {
 
     fn fake_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_unlock), ee::s13::f_003b58d8__generated);
+            return fall_back(c, prev_cell(fake_unlock));
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1284,11 +1238,7 @@ mod tests {
 
     fn fake_pitch_mult(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pitch_mult),
-                ee::s13::f_003b7fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_pitch_mult));
         }
         let n = next_call(c);
         c.g[V0][0] = 0;
@@ -1297,7 +1247,7 @@ mod tests {
 
     fn fake_time_mult(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_time_mult), ee::s13::f_003b80e0__generated);
+            return fall_back(c, prev_cell(fake_time_mult));
         }
         let n = next_call(c);
         let v = whole_script(c, 0);
@@ -1430,12 +1380,6 @@ mod tests {
         0x0000_0000_0000_0000,
     ];
 
-    fn old_into_v0(c: &mut Cpu, f: fn(&mut Cpu)) {
-        f(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_into_v0(c: &mut Cpu, f: fn(&mut Cpu)) {
         f(c);
         let v = c.g[V0][0];
@@ -1447,10 +1391,6 @@ mod tests {
     const OBJ1: u32 = DATA + 0x10000;
     const BANK1: u32 = DATA + 0x12000;
     const SOUND1: u32 = DATA + 0x13000;
-
-    fn old_stream_array_ctor(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa490__generated);
-    }
 
     fn new_stream_array_ctor(c: &mut Cpu) {
         new_into_v0(c, a_stream_array_ctor);
@@ -1466,7 +1406,6 @@ mod tests {
     #[test]
     fn stream_array_ctor_boundary() {
         fakes::boundary_mapped(
-            old_stream_array_ctor,
             new_stream_array_ctor,
             96,
             &|c, seed| {
@@ -1524,10 +1463,6 @@ mod tests {
         ARR2 + i * ARR2_STRIDE
     }
 
-    fn old_default_params(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa910__generated);
-    }
-
     fn new_default_params(c: &mut Cpu) {
         new_into_v0(c, a_stream_array_create_stream_default_params);
     }
@@ -1540,7 +1475,6 @@ mod tests {
     #[test]
     fn stream_array_create_stream_default_params_boundary() {
         fakes::boundary_mapped(
-            old_default_params,
             new_default_params,
             64,
             &|c, seed| {
@@ -1603,10 +1537,6 @@ mod tests {
     const BANK3: u32 = DATA + 0x1c000;
     const SOUND3: u32 = DATA + 0x1d000;
 
-    fn old_base_ctor(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002ab200__generated);
-    }
-
     fn new_base_ctor(c: &mut Cpu) {
         new_into_v0(c, a_ssx_audio_system_base_ctor);
     }
@@ -1620,7 +1550,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_base_ctor_boundary() {
         fakes::boundary_mapped(
-            old_base_ctor,
             new_base_ctor,
             96,
             &|c, seed| {
@@ -1685,10 +1614,6 @@ mod tests {
     const CUR4: u32 = DATA + 0x10400;
     const SCALE4: u32 = DATA + 0x10800;
 
-    fn old_ctor_2(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002a9c00__generated);
-    }
-
     fn new_ctor_2(c: &mut Cpu) {
         new_into_v0(c, a_stream_buffer_ctor_2);
     }
@@ -1702,7 +1627,6 @@ mod tests {
     #[test]
     fn stream_buffer_ctor_2_boundary() {
         fakes::boundary_mapped(
-            old_ctor_2,
             new_ctor_2,
             80,
             &|c, seed| {
@@ -1793,9 +1717,7 @@ mod tests {
     fn stream_buffer_get_request_position_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a0c0,
-            old: ssx3_ee::s08::f_002aa0c0__generated,
             table: TYPED,
-            returns: Returns::Float,
             seeds: 288,
             unwind_seeds: 36,
             fixture: request_fixture,
@@ -1809,9 +1731,7 @@ mod tests {
     fn stream_buffer_get_request_length_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a260,
-            old: ssx3_ee::s08::f_002aa260__generated,
             table: TYPED,
-            returns: Returns::Float,
             seeds: 288,
             unwind_seeds: 36,
             fixture: request_fixture,
@@ -1825,9 +1745,7 @@ mod tests {
     fn stream_buffer_is_request_pending_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a188,
-            old: ssx3_ee::s08::f_002aa188__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 144,
             unwind_seeds: 36,
             fixture: request_fixture,
@@ -1844,9 +1762,7 @@ mod tests {
     fn stream_buffer_has_buffered_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a150,
-            old: ssx3_ee::s08::f_002aa150__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 288,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1877,9 +1793,7 @@ mod tests {
     fn stream_buffer_clear_prebuffer_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a1e8,
-            old: ssx3_ee::s08::f_002aa1e8__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1893,10 +1807,6 @@ mod tests {
 
     const OBJ5: u32 = DATA + 0x10000;
 
-    fn old_clear_prebuffer_handle(c: &mut Cpu) {
-        ee::s08::f_002aa240__generated(c);
-    }
-
     fn new_clear_prebuffer_handle(c: &mut Cpu) {
         a_stream_buffer_clear_prebuffer_handle(c);
     }
@@ -1906,7 +1816,6 @@ mod tests {
     #[test]
     fn stream_buffer_clear_prebuffer_handle_boundary() {
         fakes::boundary_mapped(
-            old_clear_prebuffer_handle,
             new_clear_prebuffer_handle,
             32,
             &|c, seed| {
@@ -1929,16 +1838,8 @@ mod tests {
 
     // --- StreamBuffer_Pause / Resume. ----------------------------------------------------------
 
-    fn old_pause(c: &mut Cpu) {
-        ee::s08::f_002aa2b0__generated(c);
-    }
-
     fn new_pause(c: &mut Cpu) {
         a_stream_buffer_pause(c);
-    }
-
-    fn old_resume(c: &mut Cpu) {
-        ee::s08::f_002aa2e8__generated(c);
     }
 
     fn new_resume(c: &mut Cpu) {
@@ -1973,7 +1874,6 @@ mod tests {
     #[test]
     fn stream_buffer_pause_boundary() {
         fakes::boundary_mapped(
-            old_pause,
             new_pause,
             48,
             &|c, seed| pause_setup(c, seed, 0x002a_a2b0),
@@ -1986,7 +1886,6 @@ mod tests {
     #[test]
     fn stream_buffer_resume_boundary() {
         fakes::boundary_mapped(
-            old_resume,
             new_resume,
             48,
             &|c, seed| pause_setup(c, seed, 0x002a_a2e8),
@@ -1996,10 +1895,6 @@ mod tests {
     }
 
     // --- StreamBuffer_SetStreamParam. ----------------------------------------------------------
-
-    fn old_set_stream_param(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa448__generated);
-    }
 
     fn new_set_stream_param(c: &mut Cpu) {
         new_into_v0(c, a_stream_buffer_set_stream_param);
@@ -2012,7 +1907,6 @@ mod tests {
     #[test]
     fn stream_buffer_set_stream_param_boundary() {
         fakes::boundary_mapped(
-            old_set_stream_param,
             new_set_stream_param,
             48,
             &|c, seed| {
@@ -2056,9 +1950,7 @@ mod tests {
     fn stream_buffer_queue_from_big_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a398,
-            old: ssx3_ee::s08::f_002aa398__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 140,
             unwind_seeds: 28,
             fixture: |c, r, s, seed| {
@@ -2088,10 +1980,6 @@ mod tests {
     const TBL6: u32 = DATA + 0x10200;
     const BANK6: u32 = DATA + 0x11000;
 
-    fn old_create_stream_ex(c: &mut Cpu) {
-        old_into_v0(c, ee::s08::f_002aa870__generated);
-    }
-
     fn new_create_stream_ex(c: &mut Cpu) {
         new_into_v0(c, a_stream_array_create_stream_ex);
     }
@@ -2104,7 +1992,6 @@ mod tests {
     #[test]
     fn stream_array_create_stream_ex_boundary() {
         fakes::boundary_mapped(
-            old_create_stream_ex,
             new_create_stream_ex,
             64,
             &|c, seed| {

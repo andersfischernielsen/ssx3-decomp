@@ -304,15 +304,14 @@ mod tests {
                 "a guest call for the search"
             );
         }
-        let body = ssx3_ee::s00::f_0010dbf0__generated;
-        fall_back(c, prev_cell(find_attack_target), body)
+        fall_back(c, prev_cell(find_attack_target))
     }
 
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$body);
+                    return fall_back(c, prev_cell($name));
                 }
                 callee(c, $target)
             })*
@@ -477,11 +476,6 @@ mod tests {
         let run = |seeds, stop| {
             fakes::boundary_mapped(
                 |c| {
-                    TYPED_SIDE.with(|typed| typed.set(false));
-                    ssx3_ee::s00::f_0010a960__generated(c);
-                    journal(c)
-                },
-                |c| {
                     TYPED_SIDE.with(|typed| typed.set(true));
                     think_cruise(c);
                     journal(c)
@@ -519,11 +513,6 @@ mod tests {
     fn computer_actor_rider_think_wipeout_boundary() {
         let run = |seeds, stop| {
             fakes::boundary_mapped(
-                |c| {
-                    TYPED_SIDE.with(|typed| typed.set(false));
-                    ssx3_ee::s00::f_0010b750__generated(c);
-                    journal(c)
-                },
                 |c| {
                     TYPED_SIDE.with(|typed| typed.set(true));
                     think_wipeout(c);
@@ -570,10 +559,6 @@ mod tests {
             vu0_controls::journal(c, VECTORS + 0x210);
         }
         fakes::boundary_mapped(
-            |c| {
-                ssx3_ee::s00::f_00100610__generated(c);
-                vectors(c)
-            },
             |c| {
                 let flags = vu0_controls::flags(c);
                 steer_target(c);
@@ -633,13 +618,5 @@ mod tests {
         };
         let (clean, typed) = run(steer_target);
         assert_eq!(typed, clean);
-        // The old body's flags: only the oracle has it.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        assert_eq!(
-            run(ssx3_ee::s00::f_00100610__generated),
-            (clean, [0xf, 0x41])
-        );
     }
 }

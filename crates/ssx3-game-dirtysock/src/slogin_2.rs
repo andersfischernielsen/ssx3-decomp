@@ -932,7 +932,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1012,7 +1011,7 @@ mod tests {
         ($name:ident, $gen:path, $cell:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32($cell);
                 c.g[V0][0] = sx(v);
@@ -1112,11 +1111,7 @@ mod tests {
     /// returns 0; mode 2 returns the scripted error; otherwise returns 0 untouched.
     fn fake_003f6ee0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003f6ee0),
-                ssx3_ee::s14::f_003f6ee0__generated,
-            );
+            return fall_back(c, prev_cell(fake_003f6ee0));
         }
         let result = match c.bus.read32(CB_MODE) {
             1 => {
@@ -1135,11 +1130,7 @@ mod tests {
     /// size through the pointer and answers 0.
     fn fake_003fcf98(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003fcf98),
-                ssx3_ee::s15::f_003fcf98__generated,
-            );
+            return fall_back(c, prev_cell(fake_003fcf98));
         }
         let out = c.g[A1][0];
         let result = if out == 0 {
@@ -1183,11 +1174,7 @@ mod tests {
     // --- Result wrappers. ----------------------------------------------------------------------
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1195,138 +1182,28 @@ mod tests {
         };
     }
 
-    result_pair!(
-        old_on_read_acct_done,
-        new_on_read_acct_done,
-        ssx3_ee::s14::f_003f7840__generated,
-        a_slogin_on_read_acct_done
-    );
-    result_pair!(
-        old_on_read_pass_done,
-        new_on_read_pass_done,
-        ssx3_ee::s14::f_003f7890__generated,
-        a_slogin_on_read_pass_done
-    );
-    result_pair!(
-        old_on_write_acct_done,
-        new_on_write_acct_done,
-        ssx3_ee::s14::f_003f78e0__generated,
-        a_slogin_on_write_acct_done
-    );
-    result_pair!(
-        old_on_write_pass_done,
-        new_on_write_pass_done,
-        ssx3_ee::s14::f_003f7900__generated,
-        a_slogin_on_write_pass_done
-    );
-    result_pair!(
-        old_free_acct_record,
-        new_free_acct_record,
-        ssx3_ee::s14::f_003f7920__generated,
-        a_slogin_free_acct_record
-    );
-    result_pair!(
-        old_free_pass_record,
-        new_free_pass_record,
-        ssx3_ee::s14::f_003f7958__generated,
-        a_slogin_free_pass_record
-    );
-    result_pair!(
-        old_reset_for_op,
-        new_reset_for_op,
-        ssx3_ee::s14::f_003f7990__generated,
-        a_slogin_reset_for_op
-    );
-    result_pair!(
-        old_finish_op,
-        new_finish_op,
-        ssx3_ee::s14::f_003f7a30__generated,
-        a_slogin_finish_op
-    );
-    result_pair!(
-        old_set_step,
-        new_set_step,
-        ssx3_ee::s14::f_003f7a60__generated,
-        a_slogin_set_step
-    );
-    result_pair!(
-        old_end_sequence,
-        new_end_sequence,
-        ssx3_ee::s14::f_003f7bd0__generated,
-        a_slogin_end_sequence
-    );
-    result_pair!(
-        old_init_step_funcs,
-        new_init_step_funcs,
-        ssx3_ee::s14::f_003f7c00__generated,
-        a_slogin_init_step_funcs
-    );
-    result_pair!(
-        old_clear_step_funcs,
-        new_clear_step_funcs,
-        ssx3_ee::s14::f_003f7d98__generated,
-        a_slogin_clear_step_funcs
-    );
-    result_pair!(
-        old_str_copy_n,
-        new_str_copy_n,
-        ssx3_ee::s14::f_003f7e90__generated,
-        a_slogin_str_copy_n
-    );
-    result_pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s14::f_003f7ee0__generated,
-        a_slogin_init
-    );
-    result_pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s14::f_003f7f18__generated,
-        a_slogin_shutdown
-    );
-    result_pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s14::f_003f7f48__generated,
-        a_slogin_create
-    );
-    result_pair!(
-        old_load,
-        new_load,
-        ssx3_ee::s14::f_003f8000__generated,
-        a_slogin_load
-    );
-    result_pair!(
-        old_update,
-        new_update,
-        ssx3_ee::s14::f_003f8048__generated,
-        a_slogin_update
-    );
-    result_pair!(
-        old_delete,
-        new_delete,
-        ssx3_ee::s14::f_003f80c0__generated,
-        a_slogin_delete
-    );
-    result_pair!(
-        old_poll,
-        new_poll,
-        ssx3_ee::s14::f_003f80e0__generated,
-        a_slogin_poll
-    );
-    result_pair!(
-        old_map_store_error,
-        new_map_store_error,
-        ssx3_ee::s14::f_003f8178__generated,
-        a_slogin_map_store_error
-    );
-    result_pair!(
-        old_get_record_alloc_size,
-        new_get_record_alloc_size,
-        ssx3_ee::s14::f_003f8230__generated,
-        a_slogin_get_record_alloc_size
-    );
+    result_pair!(new_on_read_acct_done, a_slogin_on_read_acct_done);
+    result_pair!(new_on_read_pass_done, a_slogin_on_read_pass_done);
+    result_pair!(new_on_write_acct_done, a_slogin_on_write_acct_done);
+    result_pair!(new_on_write_pass_done, a_slogin_on_write_pass_done);
+    result_pair!(new_free_acct_record, a_slogin_free_acct_record);
+    result_pair!(new_free_pass_record, a_slogin_free_pass_record);
+    result_pair!(new_reset_for_op, a_slogin_reset_for_op);
+    result_pair!(new_finish_op, a_slogin_finish_op);
+    result_pair!(new_set_step, a_slogin_set_step);
+    result_pair!(new_end_sequence, a_slogin_end_sequence);
+    result_pair!(new_init_step_funcs, a_slogin_init_step_funcs);
+    result_pair!(new_clear_step_funcs, a_slogin_clear_step_funcs);
+    result_pair!(new_str_copy_n, a_slogin_str_copy_n);
+    result_pair!(new_init, a_slogin_init);
+    result_pair!(new_shutdown, a_slogin_shutdown);
+    result_pair!(new_create, a_slogin_create);
+    result_pair!(new_load, a_slogin_load);
+    result_pair!(new_update, a_slogin_update);
+    result_pair!(new_delete, a_slogin_delete);
+    result_pair!(new_poll, a_slogin_poll);
+    result_pair!(new_map_store_error, a_slogin_map_store_error);
+    result_pair!(new_get_record_alloc_size, a_slogin_get_record_alloc_size);
 
     // --- Boundary tests. -----------------------------------------------------------------------
 
@@ -1335,72 +1212,52 @@ mod tests {
     // scripted answers); result is the callee's answer.
     #[test]
     fn slogin_on_read_acct_done_boundary() {
-        fakes::boundary(
-            old_on_read_acct_done,
-            new_on_read_acct_done,
-            36,
-            &|c, seed| {
-                let mut r = setup_common(c, seed, 0x003f_7840);
-                let login = login_fixture(c, &mut r);
-                fill(c, &mut r, BLOCK_AT, 0x40 / 4);
-                fill(c, &mut r, RECORD_AT, 0x40 / 4);
-                c.bus.write32(login + BLOCK, BLOCK_AT);
-                c.bus.write32(login + RECORD, RECORD_AT);
-                set_cell(c, RET_FREEACCT, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
-                c.g[A0][0] = sx(0x1234_5678);
-                c.g[A1][0] = sx(0x2345_6789);
-            },
-        );
+        fakes::boundary(new_on_read_acct_done, 36, &|c, seed| {
+            let mut r = setup_common(c, seed, 0x003f_7840);
+            let login = login_fixture(c, &mut r);
+            fill(c, &mut r, BLOCK_AT, 0x40 / 4);
+            fill(c, &mut r, RECORD_AT, 0x40 / 4);
+            c.bus.write32(login + BLOCK, BLOCK_AT);
+            c.bus.write32(login + RECORD, RECORD_AT);
+            set_cell(c, RET_FREEACCT, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
+            c.g[A0][0] = sx(0x1234_5678);
+            c.g[A1][0] = sx(0x2345_6789);
+        });
     }
 
     // Branches: as OnReadAcctDone, with the password record copied unaligned at record+0x11
     // (+0x19, byte +0x21) and FreePassRecord called instead.
     #[test]
     fn slogin_on_read_pass_done_boundary() {
-        fakes::boundary(
-            old_on_read_pass_done,
-            new_on_read_pass_done,
-            36,
-            &|c, seed| {
-                let mut r = setup_common(c, seed, 0x003f_7890);
-                let login = login_fixture(c, &mut r);
-                fill(c, &mut r, BLOCK_AT, 0x40 / 4);
-                fill(c, &mut r, RECORD_AT, 0x40 / 4);
-                c.bus.write32(login + BLOCK, BLOCK_AT);
-                c.bus.write32(login + RECORD, RECORD_AT);
-                set_cell(c, RET_FREEPASS, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
-                c.g[A0][0] = sx(0x1234_5678);
-                c.g[A1][0] = sx(0x2345_6789);
-            },
-        );
+        fakes::boundary(new_on_read_pass_done, 36, &|c, seed| {
+            let mut r = setup_common(c, seed, 0x003f_7890);
+            let login = login_fixture(c, &mut r);
+            fill(c, &mut r, BLOCK_AT, 0x40 / 4);
+            fill(c, &mut r, RECORD_AT, 0x40 / 4);
+            c.bus.write32(login + BLOCK, BLOCK_AT);
+            c.bus.write32(login + RECORD, RECORD_AT);
+            set_cell(c, RET_FREEPASS, [0, 0x15, 0xffff_ff80][(seed % 3) as usize]);
+            c.g[A0][0] = sx(0x1234_5678);
+            c.g[A1][0] = sx(0x2345_6789);
+        });
     }
 
     // Branches: the single FreeAcctRecord call with null arguments; result is its answer.
     #[test]
     fn slogin_on_write_acct_done_boundary() {
-        fakes::boundary(
-            old_on_write_acct_done,
-            new_on_write_acct_done,
-            24,
-            &|c, seed| {
-                let _r = setup_common(c, seed, 0x003f_78e0);
-                set_cell(c, RET_FREEACCT, [0, 0x15, 0x18][(seed % 3) as usize]);
-            },
-        );
+        fakes::boundary(new_on_write_acct_done, 24, &|c, seed| {
+            let _r = setup_common(c, seed, 0x003f_78e0);
+            set_cell(c, RET_FREEACCT, [0, 0x15, 0x18][(seed % 3) as usize]);
+        });
     }
 
     // Branches: the single FreePassRecord call with null arguments; result is its answer.
     #[test]
     fn slogin_on_write_pass_done_boundary() {
-        fakes::boundary(
-            old_on_write_pass_done,
-            new_on_write_pass_done,
-            24,
-            &|c, seed| {
-                let _r = setup_common(c, seed, 0x003f_7900);
-                set_cell(c, RET_FREEPASS, [0, 0x15, 0x18][(seed % 3) as usize]);
-            },
-        );
+        fakes::boundary(new_on_write_pass_done, 24, &|c, seed| {
+            let _r = setup_common(c, seed, 0x003f_7900);
+            set_cell(c, RET_FREEPASS, [0, 0x15, 0x18][(seed % 3) as usize]);
+        });
     }
 
     // Branches: state store/block loads, FreeBlock with its four argument lanes (scripted
@@ -1408,48 +1265,38 @@ mod tests {
     // MapStoreError, and the mapped result returned.
     #[test]
     fn slogin_free_acct_record_boundary() {
-        fakes::boundary(
-            old_free_acct_record,
-            new_free_acct_record,
-            40,
-            &|c, seed| {
-                let mut r = setup_common(c, seed, 0x003f_7920);
-                let login = login_fixture(c, &mut r);
-                c.bus.write32(login + STORE, STORE_AT);
-                c.bus.write32(login + BLOCK, BLOCK_AT);
-                set_cell(
-                    c,
-                    RET_FREEBLOCK,
-                    [0, 1, 0x11, 0xffff_ff80][(seed % 4) as usize],
-                );
-                set_cell(c, RET_MAP, seed % 5);
-                c.g[A0][0] = sx(0x1111_2222);
-            },
-        );
+        fakes::boundary(new_free_acct_record, 40, &|c, seed| {
+            let mut r = setup_common(c, seed, 0x003f_7920);
+            let login = login_fixture(c, &mut r);
+            c.bus.write32(login + STORE, STORE_AT);
+            c.bus.write32(login + BLOCK, BLOCK_AT);
+            set_cell(
+                c,
+                RET_FREEBLOCK,
+                [0, 1, 0x11, 0xffff_ff80][(seed % 4) as usize],
+            );
+            set_cell(c, RET_MAP, seed % 5);
+            c.g[A0][0] = sx(0x1111_2222);
+        });
     }
 
     // Branches: as FreeAcctRecord with the password callback path (the callee twin shares the
     // same store/block fields).
     #[test]
     fn slogin_free_pass_record_boundary() {
-        fakes::boundary(
-            old_free_pass_record,
-            new_free_pass_record,
-            40,
-            &|c, seed| {
-                let mut r = setup_common(c, seed, 0x003f_7958);
-                let login = login_fixture(c, &mut r);
-                c.bus.write32(login + STORE, STORE_AT);
-                c.bus.write32(login + BLOCK, BLOCK_AT);
-                set_cell(
-                    c,
-                    RET_FREEBLOCK,
-                    [0, 1, 0x11, 0xffff_ff80][(seed % 4) as usize],
-                );
-                set_cell(c, RET_MAP, seed % 5);
-                c.g[A0][0] = sx(0x1111_2222);
-            },
-        );
+        fakes::boundary(new_free_pass_record, 40, &|c, seed| {
+            let mut r = setup_common(c, seed, 0x003f_7958);
+            let login = login_fixture(c, &mut r);
+            c.bus.write32(login + STORE, STORE_AT);
+            c.bus.write32(login + BLOCK, BLOCK_AT);
+            set_cell(
+                c,
+                RET_FREEBLOCK,
+                [0, 1, 0x11, 0xffff_ff80][(seed % 4) as usize],
+            );
+            set_cell(c, RET_MAP, seed % 5);
+            c.g[A0][0] = sx(0x1111_2222);
+        });
     }
 
     // Leaf (no guest calls). Branches: operation 0..3 (valid: writes +0xd4 callback), 4 and
@@ -1458,7 +1305,6 @@ mod tests {
     #[test]
     fn slogin_reset_for_op_boundary() {
         fakes::boundary_mapped(
-            old_reset_for_op,
             new_reset_for_op,
             64,
             &|c, seed| {
@@ -1484,7 +1330,7 @@ mod tests {
     // EndSequence's scripted answer.
     #[test]
     fn slogin_finish_op_boundary() {
-        fakes::boundary(old_finish_op, new_finish_op, 24, &|c, seed| {
+        fakes::boundary(new_finish_op, 24, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_7a30);
             let _ = login_fixture(c, &mut r);
             set_cell(c, RET_ENDSEQ, [0, 1, 0x13][(seed % 3) as usize]);
@@ -1497,7 +1343,7 @@ mod tests {
     // targets 0x3f7b94/a0/ac, error skipping the table dispatches, and the InitStepFuncs call.
     #[test]
     fn slogin_set_step_boundary() {
-        fakes::boundary(old_set_step, new_set_step, 264, &|c, seed| {
+        fakes::boundary(new_set_step, 264, &|c, seed| {
             elf_image(c);
             let mut r = setup_common(c, seed, 0x003f_7a60);
             let _login = login_fixture(c, &mut r);
@@ -1530,7 +1376,7 @@ mod tests {
     // store at +0xd8, then ClearStepFuncs (gated fake); result is its scripted answer.
     #[test]
     fn slogin_end_sequence_boundary() {
-        fakes::boundary(old_end_sequence, new_end_sequence, 24, &|c, seed| {
+        fakes::boundary(new_end_sequence, 24, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_7bd0);
             let _ = login_fixture(c, &mut r);
             set_cell(c, RET_CLEAR, [0, 1, 0x13][(seed % 3) as usize]);
@@ -1544,7 +1390,6 @@ mod tests {
     #[test]
     fn slogin_init_step_funcs_boundary() {
         fakes::boundary_mapped(
-            old_init_step_funcs,
             new_init_step_funcs,
             143,
             &|c, seed| {
@@ -1568,7 +1413,6 @@ mod tests {
     #[test]
     fn slogin_clear_step_funcs_boundary() {
         fakes::boundary_mapped(
-            old_clear_step_funcs,
             new_clear_step_funcs,
             32,
             &|c, seed| {
@@ -1587,7 +1431,6 @@ mod tests {
     #[test]
     fn slogin_str_copy_n_boundary() {
         fakes::boundary_mapped(
-            old_str_copy_n,
             new_str_copy_n,
             110,
             &|c, seed| {
@@ -1632,7 +1475,7 @@ mod tests {
     // InitStore with no lanes; result is InitStore's scripted answer through v0.
     #[test]
     fn slogin_init_boundary() {
-        fakes::boundary(old_init, new_init, 32, &|c, seed| {
+        fakes::boundary(new_init, 32, &|c, seed| {
             let _r = setup_common(c, seed, 0x003f_7ee0);
             c.g[A0][0] = if seed % 2 == 0 {
                 (DATA + 0x2a000) as u64
@@ -1649,7 +1492,7 @@ mod tests {
     // result is ClearActive's scripted answer through v0.
     #[test]
     fn slogin_shutdown_boundary() {
-        fakes::boundary(old_shutdown, new_shutdown, 32, &|c, seed| {
+        fakes::boundary(new_shutdown, 32, &|c, seed| {
             let _r = setup_common(c, seed, 0x003f_7f18);
             set_cell(c, RET_SHUTDOWNSTORE, seed % 3);
             set_cell(c, RET_FREESTATE, seed % 5);
@@ -1663,7 +1506,7 @@ mod tests {
     // zero low word; returns the first error/result.
     #[test]
     fn slogin_create_boundary() {
-        fakes::boundary(old_create, new_create, 70, &|c, seed| {
+        fakes::boundary(new_create, 70, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_7f48);
             let _ = login_fixture(c, &mut r);
             fill(c, &mut r, FIELDS, 0x40 / 4);
@@ -1690,7 +1533,7 @@ mod tests {
     // nonzero account with a zero low word; returns StartOp's scripted answer.
     #[test]
     fn slogin_load_boundary() {
-        fakes::boundary(old_load, new_load, 48, &|c, seed| {
+        fakes::boundary(new_load, 48, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_8000);
             let _ = login_fixture(c, &mut r);
             fill(c, &mut r, RECORD_AT, 0x20 / 4);
@@ -1709,7 +1552,7 @@ mod tests {
     // fields pointer), then StartOp with operation 1; returns the start result.
     #[test]
     fn slogin_update_boundary() {
-        fakes::boundary(old_update, new_update, 48, &|c, seed| {
+        fakes::boundary(new_update, 48, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_8048);
             let _ = login_fixture(c, &mut r);
             fill(c, &mut r, FIELDS, 0x40 / 4);
@@ -1727,7 +1570,7 @@ mod tests {
     // Branches: the single StartOp call with operation 3 and its scripted answer.
     #[test]
     fn slogin_delete_boundary() {
-        fakes::boundary(old_delete, new_delete, 40, &|c, seed| {
+        fakes::boundary(new_delete, 40, &|c, seed| {
             let _r = setup_common(c, seed, 0x003f_80c0);
             set_cell(c, RET_STARTOP, [0, 0x16, 0x13][(seed % 3) as usize]);
         });
@@ -1738,7 +1581,7 @@ mod tests {
     // (returns 0, no finish); callback writes 2 (FinishOp call, writes 2 back, returns 0).
     #[test]
     fn slogin_poll_boundary() {
-        fakes::boundary(old_poll, new_poll, 60, &|c, seed| {
+        fakes::boundary(new_poll, 60, &|c, seed| {
             let mut r = setup_common(c, seed, 0x003f_80e0);
             let login = login_fixture(c, &mut r);
             fill(c, &mut r, OUT, 0x20 / 4);
@@ -1781,7 +1624,6 @@ mod tests {
     #[test]
     fn slogin_map_store_error_boundary() {
         fakes::boundary_mapped(
-            old_map_store_error,
             new_map_store_error,
             360,
             &|c, seed| {
@@ -1812,22 +1654,17 @@ mod tests {
     // through non-null pointers; result is 0.
     #[test]
     fn slogin_get_record_alloc_size_boundary() {
-        fakes::boundary(
-            old_get_record_alloc_size,
-            new_get_record_alloc_size,
-            48,
-            &|c, seed| {
-                let mut r = setup_common(c, seed, 0x003f_8230);
-                fill(c, &mut r, OUT, 0x20 / 4);
-                set_cell(c, RET_GETBLOCK, seed as u32);
-                c.g[A0][0] = match seed % 4 {
-                    0 => 0,
-                    1 => OUT as u64,
-                    2 => 1u64 << 32,
-                    _ => (DATA + 0x27100) as u64,
-                };
-            },
-        );
+        fakes::boundary(new_get_record_alloc_size, 48, &|c, seed| {
+            let mut r = setup_common(c, seed, 0x003f_8230);
+            fill(c, &mut r, OUT, 0x20 / 4);
+            set_cell(c, RET_GETBLOCK, seed as u32);
+            c.g[A0][0] = match seed % 4 {
+                0 => 0,
+                1 => OUT as u64,
+                2 => 1u64 << 32,
+                _ => (DATA + 0x27100) as u64,
+            };
+        });
     }
 }
 
@@ -1837,7 +1674,6 @@ mod icon_tests {
     use crate::difftest::Rng;
     use crate::login_fakes::*;
     use crate::slogin_10::CRC32_FINAL;
-    use crate::ssx3_ee::s14;
 
     const DIGEST: u32 = SPARE;
     const CHECKSUM_AT: u32 = SPARE + 0x10;
@@ -1881,7 +1717,6 @@ mod icon_tests {
         const GET: u32 = CRC32_GET_INTERFACE;
         check(Row {
             entry: 0x003f_7de0,
-            old: s14::f_003f7de0__generated,
             table: TYPED,
             seeds: 54,
             fixture: verify_icon,

@@ -147,7 +147,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
@@ -208,7 +207,7 @@ mod tests {
         ($fake:ident, $gen:ident, $cfg:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::s01::$gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 if check_unwind(c) {
                     return;
@@ -225,11 +224,7 @@ mod tests {
 
     fn fake_set_equipped(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_equipped),
-                ssx3_ee::s01::f_00151c90__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_equipped));
         }
         if check_unwind(c) {
             return;
@@ -275,11 +270,6 @@ mod tests {
         }
     }
 
-    fn old_ensure(c: &mut Cpu) {
-        ssx3_ee::s01::f_001521f0__generated(c);
-        record_result(c);
-    }
-
     fn new_ensure(c: &mut Cpu) {
         a_be_ensure_default_bolts_equipped(c);
         record_result(c);
@@ -304,7 +294,6 @@ mod tests {
     #[test]
     fn be_ensure_default_bolts_equipped_boundary() {
         fakes::boundary_mapped(
-            old_ensure,
             new_ensure,
             400,
             &|c, seed| {

@@ -1019,7 +1019,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1044,20 +1044,18 @@ mod tests {
 
     // A scrambled machine at `entry` (the game image for the `.sdata` floats), the fakes armed,
     // the counters cleared, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
-        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+        run_mapped(typed, entry, fakes::kernel_map, fix)
     }
 
     /// [`run`] with a map of the old body's calls.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1124,13 +1122,9 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_entry, ssx3_ee::s10::f_0032b6e0__generated);
     wrapped_v0!(new_entry, a_ai_fwd_diff_cache_collide_entry);
-    wrapped_v0!(old_ctor, ssx3_ee::s10::f_0032c508__generated);
     wrapped_v0!(new_ctor, a_sphere_tree_ctor);
-    wrapped_v0!(old_sphere, ssx3_ee::s10::f_0032c898__generated);
     wrapped_v0!(new_sphere, a_sphere_tree_collide_sphere);
-    wrapped_f0!(old_radius, ssx3_ee::s10::f_0032c5a8__generated);
     wrapped_f0!(new_radius, a_sphere_tree_get_half_leaf_radius);
 
     // --- AIFwdDiffCache_CollideEntry. ----------------------------------------------------------------
@@ -1410,16 +1404,14 @@ mod tests {
     // answered by the high word alone; the upper halves of the address registers random.
     #[test]
     fn ai_fwd_diff_cache_collide_entry_boundary() {
-        run(old_entry, new_entry, 0x0032_b6e0, &|c, r| {
-            entry_fixture(c, r, 0)
-        });
+        run(new_entry, 0x0032_b6e0, &|c, r| entry_fixture(c, r, 0));
     }
 
     // The overlapping outputs and inputs of the same function (`entry_fixture` 1..=4): the stores
     // go in the old body's order and the reads that follow them see the stored words.
     #[test]
     fn ai_fwd_diff_cache_collide_entry_alias_boundary() {
-        run(old_entry, new_entry, 0x0032_b6e0, &|c, r| {
+        run(new_entry, 0x0032_b6e0, &|c, r| {
             let alias = 1 + r.next_u32() % 4;
             entry_fixture(c, r, alias)
         });
@@ -1451,7 +1443,7 @@ mod tests {
     // fixture here: its value core is tested against the old body in `riderspheretree_5`.
     #[test]
     fn collide_entry_direct_segment_test_boundary() {
-        run_mapped(old_entry, new_entry, 0x0032_b6e0, direct_map, &|c, r| {
+        run_mapped(new_entry, 0x0032_b6e0, direct_map, &|c, r| {
             ssx3_ps2::platform::machine_of(&mut c.bus.plat)
                 .hw
                 .vu0
@@ -1476,7 +1468,7 @@ mod tests {
     // all 64 bits of `a0` (upper half random on one seed in four, also given to the reset).
     #[test]
     fn sphere_tree_ctor_boundary() {
-        run(old_ctor, new_ctor, 0x0032_c508, &|c, r| {
+        run(new_ctor, 0x0032_c508, &|c, r| {
             fill(c, r, TREE - 0x100, 0x80);
             let tree = TREE + 0x10 * (r.next_u32() % 4);
             let leaf = pick(r, &[LEAF_A, 0, u32::MAX, 0x8000_0000]);
@@ -1497,7 +1489,6 @@ mod tests {
     #[test]
     fn sphere_tree_reset_transform_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_0032c540__generated,
             a_sphere_tree_reset_transform,
             SEEDS,
             &|c, seed| {
@@ -1535,7 +1526,6 @@ mod tests {
     #[test]
     fn sphere_tree_get_half_leaf_radius_boundary() {
         fakes::boundary_mapped(
-            old_radius,
             new_radius,
             SEEDS,
             &|c, seed| {
@@ -1577,7 +1567,7 @@ mod tests {
     // offset word is the tree's own leaf pointer (the store lands there before the walk).
     #[test]
     fn sphere_tree_collide_sphere_boundary() {
-        run(old_sphere, new_sphere, 0x0032_c898, &|c, r| {
+        run(new_sphere, 0x0032_c898, &|c, r| {
             fill(c, r, TREE - 0x100, 0x180);
             fill(c, r, LEAF_A, 0x80);
             let leaf = if r.next_u32() % 8 == 0 {

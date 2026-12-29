@@ -1774,7 +1774,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
 
     // This module's private data range, gate word and magic (assignments.json, writer 3).
@@ -1872,7 +1871,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -2301,17 +2300,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -2754,15 +2748,15 @@ mod n35_pages {
                     return fakes::fold(c, ee::s10::f_00317670__generated);
                 }
                 // A static label is hashed on both sides. Use the installed hash.
-                return fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated);
+                return fakes::fall_back(c, &P_HASH);
             }
             // The typed side calls Hide/Show by address too (constant names): both sides run the
             // installed ports, which replay has as well.
             HIDE_OBJECT => {
-                return fakes::fall_back(c, &P_HIDE, ee::s13::f_0039e8b8__generated);
+                return fakes::fall_back(c, &P_HIDE);
             }
             SHOW_OBJECT => {
-                return fakes::fall_back(c, &P_SHOW, ee::s13::f_0039e948__generated);
+                return fakes::fall_back(c, &P_SHOW);
             }
             // Only the old pages call these (the typed side owns them as values).
             SET_STRING | BUILD_NAME | MEM_SET => return run_generated(c, target),
@@ -2832,7 +2826,7 @@ mod n35_pages {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -3145,11 +3139,6 @@ mod n35_pages {
         ]
     }
 
-    fn old_freestyle(c: &mut Cpu) {
-        ee::s04::f_001f6490__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_freestyle(c: &mut Cpu) {
         career_stats_show_freestyle_page_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -3163,7 +3152,6 @@ mod n35_pages {
     #[test]
     fn show_freestyle_page_boundary() {
         fakes::boundary_mapped(
-            old_freestyle,
             new_freestyle,
             96,
             &|c, seed| {
@@ -3182,10 +3170,6 @@ mod n35_pages {
         );
     }
 
-    fn old_records(c: &mut Cpu) {
-        ee::s04::f_001f6890__generated(c);
-    }
-
     fn new_records(c: &mut Cpu) {
         career_stats_show_records_page_a(c);
     }
@@ -3198,7 +3182,6 @@ mod n35_pages {
     #[test]
     fn show_records_page_boundary() {
         fakes::boundary_mapped(
-            old_records,
             new_records,
             96,
             &|c, seed| {
@@ -3232,10 +3215,6 @@ mod n35_pages {
             &skips(),
         );
     }
-    fn old_highlights(c: &mut Cpu) {
-        ee::s04::f_001f5da0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
 
     fn new_highlights(c: &mut Cpu) {
         career_stats_show_highlights_page_a(c);
@@ -3252,7 +3231,6 @@ mod n35_pages {
     #[test]
     fn show_highlights_page_boundary() {
         fakes::boundary_mapped(
-            old_highlights,
             new_highlights,
             96,
             &|c, seed| {
@@ -3264,11 +3242,6 @@ mod n35_pages {
             map_producers,
             &skips(),
         );
-    }
-
-    fn old_race(c: &mut Cpu) {
-        ee::s04::f_001f60e0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_race(c: &mut Cpu) {
@@ -3283,7 +3256,6 @@ mod n35_pages {
     #[test]
     fn show_race_page_boundary() {
         fakes::boundary_mapped(
-            old_race,
             new_race,
             96,
             &|c, seed| {

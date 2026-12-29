@@ -299,7 +299,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -352,11 +351,7 @@ mod tests {
     /// gp manager slot on the first allocation so a wrong read order shows in RAM.
     fn fake_mem_alloc(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0031_7d70, ra);
@@ -385,11 +380,7 @@ mod tests {
     /// call.
     fn fake_send_character_msg(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_send_character_msg),
-                ssx3_ee::s07::f_00264e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_send_character_msg));
         }
         let obj = c.g[A0][0] as u32;
         let state = c.lw(obj) as u32;
@@ -403,11 +394,7 @@ mod tests {
     /// forwarded lanes.
     fn fake_find_near_ai_paths(c: &mut Cpu) {
         if !fake_gate(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_find_near_ai_paths),
-                ssx3_ee::s07::f_0026afb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_near_ai_paths));
         }
         let t0 = c.g[T0][0];
         c.bus.write32(JOURNAL, t0 as u32);
@@ -443,12 +430,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -528,21 +510,13 @@ mod tests {
     // and/or gp manager slot on the first allocation; head 0/HEAD/NODE/MSG aliases; msg/node
     // alias variants and node=0xffff_fff8 (`node + 8` wrap skip); whole high garbage in incoming
     // lanes and row high bits ignored for the stored word; both allocations faked.
-    pair!(
-        old_csetupman_host_recv_msg7,
-        new_csetupman_host_recv_msg7,
-        ssx3_ee::s07::f_00269478__generated,
-        a_csetupman_host_recv_msg7
-    );
+    pair!(new_csetupman_host_recv_msg7, a_csetupman_host_recv_msg7);
 
     #[test]
     fn csetupman_host_recv_msg7_boundary() {
-        fakes::boundary(
-            old_csetupman_host_recv_msg7,
-            new_csetupman_host_recv_msg7,
-            80,
-            &|c, seed| setup_row_poster(c, seed, 0x0026_9478),
-        );
+        fakes::boundary(new_csetupman_host_recv_msg7, 80, &|c, seed| {
+            setup_row_poster(c, seed, 0x0026_9478)
+        });
     }
 
     // --- 2. cSetupMan_HostRecvMsg13 (0x002696f8). ---------------------------------------------
@@ -550,81 +524,57 @@ mod tests {
     // random odd); state re-read for the SendCharacterMsg argument and journaled at call time;
     // CFG mode 0..3 manager head/gp mutations on the first allocation; head/msg/node aliases and
     // node=0xffff_fff8 wrap skip; whole high garbage in the incoming a0 forwarded to the callee.
-    pair!(
-        old_csetupman_host_recv_msg13,
-        new_csetupman_host_recv_msg13,
-        ssx3_ee::s07::f_002696f8__generated,
-        a_csetupman_host_recv_msg13
-    );
+    pair!(new_csetupman_host_recv_msg13, a_csetupman_host_recv_msg13);
 
     #[test]
     fn csetupman_host_recv_msg13_boundary() {
-        fakes::boundary(
-            old_csetupman_host_recv_msg13,
-            new_csetupman_host_recv_msg13,
-            90,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_96f8, 0);
-                c.pc = 0x0026_96f8;
-                arm(c);
-                setup_alloc_fixture(c, &mut r, seed);
-                poster_pointers(c, seed);
-                let state = if seed % 3 == 0 {
-                    8
-                } else {
-                    match (seed / 3) % 5 {
-                        0 => 0,
-                        1 => 7,
-                        2 => 0x8000_0000,
-                        3 => 0xffff_ffff,
-                        _ => r.next_u32() | 1,
-                    }
-                };
-                put32(c, OBJ, state);
-                let hi = if seed % 3 == 0 { high_bits(&mut r) } else { 0 };
-                c.g[A0][0] = hi | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetupman_host_recv_msg13, 90, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_96f8, 0);
+            c.pc = 0x0026_96f8;
+            arm(c);
+            setup_alloc_fixture(c, &mut r, seed);
+            poster_pointers(c, seed);
+            let state = if seed % 3 == 0 {
+                8
+            } else {
+                match (seed / 3) % 5 {
+                    0 => 0,
+                    1 => 7,
+                    2 => 0x8000_0000,
+                    3 => 0xffff_ffff,
+                    _ => r.next_u32() | 1,
+                }
+            };
+            put32(c, OBJ, state);
+            let hi = if seed % 3 == 0 { high_bits(&mut r) } else { 0 };
+            c.g[A0][0] = hi | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- 3. cSetupMan_ClientRecvMsg6 (0x002697d0). --------------------------------------------
     // Same shared row-poster body and branches as HostRecvMsg7.
-    pair!(
-        old_csetupman_client_recv_msg6,
-        new_csetupman_client_recv_msg6,
-        ssx3_ee::s07::f_002697d0__generated,
-        a_csetupman_client_recv_msg6
-    );
+    pair!(new_csetupman_client_recv_msg6, a_csetupman_client_recv_msg6);
 
     #[test]
     fn csetupman_client_recv_msg6_boundary() {
-        fakes::boundary(
-            old_csetupman_client_recv_msg6,
-            new_csetupman_client_recv_msg6,
-            80,
-            &|c, seed| setup_row_poster(c, seed, 0x0026_97d0),
-        );
+        fakes::boundary(new_csetupman_client_recv_msg6, 80, &|c, seed| {
+            setup_row_poster(c, seed, 0x0026_97d0)
+        });
     }
 
     // --- 4. Path_InitAIFields (0x00269ec0). ---------------------------------------------------
     // Leaf: writes PathAttributes = 46 and IsResetPath = 1 at +0x38/+0x3c; incoming high bits of
     // a0 ignored; live v0 = 46.
-    pair!(
-        old_path_init_ai_fields,
-        new_path_init_ai_fields,
-        ssx3_ee::s07::f_00269ec0__generated,
-        a_path_init_ai_fields
-    );
+    pair!(new_path_init_ai_fields, a_path_init_ai_fields);
 
     #[test]
     fn path_init_ai_fields_00269ec0_boundary() {
         fakes::boundary_mapped(
-            old_path_init_ai_fields,
             new_path_init_ai_fields,
             40,
             &|c, seed| {
@@ -643,17 +593,11 @@ mod tests {
     // --- 5. Path_InitTrackFields (0x0026a068). ------------------------------------------------
     // Leaf: clears BaseDistanceLeft (+0x38) to zero; incoming high bits of a0 ignored; v0 left
     // untouched.
-    pair!(
-        old_path_init_track_fields,
-        new_path_init_track_fields,
-        ssx3_ee::s07::f_0026a068__generated,
-        a_path_init_track_fields
-    );
+    pair!(new_path_init_track_fields, a_path_init_track_fields);
 
     #[test]
     fn path_init_track_fields_0026a068_boundary() {
         fakes::boundary_mapped(
-            old_path_init_track_fields,
             new_path_init_track_fields,
             40,
             &|c, seed| {
@@ -671,17 +615,11 @@ mod tests {
 
     // --- 6. PathData_EmptyHook (0x0026ada0). --------------------------------------------------
     // Empty leaf: no memory writes; incoming v0 and ra left untouched.
-    pair!(
-        old_path_data_empty_hook,
-        new_path_data_empty_hook,
-        ssx3_ee::s07::f_0026ada0__generated,
-        a_path_data_empty_hook
-    );
+    pair!(new_path_data_empty_hook, a_path_data_empty_hook);
 
     #[test]
     fn path_data_empty_hook_boundary() {
         fakes::boundary_mapped(
-            old_path_data_empty_hook,
             new_path_data_empty_hook,
             40,
             &|c, seed| {
@@ -699,33 +637,26 @@ mod tests {
     // oracle does not compare t0..t3), incoming t1..t3 ignored, whole 64-bit noncanonical v0 of
     // the callee returned unchanged.
     pair!(
-        old_path_data_find_near_ai_paths_thunk,
         new_path_data_find_near_ai_paths_thunk,
-        ssx3_ee::s07::f_0026af98__generated,
         a_path_data_find_near_ai_paths_thunk
     );
 
     #[test]
     fn path_data_find_near_ai_paths_thunk_boundary() {
-        fakes::boundary(
-            old_path_data_find_near_ai_paths_thunk,
-            new_path_data_find_near_ai_paths_thunk,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_af98, 0);
-                c.pc = 0x0026_af98;
-                arm(c);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = if seed % 3 == 0 { 1 } else { full64(&mut r) | 2 };
-                c.g[T1][0] = full64(&mut r);
-                c.g[T2][0] = full64(&mut r);
-                c.g[T3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_path_data_find_near_ai_paths_thunk, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_af98, 0);
+            c.pc = 0x0026_af98;
+            arm(c);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = if seed % 3 == 0 { 1 } else { full64(&mut r) | 2 };
+            c.g[T1][0] = full64(&mut r);
+            c.g[T2][0] = full64(&mut r);
+            c.g[T3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 }

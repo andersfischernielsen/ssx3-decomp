@@ -950,7 +950,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1298,14 +1298,7 @@ mod tests {
     #[test]
     fn rider_railslide_state_update_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013af28__generated,
-            a_rider_railslide_state_update,
-            SEEDS,
-            &setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(a_rider_railslide_state_update, SEEDS, &setup, map, &[]);
         if !full_run() {
             return;
         }

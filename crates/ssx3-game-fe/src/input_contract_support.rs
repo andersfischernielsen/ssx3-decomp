@@ -253,7 +253,7 @@ mod tests {
 
     fn eval_bool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(eval_bool), ee::s10::f_00320c48__generated);
+            return fall_back(c, prev_cell(eval_bool));
         }
         let (arguments, index) = record(c, EVAL_BOOL);
         let at = JOURNAL + index * 0x80;
@@ -322,10 +322,6 @@ mod tests {
         finish(c, ra as u32);
     }
 
-    fn old_input(c: &mut Cpu) {
-        run_input(c, ee::s02::f_0017fdf0__generated);
-    }
-
     fn new_input(c: &mut Cpu) {
         run_input(c, input_adapter);
     }
@@ -343,7 +339,7 @@ mod tests {
                     if INPUT_FRAGMENTS.with(|on| on.get()) {
                         ee::s02::$generated(c)
                     } else {
-                        fall_back(c, prev_cell($name), ee::s02::$generated)
+                        fall_back(c, prev_cell($name))
                     }
                 }
             )*
@@ -415,7 +411,6 @@ mod tests {
         // after a live binding mutation; preserving/clobbering callbacks;
         // unwind from the first or the second evaluator call.
         fakes::boundary_mapped(
-            old_input,
             new_input,
             128,
             &|c, seed| {
@@ -513,14 +508,14 @@ mod tests {
 
     fn list_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(list_get_at), ee::s13::f_00397870__generated);
+            return fall_back(c, prev_cell(list_get_at));
         }
         menu_callback(c, LIST_GET_AT);
     }
 
     fn owner_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(owner_callback), ee::s13::f_003a5b20__generated);
+            return fall_back(c, prev_cell(owner_callback));
         }
         menu_callback(c, OWNER_CALLBACK);
     }
@@ -735,10 +730,6 @@ mod tests {
         finish(c, ra);
     }
 
-    fn old_next(c: &mut Cpu) {
-        run_menu(c, ee::s13::f_0039ab50__generated);
-    }
-
     fn new_next(c: &mut Cpu) {
         run_menu(c, next_adapter);
     }
@@ -751,13 +742,9 @@ mod tests {
         // current, wrap, mode and owner-chain changes; widget/owner/menu
         // aliases; preserving/clobbering callbacks and unwinds at 0/1/2/250.
         // A byte retry budget bounds every fixture, including all-reject.
-        fakes::boundary(old_next, new_next, 192, &|c, seed| {
+        fakes::boundary(new_next, 192, &|c, seed| {
             menu_setup(c, seed, 0x0039_ab50, true);
         });
-    }
-
-    fn old_previous(c: &mut Cpu) {
-        run_menu(c, ee::s13::f_0039ac48__generated);
     }
 
     fn new_previous(c: &mut Cpu) {
@@ -769,7 +756,7 @@ mod tests {
         // The same cases exercise previous-row underflow and zero-count wrap
         // to 0xff, plus rows beyond the live count (no upper-bound check).
         // First/later/last retry unwinds cover both genuine call sites.
-        fakes::boundary(old_previous, new_previous, 192, &|c, seed| {
+        fakes::boundary(new_previous, 192, &|c, seed| {
             menu_setup(c, seed, 0x0039_ac48, false);
         });
     }

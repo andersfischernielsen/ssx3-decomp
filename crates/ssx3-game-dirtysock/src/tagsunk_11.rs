@@ -434,7 +434,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -484,7 +483,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -530,11 +529,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -548,12 +543,7 @@ mod tests {
     // -4 and -2, so the full 64-bit equalities and signed comparisons in modes 6/11/12 differ
     // from a low-word-only match. The .rodata tables come from the game image.
 
-    v0_pair!(
-        old_mc_map,
-        new_mc_map,
-        ssx3_ee::s07::f_00266578__generated,
-        a_c_shared_login_man_mc_map_error
-    );
+    v0_pair!(new_mc_map, a_c_shared_login_man_mc_map_error);
 
     #[test]
     fn c_shared_login_man_mc_map_error_boundary() {
@@ -576,7 +566,6 @@ mod tests {
             0x8000_0000_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_mc_map,
             new_mc_map,
             256,
             &|c, seed| {
@@ -598,16 +587,11 @@ mod tests {
     // flags low bit clear/set with other bits set, and the delete callee's signed/unsigned v0.
     // When delete is not called the old body leaves flags & 1 in v0.
 
-    v0_pair!(
-        old_usb_dtor,
-        new_usb_dtor,
-        ssx3_ee::s07::f_00266850__generated,
-        a_c_usb_keyboard_dtor
-    );
+    v0_pair!(new_usb_dtor, a_c_usb_keyboard_dtor);
 
     #[test]
     fn c_usb_keyboard_dtor_boundary() {
-        fakes::boundary(old_usb_dtor, new_usb_dtor, 120, &|c, seed| {
+        fakes::boundary(new_usb_dtor, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0026_6850);
             fill(c, &mut r, KB, 0x480 / 4);
             let active = match seed % 8 {
@@ -650,17 +634,11 @@ mod tests {
     // Leaf: no calls; returns a0 whole (including zero, all-ones, noncanonical high words and
     // random full 64-bit values). The old frame spills are private to its stack window.
 
-    v0_pair!(
-        old_voip_stub,
-        new_voip_stub,
-        ssx3_ee::s07::f_00266fc0__generated,
-        a_c_voip_man_debug_printf_stub
-    );
+    v0_pair!(new_voip_stub, a_c_voip_man_debug_printf_stub);
 
     #[test]
     fn c_voip_man_debug_printf_stub_boundary() {
         fakes::boundary_mapped(
-            old_voip_stub,
             new_voip_stub,
             80,
             &|c, seed| {
@@ -684,16 +662,11 @@ mod tests {
     // next read before delete, head reloaded after each call, tail writes both head links).
     // The event back-edge is not triggered by the 60 Hz boundary cycles.
 
-    v0_pair!(
-        old_list_clear,
-        new_list_clear,
-        ssx3_ee::s07::f_002670c8__generated,
-        a_lobby_man_list_clear
-    );
+    v0_pair!(new_list_clear, a_lobby_man_list_clear);
 
     #[test]
     fn lobby_man_list_clear_boundary() {
-        fakes::boundary(old_list_clear, new_list_clear, 120, &|c, seed| {
+        fakes::boundary(new_list_clear, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0026_70c8);
             fill(c, &mut r, SELF, 0x20 / 4);
             fill(c, &mut r, HEAD, 0x10 / 4);
@@ -788,34 +761,21 @@ mod tests {
         arm(c);
     }
 
-    v0_pair!(
-        old_message_insert,
-        new_message_insert,
-        ssx3_ee::s07::f_00267128__generated,
-        a_buddy_man_message_vector_insert
-    );
+    v0_pair!(new_message_insert, a_buddy_man_message_vector_insert);
 
     #[test]
     fn buddy_man_message_vector_insert_boundary() {
-        fakes::boundary(old_message_insert, new_message_insert, 180, &|c, seed| {
+        fakes::boundary(new_message_insert, 180, &|c, seed| {
             buddy_fixture(c, seed, 0x0026_7128)
         });
     }
 
-    v0_pair!(
-        old_challenger_insert,
-        new_challenger_insert,
-        ssx3_ee::s07::f_002672c8__generated,
-        a_buddy_man_challenger_vector_insert
-    );
+    v0_pair!(new_challenger_insert, a_buddy_man_challenger_vector_insert);
 
     #[test]
     fn buddy_man_challenger_vector_insert_boundary() {
-        fakes::boundary(
-            old_challenger_insert,
-            new_challenger_insert,
-            180,
-            &|c, seed| buddy_fixture(c, seed, 0x0026_72c8),
-        );
+        fakes::boundary(new_challenger_insert, 180, &|c, seed| {
+            buddy_fixture(c, seed, 0x0026_72c8)
+        });
     }
 }

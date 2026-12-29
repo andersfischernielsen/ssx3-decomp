@@ -715,15 +715,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -746,7 +739,7 @@ mod tests {
     /// `operator new`: answers `NEW_ANSWER`.
     fn fake_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_new), ssx3_ee::s10::f_00317e30__generated);
+            return fall_back(c, prev_cell(fake_new));
         }
         let v = c.bus.read32(NEW_ANSWER);
         answer(c, v);
@@ -755,11 +748,7 @@ mod tests {
     /// `Path_Read`: the sizes of the script, by call index.
     fn fake_path_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_path_read),
-                ssx3_ee::s07::f_0026a180__generated,
-            );
+            return fall_back(c, prev_cell(fake_path_read));
         }
         let n = c.bus.read32(PR_N);
         c.bus.write32(PR_N, n + 1);
@@ -769,22 +758,14 @@ mod tests {
 
     fn fake_be_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_instance));
         }
         answer(c, DATA + 0x7300);
     }
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_interface));
         }
         answer(c, DATA + 0x7400);
     }
@@ -792,11 +773,7 @@ mod tests {
     /// `isSessionPoint`: the bits of the script, by call index.
     fn fake_session(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_session),
-                ssx3_ee::s01::f_00154630__generated,
-            );
+            return fall_back(c, prev_cell(fake_session));
         }
         let n = c.bus.read32(SS_N);
         c.bus.write32(SS_N, n + 1);
@@ -807,15 +784,15 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 5] = [
-            (0x0031_7e30, fake_new),
-            (0x0026_a180, fake_path_read),
-            (0x0014_dc80, fake_be_instance),
-            (0x0014_dd58, fake_be_interface),
-            (0x0015_4630, fake_session),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
+            (0x0031_7e30, fake_new, prev_cell(fake_new)),
+            (0x0026_a180, fake_path_read, prev_cell(fake_path_read)),
+            (0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance)),
+            (0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface)),
+            (0x0015_4630, fake_session, prev_cell(fake_session)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -838,9 +815,8 @@ mod tests {
     /// the type or only the id matching, no hit.
     #[test]
     fn has_marker_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b598__generated);
         store_v0!(t, a_has_marker);
-        run(o, t, 0x0026_b598, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b598, SEEDS, &|c, r, _| {
             {
                 let n = pick(r, &COUNTS);
                 startpoints(c, r, n, &[0, 1, 2, 5]);
@@ -855,9 +831,8 @@ mod tests {
     /// positive), null for none.
     #[test]
     fn find_marker_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b5e0__generated);
         store_v0!(t, a_find_marker);
-        run(o, t, 0x0026_b5e0, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b5e0, SEEDS, &|c, r, _| {
             {
                 let n = pick(r, &COUNTS);
                 startpoints(c, r, n, &[0, 1, 2, 5]);
@@ -888,18 +863,16 @@ mod tests {
 
     #[test]
     fn get_track_path_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b508__generated);
         store_v0!(t, a_get_track_path_index);
-        run(o, t, 0x0026_b508, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b508, SEEDS, &|c, r, _| {
             path_index_fixture(c, r, PS_NUM_TRACK, PS_TRACK, TRACK_PATH_SIZE);
         });
     }
 
     #[test]
     fn get_ai_path_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b550__generated);
         store_v0!(t, a_get_ai_path_index);
-        run(o, t, 0x0026_b550, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b550, SEEDS, &|c, r, _| {
             path_index_fixture(c, r, PS_NUM_AI, PS_AI, AI_PATH_SIZE);
         });
     }
@@ -908,9 +881,8 @@ mod tests {
     /// the byte count.
     #[test]
     fn read_float_int_pairs_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b7d8__generated);
         store_v0!(t, a_read_float_int_pairs);
-        run(o, t, 0x0026_b7d8, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b7d8, SEEDS, &|c, r, _| {
             elf_image(c);
             let count = pick(r, &[0, 1, 3, 6, 6, 0xffff_fffe]);
             put32(c, FILE, count);
@@ -927,9 +899,8 @@ mod tests {
     /// game, so the readers' in-place case is the usual one.
     #[test]
     fn read_markers_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b880__generated);
         store_v0!(t, a_read_markers);
-        run(o, t, 0x0026_b880, SEEDS, &|c, r, _| {
+        run(t, 0x0026_b880, SEEDS, &|c, r, _| {
             elf_image(c);
             put_words(c, START_TO_UID, &[0xffff_ffff, 0, 1]);
             put32(c, SELF + PS_AI, AIS);
@@ -967,16 +938,14 @@ mod tests {
     /// Zero (no constructors, no reads), one and several paths; the vtable words and the sizes.
     #[test]
     fn read_track_paths_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b310__generated);
         store_v0!(t, a_read_track_paths);
-        run(o, t, 0x0026_b310, SEEDS, &|c, r, _| table_fixture(c, r));
+        run(t, 0x0026_b310, SEEDS, &|c, r, _| table_fixture(c, r));
     }
 
     #[test]
     fn read_ai_paths_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b410__generated);
         store_v0!(t, a_read_ai_paths);
-        run(o, t, 0x0026_b410, SEEDS, &|c, r, _| table_fixture(c, r));
+        run(t, 0x0026_b410, SEEDS, &|c, r, _| table_fixture(c, r));
     }
 
     /// Zero, negative and several startpoints; types 1 and 2, zero and non-zero ids; the session
@@ -984,9 +953,8 @@ mod tests {
     /// random bits (nearer, equal, farther than the best; the best starting at 1e7 or smaller).
     #[test]
     fn find_nearest_marker_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026b680__generated);
         store_v0!(t, a_find_nearest_marker);
-        run(o, t, 0x0026_b680, 600, &|c, r, _| {
+        run(t, 0x0026_b680, 600, &|c, r, _| {
             elf_image(c);
             arm(c);
             {
@@ -1024,9 +992,8 @@ mod tests {
 
     #[test]
     fn debug_printf_stub_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026baa8__generated);
         store_v0!(t, a_debug_printf_stub);
-        run(o, t, 0x0026_baa8, 40, &|c, r, _| {
+        run(t, 0x0026_baa8, 40, &|c, r, _| {
             let v = r.next_u32();
             args(c, &[v, r.next_u32(), r.next_u32()]);
         });
@@ -1036,58 +1003,34 @@ mod tests {
     /// game's image is loaded, so the old body reads its literal pool.
     #[test]
     fn static_init_boundary() {
-        run(
-            ssx3_ee::s07::f_0026bae8__generated,
-            a_static_init,
-            0x0026_bae8,
-            60,
-            &|c, r, seed| {
-                elf_image(c);
-                c.bus.write32(0x0049_e7cc, NINE[7]);
-                crate::difftest::colour_pool(c, 0x0049_e6b8, |k| V4_TABLE[k / 4].1[k % 4]);
-                let (init, prio) = match seed % 4 {
-                    0 | 1 => (pick(r, &[1, 5, 0xffff_ffff]), INIT_PRIORITY),
-                    2 => (0, INIT_PRIORITY),
-                    _ => (1, pick(r, &[0, 1, 0xfffe, 0x1_0000, 0xffff_0000])),
-                };
-                args(c, &[init, prio]);
-            },
-        );
+        run(a_static_init, 0x0026_bae8, 60, &|c, r, seed| {
+            elf_image(c);
+            c.bus.write32(0x0049_e7cc, NINE[7]);
+            crate::difftest::colour_pool(c, 0x0049_e6b8, |k| V4_TABLE[k / 4].1[k % 4]);
+            let (init, prio) = match seed % 4 {
+                0 | 1 => (pick(r, &[1, 5, 0xffff_ffff]), INIT_PRIORITY),
+                2 => (0, INIT_PRIORITY),
+                _ => (1, pick(r, &[0, 1, 0xfffe, 0x1_0000, 0xffff_0000])),
+            };
+            args(c, &[init, prio]);
+        });
     }
 
     /// The stub calls `PathData_StaticInit(1, 0xffff)` (the real body runs on both sides).
     #[test]
     fn global_ctors_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c438__generated,
-            a_global_ctors,
-            0x0026_c438,
-            40,
-            &|c, _, _| {
-                elf_image(c);
-            },
-        );
+        run(a_global_ctors, 0x0026_c438, 40, &|c, _, _| {
+            elf_image(c);
+        });
     }
 
     #[test]
     fn init_fields_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c410__generated,
-            a_empty,
-            0x0026_c410,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_empty, 0x0026_c410, 20, &|_, _, _| {});
     }
 
     #[test]
     fn read_field_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c418__generated,
-            a_empty,
-            0x0026_c418,
-            20,
-            &|_, _, _| {},
-        );
+        run(a_empty, 0x0026_c418, 20, &|_, _, _| {});
     }
 }

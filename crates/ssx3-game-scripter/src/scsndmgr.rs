@@ -413,7 +413,6 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
     fn run_skip(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -421,7 +420,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -434,14 +432,8 @@ mod tests {
         );
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_skip(old, typed, entry, seeds, &[], fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_skip(typed, entry, seeds, &[], fix)
     }
 
     /// Fill `words` words at `at` with random data.
@@ -458,7 +450,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -561,9 +553,8 @@ mod tests {
     /// Counts 0 and below, and up to five entries; a miss, a first, a middle and a last hit.
     #[test]
     fn find_free_entry_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283760__generated);
         store_v0!(t, a_find_free_entry);
-        run(o, t, 0x0028_3760, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_3760, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
             stale(c, seed);
@@ -574,9 +565,8 @@ mod tests {
     /// Ids present or not, entries without data (a matching id with no data is skipped).
     #[test]
     fn find_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002836d8__generated);
         store_v0!(t, a_find_bank);
-        run(o, t, 0x0028_36d8, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_36d8, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
@@ -588,86 +578,61 @@ mod tests {
     /// Entries with and without data; counts 0 and below.
     #[test]
     fn remove_all_boundary() {
-        run(
-            ssx3_ee::s07::f_00283658__generated,
-            a_remove_all,
-            0x0028_3658,
-            SEEDS,
-            &|c, r, seed| {
-                let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
-                manager(c, r, count);
-                stale(c, seed);
-                args(c, &[MAN]);
-            },
-        );
+        run(a_remove_all, 0x0028_3658, SEEDS, &|c, r, seed| {
+            let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
+            manager(c, r, count);
+            stale(c, seed);
+            args(c, &[MAN]);
+        });
     }
 
     /// The bank missing (nothing happens) or found (the vtable's unlink slot called with it).
     #[test]
     fn remove_bank_boundary() {
-        run(
-            ssx3_ee::s07::f_00283610__generated,
-            a_remove_bank,
-            0x0028_3610,
-            SEEDS,
-            &|c, r, seed| {
-                let count = pick(r, &[0, 1, 3, 5, 10]);
-                manager(c, r, count);
-                let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
-                stale(c, seed);
-                args(c, &[MAN, id]);
-            },
-        );
+        run(a_remove_bank, 0x0028_3610, SEEDS, &|c, r, seed| {
+            let count = pick(r, &[0, 1, 3, 5, 10]);
+            manager(c, r, count);
+            let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            stale(c, seed);
+            args(c, &[MAN, id]);
+        });
     }
 
     /// The entry array set or null; all four flag combinations (bit 0 deletes the object).
     #[test]
     fn dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00283518__generated,
-            a_dtor,
-            0x0028_3518,
-            SEEDS,
-            &|c, r, seed| {
-                let count = pick(r, &[0, 1, 3, 5]);
-                manager(c, r, count);
-                let entries = pick(r, &[0, ENTRIES, ENTRIES]);
-                put32(c, MAN + M_ENTRIES, entries);
-                // The class's own vtable (the destructor installs it before unlinking).
-                c.bus.write16(VTABLE + 8 * SLOT_UNLINK, 0);
-                put32(c, VTABLE + 8 * SLOT_UNLINK + 4, fakes::FAKE);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                stale(c, seed);
-                args(c, &[MAN, flags]);
-            },
-        );
+        run(a_dtor, 0x0028_3518, SEEDS, &|c, r, seed| {
+            let count = pick(r, &[0, 1, 3, 5]);
+            manager(c, r, count);
+            let entries = pick(r, &[0, ENTRIES, ENTRIES]);
+            put32(c, MAN + M_ENTRIES, entries);
+            // The class's own vtable (the destructor installs it before unlinking).
+            c.bus.write16(VTABLE + 8 * SLOT_UNLINK, 0);
+            put32(c, VTABLE + 8 * SLOT_UNLINK + 4, fakes::FAKE);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            stale(c, seed);
+            args(c, &[MAN, flags]);
+        });
     }
 
     /// An entry of the manager (random bank number, data and id): unloaded and reset.
     #[test]
     fn free_entry_boundary() {
-        run(
-            ssx3_ee::s07::f_00283720__generated,
-            a_free_entry,
-            0x0028_3720,
-            SEEDS,
-            &|c, r, seed| {
-                manager(c, r, 4);
-                let k = r.next_u32() % 10;
-                stale(c, seed);
-                adopt_vbases(c, seed);
-                args(c, &[MAN, ENTRIES + ENTRY_SIZE * k]);
-            },
-        );
+        run(a_free_entry, 0x0028_3720, SEEDS, &|c, r, seed| {
+            manager(c, r, 4);
+            let k = r.next_u32() % 10;
+            stale(c, seed);
+            adopt_vbases(c, seed);
+            args(c, &[MAN, ENTRIES + ENTRY_SIZE * k]);
+        });
     }
 
     /// A bank already linked (its number answered); a new one loaded (a random fourth argument
     /// goes on to the loader).
     #[test]
     fn add_bank_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283580__generated);
         store_v0!(t, a_add_bank);
-        run(o, t, 0x0028_3580, SEEDS, &|c, r, seed| {
+        run(t, 0x0028_3580, SEEDS, &|c, r, seed| {
             let count = pick(r, &[1, 3, 5, 10]);
             manager(c, r, count);
             // A free entry always exists (the last one), so the table is never full.
@@ -684,9 +649,8 @@ mod tests {
     /// Counts 0, 1, 2, 5 and -1 (no entries initialised); a random base and flags.
     #[test]
     fn ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283450__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0028_3450, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3450, SEEDS, &|c, r, _| {
             manager(c, r, 0);
             let flags = r.next_u32();
             let count = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
@@ -699,9 +663,8 @@ mod tests {
     /// Random contents: every field cleared and the vtable set.
     #[test]
     fn movie_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283798__generated);
         store_v0!(t, a_movie_ctor);
-        run(o, t, 0x0028_3798, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3798, SEEDS, &|c, r, _| {
             manager(c, r, 0);
             noise(c, r, MOVIE, 8);
             args(c, &[MOVIE]);
@@ -711,21 +674,15 @@ mod tests {
     /// All four flag combinations: the movie stopped, the object deleted when bit 0 is set.
     #[test]
     fn movie_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002837c8__generated,
-            a_movie_dtor,
-            0x0028_37c8,
-            SEEDS,
-            &|c, r, seed| {
-                manager(c, r, 0);
-                noise(c, r, MOVIE, 8);
-                let flags = pick(r, &[0, 1, 2, 3]);
-                // Odd seeds: the video engine adopted, its block wrong.
-                if seed % 2 == 1 {
-                    adopt_stale::<VidEngine>(c, MOVIE);
-                }
-                args(c, &[MOVIE, flags]);
-            },
-        );
+        run(a_movie_dtor, 0x0028_37c8, SEEDS, &|c, r, seed| {
+            manager(c, r, 0);
+            noise(c, r, MOVIE, 8);
+            let flags = pick(r, &[0, 1, 2, 3]);
+            // Odd seeds: the video engine adopted, its block wrong.
+            if seed % 2 == 1 {
+                adopt_stale::<VidEngine>(c, MOVIE);
+            }
+            args(c, &[MOVIE, flags]);
+        });
     }
 }

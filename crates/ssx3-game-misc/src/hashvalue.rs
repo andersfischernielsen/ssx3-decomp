@@ -59,7 +59,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `hashvalue`).
@@ -93,10 +92,6 @@ mod tests {
         c.bus.write64(RESULT_PC, pc as u64);
     }
 
-    fn old_str_hash_elf(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s10::f_00317618__generated)
-    }
-
     fn new_str_hash_elf(c: &mut Cpu) {
         wrapped(c, a_str_hash_elf)
     }
@@ -121,7 +116,6 @@ mod tests {
     #[test]
     fn str_hash_elf_boundary() {
         fakes::boundary_mapped(
-            old_str_hash_elf,
             new_str_hash_elf,
             256,
             &|c, seed| {

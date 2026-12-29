@@ -1219,11 +1219,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc_named));
         }
         let size = c.g[A0][0] as u32;
         let name = c.g[A1][0] as u32;
@@ -1238,11 +1234,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         c.g[V0][0] = ALLOC_DATA as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1250,11 +1242,7 @@ mod tests {
 
     fn fake_report_stats(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_report_stats),
-                ssx3_ee::s10::f_00319cc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_report_stats));
         }
         c.g[V0][0] = 0x2222_3333_4444_5555;
         c.pc = c.g[RA][0] as u32;
@@ -1262,11 +1250,7 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_lock),
-                ssx3_ee::s14::f_003e5700__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_lock));
         }
         c.g[V0][0] = 0x1111_2222_3333_4444;
         c.pc = c.g[RA][0] as u32;
@@ -1274,11 +1258,7 @@ mod tests {
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_unlock));
         }
         c.g[V0][0] = 0x5555_6666_7777_8888;
         c.pc = c.g[RA][0] as u32;
@@ -1292,44 +1272,28 @@ mod tests {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_ee::s09::f_002d2510__generated);
         }
-        fall_back(
-            c,
-            prev_cell(fake_read_u32),
-            ssx3_ee::s09::f_002d2510__generated,
-        );
+        fall_back(c, prev_cell(fake_read_u32));
     }
 
     fn fake_read_u8(c: &mut Cpu) {
         if mode(c, MODE_READERS) {
             return fakes::fold(c, ssx3_ee::s09::f_002d2790__generated);
         }
-        fall_back(
-            c,
-            prev_cell(fake_read_u8),
-            ssx3_ee::s09::f_002d2790__generated,
-        );
+        fall_back(c, prev_cell(fake_read_u8));
     }
 
     fn fake_vsprintf(c: &mut Cpu) {
         if mode(c, MODE_MESSAGES) {
             return fakes::fold(c, ssx3_ee::s15::f_004186c8__generated);
         }
-        fall_back(
-            c,
-            prev_cell(fake_vsprintf),
-            ssx3_ee::s15::f_004186c8__generated,
-        );
+        fall_back(c, prev_cell(fake_vsprintf));
     }
 
     /// `Debug_Printf(2, fmt, message, ..)` and the abort hook `(fmt, message)`: journal the
     /// message text (the buffer both sides lend), answer and return.
     fn fake_debug_printf(c: &mut Cpu) {
         if !mode(c, MODE_MESSAGES) {
-            return fall_back(
-                c,
-                prev_cell(fake_debug_printf),
-                ssx3_ee::s14::f_003e5d30__generated,
-            );
+            return fall_back(c, prev_cell(fake_debug_printf));
         }
         let text = if c.g[A0][0] == 2 {
             c.g[A2][0]
@@ -1391,14 +1355,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1409,168 +1366,33 @@ mod tests {
         };
     }
 
-    pair!(
-        old_mem_alloc_default,
-        new_mem_alloc_default,
-        ssx3_ee::s10::f_00317d20__generated,
-        a_ea_mem_alloc_default
-    );
-    pair!(
-        old_mem_alloc_tagged,
-        new_mem_alloc_tagged,
-        ssx3_ee::s10::f_00317d48__generated,
-        a_ea_mem_alloc_tagged
-    );
-    pair!(
-        old_mem_sync_lock,
-        new_mem_sync_lock,
-        ssx3_ee::s10::f_00317ee0__generated,
-        a_ea_mem_sync_lock
-    );
-    pair!(
-        old_mem_report_stats,
-        new_mem_report_stats,
-        ssx3_ee::s10::f_00317f18__generated,
-        a_ea_mem_report_stats_wrapper
-    );
-    pair!(
-        old_eac_get_unpacked_size,
-        new_eac_get_unpacked_size,
-        ssx3_ee::s13::f_003b4818__generated,
-        a_eac_get_unpacked_size
-    );
-    pair!(
-        old_run_fatal_handlers,
-        new_run_fatal_handlers,
-        ssx3_ee::s14::f_003e49b8__generated,
-        a_ea_run_fatal_handlers
-    );
-    pair!(
-        old_abort,
-        new_abort,
-        ssx3_ee::s14::f_003e4a10__generated,
-        a_ea_abort
-    );
-    pair!(
-        old_add_shutdown_handler,
-        new_add_shutdown_handler,
-        ssx3_ee::s14::f_003e4a30__generated,
-        a_ea_add_shutdown_handler
-    );
-    pair!(
-        old_mem_move,
-        new_mem_move,
-        ssx3_ee::s14::f_003e6188__generated,
-        a_ea_mem_move
-    );
-    pair!(
-        old_is_valid_pointer,
-        new_is_valid_pointer,
-        ssx3_ee::s14::f_003e6240__generated,
-        a_ea_is_valid_pointer
-    );
-    pair!(
-        old_assert_not_busy,
-        new_assert_not_busy,
-        ssx3_ee::s14::f_003e62b0__generated,
-        a_ea_assert_not_busy
-    );
-    pair!(
-        old_crc16,
-        new_crc16,
-        ssx3_ee::s14::f_003e62d0__generated,
-        a_ea_crc16
-    );
-    pair!(
-        old_write_vec3,
-        new_write_vec3,
-        ssx3_ee::s09::f_002d2248__generated,
-        a_serialize_write_vec3
-    );
-    pair!(
-        old_write_vec4,
-        new_write_vec4,
-        ssx3_ee::s09::f_002d22a8__generated,
-        a_serialize_write_vec4
-    );
-    pair!(
-        old_write_matrix,
-        new_write_matrix,
-        ssx3_ee::s09::f_002d2308__generated,
-        a_serialize_write_matrix
-    );
-    pair!(
-        old_write_quat,
-        new_write_quat,
-        ssx3_ee::s09::f_002d2368__generated,
-        a_serialize_write_quat
-    );
-    pair!(
-        old_write_string,
-        new_write_string,
-        ssx3_ee::s09::f_002d23e8__generated,
-        a_serialize_write_string
-    );
-    pair!(
-        old_write_data_block,
-        new_write_data_block,
-        ssx3_ee::s09::f_002d2478__generated,
-        a_serialize_write_data_block
-    );
-    pair!(
-        old_read_vec4,
-        new_read_vec4,
-        ssx3_ee::s09::f_002d2628__generated,
-        a_serialize_read_vec4
-    );
-    pair!(
-        old_read_matrix,
-        new_read_matrix,
-        ssx3_ee::s09::f_002d2690__generated,
-        a_serialize_read_matrix
-    );
-    pair!(
-        old_read_data_block,
-        new_read_data_block,
-        ssx3_ee::s09::f_002d2868__generated,
-        a_serialize_read_data_block
-    );
-    pair!(
-        old_read_vec3,
-        new_read_vec3,
-        ssx3_ee::s09::f_002d25a0__generated,
-        a_serialize_read_vec3
-    );
-    pair!(
-        old_read_quat,
-        new_read_quat,
-        ssx3_ee::s09::f_002d26f8__generated,
-        a_serialize_read_quat
-    );
-    pair!(
-        old_read_string,
-        new_read_string,
-        ssx3_ee::s09::f_002d27b0__generated,
-        a_serialize_read_string
-    );
-    pair!(
-        old_debug_message,
-        new_debug_message,
-        ssx3_ee::s14::f_003e6070__generated,
-        a_ea_debug_message
-    );
-    pair!(
-        old_fatal_error,
-        new_fatal_error,
-        ssx3_ee::s14::f_003e60e8__generated,
-        a_ea_fatal_error
-    );
-    pair!(
-        old_eacore_global_ctor,
-        new_eacore_global_ctor,
-        ssx3_ee::s10::f_0031ff20__generated,
-        a_eacore_global_ctor
-    );
+    pair!(new_mem_alloc_default, a_ea_mem_alloc_default);
+    pair!(new_mem_alloc_tagged, a_ea_mem_alloc_tagged);
+    pair!(new_mem_sync_lock, a_ea_mem_sync_lock);
+    pair!(new_mem_report_stats, a_ea_mem_report_stats_wrapper);
+    pair!(new_eac_get_unpacked_size, a_eac_get_unpacked_size);
+    pair!(new_run_fatal_handlers, a_ea_run_fatal_handlers);
+    pair!(new_abort, a_ea_abort);
+    pair!(new_add_shutdown_handler, a_ea_add_shutdown_handler);
+    pair!(new_mem_move, a_ea_mem_move);
+    pair!(new_is_valid_pointer, a_ea_is_valid_pointer);
+    pair!(new_assert_not_busy, a_ea_assert_not_busy);
+    pair!(new_crc16, a_ea_crc16);
+    pair!(new_write_vec3, a_serialize_write_vec3);
+    pair!(new_write_vec4, a_serialize_write_vec4);
+    pair!(new_write_matrix, a_serialize_write_matrix);
+    pair!(new_write_quat, a_serialize_write_quat);
+    pair!(new_write_string, a_serialize_write_string);
+    pair!(new_write_data_block, a_serialize_write_data_block);
+    pair!(new_read_vec4, a_serialize_read_vec4);
+    pair!(new_read_matrix, a_serialize_read_matrix);
+    pair!(new_read_data_block, a_serialize_read_data_block);
+    pair!(new_read_vec3, a_serialize_read_vec3);
+    pair!(new_read_quat, a_serialize_read_quat);
+    pair!(new_read_string, a_serialize_read_string);
+    pair!(new_debug_message, a_ea_debug_message);
+    pair!(new_fatal_error, a_ea_fatal_error);
+    pair!(new_eacore_global_ctor, a_eacore_global_ctor);
 
     // --- EA_MemAllocDefault / EA_MemAllocTagged. ----------------------------------------------
     // Branches: straight-line wrapper; tag words varied including a negative sign-extended tag,
@@ -1581,49 +1403,39 @@ mod tests {
     #[test]
     fn ea_mem_alloc_default_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_alloc_default,
-            new_mem_alloc_default,
-            32,
-            &|c, seed| {
-                prepare(c, seed, 0x0031_7d20);
-                let tags = [0x0000_0001u32, 0x0000_0401, 0x0100_0001, 0x8000_0001];
-                c.bus.write32(GAME_GP + 0xd94, tags[(seed % 4) as usize]);
-                let sizes = [
-                    0x10u64, 0x11, 0x40, 0x100, 0x1000, 0x8000, 0x20000, 0x100000,
-                ];
-                let hi = if seed % 3 == 0 {
-                    0x0010_0000_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | sizes[(seed % 8) as usize];
-                c.g[A1][0] = 0xdead_beef_0000_0001;
-                c.g[A2][0] = 0xfeed_face_0000_0002;
-                c.g[A3][0] = 0x1234_5678_0000_0003;
-            },
-        );
+        fakes::boundary(new_mem_alloc_default, 32, &|c, seed| {
+            prepare(c, seed, 0x0031_7d20);
+            let tags = [0x0000_0001u32, 0x0000_0401, 0x0100_0001, 0x8000_0001];
+            c.bus.write32(GAME_GP + 0xd94, tags[(seed % 4) as usize]);
+            let sizes = [
+                0x10u64, 0x11, 0x40, 0x100, 0x1000, 0x8000, 0x20000, 0x100000,
+            ];
+            let hi = if seed % 3 == 0 {
+                0x0010_0000_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | sizes[(seed % 8) as usize];
+            c.g[A1][0] = 0xdead_beef_0000_0001;
+            c.g[A2][0] = 0xfeed_face_0000_0002;
+            c.g[A3][0] = 0x1234_5678_0000_0003;
+        });
     }
 
     #[test]
     fn ea_mem_alloc_tagged_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_alloc_tagged,
-            new_mem_alloc_tagged,
-            32,
-            &|c, seed| {
-                prepare(c, seed, 0x0031_7d48);
-                let tags = [0x0000_0001u32, 0x0000_0401, 0x0100_0001, 0xffff_ffff];
-                c.bus
-                    .write32(GAME_GP + 0xd94, tags[((seed / 2) % 4) as usize]);
-                let size = 0x20u64 + (seed as u64) * 0x100;
-                c.g[A0][0] = size;
-                c.g[A1][0] = 0xabcd_ef01_0000_0010;
-                c.g[A2][0] = 0x55aa_55aa_0000_0020;
-                c.g[A3][0] = 0x0000_0000_0000_0030;
-            },
-        );
+        fakes::boundary(new_mem_alloc_tagged, 32, &|c, seed| {
+            prepare(c, seed, 0x0031_7d48);
+            let tags = [0x0000_0001u32, 0x0000_0401, 0x0100_0001, 0xffff_ffff];
+            c.bus
+                .write32(GAME_GP + 0xd94, tags[((seed / 2) % 4) as usize]);
+            let size = 0x20u64 + (seed as u64) * 0x100;
+            c.g[A0][0] = size;
+            c.g[A1][0] = 0xabcd_ef01_0000_0010;
+            c.g[A2][0] = 0x55aa_55aa_0000_0020;
+            c.g[A3][0] = 0x0000_0000_0000_0030;
+        });
     }
 
     // --- EA_MemSyncLock. -----------------------------------------------------------------------
@@ -1633,7 +1445,7 @@ mod tests {
     #[test]
     fn ea_mem_sync_lock_boundary() {
         arm();
-        fakes::boundary(old_mem_sync_lock, new_mem_sync_lock, 16, &|c, seed| {
+        fakes::boundary(new_mem_sync_lock, 16, &|c, seed| {
             prepare(c, seed, 0x0031_7ee0);
         });
     }
@@ -1645,14 +1457,9 @@ mod tests {
     #[test]
     fn ea_mem_report_stats_wrapper_boundary() {
         arm();
-        fakes::boundary(
-            old_mem_report_stats,
-            new_mem_report_stats,
-            24,
-            &|c, seed| {
-                prepare(c, seed, 0x0031_7f18);
-            },
-        );
+        fakes::boundary(new_mem_report_stats, 24, &|c, seed| {
+            prepare(c, seed, 0x0031_7f18);
+        });
     }
 
     // --- EAC_GetUnpackedSize. ------------------------------------------------------------------
@@ -1664,7 +1471,6 @@ mod tests {
     #[test]
     fn eac_get_unpacked_size_boundary() {
         fakes::boundary_mapped(
-            old_eac_get_unpacked_size,
             new_eac_get_unpacked_size,
             512,
             &|c, seed| {
@@ -1706,29 +1512,24 @@ mod tests {
 
     #[test]
     fn ea_run_fatal_handlers_boundary() {
-        fakes::boundary(
-            old_run_fatal_handlers,
-            new_run_fatal_handlers,
-            64,
-            &|c, seed| {
-                prepare(c, seed, 0x003e_49b8);
-                for i in 0..64u32 {
-                    c.bus.write32(FATAL_HANDLER_TABLE + 4 * i, 0);
-                }
-                let mode = seed % 4;
-                let a = HANDLER_BASE + (seed / 4 % 16) * 0x10;
-                let b = HANDLER_BASE + 0x200 + (seed / 4 % 16) * 0x10;
-                if mode == 1 {
-                    c.bus.write32(FATAL_HANDLER_TABLE + 4 * (seed / 4 % 64), a);
-                } else if mode == 2 {
-                    c.bus.write32(FATAL_HANDLER_TABLE + 4 * (seed / 4 % 64), a);
-                    c.bus
-                        .write32(FATAL_HANDLER_TABLE + 4 * ((seed / 4 + 32) % 64), b);
-                } else if mode == 3 {
-                    c.bus.write32(FATAL_HANDLER_TABLE, a);
-                }
-            },
-        );
+        fakes::boundary(new_run_fatal_handlers, 64, &|c, seed| {
+            prepare(c, seed, 0x003e_49b8);
+            for i in 0..64u32 {
+                c.bus.write32(FATAL_HANDLER_TABLE + 4 * i, 0);
+            }
+            let mode = seed % 4;
+            let a = HANDLER_BASE + (seed / 4 % 16) * 0x10;
+            let b = HANDLER_BASE + 0x200 + (seed / 4 % 16) * 0x10;
+            if mode == 1 {
+                c.bus.write32(FATAL_HANDLER_TABLE + 4 * (seed / 4 % 64), a);
+            } else if mode == 2 {
+                c.bus.write32(FATAL_HANDLER_TABLE + 4 * (seed / 4 % 64), a);
+                c.bus
+                    .write32(FATAL_HANDLER_TABLE + 4 * ((seed / 4 + 32) % 64), b);
+            } else if mode == 3 {
+                c.bus.write32(FATAL_HANDLER_TABLE, a);
+            }
+        });
     }
 
     // --- EA_Abort. -----------------------------------------------------------------------------
@@ -1737,7 +1538,7 @@ mod tests {
 
     #[test]
     fn ea_abort_boundary() {
-        fakes::boundary(old_abort, new_abort, 8, &|c, seed| {
+        fakes::boundary(new_abort, 8, &|c, seed| {
             prepare(c, seed, 0x003e_4a10);
             c.hooks.fatal = rec_fatal;
             for i in 0..64u32 {
@@ -1754,7 +1555,6 @@ mod tests {
     #[test]
     fn ea_add_shutdown_handler_boundary() {
         fakes::boundary_mapped(
-            old_add_shutdown_handler,
             new_add_shutdown_handler,
             128,
             &|c, seed| {
@@ -1837,7 +1637,7 @@ mod tests {
 
     #[test]
     fn ea_mem_move_boundary() {
-        fakes::boundary(old_mem_move, new_mem_move, 160, &|c, seed| {
+        fakes::boundary(new_mem_move, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x003e_6188);
             fill(c, &mut r, MOVE_BASE, 64);
             let n = (seed / 5) % 25;
@@ -1869,7 +1669,6 @@ mod tests {
     #[test]
     fn ea_is_valid_pointer_boundary() {
         fakes::boundary_mapped(
-            old_is_valid_pointer,
             new_is_valid_pointer,
             256,
             &|c, seed| {
@@ -1928,7 +1727,6 @@ mod tests {
     #[test]
     fn ea_assert_not_busy_boundary() {
         fakes::boundary_mapped(
-            old_assert_not_busy,
             new_assert_not_busy,
             32,
             &|c, seed| {
@@ -1950,7 +1748,6 @@ mod tests {
     #[test]
     fn ea_crc16_boundary() {
         fakes::boundary_mapped(
-            old_crc16,
             new_crc16,
             200,
             &|c, seed| {
@@ -2010,21 +1807,21 @@ mod tests {
 
     #[test]
     fn serialize_write_vec3_boundary() {
-        fakes::boundary(old_write_vec3, new_write_vec3, 32, &|c, seed| {
+        fakes::boundary(new_write_vec3, 32, &|c, seed| {
             vec_write_fixture(c, seed, 0x002d_2248, 3);
         });
     }
 
     #[test]
     fn serialize_write_vec4_boundary() {
-        fakes::boundary(old_write_vec4, new_write_vec4, 32, &|c, seed| {
+        fakes::boundary(new_write_vec4, 32, &|c, seed| {
             vec_write_fixture(c, seed, 0x002d_22a8, 4);
         });
     }
 
     #[test]
     fn serialize_write_matrix_boundary() {
-        fakes::boundary(old_write_matrix, new_write_matrix, 32, &|c, seed| {
+        fakes::boundary(new_write_matrix, 32, &|c, seed| {
             vec_write_fixture(c, seed, 0x002d_2308, 16);
         });
     }
@@ -2035,7 +1832,7 @@ mod tests {
 
     #[test]
     fn serialize_write_quat_boundary() {
-        fakes::boundary(old_write_quat, new_write_quat, 32, &|c, seed| {
+        fakes::boundary(new_write_quat, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_2368);
             c.bus.write32(STREAM, BUF);
             for i in 0..0x40u32 {
@@ -2060,7 +1857,7 @@ mod tests {
 
     #[test]
     fn serialize_write_string_boundary() {
-        fakes::boundary(old_write_string, new_write_string, 64, &|c, seed| {
+        fakes::boundary(new_write_string, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_23e8);
             c.bus.write32(STREAM, BUF);
             for i in 0..0x100u32 {
@@ -2095,32 +1892,27 @@ mod tests {
 
     #[test]
     fn serialize_write_data_block_boundary() {
-        fakes::boundary(
-            old_write_data_block,
-            new_write_data_block,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002d_2478);
-                c.bus.write32(STREAM, BUF);
-                for i in 0..0x80u32 {
-                    c.bus.write32(BUF + 4 * i, r.next_u32());
-                }
-                let n = match seed % 4 {
-                    0 => 0usize,
-                    1 => 1 + (r.next_u32() % 7) as usize,
-                    2 => 8 + (r.next_u32() % 8) as usize,
-                    _ => 1 + (r.next_u32() % 31) as usize,
-                };
-                c.bus.write32(PP, BLOCK);
-                c.bus.write32(BLOCK, n as u32);
-                c.bus.write32(BLOCK + 4, DATA_BYTES);
-                for i in 0..n {
-                    c.bus.write8(DATA_BYTES + i as u32, (0x41 + i % 26) as u8);
-                }
-                c.g[A0][0] = STREAM as u64;
-                c.g[A1][0] = PP as u64;
-            },
-        );
+        fakes::boundary(new_write_data_block, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002d_2478);
+            c.bus.write32(STREAM, BUF);
+            for i in 0..0x80u32 {
+                c.bus.write32(BUF + 4 * i, r.next_u32());
+            }
+            let n = match seed % 4 {
+                0 => 0usize,
+                1 => 1 + (r.next_u32() % 7) as usize,
+                2 => 8 + (r.next_u32() % 8) as usize,
+                _ => 1 + (r.next_u32() % 31) as usize,
+            };
+            c.bus.write32(PP, BLOCK);
+            c.bus.write32(BLOCK, n as u32);
+            c.bus.write32(BLOCK + 4, DATA_BYTES);
+            for i in 0..n {
+                c.bus.write8(DATA_BYTES + i as u32, (0x41 + i % 26) as u8);
+            }
+            c.g[A0][0] = STREAM as u64;
+            c.g[A1][0] = PP as u64;
+        });
     }
 
     // --- Serialize_ReadVec4 / Serialize_ReadMatrix. --------------------------------------------
@@ -2150,14 +1942,14 @@ mod tests {
 
     #[test]
     fn serialize_read_vec4_boundary() {
-        fakes::boundary(old_read_vec4, new_read_vec4, 32, &|c, seed| {
+        fakes::boundary(new_read_vec4, 32, &|c, seed| {
             read_words_fixture(c, seed, 0x002d_2628, 4);
         });
     }
 
     #[test]
     fn serialize_read_matrix_boundary() {
-        fakes::boundary(old_read_matrix, new_read_matrix, 32, &|c, seed| {
+        fakes::boundary(new_read_matrix, 32, &|c, seed| {
             read_words_fixture(c, seed, 0x002d_2690, 16);
         });
     }
@@ -2171,7 +1963,7 @@ mod tests {
     #[test]
     fn serialize_read_data_block_boundary() {
         arm();
-        fakes::boundary(old_read_data_block, new_read_data_block, 64, &|c, seed| {
+        fakes::boundary(new_read_data_block, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_2868);
             c.bus.write32(STREAM, BUF);
             let n = match seed % 4 {
@@ -2219,7 +2011,6 @@ mod tests {
     #[test]
     fn serialize_read_vec3_boundary() {
         fakes::boundary_mapped(
-            old_read_vec3,
             new_read_vec3,
             48,
             &|c, seed| {
@@ -2238,7 +2029,6 @@ mod tests {
     #[test]
     fn serialize_read_quat_boundary() {
         fakes::boundary_mapped(
-            old_read_quat,
             new_read_quat,
             48,
             &|c, seed| {
@@ -2263,7 +2053,7 @@ mod tests {
     #[test]
     fn serialize_read_string_boundary() {
         arm();
-        fakes::boundary(old_read_string, new_read_string, 48, &|c, seed| {
+        fakes::boundary(new_read_string, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_27b0);
             arm();
             c.bus.write32(MODE, MODE_READERS);
@@ -2393,7 +2183,6 @@ mod tests {
     fn ea_debug_message_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_debug_message,
             new_debug_message,
             48,
             &|c, seed| {
@@ -2408,7 +2197,6 @@ mod tests {
     fn ea_fatal_error_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_fatal_error,
             new_fatal_error,
             48,
             &|c, seed| {
@@ -2426,7 +2214,6 @@ mod tests {
     #[test]
     fn eacore_global_ctor_boundary() {
         fakes::boundary_mapped(
-            old_eacore_global_ctor,
             new_eacore_global_ctor,
             32,
             &|c, seed| {

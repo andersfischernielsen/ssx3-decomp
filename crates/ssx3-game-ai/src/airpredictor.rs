@@ -823,11 +823,7 @@ mod tests {
     /// `AirPredictor_Reset(ap)`: does nothing (it has its own test).
     fn fake_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset),
-                ssx3_ee::s00::f_00113198__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset));
         }
         answer(c, 0);
     }
@@ -836,11 +832,7 @@ mod tests {
     /// air time back at the clock and the flight at the launch (a function of its arguments).
     fn fake_set_launch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_launch),
-                ssx3_ee::s00::f_00113618__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_launch));
         }
         let (ap, pos, vel) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         c.bus.write32(ap + AP_SIM_STATE, 0);
@@ -862,11 +854,7 @@ mod tests {
     /// or 3 from state 2) once it passes the threshold.
     fn fake_simulate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_simulate),
-                ssx3_ee::s00::f_00113200__generated,
-            );
+            return fall_back(c, prev_cell(fake_simulate));
         }
         let ap = c.g[A0][0] as u32;
         let total = f32::from_bits(c.bus.read32(ap + AP_TOTAL_AIR_TIME)) + 0.03;
@@ -893,9 +881,6 @@ mod tests {
         c.bus.write32(RESF, f0);
     }
 
-    fn step_old(c: &mut Cpu) {
-        store_f0(c, ssx3_ee::s00::f_001139a0__generated);
-    }
     fn step_typed(c: &mut Cpu) {
         store_f0(c, a_air_predictor_step);
     }
@@ -903,19 +888,17 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed (`gated`), the stack window zeroed, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         gated: bool,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run_mapped(old, typed, entry, seeds, gated, fix, fakes::kernel_map);
+        run_mapped(typed, entry, seeds, gated, fix, fakes::kernel_map);
     }
 
     /// [`run`] with the calls mapped by `map`.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -924,7 +907,6 @@ mod tests {
         map: fakes::MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -973,7 +955,6 @@ mod tests {
     #[test]
     fn air_predictor_reset_boundary() {
         run(
-            ssx3_ee::s00::f_00113198__generated,
             a_air_predictor_reset,
             0x0011_3198,
             200,
@@ -996,27 +977,19 @@ mod tests {
     /// floats) lands at `+0xa8`.
     #[test]
     fn air_predictor_prime_boundary() {
-        run(
-            ssx3_ee::s00::f_001135b8__generated,
-            a_air_predictor_prime,
-            0x0011_35b8,
-            200,
-            true,
-            &|c, r, _| {
-                fill(c, r, AP, 0x2c);
-                c.g[A0][0] = sx(AP);
-                c.g[A1][0] = sx(DATA + 0x1_0400);
-                c.g[A2][0] = sx(DATA + 0x1_0500);
-                c.f[12] = r.edge_f32();
-            },
-        );
+        run(a_air_predictor_prime, 0x0011_35b8, 200, true, &|c, r, _| {
+            fill(c, r, AP, 0x2c);
+            c.g[A0][0] = sx(AP);
+            c.g[A1][0] = sx(DATA + 0x1_0400);
+            c.g[A2][0] = sx(DATA + 0x1_0500);
+            c.f[12] = r.edge_f32();
+        });
     }
 
     /// ClearAirTime: a leaf.
     #[test]
     fn air_predictor_clear_air_time_boundary() {
         run(
-            ssx3_ee::s00::f_00113998__generated,
             a_air_predictor_clear_air_time,
             0x0011_3998,
             22,
@@ -1044,7 +1017,6 @@ mod tests {
     #[test]
     fn air_predictor_save_state_boundary() {
         run(
-            ssx3_ee::s00::f_00113aa0__generated,
             a_air_predictor_save_state,
             0x0011_3aa0,
             SEEDS,
@@ -1056,7 +1028,6 @@ mod tests {
     #[test]
     fn air_predictor_load_state_boundary() {
         run(
-            ssx3_ee::s00::f_00113ad8__generated,
             a_air_predictor_load_state,
             0x0011_3ad8,
             SEEDS,
@@ -1069,45 +1040,35 @@ mod tests {
     /// above and below the result; the result in `f0`.
     #[test]
     fn air_predictor_step_boundary() {
-        run(
-            step_old,
-            step_typed,
-            0x0011_39a0,
-            SEEDS,
-            false,
-            &|c, r, seed| {
-                elf_image(c);
-                c.g[GP][0] = sx(GAME_GP);
-                let (out_pos, out_vel) = (DATA + 0x1_0200, DATA + 0x1_0210);
-                put_vec(
-                    c,
-                    POS,
-                    [r.f32(5000.0), r.f32(5000.0), r.f32(5000.0), r.f32(2.0)],
-                );
-                let z = if seed % 9 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(60.0)
-                };
-                put_vec(c, VEL, [r.f32(60.0), r.f32(60.0), z, r.f32(1.0)]);
-                let max = if seed % 2 == 0 {
-                    r.f32(30.0) & 0x7fff_ffff
-                } else {
-                    0x4479_c000
-                };
-                c.bus.write32(AP + AP_TERMINAL_VEL, max);
-                c.g[A0][0] = sx(AP);
-                c.g[A1][0] = sx(POS);
-                c.g[A2][0] = sx(VEL);
-                c.g[A3][0] = sx(out_pos);
-                c.g[T0][0] = sx(out_vel);
-            },
-        );
+        run(step_typed, 0x0011_39a0, SEEDS, false, &|c, r, seed| {
+            elf_image(c);
+            c.g[GP][0] = sx(GAME_GP);
+            let (out_pos, out_vel) = (DATA + 0x1_0200, DATA + 0x1_0210);
+            put_vec(
+                c,
+                POS,
+                [r.f32(5000.0), r.f32(5000.0), r.f32(5000.0), r.f32(2.0)],
+            );
+            let z = if seed % 9 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(60.0)
+            };
+            put_vec(c, VEL, [r.f32(60.0), r.f32(60.0), z, r.f32(1.0)]);
+            let max = if seed % 2 == 0 {
+                r.f32(30.0) & 0x7fff_ffff
+            } else {
+                0x4479_c000
+            };
+            c.bus.write32(AP + AP_TERMINAL_VEL, max);
+            c.g[A0][0] = sx(AP);
+            c.g[A1][0] = sx(POS);
+            c.g[A2][0] = sx(VEL);
+            c.g[A3][0] = sx(out_pos);
+            c.g[T0][0] = sx(out_vel);
+        });
     }
 
-    fn update_old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113648__generated(c);
-    }
     fn update_typed(c: &mut Cpu) {
         a_air_predictor_update(c);
     }
@@ -1118,46 +1079,39 @@ mod tests {
     /// time left over for the blend.
     #[test]
     fn air_predictor_update_boundary() {
-        run(
-            update_old,
-            update_typed,
-            0x0011_3648,
-            SEEDS,
-            true,
-            &|c, r, seed| {
-                predictor_pool(c);
-                for o in (0..AP_SIZE).step_by(4) {
-                    c.bus.write32(AP + o, 0);
-                }
-                let f = |r: &mut Rng, lo: f32, hi: f32| {
-                    lo + (r.next_u32() % 1000) as f32 / 1000.0 * (hi - lo)
-                };
-                for i in 0..3 {
-                    c.bus
-                        .write32(AP + AP_TICK_POS + 4 * i, f(r, -1000.0, 1000.0).to_bits());
-                    c.bus
-                        .write32(AP + AP_TICK_VEL + 4 * i, f(r, -500.0, 500.0).to_bits());
-                }
-                c.bus.write32(AP + AP_TICK_POS + 0xc, 1.0f32.to_bits());
-                c.bus.write32(AP + AP_TERMINAL_VEL, 2000.0f32.to_bits());
-                let state = seed % 4;
-                c.bus.write32(AP + AP_SIM_STATE, state);
-                let total = [0.0f32, 0.3, 59.9, 60.5, 100.0][(r.next_u32() % 5) as usize];
-                let cur = [0.0f32, 0.1, 0.5, 1.0][(r.next_u32() % 4) as usize];
-                let prev = [0.0f32, 0.1, 0.4][(r.next_u32() % 3) as usize];
-                c.bus.write32(AP + AP_TOTAL_AIR_TIME, total.to_bits());
-                c.bus.write32(AP + AP_CUR_AIR_TIME, cur.to_bits());
-                c.bus.write32(AP + AP_PREV_TICK_TIME, prev.to_bits());
-                // The fake Simulate changes the state once the total passes this.
-                let thr = [0.2f32, 0.5, 1.5, 100.0][(r.next_u32() % 4) as usize];
-                c.bus.write32(THRESHOLD, thr.to_bits());
-                let dt = [1.0f32 / 60.0, 0.02, 0.01, 0.05, 0.004, 0.0][(r.next_u32() % 6) as usize];
-                c.f[12] = dt.to_bits();
-                c.g[A0][0] = sx(AP);
-                c.g[A1][0] = sx(POS);
-                c.g[A2][0] = sx(VEL);
-            },
-        );
+        run(update_typed, 0x0011_3648, SEEDS, true, &|c, r, seed| {
+            predictor_pool(c);
+            for o in (0..AP_SIZE).step_by(4) {
+                c.bus.write32(AP + o, 0);
+            }
+            let f = |r: &mut Rng, lo: f32, hi: f32| {
+                lo + (r.next_u32() % 1000) as f32 / 1000.0 * (hi - lo)
+            };
+            for i in 0..3 {
+                c.bus
+                    .write32(AP + AP_TICK_POS + 4 * i, f(r, -1000.0, 1000.0).to_bits());
+                c.bus
+                    .write32(AP + AP_TICK_VEL + 4 * i, f(r, -500.0, 500.0).to_bits());
+            }
+            c.bus.write32(AP + AP_TICK_POS + 0xc, 1.0f32.to_bits());
+            c.bus.write32(AP + AP_TERMINAL_VEL, 2000.0f32.to_bits());
+            let state = seed % 4;
+            c.bus.write32(AP + AP_SIM_STATE, state);
+            let total = [0.0f32, 0.3, 59.9, 60.5, 100.0][(r.next_u32() % 5) as usize];
+            let cur = [0.0f32, 0.1, 0.5, 1.0][(r.next_u32() % 4) as usize];
+            let prev = [0.0f32, 0.1, 0.4][(r.next_u32() % 3) as usize];
+            c.bus.write32(AP + AP_TOTAL_AIR_TIME, total.to_bits());
+            c.bus.write32(AP + AP_CUR_AIR_TIME, cur.to_bits());
+            c.bus.write32(AP + AP_PREV_TICK_TIME, prev.to_bits());
+            // The fake Simulate changes the state once the total passes this.
+            let thr = [0.2f32, 0.5, 1.5, 100.0][(r.next_u32() % 4) as usize];
+            c.bus.write32(THRESHOLD, thr.to_bits());
+            let dt = [1.0f32 / 60.0, 0.02, 0.01, 0.05, 0.004, 0.0][(r.next_u32() % 6) as usize];
+            c.f[12] = dt.to_bits();
+            c.g[A0][0] = sx(AP);
+            c.g[A1][0] = sx(POS);
+            c.g[A2][0] = sx(VEL);
+        });
     }
 
     /// The collision world of `Simulate` (one huge cell and one bounded object; all other cell
@@ -1271,7 +1225,6 @@ mod tests {
     #[test]
     fn air_predictor_simulate_boundary() {
         run_mapped(
-            ssx3_ee::s00::f_00113200__generated,
             a_air_predictor_simulate,
             0x0011_3200,
             243,

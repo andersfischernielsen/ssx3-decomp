@@ -488,7 +488,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
 
@@ -524,11 +523,7 @@ mod tests {
 
     fn fake_set_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_frame),
-                ssx3_ee::s12::f_0035f378__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_frame));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_FLIP_SET_FRAME, ra);
@@ -547,10 +542,6 @@ mod tests {
     // +0x280 and the stored InvIWorld at +0x80 are random (edge floats every fifth seed, raw bits
     // every seventh), and `self` high bits are scrambled.
 
-    fn old_roller(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035e248__generated(c);
-    }
-
     fn new_roller(c: &mut Cpu) {
         a_roller_modifier_update_inertia(c);
     }
@@ -559,7 +550,6 @@ mod tests {
     fn roller_modifier_update_inertia_boundary() {
         const ENTRY: u32 = 0x0035_e248;
         fakes::boundary_mapped(
-            old_roller,
             new_roller,
             64,
             &|c, seed| {
@@ -603,10 +593,6 @@ mod tests {
     // 0, 1, 2, 3, -1 and 5; high bits in `self`; random table/item/list values. Event back edges are
     // not reached in the 60 Hz fixtures.
 
-    fn old_tex_flip(c: &mut Cpu) {
-        ssx3_ee::s12::f_0035f218__generated(c);
-    }
-
     fn new_tex_flip(c: &mut Cpu) {
         a_tex_flip_modifier_init(c);
     }
@@ -614,7 +600,7 @@ mod tests {
     #[test]
     fn tex_flip_modifier_init_boundary() {
         const ENTRY: u32 = 0x0035_f218;
-        fakes::boundary(old_tex_flip, new_tex_flip, 96, &|c, seed| {
+        fakes::boundary(new_tex_flip, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F;
             let owner = F + 0x100;

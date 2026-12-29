@@ -897,7 +897,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -1205,11 +1205,6 @@ mod tests {
 
     // --- Rider_GetStartPoseAngle. ---
 
-    fn old_pose(c: &mut Cpu) {
-        ssx3_ee::s00::f_00115b08__generated(c);
-        store_f0(c);
-    }
-
     fn new_pose(c: &mut Cpu) {
         a_rider_get_start_pose_angle(c);
         store_f0(c);
@@ -1221,7 +1216,6 @@ mod tests {
     #[test]
     fn rider_get_start_pose_angle_boundary() {
         fakes::boundary_mapped(
-            old_pose,
             new_pose,
             200,
             &|c, seed| {
@@ -1242,11 +1236,6 @@ mod tests {
 
     // --- Rider_ctor. ---
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011b698__generated(c);
-        store_v0(c);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_rider_ctor(c);
         store_v0(c);
@@ -1259,7 +1248,6 @@ mod tests {
     #[test]
     fn rider_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             120,
             &|c, seed| {
@@ -1319,10 +1307,6 @@ mod tests {
         n
     }
 
-    fn old_names(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011bd60__generated(c);
-    }
-
     fn new_names(c: &mut Cpu) {
         a_rider_add_bolt_names_to_load_list(c);
     }
@@ -1334,7 +1318,6 @@ mod tests {
     #[test]
     fn rider_add_bolt_names_to_load_list_boundary() {
         fakes::boundary_mapped(
-            old_names,
             new_names,
             600,
             &|c, seed| {
@@ -1350,10 +1333,6 @@ mod tests {
         );
     }
 
-    fn old_files(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011be88__generated(c);
-    }
-
     fn new_files(c: &mut Cpu) {
         a_rider_add_bolt_files_to_load_list(c);
     }
@@ -1366,7 +1345,6 @@ mod tests {
     #[test]
     fn rider_add_bolt_files_to_load_list_boundary() {
         fakes::boundary_mapped(
-            old_files,
             new_files,
             800,
             &|c, seed| {
@@ -1389,10 +1367,6 @@ mod tests {
     }
 
     // --- Rider_AttachToScript. ---
-
-    fn old_attach(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123640__generated(c);
-    }
 
     fn new_attach(c: &mut Cpu) {
         a_rider_attach_to_script(c);
@@ -1419,7 +1393,6 @@ mod tests {
     #[test]
     fn rider_attach_to_script_boundary() {
         fakes::boundary_mapped(
-            old_attach,
             new_attach,
             1200,
             &|c, seed| {

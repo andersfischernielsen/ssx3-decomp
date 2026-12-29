@@ -993,7 +993,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -1093,7 +1092,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body;
             }
@@ -1260,12 +1259,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1275,10 +1269,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1292,71 +1283,61 @@ mod tests {
     // both ripples enabled with amplitude above/below the 0.01 `.lit4` threshold; wave-table
     // indices and .lit4 constants from the ELF image; signed deltas from the world getter.
 
-    pair_void!(
-        old_group_compute_verts,
-        new_group_compute_verts,
-        ssx3_ee::s11::f_0034bca0__generated,
-        a_group_compute_verts
-    );
+    pair_void!(new_group_compute_verts, a_group_compute_verts);
 
     #[test]
     fn group_compute_verts_boundary() {
         const ENTRY: u32 = 0x0034_bca0;
-        fakes::boundary(
-            old_group_compute_verts,
-            new_group_compute_verts,
-            120,
-            &|c, seed| {
-                elf_image(c);
-                let mut r = prepare(c, seed, ENTRY);
-                for i in 0..0x280u32 {
-                    let v = (i as f32 * std::f32::consts::TAU / 512.0).psin();
-                    c.bus.write32(WAVE_TABLE + 4 * i, v.to_bits());
-                }
-                let g = DATA;
-                let style: [(u8, u8); 6] = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)];
-                let (pinned, mirror) = style[(seed as usize) % 6];
-                c.bus.write8(g + GROUP_PINNED, pinned);
-                c.bus.write8(g + GROUP_MIRROR, mirror);
-                c.bus.write8(g + GROUP_EDGE_ONLY, ((seed / 6) % 2) as u8);
-                for off in (0x14..0x4c).step_by(4) {
-                    c.bus.write32(g + off, r.f32(3.0));
-                }
-                c.bus.write32(g + GROUP_WIND_BLEND, r.f32(1.0));
-                let cols = if seed % 41 == 0 {
-                    0
-                } else {
-                    1 + (seed / 12) % 6
-                };
-                let rows = if seed % 37 == 0 {
-                    0
-                } else {
-                    1 + (seed / 3) % 4
-                };
-                c.bus.write32(g + GROUP_COLUMNS, cols);
-                c.bus.write32(g + GROUP_ROWS, rows);
-                c.bus
-                    .write32(g + GROUP_COLUMN_SPAN, ((cols.max(2) - 1) as f32).to_bits());
-                c.bus
-                    .write32(g + GROUP_ROW_SPAN, ((rows.max(2) - 1) as f32).to_bits());
-                let rest = DATA + 0x3000;
-                c.bus.write32(g + GROUP_REST_VERTS, rest);
-                for i in 0..(6 * 4 * 3) {
-                    c.bus.write32(rest + 4 * i, r.f32(50.0));
-                }
-                for off in (0x78..0x88).step_by(4) {
-                    c.bus.write32(g + off, r.f32(6.0));
-                }
-                let verts = DATA + 0x1000;
-                fill(c, &mut r, verts, 0x80);
-                let mgr = DATA + 0x4000;
-                fill(c, &mut r, mgr, 0x20 / 4);
-                c.bus.write32(mgr + MANAGER_WIND, r.f32(1.0));
-                put64(c, CFG + CFG_WGFM, high_bits(&mut r, seed) | mgr as u64);
-                c.g[A0][0] = high_bits(&mut r, seed) | g as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | verts as u64;
-            },
-        );
+        fakes::boundary(new_group_compute_verts, 120, &|c, seed| {
+            elf_image(c);
+            let mut r = prepare(c, seed, ENTRY);
+            for i in 0..0x280u32 {
+                let v = (i as f32 * std::f32::consts::TAU / 512.0).psin();
+                c.bus.write32(WAVE_TABLE + 4 * i, v.to_bits());
+            }
+            let g = DATA;
+            let style: [(u8, u8); 6] = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)];
+            let (pinned, mirror) = style[(seed as usize) % 6];
+            c.bus.write8(g + GROUP_PINNED, pinned);
+            c.bus.write8(g + GROUP_MIRROR, mirror);
+            c.bus.write8(g + GROUP_EDGE_ONLY, ((seed / 6) % 2) as u8);
+            for off in (0x14..0x4c).step_by(4) {
+                c.bus.write32(g + off, r.f32(3.0));
+            }
+            c.bus.write32(g + GROUP_WIND_BLEND, r.f32(1.0));
+            let cols = if seed % 41 == 0 {
+                0
+            } else {
+                1 + (seed / 12) % 6
+            };
+            let rows = if seed % 37 == 0 {
+                0
+            } else {
+                1 + (seed / 3) % 4
+            };
+            c.bus.write32(g + GROUP_COLUMNS, cols);
+            c.bus.write32(g + GROUP_ROWS, rows);
+            c.bus
+                .write32(g + GROUP_COLUMN_SPAN, ((cols.max(2) - 1) as f32).to_bits());
+            c.bus
+                .write32(g + GROUP_ROW_SPAN, ((rows.max(2) - 1) as f32).to_bits());
+            let rest = DATA + 0x3000;
+            c.bus.write32(g + GROUP_REST_VERTS, rest);
+            for i in 0..(6 * 4 * 3) {
+                c.bus.write32(rest + 4 * i, r.f32(50.0));
+            }
+            for off in (0x78..0x88).step_by(4) {
+                c.bus.write32(g + off, r.f32(6.0));
+            }
+            let verts = DATA + 0x1000;
+            fill(c, &mut r, verts, 0x80);
+            let mgr = DATA + 0x4000;
+            fill(c, &mut r, mgr, 0x20 / 4);
+            c.bus.write32(mgr + MANAGER_WIND, r.f32(1.0));
+            put64(c, CFG + CFG_WGFM, high_bits(&mut r, seed) | mgr as u64);
+            c.g[A0][0] = high_bits(&mut r, seed) | g as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | verts as u64;
+        });
     }
 
     // --- cFlagManager_Update. -----------------------------------------------------------------
@@ -1364,127 +1345,107 @@ mod tests {
     // gust phase not wrapping and wrapping with BXrand offset clamped below 0, in range and
     // above 1; no active groups, one active group and all active groups.
 
-    pair_void!(
-        old_cflag_manager_update,
-        new_cflag_manager_update,
-        ssx3_ee::s11::f_0034c668__generated,
-        a_cflag_manager_update
-    );
+    pair_void!(new_cflag_manager_update, a_cflag_manager_update);
 
     #[test]
     fn cflag_manager_update_boundary() {
         const ENTRY: u32 = 0x0034_c668;
-        fakes::boundary(
-            old_cflag_manager_update,
-            new_cflag_manager_update,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let f = |x: f32| x.to_bits();
-                for (off, v) in [(0x2ae4u32, 0.15f32), (0x2ae0, 0.3), (0x2adc, 0.45)] {
-                    put32(c, GAME_GP.wrapping_sub(off), f(v));
-                }
-                let timing = DATA + 0x9000;
-                put32(c, GAME_GP + TIMING_GP, timing);
-                put32(
-                    c,
-                    timing + TIMING_RATE,
-                    [60u32, 30, 1, 2][((seed / 4) % 4) as usize],
-                );
-                let this = DATA + 0x10000;
-                fill(c, &mut r, this, 0x1740 / 4);
-                let peak = match seed % 8 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    5 => (1u64 << 32) | 2,
-                    6 => (1u64 << 32) | 3,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG + CFG_PEAK, peak);
-                put64(c, CFG + CFG_RAND, full64(&mut r));
-                put32(
-                    c,
-                    this + MANAGER_PHASE,
-                    f([0.5f32, 0.99, 0.0, 0.7][((seed / 16) % 4) as usize]),
-                );
-                put32(
-                    c,
-                    this + MANAGER_BASE,
-                    f([0.0f32, 0.5, 1.0, 0.95][((seed / 2) % 4) as usize]),
-                );
-                put32(c, this + MANAGER_OFFSET, r.f32(0.5));
-                put32(c, this + MANAGER_WIND, r.f32(1.0));
-                for i in 0..15u32 {
-                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, 0);
-                }
-                if seed % 3 != 0 {
-                    let active = if seed % 11 == 0 {
-                        for i in 0..15u32 {
-                            put32(
-                                c,
-                                FlagManager::group_addr(this, i) + GROUP_ACTIVE,
-                                1 + (r.next_u32() % 4),
-                            );
-                        }
-                        None
-                    } else {
-                        Some((r.next_u32() % 15) as u32)
-                    };
-                    if let Some(i) = active {
+        fakes::boundary(new_cflag_manager_update, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let f = |x: f32| x.to_bits();
+            for (off, v) in [(0x2ae4u32, 0.15f32), (0x2ae0, 0.3), (0x2adc, 0.45)] {
+                put32(c, GAME_GP.wrapping_sub(off), f(v));
+            }
+            let timing = DATA + 0x9000;
+            put32(c, GAME_GP + TIMING_GP, timing);
+            put32(
+                c,
+                timing + TIMING_RATE,
+                [60u32, 30, 1, 2][((seed / 4) % 4) as usize],
+            );
+            let this = DATA + 0x10000;
+            fill(c, &mut r, this, 0x1740 / 4);
+            let peak = match seed % 8 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                5 => (1u64 << 32) | 2,
+                6 => (1u64 << 32) | 3,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG + CFG_PEAK, peak);
+            put64(c, CFG + CFG_RAND, full64(&mut r));
+            put32(
+                c,
+                this + MANAGER_PHASE,
+                f([0.5f32, 0.99, 0.0, 0.7][((seed / 16) % 4) as usize]),
+            );
+            put32(
+                c,
+                this + MANAGER_BASE,
+                f([0.0f32, 0.5, 1.0, 0.95][((seed / 2) % 4) as usize]),
+            );
+            put32(c, this + MANAGER_OFFSET, r.f32(0.5));
+            put32(c, this + MANAGER_WIND, r.f32(1.0));
+            for i in 0..15u32 {
+                put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, 0);
+            }
+            if seed % 3 != 0 {
+                let active = if seed % 11 == 0 {
+                    for i in 0..15u32 {
                         put32(
                             c,
                             FlagManager::group_addr(this, i) + GROUP_ACTIVE,
                             1 + (r.next_u32() % 4),
                         );
                     }
+                    None
+                } else {
+                    Some((r.next_u32() % 15) as u32)
+                };
+                if let Some(i) = active {
+                    put32(
+                        c,
+                        FlagManager::group_addr(this, i) + GROUP_ACTIVE,
+                        1 + (r.next_u32() % 4),
+                    );
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cFlagManager_Render. -----------------------------------------------------------------
     // Branches: each of the fifteen groups has models or not; active groups are rendered in
     // order (the first/last and mixed layouts); loop back-edge event heads.
 
-    pair_void!(
-        old_flag_manager_render,
-        new_flag_manager_render,
-        ssx3_ee::s11::f_0034c7f8__generated,
-        a_flag_manager_render
-    );
+    pair_void!(new_flag_manager_render, a_flag_manager_render);
 
     #[test]
     fn flag_manager_render_boundary() {
         const ENTRY: u32 = 0x0034_c7f8;
-        fakes::boundary(
-            old_flag_manager_render,
-            new_flag_manager_render,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x10000;
-                fill(c, &mut r, this, 0x1740 / 4);
-                for i in 0..15u32 {
-                    let models = if seed % 7 == 0 || r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    };
-                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, models);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_flag_manager_render, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x10000;
+            fill(c, &mut r, this, 0x1740 / 4);
+            for i in 0..15u32 {
+                let models = if seed % 7 == 0 || r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                };
+                put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, models);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cFlagManager_GroupSave. --------------------------------------------------------------
@@ -1576,15 +1537,9 @@ mod tests {
         a_cflag_manager_group_save(c);
     }
 
-    fn old_group_save(c: &mut Cpu) {
-        // The old body reads the block: it gets the live group's bytes.
-        c.release_object(SAVE_GROUP);
-        ssx3_ee::s11::f_0034c2e0__generated(c);
-    }
-
     #[test]
     fn cflag_manager_group_save_boundary() {
-        fakes::boundary(old_group_save, new_group_save, 72, &|c, seed| {
+        fakes::boundary(new_group_save, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GROUP_SAVE);
             let group = SAVE_GROUP;
             fill(c, &mut r, group, 0x100 / 4);
@@ -1735,83 +1690,63 @@ mod tests {
     // GroupRemoveFlag (nonzero breaks early, zero continues); flag whole 64-bit forwarded and
     // journaled; all-unused vs found and not-found.
 
-    pair_void!(
-        old_c_flag_manager_remove_flag,
-        new_c_flag_manager_remove_flag,
-        ssx3_ee::s11::f_0034c600__generated,
-        a_c_flag_manager_remove_flag
-    );
+    pair_void!(new_c_flag_manager_remove_flag, a_c_flag_manager_remove_flag);
 
     #[test]
     fn c_flag_manager_remove_flag_boundary() {
         const ENTRY: u32 = 0x0034_c600;
-        fakes::boundary(
-            old_c_flag_manager_remove_flag,
-            new_c_flag_manager_remove_flag,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x10000;
-                fill(c, &mut r, this, 0x1740 / 4);
-                let flag = DATA + 0x30000;
-                let found_idx = if seed % 4 == 0 {
-                    None
+        fakes::boundary(new_c_flag_manager_remove_flag, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x10000;
+            fill(c, &mut r, this, 0x1740 / 4);
+            let flag = DATA + 0x30000;
+            let found_idx = if seed % 4 == 0 {
+                None
+            } else {
+                Some((r.next_u32() % 15) as u32)
+            };
+            for i in 0..15u32 {
+                let mut members = if r.next_u32() % 3 == 0 {
+                    1 + (r.next_u32() % 4)
                 } else {
-                    Some((r.next_u32() % 15) as u32)
+                    0
                 };
-                for i in 0..15u32 {
-                    let mut members = if r.next_u32() % 3 == 0 {
-                        1 + (r.next_u32() % 4)
-                    } else {
-                        0
-                    };
-                    if Some(i) == found_idx && members == 0 {
-                        members = 1;
-                    }
-                    put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, members);
+                if Some(i) == found_idx && members == 0 {
+                    members = 1;
                 }
-                let found = found_idx
-                    .map(|i| sx(FlagManager::group_addr(this, i)) as u64)
-                    .unwrap_or(0);
-                put64(c, CFG + CFG_FOUND, found);
-                let flag_full = high_bits(&mut r, seed) | flag as u64;
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | this as u64;
-                c.g[A1][0] = flag_full;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put32(c, FlagManager::group_addr(this, i) + GROUP_ACTIVE, members);
+            }
+            let found = found_idx
+                .map(|i| sx(FlagManager::group_addr(this, i)) as u64)
+                .unwrap_or(0);
+            put64(c, CFG + CFG_FOUND, found);
+            let flag_full = high_bits(&mut r, seed) | flag as u64;
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | this as u64;
+            c.g[A1][0] = flag_full;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cFlagManager_Save. --------------------------------------------------------------------
     // Branches: all fifteen groups are saved in order; whole incoming stream pointer forwarded
     // in a1; group pointer advances by 0x188; loop back-edge events.
 
-    pair_void!(
-        old_c_flag_manager_save,
-        new_c_flag_manager_save,
-        ssx3_ee::s11::f_0034c848__generated,
-        a_c_flag_manager_save
-    );
+    pair_void!(new_c_flag_manager_save, a_c_flag_manager_save);
 
     #[test]
     fn c_flag_manager_save_boundary() {
         const ENTRY: u32 = 0x0034_c848;
-        fakes::boundary(
-            old_c_flag_manager_save,
-            new_c_flag_manager_save,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x10000;
-                let stream = DATA + 0x30000;
-                fill(c, &mut r, this, 0x1740 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_c_flag_manager_save, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x10000;
+            let stream = DATA + 0x30000;
+            fill(c, &mut r, this, 0x1740 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- AnimObject_BaseCtor. ------------------------------------------------------------------
@@ -1820,64 +1755,54 @@ mod tests {
     // clear/set choosing the node flags update; whole forwarded a1..a3 and ModObj pointer;
     // whole returned self (with high-half bits); f12/f13 untouched.
 
-    pair_u64!(
-        old_anim_object_base_ctor,
-        new_anim_object_base_ctor,
-        ssx3_ee::s11::f_0034d9b0__generated,
-        a_anim_object_base_ctor
-    );
+    pair_u64!(new_anim_object_base_ctor, a_anim_object_base_ctor);
 
     #[test]
     fn anim_object_base_ctor_boundary() {
         const ENTRY: u32 = 0x0034_d9b0;
-        fakes::boundary(
-            old_anim_object_base_ctor,
-            new_anim_object_base_ctor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                put32(c, GAME_GP.wrapping_sub(NEVER_GP), 0x5015_02f9);
-                let self_low = DATA + 0x20000;
-                let node = DATA + 0x20400;
-                let defs = DATA + 0x20800;
-                let mesh = DATA + 0x21000;
-                fill(c, &mut r, self_low, 0x100 / 4);
-                fill(c, &mut r, node, 0x100 / 4);
-                fill(c, &mut r, defs, 0x20 / 4);
-                let flags = r.next_u32();
-                let flags = (flags & !1) | if seed % 8 == 0 { 1 } else { 0 };
-                put32(c, node + NODE_FLAGS, flags);
-                put32(c, node + NODE_DEFS, defs);
-                put32(c, self_low + ANIM_MOD_OBJ + MOD_OBJ_NODE, node);
-                put32(c, defs + DEFS_COUNT, seed % 5);
-                put64(
-                    c,
-                    CFG + CFG_NEW_RET,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0x0000_0001_9000_1234,
-                        2 => 0xffff_ffff_8000_5678,
-                        _ => full64(&mut r),
-                    },
-                );
-                put32(
-                    c,
-                    CFG + CFG_ALLOC_MESH,
-                    if seed % 3 == 0 { 0 } else { mesh },
-                );
-                put32(c, CFG + CFG_DURATION, r.edge_f32());
-                c.g[A0][0] = high_bits(&mut r, seed) | self_low as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = match seed % 4 {
+        fakes::boundary(new_anim_object_base_ctor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            put32(c, GAME_GP.wrapping_sub(NEVER_GP), 0x5015_02f9);
+            let self_low = DATA + 0x20000;
+            let node = DATA + 0x20400;
+            let defs = DATA + 0x20800;
+            let mesh = DATA + 0x21000;
+            fill(c, &mut r, self_low, 0x100 / 4);
+            fill(c, &mut r, node, 0x100 / 4);
+            fill(c, &mut r, defs, 0x20 / 4);
+            let flags = r.next_u32();
+            let flags = (flags & !1) | if seed % 8 == 0 { 1 } else { 0 };
+            put32(c, node + NODE_FLAGS, flags);
+            put32(c, node + NODE_DEFS, defs);
+            put32(c, self_low + ANIM_MOD_OBJ + MOD_OBJ_NODE, node);
+            put32(c, defs + DEFS_COUNT, seed % 5);
+            put64(
+                c,
+                CFG + CFG_NEW_RET,
+                match seed % 4 {
                     0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
+                    1 => 0x0000_0001_9000_1234,
+                    2 => 0xffff_ffff_8000_5678,
                     _ => full64(&mut r),
-                };
-            },
-        );
+                },
+            );
+            put32(
+                c,
+                CFG + CFG_ALLOC_MESH,
+                if seed % 3 == 0 { 0 } else { mesh },
+            );
+            put32(c, CFG + CFG_DURATION, r.edge_f32());
+            c.g[A0][0] = high_bits(&mut r, seed) | self_low as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+        });
     }
 
     // --- cFlagManager_GroupFreeMesh. -----------------------------------------------------------
@@ -1886,42 +1811,35 @@ mod tests {
     // the virtual target is the miss-fake address.
 
     pair_void!(
-        old_c_flag_manager_group_free_mesh,
         new_c_flag_manager_group_free_mesh,
-        ssx3_ee::s11::f_0034b7b8__generated,
         a_c_flag_manager_group_free_mesh
     );
 
     #[test]
     fn c_flag_manager_group_free_mesh_boundary() {
         const ENTRY: u32 = 0x0034_b7b8;
-        fakes::boundary(
-            old_c_flag_manager_group_free_mesh,
-            new_c_flag_manager_group_free_mesh,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x10000;
-                let mgr = DATA + 0x11000;
-                let mesh = DATA + 0x12000;
-                let mem = DATA + 0x13000;
-                let vt = DATA + 0x14000;
-                c.g[GP][0] = GAME_GP as u64;
-                put32(c, GAME_GP + MANAGER_GLOBAL_GP, mgr);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
-                put16(c, vt + MESH_FREE_SLOT, delta);
-                put32(c, vt + MESH_FREE_SLOT + 4, fakes::FAKE);
-                put32(c, mgr + MANAGER_MESH_MANAGER_VTABLE, vt);
-                let has_mesh = seed % 2 == 0;
-                put32(c, this + GROUP_MESH, if has_mesh { mesh } else { 0 });
-                let has_mem = seed % 4 >= 2;
-                put32(c, this + GROUP_REST_VERTS, if has_mem { mem } else { 0 });
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_c_flag_manager_group_free_mesh, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x10000;
+            let mgr = DATA + 0x11000;
+            let mesh = DATA + 0x12000;
+            let mem = DATA + 0x13000;
+            let vt = DATA + 0x14000;
+            c.g[GP][0] = GAME_GP as u64;
+            put32(c, GAME_GP + MANAGER_GLOBAL_GP, mgr);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+            put16(c, vt + MESH_FREE_SLOT, delta);
+            put32(c, vt + MESH_FREE_SLOT + 4, fakes::FAKE);
+            put32(c, mgr + MANAGER_MESH_MANAGER_VTABLE, vt);
+            let has_mesh = seed % 2 == 0;
+            put32(c, this + GROUP_MESH, if has_mesh { mesh } else { 0 });
+            let has_mem = seed % 4 >= 2;
+            put32(c, this + GROUP_REST_VERTS, if has_mem { mem } else { 0 });
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// The manager update advances a live head whose block holds other bytes, and it

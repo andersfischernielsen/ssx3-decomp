@@ -837,7 +837,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_24`).
@@ -881,11 +880,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         let n = c.bus.read32(CTRL_UPD_CALLS);
         c.bus.write32(CTRL_UPD_CALLS, n.wrapping_add(1));
@@ -923,11 +918,7 @@ mod tests {
 
     fn fake_set_tex_function(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_tex_function),
-                ssx3_ee::s12::f_0037cbc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_tex_function));
         }
         let n = c.bus.read32(CTRL_SET_CALLS);
         c.bus.write32(CTRL_SET_CALLS, n.wrapping_add(1));
@@ -1247,11 +1238,6 @@ mod tests {
         c.g[A3][0] = ((r.next_u32() as u64) << 32) | shadow as u64;
     }
 
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037a610__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_entry(c: &mut Cpu) {
         a_ps2_graphics_man_v99(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1283,7 +1269,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v99_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 960, &setup);
+        fakes::boundary(new_entry, 960, &setup);
     }
     /// A second set of models: up to three chunks and three levels of detail with weights on both
     /// sides of the thresholds, matrices of edge values, everything not set here zero.
@@ -1386,15 +1372,10 @@ mod tests {
     /// checks).
     #[test]
     fn ps2_graphics_man_v99_chunks() {
-        use crate::difftest::events::{drive, schedule};
-        fn driven(c: &mut Cpu) {
-            drive(c, ssx3_ee::s12::f_0037a610__generated);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
+        use crate::difftest::events::schedule;
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 240, &chunks_setup);
+        fakes::boundary(new_entry, 240, &chunks_setup);
         fakes::boundary_mapped_unwinding(
-            old_entry,
             new_entry,
             2400,
             12,
@@ -1402,7 +1383,7 @@ mod tests {
             |_, _| fakes::Map::Keep,
             &[],
         );
-        fakes::boundary(driven, new_entry, 480, &|c, seed| {
+        fakes::boundary(new_entry, 480, &|c, seed| {
             chunks_setup(c, seed);
             let mut r = Rng(0x37_a610 ^ (seed as u64) << 20);
             let args = [c.g[A2], c.g[A3]];

@@ -986,7 +986,6 @@ mod tests {
     const ARCADE_FALL_FIELD: u32 = 0x470;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
     const RACE_MAN_RIDER: u32 = 0x28;
@@ -1108,7 +1107,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1274,26 +1273,19 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1339,7 +1331,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say212e_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a2cf0__generated,
             a_ssx_audio_system_dj_say212e,
             0x002a_2cf0,
             180,
@@ -1350,7 +1341,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say212f_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a2da0__generated,
             a_ssx_audio_system_dj_say212f,
             0x002a_2da0,
             180,
@@ -1363,7 +1353,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_dj_song_intro_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a3170__generated,
             a_ssx_audio_system_play_dj_song_intro,
             0x002a_3170,
             80,
@@ -1396,7 +1385,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_pa_say_20c1_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a32b0__generated,
             a_ssx_audio_system_pa_say_20c1,
             0x002a_32b0,
             180,
@@ -1407,7 +1395,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_pa_say_20c2_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a3358__generated,
             a_ssx_audio_system_pa_say_20c2,
             0x002a_3358,
             180,
@@ -1479,7 +1466,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_pa_say20c5_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a3708__generated,
             a_ssx_audio_system_pa_say20c5,
             0x002a_3708,
             240,
@@ -1579,7 +1565,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_arcade_say20a7_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a3b18__generated,
             a_ssx_audio_system_arcade_say20a7,
             0x002a_3b18,
             240,
@@ -1589,14 +1574,13 @@ mod tests {
 
     // --- Track / race-type queries. -------------------------------------------------------------
 
-    wrap_result!(old_group5, ssx3_ee::s08::f_002a3fd8__generated);
     wrap_result!(new_group5, a_ssx_audio_system_is_track_id_group5);
 
     // Branches: signed-extended id - 0x11 below 0 (negative), 0..4 (all true), 5+, and ids whose
     // low word wraps (high word is ignored by the old body).
     #[test]
     fn ssx_audio_system_is_track_id_group5_boundary() {
-        run_leaf(old_group5, new_group5, 80, &|c, r, seed| {
+        run_leaf(new_group5, 80, &|c, r, seed| {
             c.pc = 0x002a_3fd8;
             let id = match seed % 10 {
                 0 => 0,
@@ -1628,7 +1612,6 @@ mod tests {
         c.bus.write8(byte_addr, byte);
     }
 
-    wrap_result!(old_event_mode4, ssx3_ee::s08::f_002a4040__generated);
     wrap_result!(new_event_mode4, a_ssx_audio_system_is_event_mode4);
 
     // Branches: event-mode byte 4 (true) and every other sampled value (false), including
@@ -1636,16 +1619,10 @@ mod tests {
     #[test]
     fn ssx_audio_system_is_event_mode4_boundary() {
         let bytes: [u8; 11] = [0, 1, 2, 3, 4, 5, 6, 0x7f, 0x80, 0xff, 0x14];
-        run_calls(
-            old_event_mode4,
-            new_event_mode4,
-            0x002a_4040,
-            80,
-            &|c, r, seed| {
-                let b = bytes[seed as usize % bytes.len()];
-                fixture_be_only(c, r, GLOBAL_EVENT_MODE, b);
-            },
-        );
+        run_calls(new_event_mode4, 0x002a_4040, 80, &|c, r, seed| {
+            let b = bytes[seed as usize % bytes.len()];
+            fixture_be_only(c, r, GLOBAL_EVENT_MODE, b);
+        });
     }
 
     fn track_group_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, group: u32) {
@@ -1672,59 +1649,38 @@ mod tests {
     // Branches (per group): track-id match true (full 64-bit answer, including high-word-only
     // nonzero); match false with event-mode byte equal to the group flag (0/5 for group 0, 1/6 for
     // group 1, 2 for group 2, 3 for group 3) and every other sampled byte.
-    wrap_result!(old_group0_event, ssx3_ee::s08::f_002a4078__generated);
     wrap_result!(new_group0_event, a_ssx_audio_system_is_track_group0_event);
     #[test]
     fn ssx_audio_system_is_track_group0_event_boundary() {
-        run_calls(
-            old_group0_event,
-            new_group0_event,
-            0x002a_4078,
-            120,
-            &|c, r, seed| track_group_fixture(c, r, seed, 0),
-        );
+        run_calls(new_group0_event, 0x002a_4078, 120, &|c, r, seed| {
+            track_group_fixture(c, r, seed, 0)
+        });
     }
 
-    wrap_result!(old_group1_event, ssx3_ee::s08::f_002a40e8__generated);
     wrap_result!(new_group1_event, a_ssx_audio_system_is_track_group1_event);
     #[test]
     fn ssx_audio_system_is_track_group1_event_boundary() {
-        run_calls(
-            old_group1_event,
-            new_group1_event,
-            0x002a_40e8,
-            120,
-            &|c, r, seed| track_group_fixture(c, r, seed, 1),
-        );
+        run_calls(new_group1_event, 0x002a_40e8, 120, &|c, r, seed| {
+            track_group_fixture(c, r, seed, 1)
+        });
     }
 
-    wrap_result!(old_group2_event, ssx3_ee::s08::f_002a4168__generated);
     wrap_result!(new_group2_event, a_ssx_audio_system_is_track_group2_event);
     #[test]
     fn ssx_audio_system_is_track_group2_event_boundary() {
-        run_calls(
-            old_group2_event,
-            new_group2_event,
-            0x002a_4168,
-            120,
-            &|c, r, seed| track_group_fixture(c, r, seed, 2),
-        );
+        run_calls(new_group2_event, 0x002a_4168, 120, &|c, r, seed| {
+            track_group_fixture(c, r, seed, 2)
+        });
     }
 
-    wrap_result!(old_group3_event, ssx3_ee::s08::f_002a41d8__generated);
     wrap_result!(new_group3_event, a_ssx_audio_system_is_track_group3_event);
     #[test]
     fn ssx_audio_system_is_track_group3_event_boundary() {
-        run_calls(
-            old_group3_event,
-            new_group3_event,
-            0x002a_41d8,
-            120,
-            &|c, r, seed| track_group_fixture(c, r, seed, 3),
-        );
+        run_calls(new_group3_event, 0x002a_41d8, 120, &|c, r, seed| {
+            track_group_fixture(c, r, seed, 3)
+        });
     }
 
-    wrap_result!(old_race45, ssx3_ee::s08::f_002a4248__generated);
     wrap_result!(new_race45, a_ssx_audio_system_is_race_type4_or5);
 
     // Branches: race-type byte 4, 5 (true) and all others (false), including sign-extended
@@ -1732,25 +1688,23 @@ mod tests {
     #[test]
     fn ssx_audio_system_is_race_type4_or5_boundary() {
         let bytes: [u8; 14] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x7f, 0x80, 0xff, 0x14];
-        run_calls(old_race45, new_race45, 0x002a_4248, 80, &|c, r, seed| {
+        run_calls(new_race45, 0x002a_4248, 80, &|c, r, seed| {
             let b = bytes[seed as usize % bytes.len()];
             fixture_be_only(c, r, GLOBAL_RACE_TYPE, b);
         });
     }
 
-    wrap_result!(old_race4, ssx3_ee::s08::f_002a4290__generated);
     wrap_result!(new_race4, a_ssx_audio_system_is_race_type4);
 
     #[test]
     fn ssx_audio_system_is_race_type4_boundary() {
         let bytes: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 9, 0x7f, 0x80, 0xff, 0x14];
-        run_calls(old_race4, new_race4, 0x002a_4290, 80, &|c, r, seed| {
+        run_calls(new_race4, 0x002a_4290, 80, &|c, r, seed| {
             let b = bytes[seed as usize % bytes.len()];
             fixture_be_only(c, r, GLOBAL_RACE_TYPE, b);
         });
     }
 
-    wrap_result!(old_race68, ssx3_ee::s08::f_002a4318__generated);
     wrap_result!(new_race68, a_ssx_audio_system_is_race_type6_to8);
 
     // Branches: signed race-type byte below 6, 6..8 (true), 9+ (false), and sign-extended
@@ -1758,13 +1712,12 @@ mod tests {
     #[test]
     fn ssx_audio_system_is_race_type6_to8_boundary() {
         let bytes: [u8; 15] = [0, 5, 6, 7, 8, 9, 11, 12, 0x7f, 0x80, 0xff, 5, 6, 8, 9];
-        run_calls(old_race68, new_race68, 0x002a_4318, 80, &|c, r, seed| {
+        run_calls(new_race68, 0x002a_4318, 80, &|c, r, seed| {
             let b = bytes[seed as usize % bytes.len()];
             fixture_be_only(c, r, GLOBAL_RACE_TYPE, b);
         });
     }
 
-    wrap_result!(old_race911, ssx3_ee::s08::f_002a4368__generated);
     wrap_result!(new_race911, a_ssx_audio_system_is_race_type9_to11);
 
     // Branches: signed race-type byte below 9, 9..11 (true), 12+ (false), and high-bit bytes.
@@ -1773,7 +1726,7 @@ mod tests {
         let bytes: [u8; 15] = [
             0, 8, 9, 10, 11, 12, 13, 0x7f, 0x80, 0xff, 8, 9, 11, 12, 0x14,
         ];
-        run_calls(old_race911, new_race911, 0x002a_4368, 80, &|c, r, seed| {
+        run_calls(new_race911, 0x002a_4368, 80, &|c, r, seed| {
             let b = bytes[seed as usize % bytes.len()];
             fixture_be_only(c, r, GLOBAL_RACE_TYPE, b);
         });
@@ -1785,7 +1738,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_clear_pending_speech_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002a4550__generated,
             a_ssx_audio_system_clear_pending_speech,
             40,
             &|c, r, seed| {
@@ -1802,7 +1754,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_reset_race_result_state_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002a4590__generated,
             a_ssx_audio_system_reset_race_result_state,
             80,
             &|c, r, seed| {
@@ -1871,7 +1822,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_record_race_result_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a45c0__generated,
             a_ssx_audio_system_record_race_result,
             0x002a_45c0,
             240,
@@ -1951,7 +1901,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_store_race_result_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a4660__generated,
             a_ssx_audio_system_store_race_result,
             0x002a_4660,
             240,
@@ -1959,43 +1908,36 @@ mod tests {
         );
     }
 
-    wrap_result!(old_has_track, ssx3_ee::s08::f_002a4718__generated);
     wrap_result!(new_has_track, a_ssx_audio_system_has_track_changed);
 
     // Branches: current track equal to saved (false, including 0x17); different saved 0x17
     // (false); different saved other (true), with sign-extended track words and both BE calls.
     #[test]
     fn ssx_audio_system_has_track_changed_boundary() {
-        run_calls(
-            old_has_track,
-            new_has_track,
-            0x002a_4718,
-            120,
-            &|c, r, seed| {
-                set64(
-                    c,
-                    CFG_BE,
-                    DATA as u64 + 0x31000 + (r.next_u32() & 0x3f0) as u64,
-                );
-                set64(
-                    c,
-                    CFG_IFACE,
-                    DATA as u64 + 0x31400 + (r.next_u32() & 0x3f0) as u64,
-                );
-                set64(c, CFG_TRACK_PTR, TRACK_INFO as u64);
-                let (saved, track) = match seed % 6 {
-                    0 => (0x17, 0x17),
-                    1 => (0x17, 5),
-                    2 => (5, 6),
-                    3 => (5, 5),
-                    4 => (0xffff_ffffu32, 0xffff_ffffu32),
-                    _ => (r.next_u32(), r.next_u32()),
-                };
-                put32(c, SYS + RR_POSITION, saved);
-                put32(c, TRACK_INFO, track);
-                c.g[A0][0] = sx(SYS);
-            },
-        );
+        run_calls(new_has_track, 0x002a_4718, 120, &|c, r, seed| {
+            set64(
+                c,
+                CFG_BE,
+                DATA as u64 + 0x31000 + (r.next_u32() & 0x3f0) as u64,
+            );
+            set64(
+                c,
+                CFG_IFACE,
+                DATA as u64 + 0x31400 + (r.next_u32() & 0x3f0) as u64,
+            );
+            set64(c, CFG_TRACK_PTR, TRACK_INFO as u64);
+            let (saved, track) = match seed % 6 {
+                0 => (0x17, 0x17),
+                1 => (0x17, 5),
+                2 => (5, 6),
+                3 => (5, 5),
+                4 => (0xffff_ffffu32, 0xffff_ffffu32),
+                _ => (r.next_u32(), r.next_u32()),
+            };
+            put32(c, SYS + RR_POSITION, saved);
+            put32(c, TRACK_INFO, track);
+            c.g[A0][0] = sx(SYS);
+        });
     }
 
     // Branches: linear; writes +0x5818 = 1 before reading the timer constant and the stream
@@ -2004,7 +1946,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_start_section_speech_timer_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a49e8__generated,
             a_ssx_audio_system_start_section_speech_timer,
             0x002a_49e8,
             80,
@@ -2025,7 +1966,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_stop_speech_on_reset_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a4b68__generated,
             a_ssx_audio_system_stop_speech_on_reset,
             0x002a_4b68,
             120,
@@ -2054,17 +1994,12 @@ mod tests {
     // Branches: leaf; writes zero at +0 and then +0x14 down to +0x04.
     #[test]
     fn crowd_audio_init_sample_list_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002a4ba8__generated,
-            a_crowd_audio_init_sample_list,
-            40,
-            &|c, r, seed| {
-                c.pc = 0x002a_4ba8;
-                fill(c, r, SYS + 0x5800, 0x20);
-                let this = SYS + 0x5800 + 4 * (seed % 16);
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_leaf(a_crowd_audio_init_sample_list, 40, &|c, r, seed| {
+            c.pc = 0x002a_4ba8;
+            fill(c, r, SYS + 0x5800, 0x20);
+            let this = SYS + 0x5800 + 4 * (seed % 16);
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // Branches: flags bit 0 clear (only FreeSampleList) and set (then Builtin_Delete), with the
@@ -2072,7 +2007,6 @@ mod tests {
     #[test]
     fn crowd_audio_delete_sample_list_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a4be0__generated,
             a_crowd_audio_delete_sample_list,
             0x002a_4be0,
             120,
@@ -2095,7 +2029,6 @@ mod tests {
         );
     }
 
-    wrap_result!(old_pick_sample, ssx3_ee::s08::f_002a4ca0__generated);
     wrap_result!(new_pick_sample, a_crowd_audio_pick_random_sample);
 
     // Branches: empty list (no call, 0 result); nonempty lists of 1..5 samples with Rand_NextMain
@@ -2103,39 +2036,33 @@ mod tests {
     // values to check full 64-bit sign-extended return.
     #[test]
     fn crowd_audio_pick_random_sample_boundary() {
-        run_calls(
-            old_pick_sample,
-            new_pick_sample,
-            0x002a_4ca0,
-            160,
-            &|c, r, seed| {
-                let list = OBJ;
-                let count = if seed % 5 == 0 { 0 } else { 1 + (seed % 5) };
-                put32(c, list, count);
-                for i in 0..5u32 {
-                    let w = match (seed as usize + i as usize) % 5 {
-                        0 => 0,
-                        1 => 0x8000_0000,
-                        2 => 0xffff_ffff,
-                        3 => 0x1234_5678,
-                        _ => r.next_u32(),
-                    };
-                    put32(c, list + 4 + 4 * i, w);
-                }
-                put64(
-                    c,
-                    CFG + CFG_RAND,
-                    match seed % 6 {
-                        0 => 0,
-                        1 => 0xffff_ffff,
-                        2 => 0x1_0000_0000,
-                        3 => 0x8000_0000_0000_0000,
-                        4 => r.next_u32() as u64,
-                        _ => rand64(r),
-                    },
-                );
-                c.g[A0][0] = sx(list);
-            },
-        );
+        run_calls(new_pick_sample, 0x002a_4ca0, 160, &|c, r, seed| {
+            let list = OBJ;
+            let count = if seed % 5 == 0 { 0 } else { 1 + (seed % 5) };
+            put32(c, list, count);
+            for i in 0..5u32 {
+                let w = match (seed as usize + i as usize) % 5 {
+                    0 => 0,
+                    1 => 0x8000_0000,
+                    2 => 0xffff_ffff,
+                    3 => 0x1234_5678,
+                    _ => r.next_u32(),
+                };
+                put32(c, list + 4 + 4 * i, w);
+            }
+            put64(
+                c,
+                CFG + CFG_RAND,
+                match seed % 6 {
+                    0 => 0,
+                    1 => 0xffff_ffff,
+                    2 => 0x1_0000_0000,
+                    3 => 0x8000_0000_0000_0000,
+                    4 => r.next_u32() as u64,
+                    _ => rand64(r),
+                },
+            );
+            c.g[A0][0] = sx(list);
+        });
     }
 }

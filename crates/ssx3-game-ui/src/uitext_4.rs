@@ -628,7 +628,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -780,66 +779,42 @@ mod tests {
 
     fn fake_draw_quad(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad),
-                ssx3_ee::s12::f_0038e118__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad));
         }
         fake_wipe_common(c, 0x0038_e118);
     }
 
     fn fake_draw_quad_rot90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_rot90),
-                ssx3_ee::s12::f_0038e200__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_rot90));
         }
         fake_wipe_common(c, 0x0038_e200);
     }
 
     fn fake_draw_quad_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_xform),
-                ssx3_ee::s12::f_0038e2e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_xform));
         }
         fake_sprite_common(c, 0x0038_e2e8);
     }
 
     fn fake_draw_quad_rot90_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_quad_rot90_xform),
-                ssx3_ee::s12::f_0038e468__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_quad_rot90_xform));
         }
         fake_sprite_common(c, 0x0038_e468);
     }
 
     fn fake_draw_uv_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_uv_xform),
-                ssx3_ee::s12::f_0038e880__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_uv_xform));
         }
         fake_tiled_common(c, 0x0038_e880);
     }
 
     fn fake_draw_uv_rot_xform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_uv_rot_xform),
-                ssx3_ee::s12::f_0038ea60__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_uv_rot_xform));
         }
         fake_tiled_common(c, 0x0038_ea60);
     }
@@ -914,17 +889,13 @@ mod tests {
         c.pc = 0x003a_2bc8;
     }
 
-    fn old_tiled(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a2bc8__generated(c);
-    }
-
     fn new_tiled(c: &mut Cpu) {
         a_render2d_draw_tiled_sprite_xform(c);
     }
 
     #[test]
     fn render2d_draw_tiled_sprite_xform_boundary() {
-        fakes::boundary(old_tiled, new_tiled, 520, &|c, seed| {
+        fakes::boundary(new_tiled, 520, &|c, seed| {
             tiled_setup(c, seed);
         });
     }
@@ -962,17 +933,13 @@ mod tests {
         c.pc = 0x003a_2220;
     }
 
-    fn old_wipe(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a2220__generated(c);
-    }
-
     fn new_wipe(c: &mut Cpu) {
         a_render2d_draw_wipe_quad(c);
     }
 
     #[test]
     fn render2d_draw_wipe_quad_boundary() {
-        fakes::boundary(old_wipe, new_wipe, 288, &|c, seed| {
+        fakes::boundary(new_wipe, 288, &|c, seed| {
             wipe_setup(c, seed);
         });
     }
@@ -1002,17 +969,13 @@ mod tests {
         c.pc = 0x003a_2a00;
     }
 
-    fn old_sprite(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a2a00__generated(c);
-    }
-
     fn new_sprite(c: &mut Cpu) {
         a_render2d_draw_sprite_xform(c);
     }
 
     #[test]
     fn render2d_draw_sprite_xform_boundary() {
-        fakes::boundary(old_sprite, new_sprite, 272, &|c, seed| {
+        fakes::boundary(new_sprite, 272, &|c, seed| {
             sprite_setup(c, seed);
         });
     }

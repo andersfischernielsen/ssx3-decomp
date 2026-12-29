@@ -408,7 +408,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -475,14 +475,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -656,12 +650,7 @@ mod tests {
     /// calls' stale `f13` chain is compared.
     #[test]
     fn camera_line_bound_obj_clamp_point_boundary() {
-        run(
-            ssx3_ee::s02::f_0016fbb8__generated,
-            a_camera_line_bound_obj_clamp_point,
-            ENTRY_CLAMP,
-            &fix_clamp,
-        );
+        run(a_camera_line_bound_obj_clamp_point, ENTRY_CLAMP, &fix_clamp);
     }
 
     /// Reached: count 0 / negative (no loop) and 1..3 triggers; all eight key sign combinations
@@ -676,7 +665,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_remove_trigger_regions_boundary() {
         run(
-            ssx3_ee::s02::f_0016ca18__generated,
             a_camera_trigger_man_remove_trigger_regions,
             ENTRY_REMOVE,
             &fix_remove,

@@ -687,7 +687,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -791,34 +791,16 @@ mod tests {
         c.bus.write32(RES, v);
     }
 
-    fn old_idle(c: &mut Cpu) {
-        c.pc = 0x0011_5d48;
-        ssx3_ee::s00::f_00115d48__generated(c);
-    }
-
     fn new_idle(c: &mut Cpu) {
         a_rider_update_idle_look_anim(c);
-    }
-
-    fn old_hook(c: &mut Cpu) {
-        ssx3_ee::s00::f_00116930__generated(c);
     }
 
     fn new_hook(c: &mut Cpu) {
         a_rider_empty_stance_hook(c);
     }
 
-    fn old_focus(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011bb40__generated(c);
-    }
-
     fn new_focus(c: &mut Cpu) {
         a_rider_create_focus_box(c);
-    }
-
-    fn old_slot(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011c0e0__generated(c);
-        store_v0(c);
     }
 
     fn new_slot(c: &mut Cpu) {
@@ -826,31 +808,16 @@ mod tests {
         store_v0(c);
     }
 
-    fn old_marker(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011de60__generated(c);
-    }
-
     fn new_marker(c: &mut Cpu) {
         a_rider_place_at_marker(c);
-    }
-
-    fn old_reset(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011df18__generated(c);
     }
 
     fn new_reset(c: &mut Cpu) {
         a_rider_reset_motion(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        salt: u64,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), salt: u64, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -944,7 +911,7 @@ mod tests {
     /// reachable: a callee unwinding.
     #[test]
     fn rider_update_idle_look_anim_boundary() {
-        run(old_idle, new_idle, 0x115d48, 1500, &|c, r, seed| {
+        run(new_idle, 0x115d48, 1500, &|c, r, seed| {
             c.pc = 0x0011_5d48;
             put_floats(c, &idle_lits());
             let clock = match seed % 8 {
@@ -1021,7 +988,7 @@ mod tests {
     /// `Rider_EmptyStanceHook`: nothing (no calls, no writes).
     #[test]
     fn rider_empty_stance_hook_boundary() {
-        run(old_hook, new_hook, 0x116930, 8, &|c, r, _| {
+        run(new_hook, 0x116930, 8, &|c, r, _| {
             c.pc = 0x0011_6930;
             c.g[A0][0] = sx(r.next_u32());
         });
@@ -1031,7 +998,7 @@ mod tests {
     /// to the focus manager found through the world singleton; the chain words are random.
     #[test]
     fn rider_create_focus_box_boundary() {
-        run(old_focus, new_focus, 0x11bb40, 40, &|c, r, _| {
+        run(new_focus, 0x11bb40, 40, &|c, r, _| {
             c.pc = 0x0011_bb40;
             put32(c, GAME_GP - GP_WORLD, WORLD);
             put32(c, WORLD + WORLD_GAME, OBJ_1);
@@ -1047,7 +1014,7 @@ mod tests {
     /// answer, the extremes), the view's `this` adjustment positive or negative.
     #[test]
     fn rider_has_render_slot_boundary() {
-        run(old_slot, new_slot, 0x11c0e0, 300, &|c, r, seed| {
+        run(new_slot, 0x11c0e0, 300, &|c, r, seed| {
             c.pc = 0x0011_c0e0;
             let tick = match seed % 6 {
                 0 => u32::MAX,
@@ -1081,7 +1048,7 @@ mod tests {
     /// order are compared) and the snap radius.
     #[test]
     fn rider_place_at_marker_boundary() {
-        run(old_marker, new_marker, 0x11de60, 200, &|c, r, seed| {
+        run(new_marker, 0x11de60, 200, &|c, r, seed| {
             c.pc = 0x0011_de60;
             for i in 0..8 {
                 let w = r.edge_f32();
@@ -1102,7 +1069,7 @@ mod tests {
     /// RAM.
     #[test]
     fn rider_reset_motion_boundary() {
-        run(old_reset, new_reset, 0x11df18, 300, &|c, r, seed| {
+        run(new_reset, 0x11df18, 300, &|c, r, seed| {
             c.pc = 0x0011_df18;
             put32(c, THIS + R_ANIM, ANIM);
             put32(c, THIS + R_STATE, r.next_u32());

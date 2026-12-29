@@ -1051,15 +1051,11 @@ mod tests {
     /// test adapter), `$v0` whether the result is compared.
     macro_rules! bt {
         ($gen:path, $typed:path, $v0:expr, $seeds:expr, $setup:expr) => {{
-            fn old(c: &mut Cpu) {
-                $gen(c);
-                dump(c, $v0);
-            }
             fn new(c: &mut Cpu) {
                 $typed(c);
                 dump(c, $v0);
             }
-            fakes::boundary_mapped(old, new, $seeds, $setup, unit_map, &[]);
+            fakes::boundary_mapped(new, $seeds, $setup, unit_map, &[]);
         }};
     }
 
@@ -1121,11 +1117,7 @@ mod tests {
 
     fn fake_vu0_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_vu0_get_state),
-                ssx3_ee::s15::f_003fe7d8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_vu0_get_state));
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);
@@ -1133,11 +1125,7 @@ mod tests {
 
     fn fake_vu1_get_state(c: &mut Cpu) {
         if c.bus.read32(STATE_GATE) != STATE_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_vu1_get_state),
-                ssx3_ee::s15::f_003fed08__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_vu1_get_state));
         }
         c.g[V0][0] = c.bus.read32(FORCED_STATE) as u64;
         ret(c);

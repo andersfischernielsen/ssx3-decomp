@@ -266,7 +266,6 @@ mod tests {
     };
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -299,11 +298,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                record(c);
-            }
+        ($new:ident, $adm:expr) => {
             fn $new(c: &mut Cpu) {
                 ($adm)(c);
                 record(c);
@@ -311,37 +306,12 @@ mod tests {
         };
     }
 
-    pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s10::f_0031d368__generated,
-        a_md5_init
-    );
+    pair!(new_init, a_md5_init);
     // The typed hash bodies make no guest calls: the old chain runs real and folded.
-    pair!(
-        old_hash64,
-        new_hash64,
-        |c: &mut Cpu| fakes::fold(c, ssx3_ee::s10::f_00317690__generated),
-        a_md5_hash_string64
-    );
-    pair!(
-        old_hash64_discard,
-        new_hash64_discard,
-        ssx3_ee::s10::f_003176f0__generated,
-        a_md5_hash_string64_discard
-    );
-    pair!(
-        old_hash,
-        new_hash,
-        |c: &mut Cpu| fakes::fold(c, ssx3_ee::s10::f_00317710__generated),
-        a_md5_hash_string
-    );
-    pair!(
-        old_hash_discard,
-        new_hash_discard,
-        ssx3_ee::s10::f_00317798__generated,
-        a_md5_hash_string_discard
-    );
+    pair!(new_hash64, a_md5_hash_string64);
+    pair!(new_hash64_discard, a_md5_hash_string64_discard);
+    pair!(new_hash, a_md5_hash_string);
+    pair!(new_hash_discard, a_md5_hash_string_discard);
 
     // Gated unwind fakes on the legacy MD5 callees (fall back to the generated body otherwise).
     fn fake_hash64(c: &mut Cpu) {
@@ -349,11 +319,7 @@ mod tests {
             c.pc = 0xdead_0003;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_hash64),
-            ssx3_ee::s10::f_00317690__generated,
-        );
+        fall_back(c, prev_cell(fake_hash64));
     }
 
     fn fake_hash(c: &mut Cpu) {
@@ -361,7 +327,7 @@ mod tests {
             c.pc = 0xdead_0004;
             return;
         }
-        fall_back(c, prev_cell(fake_hash), ssx3_ee::s10::f_00317710__generated);
+        fall_back(c, prev_cell(fake_hash));
     }
 
     fn arm(c: &mut Cpu) {
@@ -427,7 +393,6 @@ mod tests {
     #[test]
     fn md5_init_boundary() {
         fakes::boundary_mapped(
-            old_init,
             new_init,
             96,
             &|c, seed| {
@@ -452,7 +417,6 @@ mod tests {
     #[test]
     fn md5_hash_string64_boundary() {
         fakes::boundary_mapped(
-            old_hash64,
             new_hash64,
             96,
             &|c, seed| {
@@ -499,7 +463,7 @@ mod tests {
     /// digest `v0` and pc compared. Not reached: none.
     #[test]
     fn md5_hash_string64_discard_boundary() {
-        fakes::boundary(old_hash64_discard, new_hash64_discard, 96, &|c, seed| {
+        fakes::boundary(new_hash64_discard, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HASH64_DISCARD);
             elf_image(c);
             let base = put_string(c, &mut r, seed);
@@ -519,7 +483,6 @@ mod tests {
     #[test]
     fn md5_hash_string_boundary() {
         fakes::boundary_mapped(
-            old_hash,
             new_hash,
             96,
             &|c, seed| {
@@ -555,7 +518,7 @@ mod tests {
     /// boundary; whole 64-bit `v0` and pc compared. Not reached: none.
     #[test]
     fn md5_hash_string_discard_boundary() {
-        fakes::boundary(old_hash_discard, new_hash_discard, 96, &|c, seed| {
+        fakes::boundary(new_hash_discard, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_HASH_DISCARD);
             elf_image(c);
             let base = put_string(c, &mut r, seed);

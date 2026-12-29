@@ -1197,7 +1197,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -1275,7 +1274,7 @@ mod tests {
         ($name:ident, $gen:path, $cell:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 maybe_mutate(c);
                 let v = c.bus.read64($cell);
@@ -1353,11 +1352,7 @@ mod tests {
 
     fn fake_encrypt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_encrypt),
-                ssx3_ee::s15::f_003fbc40__generated,
-            );
+            return fall_back(c, prev_cell(fake_encrypt));
         }
         maybe_mutate(c);
         let idx = c.bus.read32(ENC_IDX);
@@ -1373,11 +1368,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s07::f_00266728__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = c.bus.read32(ALLOC_IDX);
         c.bus.write32(ALLOC_IDX, idx.wrapping_add(1));
@@ -1392,7 +1383,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s07::f_00266760__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1400,11 +1391,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1419,11 +1406,7 @@ mod tests {
 
     fn fake_memcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcmp),
-                ssx3_ee::s15::f_00415fc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcmp));
         }
         let a = c.g[A0][0] as u32;
         let b = c.g[A1][0] as u32;
@@ -1443,11 +1426,7 @@ mod tests {
 
     fn fake_get_checksum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_checksum),
-                ssx3_ee::s14::f_003fa6c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_checksum));
         }
         let dst = c.g[A0][0] as u32;
         let table = c.bus.read32(CHECKSUM_TABLE);
@@ -1458,11 +1437,7 @@ mod tests {
 
     fn fake_alloc_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_block),
-                ssx3_ee::s15::f_003fce10__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_block));
         }
         let v = c.bus.read64(RET_ALLOCBLOCK);
         if v == 0 {
@@ -1523,28 +1498,20 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = start(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1557,11 +1524,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1570,10 +1533,7 @@ mod tests {
     }
 
     macro_rules! void_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
             }
@@ -1602,77 +1562,50 @@ mod tests {
 
     // --- Leaf layout and directory helpers. ----------------------------------------------------
 
-    result_pair!(
-        old_map_hash_error,
-        new_map_hash_error,
-        ssx3_ee::s15::f_003fb840__generated,
-        a_slogin_store_map_hash_error
-    );
+    result_pair!(new_map_hash_error, a_slogin_store_map_hash_error);
 
     // Branches: zero, nonzero low word, negative low word, nonzero high word with zero low word,
     // all-ones, random 64-bit.
     #[test]
     fn slogin_store_map_hash_error_boundary() {
-        run_leaf(
-            old_map_hash_error,
-            new_map_hash_error,
-            0x003f_b840,
-            48,
-            &|c, r, seed| {
-                c.g[A0][0] = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u32::MAX as u64,
-                    3 => 1u64 << 32,
-                    4 => u64::MAX,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-            },
-        );
+        run_leaf(new_map_hash_error, 0x003f_b840, 48, &|c, r, seed| {
+            c.g[A0][0] = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u32::MAX as u64,
+                3 => 1u64 << 32,
+                4 => u64::MAX,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+        });
     }
 
-    void_pair!(
-        old_get_alignment,
-        new_get_alignment,
-        ssx3_ee::s15::f_003fb858__generated,
-        a_slogin_store_get_alignment
-    );
+    void_pair!(new_get_alignment, a_slogin_store_get_alignment);
 
     // Branches: table formats 0..4 (all rows 0x3fb884) and defaults 5, 6, high-word 1<<32, -1;
     // output pointers pre-filled with two distinct patterns.
     #[test]
     fn slogin_store_get_alignment_boundary() {
-        run_leaf(
-            old_get_alignment,
-            new_get_alignment,
-            0x003f_b858,
-            45,
-            &|c, _r, seed| {
-                for i in 0..5u32 {
-                    c.bus.write32(ALIGNMENT_TABLE + 4 * i, ALIGNMENT_ALL_4_1);
-                }
-                c.g[A0][0] = match seed % 9 {
-                    0..=6 => (seed % 9) as u64,
-                    7 => 1u64 << 32,
-                    _ => u64::MAX,
-                };
-                let off = 4 * ((seed / 9) % 4);
-                let first = OUT + off;
-                let unit = OUT + 0x40 + off;
-                c.bus.write32(first, 0x5a5a_5a5a);
-                c.bus.write32(unit, 0xa5a5_a5a5);
-                c.g[A1][0] = sx(first);
-                c.g[A2][0] = sx(unit);
-            },
-        );
+        run_leaf(new_get_alignment, 0x003f_b858, 45, &|c, _r, seed| {
+            for i in 0..5u32 {
+                c.bus.write32(ALIGNMENT_TABLE + 4 * i, ALIGNMENT_ALL_4_1);
+            }
+            c.g[A0][0] = match seed % 9 {
+                0..=6 => (seed % 9) as u64,
+                7 => 1u64 << 32,
+                _ => u64::MAX,
+            };
+            let off = 4 * ((seed / 9) % 4);
+            let first = OUT + off;
+            let unit = OUT + 0x40 + off;
+            c.bus.write32(first, 0x5a5a_5a5a);
+            c.bus.write32(unit, 0xa5a5_a5a5);
+            c.g[A1][0] = sx(first);
+            c.g[A2][0] = sx(unit);
+        });
     }
 
-    result_pair!(
-        old_calc_alloc_size,
-        new_calc_alloc_size,
-        ssx3_ee::s15::f_003fb898__generated,
-        a_slogin_store_calc_alloc_size
-    );
+    result_pair!(new_calc_alloc_size, a_slogin_store_calc_alloc_size);
 
     // Branches: payload + 12 wrapping to zero (returns the unit word 1), payload + 12 equal to
     // the unit word (divide path), normal payloads, high payload bits; formats 0..4 through the
@@ -1680,370 +1613,271 @@ mod tests {
     // twin runs with the table seeded, so the boundary also compares its call arguments.
     #[test]
     fn slogin_store_calc_alloc_size_boundary() {
-        run(
-            old_calc_alloc_size,
-            new_calc_alloc_size,
-            0x003f_b898,
-            126,
-            &|c, r, seed| {
-                for i in 0..5u32 {
-                    c.bus.write32(ALIGNMENT_TABLE + 4 * i, ALIGNMENT_ALL_4_1);
-                }
-                let payload = match seed % 7 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 4,
-                    3 => 0xfff,
-                    4 => 0xffff_fff4,
-                    5 => 0xffff_fff5,
-                    _ => r.next_u32(),
-                };
-                let high = if (seed / 63) % 2 == 1 {
-                    (r.next_u32() as u64) << 32
-                } else {
-                    0
-                };
-                c.g[A0][0] = payload as u64 | high;
-                c.g[A1][0] = match (seed / 7) % 9 {
-                    0..=4 => ((seed / 7) % 9) as u64,
-                    5 => 5,
-                    6 => 6,
-                    7 => 1u64 << 32,
-                    _ => u64::MAX,
-                };
-            },
-        );
+        run(new_calc_alloc_size, 0x003f_b898, 126, &|c, r, seed| {
+            for i in 0..5u32 {
+                c.bus.write32(ALIGNMENT_TABLE + 4 * i, ALIGNMENT_ALL_4_1);
+            }
+            let payload = match seed % 7 {
+                0 => 0u32,
+                1 => 1,
+                2 => 4,
+                3 => 0xfff,
+                4 => 0xffff_fff4,
+                5 => 0xffff_fff5,
+                _ => r.next_u32(),
+            };
+            let high = if (seed / 63) % 2 == 1 {
+                (r.next_u32() as u64) << 32
+            } else {
+                0
+            };
+            c.g[A0][0] = payload as u64 | high;
+            c.g[A1][0] = match (seed / 7) % 9 {
+                0..=4 => ((seed / 7) % 9) as u64,
+                5 => 5,
+                6 => 6,
+                7 => 1u64 << 32,
+                _ => u64::MAX,
+            };
+        });
     }
 
-    result_pair!(
-        old_get_block_header,
-        new_get_block_header,
-        ssx3_ee::s15::f_003fb910__generated,
-        a_slogin_store_get_block_header
-    );
+    result_pair!(new_get_block_header, a_slogin_store_get_block_header);
 
     // Branches: validate low byte zero (0, 0x100, 1<<32) skips memcmp; nonzero compares matching
     // or one corrupted header byte; header misaligned 0..3; high payload bits ignored; the 12
     // template bytes at 0x497550 are random.
     #[test]
     fn slogin_store_get_block_header_boundary() {
-        run(
-            old_get_block_header,
-            new_get_block_header,
-            0x003f_b910,
-            96,
-            &|c, r, seed| {
-                let validate = match seed % 6 {
-                    0 => 0,
-                    1 => 0x100,
-                    2 => 1,
-                    3 => 0x101,
-                    4 => 1u64 << 32,
-                    _ => u64::MAX,
-                };
-                let header = HEADER + seed % 4;
-                let payload = header + BLOCK_HEADER_BYTES;
-                let corrupt = if (seed / 6) % 2 == 1 {
-                    (seed / 12) % BLOCK_HEADER_BYTES
-                } else {
-                    u32::MAX
-                };
-                for i in 0..BLOCK_HEADER_BYTES {
-                    let b = r.next_u32() as u8;
-                    c.bus.write8(BLOCK_HEADER_TEMPLATE + i, b);
-                    c.bus
-                        .write8(header + i, if i == corrupt { b ^ 0x5a } else { b });
-                }
-                let high = if (seed / 24) % 2 == 1 {
-                    (r.next_u32() as u64) << 32
-                } else {
-                    0
-                };
-                c.g[A0][0] = (payload as u64) | high;
-                c.g[A1][0] = validate;
-            },
-        );
+        run(new_get_block_header, 0x003f_b910, 96, &|c, r, seed| {
+            let validate = match seed % 6 {
+                0 => 0,
+                1 => 0x100,
+                2 => 1,
+                3 => 0x101,
+                4 => 1u64 << 32,
+                _ => u64::MAX,
+            };
+            let header = HEADER + seed % 4;
+            let payload = header + BLOCK_HEADER_BYTES;
+            let corrupt = if (seed / 6) % 2 == 1 {
+                (seed / 12) % BLOCK_HEADER_BYTES
+            } else {
+                u32::MAX
+            };
+            for i in 0..BLOCK_HEADER_BYTES {
+                let b = r.next_u32() as u8;
+                c.bus.write8(BLOCK_HEADER_TEMPLATE + i, b);
+                c.bus
+                    .write8(header + i, if i == corrupt { b ^ 0x5a } else { b });
+            }
+            let high = if (seed / 24) % 2 == 1 {
+                (r.next_u32() as u64) << 32
+            } else {
+                0
+            };
+            c.g[A0][0] = (payload as u64) | high;
+            c.g[A1][0] = validate;
+        });
     }
 
-    void_pair!(
-        old_set_record_header,
-        new_set_record_header,
-        ssx3_ee::s15::f_003fb958__generated,
-        a_slogin_store_set_record_header
-    );
+    void_pair!(new_set_record_header, a_slogin_store_set_record_header);
 
     // Branches: header misaligned 0..3 and CRC pointer misaligned 0..3 (all pairs); pre-filled
     // header bytes around the 12-byte write.
     #[test]
     fn slogin_store_set_record_header_boundary() {
-        run_leaf(
-            old_set_record_header,
-            new_set_record_header,
-            0x003f_b958,
-            48,
-            &|c, r, seed| {
-                let header = HEADER + seed % 4;
-                let crc = HEADER + 0x100 + (seed / 4) % 4;
-                for i in 0..0x20u32 {
-                    c.bus.write8(HEADER + i, 0xa5);
-                }
-                for i in 0..4u32 {
-                    c.bus.write8(crc + i, r.next_u32() as u8);
-                }
-                c.g[A0][0] = sx(header);
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = sx(crc);
-            },
-        );
+        run_leaf(new_set_record_header, 0x003f_b958, 48, &|c, r, seed| {
+            let header = HEADER + seed % 4;
+            let crc = HEADER + 0x100 + (seed / 4) % 4;
+            for i in 0..0x20u32 {
+                c.bus.write8(HEADER + i, 0xa5);
+            }
+            for i in 0..4u32 {
+                c.bus.write8(crc + i, r.next_u32() as u8);
+            }
+            c.g[A0][0] = sx(header);
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = sx(crc);
+        });
     }
 
-    void_pair!(
-        old_write_sentinel,
-        new_write_sentinel,
-        ssx3_ee::s15::f_003fb9a0__generated,
-        a_slogin_store_write_sentinel
-    );
+    void_pair!(new_write_sentinel, a_slogin_store_write_sentinel);
 
     // Branches: destination misaligned 0..3; the 12 template bytes at 0x497550 are random; the
     // surrounding 0x20 bytes are pre-filled.
     #[test]
     fn slogin_store_write_sentinel_boundary() {
-        run_leaf(
-            old_write_sentinel,
-            new_write_sentinel,
-            0x003f_b9a0,
-            48,
-            &|c, r, seed| {
-                for i in 0..0x20u32 {
-                    c.bus.write8(HEADER + i, 0xa5);
-                }
-                for i in 0..BLOCK_HEADER_BYTES {
-                    c.bus.write8(BLOCK_HEADER_TEMPLATE + i, r.next_u32() as u8);
-                }
-                c.g[A0][0] = sx(HEADER + seed % 4);
-            },
-        );
+        run_leaf(new_write_sentinel, 0x003f_b9a0, 48, &|c, r, seed| {
+            for i in 0..0x20u32 {
+                c.bus.write8(HEADER + i, 0xa5);
+            }
+            for i in 0..BLOCK_HEADER_BYTES {
+                c.bus.write8(BLOCK_HEADER_TEMPLATE + i, r.next_u32() as u8);
+            }
+            c.g[A0][0] = sx(HEADER + seed % 4);
+        });
     }
 
-    void_pair!(
-        old_get_record_header,
-        new_get_record_header,
-        ssx3_ee::s15::f_003fb9d0__generated,
-        a_slogin_store_get_record_header
-    );
+    void_pair!(new_get_record_header, a_slogin_store_get_record_header);
 
     // Branches: all eight output-presence combinations, header misaligned 0..3, outputs
     // misaligned 0..3; a few absent pointers hold nonzero high words with zero low word (the
     // 64-bit null test writes to address 0).
     #[test]
     fn slogin_store_get_record_header_boundary() {
-        run_leaf(
-            old_get_record_header,
-            new_get_record_header,
-            0x003f_b9d0,
-            256,
-            &|c, r, seed| {
-                let present = seed % 8;
-                let header = HEADER + (seed / 8) % 4;
-                let out = (seed / 32) % 4;
-                let high_null = (seed / 128) % 2 == 1;
-                for i in 0..0x40u32 {
-                    c.bus.write8(HEADER + 0x100 + i, 0xa5);
-                }
-                for i in 0..12u32 {
-                    c.bus.write8(header + i, r.next_u32() as u8);
-                }
-                c.g[A0][0] = sx(header);
-                for (bit, (reg, base)) in [(A1, 0x23100u32), (A2, 0x23110), (A3, 0x23120)]
-                    .into_iter()
-                    .enumerate()
-                {
-                    c.g[reg][0] = if (present >> bit) & 1 == 0 {
-                        if high_null && bit == 0 {
-                            1u64 << 32
-                        } else if high_null && bit == 1 {
-                            0x8000_0000u64 << 32
-                        } else {
-                            0
-                        }
+        run_leaf(new_get_record_header, 0x003f_b9d0, 256, &|c, r, seed| {
+            let present = seed % 8;
+            let header = HEADER + (seed / 8) % 4;
+            let out = (seed / 32) % 4;
+            let high_null = (seed / 128) % 2 == 1;
+            for i in 0..0x40u32 {
+                c.bus.write8(HEADER + 0x100 + i, 0xa5);
+            }
+            for i in 0..12u32 {
+                c.bus.write8(header + i, r.next_u32() as u8);
+            }
+            c.g[A0][0] = sx(header);
+            for (bit, (reg, base)) in [(A1, 0x23100u32), (A2, 0x23110), (A3, 0x23120)]
+                .into_iter()
+                .enumerate()
+            {
+                c.g[reg][0] = if (present >> bit) & 1 == 0 {
+                    if high_null && bit == 0 {
+                        1u64 << 32
+                    } else if high_null && bit == 1 {
+                        0x8000_0000u64 << 32
                     } else {
-                        sx(DATA + base + out)
-                    };
-                }
-            },
-        );
+                        0
+                    }
+                } else {
+                    sx(DATA + base + out)
+                };
+            }
+        });
     }
 
-    result_pair!(
-        old_find_record,
-        new_find_record,
-        ssx3_ee::s15::f_003fba20__generated,
-        a_slogin_store_find_record
-    );
+    result_pair!(new_find_record, a_slogin_store_find_record);
 
     // Branches: empty directory; first match; second occurrence after a miss; absent kind;
     // high-word kind and high-word occurrence (both 64-bit compares); scan to the end.
     #[test]
     fn slogin_store_find_record_boundary() {
-        run_leaf(
-            old_find_record,
-            new_find_record,
-            0x003f_ba20,
-            90,
-            &|c, r, seed| {
-                let mode = seed % 6;
-                let (count, kinds, kind, occ): (u32, &[u32], u64, u64) = match mode {
-                    0 => (0, &[], 5, 0),
-                    1 => (3, &[5, 7, 5], 5, 0),
-                    2 => (
-                        3,
-                        &[5, 7, 5],
-                        5,
-                        if (seed / 6) % 2 == 0 {
-                            1
-                        } else {
-                            (1u64 << 32) | 1
-                        },
-                    ),
-                    3 => (3, &[5, 7, 5], 9, 0),
-                    4 => (3, &[5, 7, 5], (1u64 << 32) | 5, 0),
-                    _ => (
-                        6,
-                        &[5, 7, 5, 9, 5, 5],
-                        if (seed / 6) % 2 == 0 { 5 } else { 7 },
-                        if (seed / 6) % 2 == 0 { 2 } else { 1 },
-                    ),
-                };
-                set_dir_state(c, r, count, 6, kinds);
-                c.g[A0][0] = kind;
-                c.g[A1][0] = occ;
-            },
-        );
+        run_leaf(new_find_record, 0x003f_ba20, 90, &|c, r, seed| {
+            let mode = seed % 6;
+            let (count, kinds, kind, occ): (u32, &[u32], u64, u64) = match mode {
+                0 => (0, &[], 5, 0),
+                1 => (3, &[5, 7, 5], 5, 0),
+                2 => (
+                    3,
+                    &[5, 7, 5],
+                    5,
+                    if (seed / 6) % 2 == 0 {
+                        1
+                    } else {
+                        (1u64 << 32) | 1
+                    },
+                ),
+                3 => (3, &[5, 7, 5], 9, 0),
+                4 => (3, &[5, 7, 5], (1u64 << 32) | 5, 0),
+                _ => (
+                    6,
+                    &[5, 7, 5, 9, 5, 5],
+                    if (seed / 6) % 2 == 0 { 5 } else { 7 },
+                    if (seed / 6) % 2 == 0 { 2 } else { 1 },
+                ),
+            };
+            set_dir_state(c, r, count, 6, kinds);
+            c.g[A0][0] = kind;
+            c.g[A1][0] = occ;
+        });
     }
 
-    void_pair!(
-        old_set_record_crc,
-        new_set_record_crc,
-        ssx3_ee::s15::f_003fba78__generated,
-        a_slogin_store_set_record_crc
-    );
+    void_pair!(new_set_record_crc, a_slogin_store_set_record_crc);
 
     // Branches: directory count 0, 1, 3, 6; kind present/absent/high-word; occurrence present,
     // absent, beyond the last match, high-word; the scan always runs to the end.
     #[test]
     fn slogin_store_set_record_crc_boundary() {
-        run_leaf(
-            old_set_record_crc,
-            new_set_record_crc,
-            0x003f_ba78,
-            96,
-            &|c, r, seed| {
-                let count = [0u32, 1, 3, 6][(seed % 4) as usize];
-                let kinds = [5u32, 7, 5, 9, 5, 5];
-                set_dir_state(c, r, count, 6, &kinds);
-                let kind = [5u64, 7, 9, (1u64 << 32) | 5][((seed / 4) % 4) as usize];
-                let occ = if (seed / 32) % 2 == 0 {
-                    ((seed / 16) % 4) as u64
-                } else {
-                    (1u64 << 32) | ((seed / 16) % 4) as u64
-                };
-                let crc = OUT + 0x20;
-                c.bus.write32(crc, r.next_u32());
-                c.g[A0][0] = kind;
-                c.g[A1][0] = occ;
-                c.g[A2][0] = sx(crc);
-            },
-        );
+        run_leaf(new_set_record_crc, 0x003f_ba78, 96, &|c, r, seed| {
+            let count = [0u32, 1, 3, 6][(seed % 4) as usize];
+            let kinds = [5u32, 7, 5, 9, 5, 5];
+            set_dir_state(c, r, count, 6, &kinds);
+            let kind = [5u64, 7, 9, (1u64 << 32) | 5][((seed / 4) % 4) as usize];
+            let occ = if (seed / 32) % 2 == 0 {
+                ((seed / 16) % 4) as u64
+            } else {
+                (1u64 << 32) | ((seed / 16) % 4) as u64
+            };
+            let crc = OUT + 0x20;
+            c.bus.write32(crc, r.next_u32());
+            c.g[A0][0] = kind;
+            c.g[A1][0] = occ;
+            c.g[A2][0] = sx(crc);
+        });
     }
 
-    result_pair!(
-        old_add_record,
-        new_add_record,
-        ssx3_ee::s15::f_003fbad0__generated,
-        a_slogin_store_add_record
-    );
+    result_pair!(new_add_record, a_slogin_store_add_record);
 
     // Branches: directory full (returns data end); first entry; entry after others; size + 12
     // wrapping to zero (len forced to 1); full after this entry or room to spare; noncanonical
     // high words in kind/size/crc reads are stored as their low words.
     #[test]
     fn slogin_store_add_record_boundary() {
-        run_leaf(
-            old_add_record,
-            new_add_record,
-            0x003f_bad0,
-            108,
-            &|c, r, seed| {
-                let count = [0u32, 1, 3][(seed % 3) as usize];
-                let capacity = count + [0u32, 1, 4][((seed / 3) % 3) as usize];
-                let size = match (seed / 9) % 4 {
-                    0 => r.next_u32() & 0xfff,
-                    1 => 0xffff_fff4,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                prime_state(c, r);
-                c.bus.write32(STATE + RECORD_COUNT, count);
-                c.bus.write32(STATE + RECORD_CAPACITY, capacity);
-                c.bus.write32(STATE + RECORDS, RECORDS_BUF);
-                let data_end = r.next_u32();
-                c.bus.write32(STATE + DATA_END, data_end);
-                fill(c, r, RECORDS_BUF, 0x100 / 4);
-                let crc = OUT + 0x20;
-                c.bus.write32(crc, r.next_u32());
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | size as u64;
-                c.g[A2][0] = sx(crc);
-            },
-        );
+        run_leaf(new_add_record, 0x003f_bad0, 108, &|c, r, seed| {
+            let count = [0u32, 1, 3][(seed % 3) as usize];
+            let capacity = count + [0u32, 1, 4][((seed / 3) % 3) as usize];
+            let size = match (seed / 9) % 4 {
+                0 => r.next_u32() & 0xfff,
+                1 => 0xffff_fff4,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            prime_state(c, r);
+            c.bus.write32(STATE + RECORD_COUNT, count);
+            c.bus.write32(STATE + RECORD_CAPACITY, capacity);
+            c.bus.write32(STATE + RECORDS, RECORDS_BUF);
+            let data_end = r.next_u32();
+            c.bus.write32(STATE + DATA_END, data_end);
+            fill(c, r, RECORDS_BUF, 0x100 / 4);
+            let crc = OUT + 0x20;
+            c.bus.write32(crc, r.next_u32());
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | size as u64;
+            c.g[A2][0] = sx(crc);
+        });
     }
 
-    result_pair!(
-        old_is_initialized,
-        new_is_initialized,
-        ssx3_ee::s15::f_003fc0d8__generated,
-        a_slogin_store_is_initialized
-    );
+    result_pair!(new_is_initialized, a_slogin_store_is_initialized);
 
     // Branches: state word zero, 1, pointer, 0x80000000 (sign-extended lw is positive u64),
     // 0xffffffff, random (the old 0 < lw test is true for every nonzero low word).
     #[test]
     fn slogin_store_is_initialized_boundary() {
-        run_leaf(
-            old_is_initialized,
-            new_is_initialized,
-            0x003f_c0d8,
-            48,
-            &|c, r, seed| {
-                let word = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => STATE,
-                    3 => 0x8000_0000,
-                    4 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(GAME_GP + STATE_GP, word);
-            },
-        );
+        run_leaf(new_is_initialized, 0x003f_c0d8, 48, &|c, r, seed| {
+            let word = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => STATE,
+                3 => 0x8000_0000,
+                4 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(GAME_GP + STATE_GP, word);
+        });
     }
 
     // --- Checksum / cipher wrappers. -----------------------------------------------------------
 
-    result_pair!(
-        old_hash,
-        new_hash,
-        ssx3_ee::s15::f_003fbb50__generated,
-        a_slogin_store_hash
-    );
+    result_pair!(new_hash, a_slogin_store_hash);
 
     // Branches: begin fails, update fails, final fails, all succeed; interface targets are miss
     // hook fakes (success answers 0, failure a nonzero pointer); data/size/out carry full 64-bit
     // lanes. The mapped error path calls the real MapHashError leaf.
     #[test]
     fn slogin_store_hash_boundary() {
-        run(old_hash, new_hash, 0x003f_bb50, 96, &|c, r, seed| {
+        run(new_hash, 0x003f_bb50, 96, &|c, r, seed| {
             prime_state(c, r);
             fill(c, r, HASH_TABLE, 0x20 / 4);
             c.bus.write32(STATE + HASH_IFACE, HASH_TABLE);
@@ -2060,12 +1894,7 @@ mod tests {
         });
     }
 
-    result_pair!(
-        old_encrypt,
-        new_encrypt,
-        ssx3_ee::s15::f_003fbc40__generated,
-        a_slogin_store_encrypt
-    );
+    result_pair!(new_encrypt, a_slogin_store_encrypt);
 
     fn cipher_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, encrypt: bool) {
         let arm = seed % 5;
@@ -2110,147 +1939,104 @@ mod tests {
     // transform slot is given the opposite answer so a wrong slot choice shows in the log/result.
     #[test]
     fn slogin_store_encrypt_boundary() {
-        run(old_encrypt, new_encrypt, 0x003f_bc40, 100, &|c, r, seed| {
+        run(new_encrypt, 0x003f_bc40, 100, &|c, r, seed| {
             cipher_fixture(c, r, seed, true)
         });
     }
 
-    result_pair!(
-        old_decrypt,
-        new_decrypt,
-        ssx3_ee::s15::f_003fbcd8__generated,
-        a_slogin_store_decrypt
-    );
+    result_pair!(new_decrypt, a_slogin_store_decrypt);
 
     // As Encrypt with the decrypt transform slot (+0x14).
     #[test]
     fn slogin_store_decrypt_boundary() {
-        run(old_decrypt, new_decrypt, 0x003f_bcd8, 100, &|c, r, seed| {
+        run(new_decrypt, 0x003f_bcd8, 100, &|c, r, seed| {
             cipher_fixture(c, r, seed, false)
         });
     }
 
     // --- Card operations. ---------------------------------------------------------------------
 
-    result_pair!(
-        old_begin_open,
-        new_begin_open,
-        ssx3_ee::s15::f_003fbd70__generated,
-        a_slogin_store_begin_open
-    );
+    result_pair!(new_begin_open, a_slogin_store_begin_open);
 
     // Branches: StartOpen answer 0, mapped error, noncanonical high/low-zero, random full; all
     // four incoming lanes forwarded whole; in half the seeds the callee moves the gp state
     // pointer to STATE_ALT, so the reload after the call writes the alternate state block.
     #[test]
     fn slogin_store_begin_open_boundary() {
-        run(
-            old_begin_open,
-            new_begin_open,
-            0x003f_bd70,
-            48,
-            &|c, r, seed| {
-                prime_state(c, r);
-                fill_alt(c, r);
-                if seed % 3 == 0 {
-                    c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
-                    c.bus.write32(MUTATE_TO, STATE_ALT);
-                }
-                let v = match seed % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_OPEN, v);
-                for lane in 0..4usize {
-                    c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                }
-            },
-        );
+        run(new_begin_open, 0x003f_bd70, 48, &|c, r, seed| {
+            prime_state(c, r);
+            fill_alt(c, r);
+            if seed % 3 == 0 {
+                c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
+                c.bus.write32(MUTATE_TO, STATE_ALT);
+            }
+            let v = match seed % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_OPEN, v);
+            for lane in 0..4usize {
+                c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            }
+        });
     }
 
-    result_pair!(
-        old_seek_to_start,
-        new_seek_to_start,
-        ssx3_ee::s15::f_003fbdb8__generated,
-        a_slogin_store_seek_to_start
-    );
+    result_pair!(new_seek_to_start, a_slogin_store_seek_to_start);
 
     // Branches: StartSeek answer 0, 0xd, noncanonical high/low-zero, random; step word 9 stored;
     // incoming argument registers ignored.
     #[test]
     fn slogin_store_seek_to_start_boundary() {
-        run(
-            old_seek_to_start,
-            new_seek_to_start,
-            0x003f_bdb8,
-            40,
-            &|c, r, seed| {
-                prime_state(c, r);
-                let v = match seed % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_SEEK, v);
-                for lane in 0..4usize {
-                    c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                }
-            },
-        );
+        run(new_seek_to_start, 0x003f_bdb8, 40, &|c, r, seed| {
+            prime_state(c, r);
+            let v = match seed % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_SEEK, v);
+            for lane in 0..4usize {
+                c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            }
+        });
     }
 
-    result_pair!(
-        old_read_dir_header,
-        new_read_dir_header,
-        ssx3_ee::s15::f_003fbdf0__generated,
-        a_slogin_store_read_dir_header
-    );
+    result_pair!(new_read_dir_header, a_slogin_store_read_dir_header);
 
     // Branches: CalcAllocSize answer 0/high-word/random; StartRead answer 0/error/noncanonical;
     // half the seeds move gp state to STATE_ALT inside CalcAllocSize so the directory-buffer read
     // comes from the saved original state while the StartRead a0 is the reloaded alternate state.
     #[test]
     fn slogin_store_read_dir_header_boundary() {
-        run(
-            old_read_dir_header,
-            new_read_dir_header,
-            0x003f_bdf0,
-            48,
-            &|c, r, seed| {
-                prime_state(c, r);
-                fill_alt(c, r);
-                c.bus.write32(STATE + DIR_BUFFER, BLOCK);
-                c.bus.write32(STATE_ALT + DIR_BUFFER, BLOCK + 0x40);
-                if seed % 2 == 0 {
-                    c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
-                    c.bus.write32(MUTATE_TO, STATE_ALT);
-                }
-                let alloc = match seed % 3 {
-                    0 => 0,
-                    1 => 1u64 << 32 | 0x18,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                let read = match (seed / 3) % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_ALLOC, alloc);
-                c.bus.write64(RET_READ, read);
-            },
-        );
+        run(new_read_dir_header, 0x003f_bdf0, 48, &|c, r, seed| {
+            prime_state(c, r);
+            fill_alt(c, r);
+            c.bus.write32(STATE + DIR_BUFFER, BLOCK);
+            c.bus.write32(STATE_ALT + DIR_BUFFER, BLOCK + 0x40);
+            if seed % 2 == 0 {
+                c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
+                c.bus.write32(MUTATE_TO, STATE_ALT);
+            }
+            let alloc = match seed % 3 {
+                0 => 0,
+                1 => 1u64 << 32 | 0x18,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            let read = match (seed / 3) % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_ALLOC, alloc);
+            c.bus.write64(RET_READ, read);
+        });
     }
 
-    result_pair!(
-        old_load_dir_entry,
-        new_load_dir_entry,
-        ssx3_ee::s15::f_003fbe40__generated,
-        a_slogin_store_load_dir_entry
-    );
+    result_pair!(new_load_dir_entry, a_slogin_store_load_dir_entry);
 
     // Branches: Decrypt fails (returns its error as is); directory full / offset equals data_end
     // (returns 5); seek error/noncanonical, mapped; AddRecord offset equal, unequal, high-word
@@ -2258,188 +2044,155 @@ mod tests {
     // (directory buffer, crc destination, data end, seek state) follows the alternate block.
     #[test]
     fn slogin_store_load_dir_entry_boundary() {
-        run(
-            old_load_dir_entry,
-            new_load_dir_entry,
-            0x003f_be40,
-            80,
-            &|c, r, seed| {
-                prime_state(c, r);
-                fill_alt(c, r);
-                c.bus.write32(STATE + DIR_BUFFER, HEADER);
-                c.bus.write32(STATE_ALT + DIR_BUFFER, HEADER + 0x40);
-                let data_end_state = 0x1000 + seed % 0x200;
-                let data_end_alt = 0x2000 + seed % 0x200;
-                c.bus.write32(STATE + DATA_END, data_end_state);
-                c.bus.write32(STATE_ALT + DATA_END, data_end_alt);
-                for i in 0..12u32 {
-                    c.bus.write8(HEADER + i, r.next_u32() as u8);
-                    c.bus.write8(HEADER + 0x40 + i, r.next_u32() as u8);
+        run(new_load_dir_entry, 0x003f_be40, 80, &|c, r, seed| {
+            prime_state(c, r);
+            fill_alt(c, r);
+            c.bus.write32(STATE + DIR_BUFFER, HEADER);
+            c.bus.write32(STATE_ALT + DIR_BUFFER, HEADER + 0x40);
+            let data_end_state = 0x1000 + seed % 0x200;
+            let data_end_alt = 0x2000 + seed % 0x200;
+            c.bus.write32(STATE + DATA_END, data_end_state);
+            c.bus.write32(STATE_ALT + DATA_END, data_end_alt);
+            for i in 0..12u32 {
+                c.bus.write8(HEADER + i, r.next_u32() as u8);
+                c.bus.write8(HEADER + 0x40 + i, r.next_u32() as u8);
+            }
+            if (seed / 5) % 2 == 0 {
+                c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
+                c.bus.write32(MUTATE_TO, STATE_ALT);
+            }
+            let decrypt = if seed % 5 == 0 {
+                match seed / 5 {
+                    0 => 0xd,
+                    1 => 1u64 << 32,
+                    _ => (((r.next_u32() as u64) << 32) | r.next_u32() as u64) | 1,
                 }
-                if (seed / 5) % 2 == 0 {
-                    c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
-                    c.bus.write32(MUTATE_TO, STATE_ALT);
-                }
-                let decrypt = if seed % 5 == 0 {
-                    match seed / 5 {
-                        0 => 0xd,
-                        1 => 1u64 << 32,
-                        _ => (((r.next_u32() as u64) << 32) | r.next_u32() as u64) | 1,
-                    }
-                } else {
-                    0
-                };
-                c.bus.write64(RET_DECRYPT, decrypt);
-                let add = match seed % 4 {
-                    0 => sx(data_end_alt),
-                    1 => sx(data_end_state),
-                    2 => (1u64 << 32) | data_end_alt as u64,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_ADD, add);
-                let seek = match seed % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_SEEK, seek);
-            },
-        );
+            } else {
+                0
+            };
+            c.bus.write64(RET_DECRYPT, decrypt);
+            let add = match seed % 4 {
+                0 => sx(data_end_alt),
+                1 => sx(data_end_state),
+                2 => (1u64 << 32) | data_end_alt as u64,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_ADD, add);
+            let seek = match seed % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_SEEK, seek);
+        });
     }
 
-    result_pair!(
-        old_write_record,
-        new_write_record,
-        ssx3_ee::s15::f_003fbed0__generated,
-        a_slogin_store_write_record
-    );
+    result_pair!(new_write_record, a_slogin_store_write_record);
 
     // Branches: header invalid (returns 4); first encrypt fails; payload encrypt fails; both
     // encrypts pass and StartWrite is mapped (0/error/noncanonical). Half the seeds move gp state
     // to STATE_ALT inside GetBlockHeader so all later reloads use the alternate fields.
     #[test]
     fn slogin_store_write_record_boundary() {
-        run(
-            old_write_record,
-            new_write_record,
-            0x003f_bed0,
-            96,
-            &|c, r, seed| {
-                prime_state(c, r);
-                fill_alt(c, r);
-                let header_addr = HEADER + r.next_u32() % 4;
-                for (at, tag) in [(STATE, 0u32), (STATE_ALT, 1u32)] {
-                    c.bus.write32(at + RECORD_BUFFER, BLOCK + tag * 0x40);
-                    c.bus.write32(at + RECORD_KIND, 0x11 + tag);
-                    c.bus
-                        .write32(at + RECORD_SIZE, 0x40 + tag * 8 + seed % 0x20);
-                    c.bus.write32(at + RECORD_CRC, 0xc0de_0000 | seed | tag);
-                }
-                if (seed / 4) % 2 == 0 {
-                    c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
-                    c.bus.write32(MUTATE_TO, STATE_ALT);
-                }
-                let header = match seed % 4 {
-                    0 => 0,
-                    1 => sx(header_addr) as u64,
-                    2 => ((r.next_u32() as u64) << 32) | header_addr as u64,
-                    _ => ((r.next_u32() as u64) << 32) | (header_addr as u64 | 1),
-                };
-                c.bus.write64(RET_HEADER, header);
-                let mode = (seed / 16) % 4;
-                let (e0, e1) = match mode {
-                    0 => (0u64, 0u64),
-                    1 => (if seed % 2 == 0 { 0x1c } else { 1u64 << 32 }, 0),
-                    2 => (
-                        0,
-                        if seed % 2 == 0 {
-                            0x1d
-                        } else {
-                            (1u64 << 32) | 5
-                        },
-                    ),
-                    _ => (0, 0),
-                };
-                c.bus.write64(ENC_ANS, e0);
-                c.bus.write64(ENC_ANS + 8, e1);
-                let block = match seed % 3 {
-                    0 => 0,
-                    1 => 1u64 << 32 | 0x18,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_ALLOC, block);
-                let write = match seed % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_WRITE, write);
-            },
-        );
+        run(new_write_record, 0x003f_bed0, 96, &|c, r, seed| {
+            prime_state(c, r);
+            fill_alt(c, r);
+            let header_addr = HEADER + r.next_u32() % 4;
+            for (at, tag) in [(STATE, 0u32), (STATE_ALT, 1u32)] {
+                c.bus.write32(at + RECORD_BUFFER, BLOCK + tag * 0x40);
+                c.bus.write32(at + RECORD_KIND, 0x11 + tag);
+                c.bus
+                    .write32(at + RECORD_SIZE, 0x40 + tag * 8 + seed % 0x20);
+                c.bus.write32(at + RECORD_CRC, 0xc0de_0000 | seed | tag);
+            }
+            if (seed / 4) % 2 == 0 {
+                c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
+                c.bus.write32(MUTATE_TO, STATE_ALT);
+            }
+            let header = match seed % 4 {
+                0 => 0,
+                1 => sx(header_addr) as u64,
+                2 => ((r.next_u32() as u64) << 32) | header_addr as u64,
+                _ => ((r.next_u32() as u64) << 32) | (header_addr as u64 | 1),
+            };
+            c.bus.write64(RET_HEADER, header);
+            let mode = (seed / 16) % 4;
+            let (e0, e1) = match mode {
+                0 => (0u64, 0u64),
+                1 => (if seed % 2 == 0 { 0x1c } else { 1u64 << 32 }, 0),
+                2 => (
+                    0,
+                    if seed % 2 == 0 {
+                        0x1d
+                    } else {
+                        (1u64 << 32) | 5
+                    },
+                ),
+                _ => (0, 0),
+            };
+            c.bus.write64(ENC_ANS, e0);
+            c.bus.write64(ENC_ANS + 8, e1);
+            let block = match seed % 3 {
+                0 => 0,
+                1 => 1u64 << 32 | 0x18,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_ALLOC, block);
+            let write = match seed % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_WRITE, write);
+        });
     }
 
-    result_pair!(
-        old_read_record,
-        new_read_record,
-        ssx3_ee::s15::f_003fbf80__generated,
-        a_slogin_store_read_record
-    );
+    result_pair!(new_read_record, a_slogin_store_read_record);
 
     // Branches: header 0/noncanonical/pointer, CalcAllocSize 0/high-word/random, StartRead
     // answer 0/error/noncanonical; half the seeds move gp state to STATE_ALT inside GetBlockHeader
     // so the record size comes from the alternate block and StartRead's a0 is the reloaded one.
     #[test]
     fn slogin_store_read_record_boundary() {
-        run(
-            old_read_record,
-            new_read_record,
-            0x003f_bf80,
-            64,
-            &|c, r, seed| {
-                prime_state(c, r);
-                fill_alt(c, r);
-                c.bus.write32(STATE + RECORD_BUFFER, BLOCK);
-                c.bus.write32(STATE_ALT + RECORD_BUFFER, BLOCK + 0x40);
-                c.bus.write32(STATE + RECORD_SIZE, 0x20 + seed % 0x40);
-                c.bus.write32(STATE_ALT + RECORD_SIZE, 0x80 + seed % 0x40);
-                if seed % 2 == 0 {
-                    c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
-                    c.bus.write32(MUTATE_TO, STATE_ALT);
-                }
-                let header = match seed % 4 {
-                    0 => 0,
-                    1 => sx(HEADER) as u64,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | HEADER as u64,
-                };
-                c.bus.write64(RET_HEADER, header);
-                let block = match (seed / 4) % 3 {
-                    0 => 0,
-                    1 => 1u64 << 32 | 0x18,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_ALLOC, block);
-                let read = match (seed / 12) % 4 {
-                    0 => 0,
-                    1 => 0xd,
-                    2 => 1u64 << 32,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(RET_READ, read);
-            },
-        );
+        run(new_read_record, 0x003f_bf80, 64, &|c, r, seed| {
+            prime_state(c, r);
+            fill_alt(c, r);
+            c.bus.write32(STATE + RECORD_BUFFER, BLOCK);
+            c.bus.write32(STATE_ALT + RECORD_BUFFER, BLOCK + 0x40);
+            c.bus.write32(STATE + RECORD_SIZE, 0x20 + seed % 0x40);
+            c.bus.write32(STATE_ALT + RECORD_SIZE, 0x80 + seed % 0x40);
+            if seed % 2 == 0 {
+                c.bus.write32(MUTATE_GATE, MUTATE_MAGIC);
+                c.bus.write32(MUTATE_TO, STATE_ALT);
+            }
+            let header = match seed % 4 {
+                0 => 0,
+                1 => sx(HEADER) as u64,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | HEADER as u64,
+            };
+            c.bus.write64(RET_HEADER, header);
+            let block = match (seed / 4) % 3 {
+                0 => 0,
+                1 => 1u64 << 32 | 0x18,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_ALLOC, block);
+            let read = match (seed / 12) % 4 {
+                0 => 0,
+                1 => 0xd,
+                2 => 1u64 << 32,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(RET_READ, read);
+        });
     }
 
     // --- Store lifecycle. ---------------------------------------------------------------------
 
-    result_pair!(
-        old_init,
-        new_init,
-        ssx3_ee::s15::f_003fc0e8__generated,
-        a_slogin_store_init
-    );
+    result_pair!(new_init, a_slogin_store_init);
 
     // Branches: already initialized; card layer fails (normal and high-word/low-zero); state
     // allocation fails; checksum init fails; cipher start fails; key allocation fails; record
@@ -2448,7 +2201,7 @@ mod tests {
     // memcpy; the directory block pointer is written by the AllocBlock fake and decremented by 12.
     #[test]
     fn slogin_store_init_boundary() {
-        run(old_init, new_init, 0x003f_c0e8, 100, &|c, r, seed| {
+        run(new_init, 0x003f_c0e8, 100, &|c, r, seed| {
             let arm = seed % 10;
             let parity = (seed / 10) % 2 == 1;
             let cipher = match arm {
@@ -2525,12 +2278,7 @@ mod tests {
         });
     }
 
-    result_pair!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s15::f_003fc260__generated,
-        a_slogin_store_shutdown
-    );
+    result_pair!(new_shutdown, a_slogin_store_shutdown);
 
     // Branches: not initialized (2); FreeBlock fails (unmapped error, normal and noncanonical);
     // cipher stop fails (mapped, cipher interface remains); checksum stop fails (mapped, hash
@@ -2539,85 +2287,74 @@ mod tests {
     // filled per seed; all three free calls and both stop interface calls are compared.
     #[test]
     fn slogin_store_shutdown_boundary() {
-        run(
-            old_shutdown,
-            new_shutdown,
-            0x003f_c260,
-            72,
-            &|c, r, seed| {
-                let arm = seed % 6;
-                let parity = (seed / 6) % 2 == 1;
-                prime_state(c, r);
-                fill(c, r, BLOCK, 0x40 / 4);
-                for i in 0..BLOCK_HEADER_BYTES {
-                    c.bus.write8(BLOCK_HEADER_TEMPLATE + i, r.next_u32() as u8);
+        run(new_shutdown, 0x003f_c260, 72, &|c, r, seed| {
+            let arm = seed % 6;
+            let parity = (seed / 6) % 2 == 1;
+            prime_state(c, r);
+            fill(c, r, BLOCK, 0x40 / 4);
+            for i in 0..BLOCK_HEADER_BYTES {
+                c.bus.write8(BLOCK_HEADER_TEMPLATE + i, r.next_u32() as u8);
+            }
+            fill(c, r, HASH_TABLE, 0x20 / 4);
+            fill(c, r, CIPHER_TABLE, 0x20 / 4);
+            let cipher = arm == 2 || ((arm == 3 || arm == 4 || arm == 5) && parity);
+            let heap = DATA + 0x25000;
+            c.bus.write32(STATE + DIR_BUFFER, BLOCK);
+            c.bus.write32(STATE + HEAP, heap);
+            c.bus.write32(STATE + RECORD_CAPACITY, 2 + seed % 4);
+            c.bus.write32(STATE + RECORDS, RECORDS_BUF);
+            c.bus.write32(STATE + CIPHER_KEY, KEY_DST);
+            c.bus.write32(STATE + CIPHER_KEY_LEN, 0x10 + seed % 0x20);
+            c.bus
+                .write32(STATE + CIPHER_IFACE, if cipher { CIPHER_TABLE } else { 0 });
+            c.bus.write32(STATE + HASH_IFACE, HASH_TABLE);
+            c.bus.write32(
+                CIPHER_TABLE + IFACE_STOP,
+                if arm == 2 { IFACE_FAIL } else { IFACE_OK },
+            );
+            c.bus.write32(
+                HASH_TABLE + IFACE_STOP,
+                if arm == 3 { IFACE_FAIL } else { IFACE_OK },
+            );
+            c.bus.write64(RET_FREEBLOCK, 0);
+            c.bus.write64(RET_MCSHUT, 0);
+            match arm {
+                0 => {
+                    c.bus.write32(GAME_GP + STATE_GP, 0);
                 }
-                fill(c, r, HASH_TABLE, 0x20 / 4);
-                fill(c, r, CIPHER_TABLE, 0x20 / 4);
-                let cipher = arm == 2 || ((arm == 3 || arm == 4 || arm == 5) && parity);
-                let heap = DATA + 0x25000;
-                c.bus.write32(STATE + DIR_BUFFER, BLOCK);
-                c.bus.write32(STATE + HEAP, heap);
-                c.bus.write32(STATE + RECORD_CAPACITY, 2 + seed % 4);
-                c.bus.write32(STATE + RECORDS, RECORDS_BUF);
-                c.bus.write32(STATE + CIPHER_KEY, KEY_DST);
-                c.bus.write32(STATE + CIPHER_KEY_LEN, 0x10 + seed % 0x20);
-                c.bus
-                    .write32(STATE + CIPHER_IFACE, if cipher { CIPHER_TABLE } else { 0 });
-                c.bus.write32(STATE + HASH_IFACE, HASH_TABLE);
-                c.bus.write32(
-                    CIPHER_TABLE + IFACE_STOP,
-                    if arm == 2 { IFACE_FAIL } else { IFACE_OK },
-                );
-                c.bus.write32(
-                    HASH_TABLE + IFACE_STOP,
-                    if arm == 3 { IFACE_FAIL } else { IFACE_OK },
-                );
-                c.bus.write64(RET_FREEBLOCK, 0);
-                c.bus.write64(RET_MCSHUT, 0);
-                match arm {
-                    0 => {
-                        c.bus.write32(GAME_GP + STATE_GP, 0);
-                    }
-                    1 => {
-                        let err = if parity {
-                            ((r.next_u32() as u64) << 32) | 4
-                        } else {
-                            0x8000_0004u32 as u64
-                        };
-                        c.bus.write64(RET_FREEBLOCK, err);
-                    }
-                    4 => {
-                        let err = if parity {
-                            ((r.next_u32() as u64) << 32) | 0
-                        } else {
-                            0xd
-                        };
-                        c.bus.write64(RET_MCSHUT, err);
-                    }
-                    _ => {}
+                1 => {
+                    let err = if parity {
+                        ((r.next_u32() as u64) << 32) | 4
+                    } else {
+                        0x8000_0004u32 as u64
+                    };
+                    c.bus.write64(RET_FREEBLOCK, err);
                 }
-                for lane in 0..4usize {
-                    c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                4 => {
+                    let err = if parity {
+                        ((r.next_u32() as u64) << 32) | 0
+                    } else {
+                        0xd
+                    };
+                    c.bus.write64(RET_MCSHUT, err);
                 }
-            },
-        );
+                _ => {}
+            }
+            for lane in 0..4usize {
+                c.g[A0 + lane][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            }
+        });
     }
 
     // --- Store lifecycle entry points. ---------------------------------------------------------
 
-    result_pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s15::f_003fc390__generated,
-        a_slogin_store_create
-    );
+    result_pair!(new_create, a_slogin_store_create);
 
     // Branches: StartCreate answer 0, mapped error, noncanonical high/low-zero, random; step and
     // operation words set to 1 in the state block; three incoming argument lanes forwarded whole.
     #[test]
     fn slogin_store_create_boundary() {
-        run(old_create, new_create, 0x003f_c390, 32, &|c, r, seed| {
+        run(new_create, 0x003f_c390, 32, &|c, r, seed| {
             prime_state(c, r);
             let v = match seed % 4 {
                 0 => 0,
@@ -2633,18 +2370,13 @@ mod tests {
         });
     }
 
-    result_pair!(
-        old_delete,
-        new_delete,
-        ssx3_ee::s15::f_003fc3c0__generated,
-        a_slogin_store_delete
-    );
+    result_pair!(new_delete, a_slogin_store_delete);
 
     // Branches: StartDelete answer 0, mapped error, noncanonical high/low-zero, random; step and
     // operation words set to 2 in the state block; three incoming argument lanes forwarded whole.
     #[test]
     fn slogin_store_delete_boundary() {
-        run(old_delete, new_delete, 0x003f_c3c0, 32, &|c, r, seed| {
+        run(new_delete, 0x003f_c3c0, 32, &|c, r, seed| {
             prime_state(c, r);
             let v = match seed % 4 {
                 0 => 0,
@@ -2660,19 +2392,14 @@ mod tests {
         });
     }
 
-    result_pair!(
-        old_open,
-        new_open,
-        ssx3_ee::s15::f_003fc4c8__generated,
-        a_slogin_store_open
-    );
+    result_pair!(new_open, a_slogin_store_open);
 
     // Branches: BeginOpen/StartOpen answer 0, mapped error, noncanonical high/low-zero, random;
     // the wrapper must pass the caller's first three lanes whole and set a3 = 4 (observed in the
     // StartOpen call log and the state operation word).
     #[test]
     fn slogin_store_open_boundary() {
-        run(old_open, new_open, 0x003f_c4c8, 32, &|c, r, seed| {
+        run(new_open, 0x003f_c4c8, 32, &|c, r, seed| {
             prime_state(c, r);
             let v = match seed % 4 {
                 0 => 0,
@@ -2694,7 +2421,6 @@ pub(crate) mod checksum_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::login_fakes::*;
-    use crate::ssx3_ee::s15;
 
     const MAP_HASH: u32 = SLOGIN_STORE_MAP_HASH_ERROR;
 
@@ -2753,7 +2479,6 @@ pub(crate) mod checksum_tests {
     fn slogin_store_hash_directory_boundary() {
         check(Row {
             entry: 0x003f_bbe0,
-            old: s15::f_003fbbe0__generated,
             table: TYPED,
             seeds: 45,
             fixture: hash_directory,
@@ -2822,7 +2547,6 @@ pub(crate) mod checksum_tests {
         for seed in 0..7 {
             let row = Row {
                 entry: 0x003f_bbe0,
-                old: s15::f_003fbbe0__generated,
                 table: TYPED,
                 seeds: 7,
                 fixture: failing,
@@ -2868,7 +2592,6 @@ pub(crate) mod checksum_tests {
         const FINAL: u32 = CHECKSUM_FINAL;
         check(Row {
             entry: 0x003f_bfe0,
-            old: s15::f_003fbfe0__generated,
             table: TYPED,
             seeds: 72,
             fixture: verify_record,

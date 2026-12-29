@@ -849,7 +849,6 @@ mod tests {
     const RIDER_HEADING: u32 = 0x4cc;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_13`).
@@ -940,7 +939,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32(CFG + $cfg);
                 answer(c, v);
@@ -949,7 +948,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1292,11 +1291,6 @@ mod tests {
 
     // --- CrowdAudio_InstanceSetSourceParam boundary. -------------------------------------------
 
-    fn old_set_source_param(c: &mut Cpu) {
-        c.release_object(INST);
-        ssx3_ee::s08::f_002a5cd8__generated(c);
-    }
-
     // Branches: negative 64-bit source (directly negative and high-word negative with a zero low
     // word: both return without any store), non-negative source (low word 0..8) with active or
     // inactive source slot; full 64-bit value stored low word; source 15, whose words are the
@@ -1304,7 +1298,6 @@ mod tests {
     #[test]
     fn crowd_audio_instance_set_source_param_boundary() {
         fakes::boundary_mapped(
-            old_set_source_param,
             a_crowd_audio_instance_set_source_param,
             120,
             &|c, seed| {
@@ -1341,39 +1334,28 @@ mod tests {
     // dt; voice owner 0, fixture pointer or noncanonical; the callee is a fake.
     #[test]
     fn crowd_audio_pitch_bend_callback_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a77a8__generated,
-            a_crowd_audio_pitch_bend_callback,
-            120,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x2a77a8, 0);
-                c.pc = 0x002a_77a8;
-                arm(c);
-                fill(c, &mut r, VOICE, 0x90 / 4);
-                let owner = match seed % 4 {
-                    0 => 0,
-                    1 => DATA + 0x20200,
-                    2 => 0x8000_0000 | r.next_u32(),
-                    _ => r.next_u32(),
-                };
-                put32(c, VOICE + VOICE_OWNER, owner);
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(VOICE);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(a_crowd_audio_pitch_bend_callback, 120, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x2a77a8, 0);
+            c.pc = 0x002a_77a8;
+            arm(c);
+            fill(c, &mut r, VOICE, 0x90 / 4);
+            let owner = match seed % 4 {
+                0 => 0,
+                1 => DATA + 0x20200,
+                2 => 0x8000_0000 | r.next_u32(),
+                _ => r.next_u32(),
+            };
+            put32(c, VOICE + VOICE_OWNER, owner);
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(VOICE);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- SSXAudioSystem_IsCloserToSecondView boundary. -----------------------------------------
-
-    fn old_is_closer(c: &mut Cpu) {
-        ssx3_ee::s07::f_00288940__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
 
     fn new_is_closer(c: &mut Cpu) {
         a_ssx_audio_is_closer_to_second_view(c);
@@ -1386,7 +1368,7 @@ mod tests {
     // view); the result is stored in RES for comparison as well.
     #[test]
     fn ssx_audio_is_closer_to_second_view_boundary() {
-        fakes::boundary(old_is_closer, new_is_closer, 160, &|c, seed| {
+        fakes::boundary(new_is_closer, 160, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x288940, 0);
             c.pc = 0x0028_8940;
             arm(c);
@@ -1437,47 +1419,42 @@ mod tests {
     // play (fakes).
     #[test]
     fn ssx_audio_system_start_ambience_loop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002910e0__generated,
-            a_ssx_audio_system_start_ambience_loop,
-            120,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x2910e0, 0);
-                c.pc = 0x0029_10e0;
-                arm(c);
-                put32(c, SYS + AUDIO_MONITOR, MON);
-                put32(c, SYS + AUDIO_PUSH_BANK, PUSH_BANK);
-                put32(c, SYS + AUDIO_PUSH_SAMPLE, PUSH_SAMPLE);
-                put32(c, SYS + AUDIO_SND_ROOT, ROOT);
-                put32(c, SYS + AMBIENCE_LOOP_GAIN, r.next_u32());
-                put32(
-                    c,
-                    SYS + AMBIENCE_LOOP_STARTED,
-                    if seed % 4 == 0 {
-                        1 + r.next_u32() % 3
-                    } else {
-                        0
-                    },
-                );
-                let root_mon = if seed % 2 == 0 { MON } else { MON2 };
-                put32(c, ROOT, root_mon);
-                fill(c, &mut r, MON, 0x280 / 4);
-                fill(c, &mut r, MON2, 0x280 / 4);
-                fill(c, &mut r, PUSH_BANK, 0x100 / 4);
-                fill(c, &mut r, PUSH_SAMPLE, 0x100 / 4);
-                setup_monitor(c, &mut r, MON, TABLES, (seed / 2) % 3);
-                setup_monitor(c, &mut r, MON2, TABLES + 0x2000, (seed / 3) % 3);
-                let key = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.bus.write64(AMBIENCE_LOOP_KEY, key);
-                c.g[A0][0] = sx(SYS);
-                // The three virtual-base words, adopted (stale blocks) on about half the seeds.
-                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    for at in [SYS + AUDIO_MONITOR, SYS + AUDIO_SND_ROOT, ROOT] {
-                        crate::difftest::adopt_stale::<VbPtr>(c, at);
-                    }
+        fakes::boundary(a_ssx_audio_system_start_ambience_loop, 120, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x2910e0, 0);
+            c.pc = 0x0029_10e0;
+            arm(c);
+            put32(c, SYS + AUDIO_MONITOR, MON);
+            put32(c, SYS + AUDIO_PUSH_BANK, PUSH_BANK);
+            put32(c, SYS + AUDIO_PUSH_SAMPLE, PUSH_SAMPLE);
+            put32(c, SYS + AUDIO_SND_ROOT, ROOT);
+            put32(c, SYS + AMBIENCE_LOOP_GAIN, r.next_u32());
+            put32(
+                c,
+                SYS + AMBIENCE_LOOP_STARTED,
+                if seed % 4 == 0 {
+                    1 + r.next_u32() % 3
+                } else {
+                    0
+                },
+            );
+            let root_mon = if seed % 2 == 0 { MON } else { MON2 };
+            put32(c, ROOT, root_mon);
+            fill(c, &mut r, MON, 0x280 / 4);
+            fill(c, &mut r, MON2, 0x280 / 4);
+            fill(c, &mut r, PUSH_BANK, 0x100 / 4);
+            fill(c, &mut r, PUSH_SAMPLE, 0x100 / 4);
+            setup_monitor(c, &mut r, MON, TABLES, (seed / 2) % 3);
+            setup_monitor(c, &mut r, MON2, TABLES + 0x2000, (seed / 3) % 3);
+            let key = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.bus.write64(AMBIENCE_LOOP_KEY, key);
+            c.g[A0][0] = sx(SYS);
+            // The three virtual-base words, adopted (stale blocks) on about half the seeds.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                for at in [SYS + AUDIO_MONITOR, SYS + AUDIO_SND_ROOT, ROOT] {
+                    crate::difftest::adopt_stale::<VbPtr>(c, at);
                 }
-            },
-        );
+            }
+        });
     }
 
     // --- SSXAudioSystem_SpeechWipeoutRecover boundary. -----------------------------------------
@@ -1498,94 +1475,89 @@ mod tests {
     fn ssx_audio_speech_wipeout_recover_boundary() {
         const RETURN_0: u32 = 0x0014_06c0;
         const GET_SELF: u32 = 0x0014_0ce0;
-        fakes::boundary(
-            ssx3_ee::s08::f_002a02d8__generated,
-            a_ssx_audio_speech_wipeout_recover,
-            240,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x2a02d8, 0);
-                c.pc = 0x002a_02d8;
-                arm(c);
-                fill(c, &mut r, SYS, 0x80 / 4);
-                fill(c, &mut r, RIDER, 0x8a0 / 4);
-                fill(c, &mut r, VT, 0x60 / 4);
-                put32(c, GAME_GP + GP_SPEECH_POST_HOOK, HOOK_PTR);
-                put32(c, GAME_GP + GP_LISTENER_RADIUS, r.next_u32());
-                let group = seed % 12;
-                let progress = match group {
-                    2 => 1.0f32,
-                    3 => 0.0,
-                    _ => -1.0 - (r.next_u32() % 100) as f32,
-                };
-                put32(c, RIDER + RIDER_PROGRESS, progress.to_bits());
-                let pick = seed / 12;
-                // AI / local check.
-                let ai_mode = pick % 4;
-                let target = match ai_mode {
-                    0 | 1 => RETURN_0,
-                    _ => GET_SELF,
-                };
-                vtable_slot(c, VT, VT_IS_AI, ((pick / 4) % 2) as i16 * 8 - 4, target);
-                put32(c, RIDER + RIDER_LOCAL, (ai_mode % 2) as u32);
-                put32(c, RIDER + RIDER_SCRIPT_OBJ, VT);
-                // Position slot.
-                let pos_target = if pick % 2 == 0 { RETURN_0 } else { GET_SELF };
-                vtable_slot(
-                    c,
-                    VT,
-                    VT_POSITION,
-                    ((pick / 4) % 3) as i16 * 4 - 4,
-                    pos_target,
-                );
-                // Configuration words.
-                put32(c, CFG + CFG_VOL_ON, if group == 0 { 0 } else { 1 });
-                put32(c, CFG + CFG_REPLAY, if group == 1 { 1 } else { 0 });
-                put32(
-                    c,
-                    CFG + CFG_FIND_RIDER,
-                    if (pick / 4) % 4 == 0 { 0 } else { RIDER },
-                );
-                put32(
-                    c,
-                    CFG + CFG_INSTANCE_READY,
-                    if pick % 7 == 0 { 0 } else { 1 },
-                );
-                put32(c, CFG + CFG_SPEECH_MASK, r.next_u32());
-                let (g5, mode4) = match pick % 6 {
-                    0 | 1 => (1, 0),
-                    2 | 3 => (0, 1),
-                    _ => (0, 0),
-                };
-                put32(c, CFG + CFG_GROUP5, g5);
-                put32(c, CFG + CFG_MODE4, mode4);
-                put32(
-                    c,
-                    CFG + CFG_VIEW_RESULT,
-                    if pick % 9 == 5 {
-                        0xffff_ffff
-                    } else if pick % 9 == 6 {
-                        0x8000_0000
-                    } else {
-                        r.next_u32() % 8
-                    },
-                );
-                put32(c, CFG + CFG_BE_LIB, DATA + 0x24000);
-                put32(c, CFG + CFG_IFACE, DATA + 0x24100);
-                put32(c, CFG + CFG_TRACK_PTR, TRACK);
-                put32(c, TRACK, r.next_u32() % 22);
-                let cat = [1u32, 2, 0, 3][((pick / 2) % 4) as usize];
-                put32(c, CFG + CFG_CATEGORY, cat);
-                put32(c, CFG + CFG_CTX_ACCEPT, (pick % 2) as u32);
-                put32(c, CFG + CFG_CHARACTER, r.next_u32() % 16);
-                put32(c, CFG + CFG_CTX_CALLS, 0);
-                fill(c, &mut r, CTX_JOURNAL, 0x200 / 4);
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(RIDER);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.g[GP][0] = GAME_GP as u64;
-            },
-        );
+        fakes::boundary(a_ssx_audio_speech_wipeout_recover, 240, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x2a02d8, 0);
+            c.pc = 0x002a_02d8;
+            arm(c);
+            fill(c, &mut r, SYS, 0x80 / 4);
+            fill(c, &mut r, RIDER, 0x8a0 / 4);
+            fill(c, &mut r, VT, 0x60 / 4);
+            put32(c, GAME_GP + GP_SPEECH_POST_HOOK, HOOK_PTR);
+            put32(c, GAME_GP + GP_LISTENER_RADIUS, r.next_u32());
+            let group = seed % 12;
+            let progress = match group {
+                2 => 1.0f32,
+                3 => 0.0,
+                _ => -1.0 - (r.next_u32() % 100) as f32,
+            };
+            put32(c, RIDER + RIDER_PROGRESS, progress.to_bits());
+            let pick = seed / 12;
+            // AI / local check.
+            let ai_mode = pick % 4;
+            let target = match ai_mode {
+                0 | 1 => RETURN_0,
+                _ => GET_SELF,
+            };
+            vtable_slot(c, VT, VT_IS_AI, ((pick / 4) % 2) as i16 * 8 - 4, target);
+            put32(c, RIDER + RIDER_LOCAL, (ai_mode % 2) as u32);
+            put32(c, RIDER + RIDER_SCRIPT_OBJ, VT);
+            // Position slot.
+            let pos_target = if pick % 2 == 0 { RETURN_0 } else { GET_SELF };
+            vtable_slot(
+                c,
+                VT,
+                VT_POSITION,
+                ((pick / 4) % 3) as i16 * 4 - 4,
+                pos_target,
+            );
+            // Configuration words.
+            put32(c, CFG + CFG_VOL_ON, if group == 0 { 0 } else { 1 });
+            put32(c, CFG + CFG_REPLAY, if group == 1 { 1 } else { 0 });
+            put32(
+                c,
+                CFG + CFG_FIND_RIDER,
+                if (pick / 4) % 4 == 0 { 0 } else { RIDER },
+            );
+            put32(
+                c,
+                CFG + CFG_INSTANCE_READY,
+                if pick % 7 == 0 { 0 } else { 1 },
+            );
+            put32(c, CFG + CFG_SPEECH_MASK, r.next_u32());
+            let (g5, mode4) = match pick % 6 {
+                0 | 1 => (1, 0),
+                2 | 3 => (0, 1),
+                _ => (0, 0),
+            };
+            put32(c, CFG + CFG_GROUP5, g5);
+            put32(c, CFG + CFG_MODE4, mode4);
+            put32(
+                c,
+                CFG + CFG_VIEW_RESULT,
+                if pick % 9 == 5 {
+                    0xffff_ffff
+                } else if pick % 9 == 6 {
+                    0x8000_0000
+                } else {
+                    r.next_u32() % 8
+                },
+            );
+            put32(c, CFG + CFG_BE_LIB, DATA + 0x24000);
+            put32(c, CFG + CFG_IFACE, DATA + 0x24100);
+            put32(c, CFG + CFG_TRACK_PTR, TRACK);
+            put32(c, TRACK, r.next_u32() % 22);
+            let cat = [1u32, 2, 0, 3][((pick / 2) % 4) as usize];
+            put32(c, CFG + CFG_CATEGORY, cat);
+            put32(c, CFG + CFG_CTX_ACCEPT, (pick % 2) as u32);
+            put32(c, CFG + CFG_CHARACTER, r.next_u32() % 16);
+            put32(c, CFG + CFG_CTX_CALLS, 0);
+            fill(c, &mut r, CTX_JOURNAL, 0x200 / 4);
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = sx(RIDER);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.g[GP][0] = GAME_GP as u64;
+        });
     }
 
     // --- SSXAudioSystem_RiderSay207D boundary. -------------------------------------------------
@@ -1633,7 +1605,6 @@ mod tests {
         const GET_SELF: u32 = 0x0014_0ce0;
         const POST_HOOK: u32 = 0x002b_49e0;
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a0560__generated,
             a_ssx_audio_system_rider_say_207d,
             480,
             &|c, seed| {

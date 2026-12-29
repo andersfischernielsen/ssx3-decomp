@@ -649,11 +649,7 @@ mod tests {
     /// `SND_GetConfig(out)`: delivers the record at `SRC`.
     fn fake_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_config),
-                ssx3_ee::s13::f_003b4dd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_config));
         }
         let out = c.g[A0][0] as u32;
         log(c, GET_CONFIG, [norm(out), 0, 0]);
@@ -668,11 +664,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: keeps a copy of the record at `SINK`.
     fn fake_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_config),
-                ssx3_ee::s13::f_003b4fc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_config));
         }
         let cfg = c.g[A0][0] as u32;
         log(c, SET_CONFIG, [norm(cfg), 0, 0]);
@@ -687,11 +679,7 @@ mod tests {
     /// `SND_Init(heap, size, this)`: logs its arguments.
     fn fake_snd_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_snd_init),
-                ssx3_ee::s13::f_003b5158__generated,
-            );
+            return fall_back(c, prev_cell(fake_snd_init));
         }
         let a = [c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32];
         log(c, SND_INIT, a);
@@ -702,13 +690,13 @@ mod tests {
     /// Hook the fakes into their override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 3] = [
-            (0x003b_4dd8, fake_get_config),
-            (0x003b_4fc0, fake_set_config),
-            (0x003b_5158, fake_snd_init),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
+            (0x003b_4dd8, fake_get_config, prev_cell(fake_get_config)),
+            (0x003b_4fc0, fake_set_config, prev_cell(fake_set_config)),
+            (0x003b_5158, fake_snd_init, prev_cell(fake_snd_init)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(LOG_N, 0);
@@ -729,15 +717,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// armed and a random options record, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -756,8 +737,8 @@ mod tests {
     // --- One-field setters. -----------------------------------------------------------------------
 
     /// A random value (a byte setter stores the low byte only) over a random record.
-    fn setter(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
-        run(old, typed, entry, SEEDS, &|c, r| {
+    fn setter(typed: fn(&mut Cpu), entry: u32) {
+        run(typed, entry, SEEDS, &|c, r| {
             let v = pick_rnd(r, &[0, 1, 0xff, 0x100, 0x7fff_ffff, 0xffff_ffff]);
             args(c, &[v]);
         });
@@ -765,60 +746,52 @@ mod tests {
 
     #[test]
     fn set_config_3c_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c53a0__generated);
         store_v0!(t, a_set_config_3c);
-        setter(o, t, 0x003c_53a0);
+        setter(t, 0x003c_53a0);
     }
 
     #[test]
     fn set_config_24_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c53d8__generated);
         store_v0!(t, a_set_config_24);
-        setter(o, t, 0x003c_53d8);
+        setter(t, 0x003c_53d8);
     }
 
     #[test]
     fn set_config_3f_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5ac0__generated);
         store_v0!(t, a_set_config_3f);
-        setter(o, t, 0x003c_5ac0);
+        setter(t, 0x003c_5ac0);
     }
 
     #[test]
     fn set_config_6c_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5af8__generated);
         store_v0!(t, a_set_config_6c);
-        setter(o, t, 0x003c_5af8);
+        setter(t, 0x003c_5af8);
     }
 
     #[test]
     fn set_config_42_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5b80__generated);
         store_v0!(t, a_set_config_42);
-        setter(o, t, 0x003c_5b80);
+        setter(t, 0x003c_5b80);
     }
 
     #[test]
     fn set_config_43_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5bb8__generated);
         store_v0!(t, a_set_config_43);
-        setter(o, t, 0x003c_5bb8);
+        setter(t, 0x003c_5bb8);
     }
 
     #[test]
     fn set_config_c8_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5bf8__generated);
         store_v0!(t, a_set_config_c8);
-        setter(o, t, 0x003c_5bf8);
+        setter(t, 0x003c_5bf8);
     }
 
     /// Percentages: ordinary, negative, huge (the conversion saturates), zero, the 0.01 steps;
     /// only the low byte of the converted value is stored.
     #[test]
     fn set_config_percent_4a_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5b30__generated);
         store_v0!(t, a_set_config_percent_4a);
-        run(o, t, 0x003c_5b30, SEEDS, &|c, r| {
+        run(t, 0x003c_5b30, SEEDS, &|c, r| {
             c.f[12] = rf(r);
         });
     }
@@ -829,9 +802,8 @@ mod tests {
     /// (the division saturates) and arbitrary bits.
     #[test]
     fn set_service_rate_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5410__generated);
         store_v0!(t, a_set_service_rate);
-        run(o, t, 0x003c_5410, 500, &|c, r| {
+        run(t, 0x003c_5410, 500, &|c, r| {
             c.f[12] = rf(r);
         });
     }
@@ -840,9 +812,8 @@ mod tests {
     /// period.
     #[test]
     fn get_service_rate_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5468__generated);
         store_v0!(t, a_get_service_rate);
-        run(o, t, 0x003c_5468, 500, &|c, r| {
+        run(t, 0x003c_5468, 500, &|c, r| {
             let v = rf(r);
             put32(c, SRC + O_SERVICE, v);
             args(c, &[OUT]);
@@ -854,9 +825,8 @@ mod tests {
     /// Modes 0 to 10, above and below zero; mode 1 with the byte at +5 below and above 2.
     #[test]
     fn is_output_mode_supported_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c54c0__generated);
         store_v0!(t, a_is_output_mode_supported);
-        run(o, t, 0x003c_54c0, 500, &|c, r| {
+        run(t, 0x003c_54c0, 500, &|c, r| {
             put8(c, SRC + 5, pick(r, &[0, 1, 2, 3, 0xff]));
             let mode = pick_rnd(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xffff_ffff]);
             args(c, &[mode, OUT]);
@@ -867,9 +837,8 @@ mod tests {
     /// is stored or not), mode 1 on both sides of the byte at +5.
     #[test]
     fn set_output_mode_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5600__generated);
         store_v0!(t, a_set_output_mode);
-        run(o, t, 0x003c_5600, 500, &|c, r| {
+        run(t, 0x003c_5600, 500, &|c, r| {
             put8(c, SRC + 5, pick(r, &[0, 1, 2, 3, 0xff]));
             put32(c, OUTPUT_MODE, r.next_u32());
             let mode = pick_rnd(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0xffff_ffff]);
@@ -882,9 +851,8 @@ mod tests {
     /// random (the arguments of `SND_Init`); a random first argument.
     #[test]
     fn init_with_output_mode_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5c30__generated);
         store_v0!(t, a_init_with_output_mode);
-        run(o, t, 0x003c_5c30, 900, &|c, r| {
+        run(t, 0x003c_5c30, 900, &|c, r| {
             let mode = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8, 9, 0x8000_0000]);
             put32(c, OUTPUT_MODE, mode);
             put8(c, SRC + O_VOICES_IOP_CPU, pick(r, &[0, 0, 1, 7]));
@@ -905,9 +873,8 @@ mod tests {
     /// at and above the 0xffff cap, negative.
     #[test]
     fn set_sample_rate_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5710__generated);
         store_v0!(t, a_set_sample_rate);
-        run(o, t, 0x003c_5710, 500, &|c, r| {
+        run(t, 0x003c_5710, 500, &|c, r| {
             let mode = pick_rnd(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
             let rate = pick_rnd(
                 r,
@@ -929,9 +896,8 @@ mod tests {
     /// Indices 0, 1 and others; `*out` is cleared first.
     #[test]
     fn get_sample_rate_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5788__generated);
         store_v0!(t, a_get_sample_rate);
-        run(o, t, 0x003c_5788, 400, &|c, r| {
+        run(t, 0x003c_5788, 400, &|c, r| {
             let index = pick_rnd(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
             args(c, &[index, OUT]);
         });
@@ -942,9 +908,8 @@ mod tests {
     /// Indices 0 to 3, negative and large; `*out` is cleared first.
     #[test]
     fn get_config_core_byte_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c57f0__generated);
         store_v0!(t, a_get_config_core_byte);
-        run(o, t, 0x003c_57f0, 500, &|c, r| {
+        run(t, 0x003c_57f0, 500, &|c, r| {
             let index = pick_rnd(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
             args(c, &[index, OUT]);
         });
@@ -953,9 +918,8 @@ mod tests {
     /// Indices 0 to 3, negative and large (-5 without applying), random values (a byte).
     #[test]
     fn set_config_core_param_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5880__generated);
         store_v0!(t, a_set_config_core_param);
-        run(o, t, 0x003c_5880, 500, &|c, r| {
+        run(t, 0x003c_5880, 500, &|c, r| {
             let index = pick_rnd(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
             let value = pick_rnd(r, &[0, 1, 0xff, 0x100]);
             args(c, &[index, value]);
@@ -965,9 +929,8 @@ mod tests {
     /// Indices 0 to 3, negative and large; `*out` is left alone on the error path.
     #[test]
     fn get_config_core_param_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5908__generated);
         store_v0!(t, a_get_config_core_param);
-        run(o, t, 0x003c_5908, 500, &|c, r| {
+        run(t, 0x003c_5908, 500, &|c, r| {
             let index = pick_rnd(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0000]);
             args(c, &[index, OUT]);
         });
@@ -978,9 +941,8 @@ mod tests {
     /// Indices 0, 1 and others; percentages as for the percent setter.
     #[test]
     fn set_config_percent_pair_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5998__generated);
         store_v0!(t, a_set_config_percent_pair);
-        run(o, t, 0x003c_5998, 500, &|c, r| {
+        run(t, 0x003c_5998, 500, &|c, r| {
             let index = pick_rnd(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
             c.f[12] = rf(r);
             args(c, &[index]);
@@ -990,9 +952,8 @@ mod tests {
     /// Indices 0, 1 and others; the byte takes every value (0 to 255 through random words).
     #[test]
     fn get_config_percent_pair_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003c5a28__generated);
         store_v0!(t, a_get_config_percent_pair);
-        run(o, t, 0x003c_5a28, 500, &|c, r| {
+        run(t, 0x003c_5a28, 500, &|c, r| {
             let index = pick_rnd(r, &[0, 0, 1, 1, 2, 0xffff_ffff]);
             args(c, &[index, OUT]);
         });

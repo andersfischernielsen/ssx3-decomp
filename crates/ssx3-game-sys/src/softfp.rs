@@ -2447,7 +2447,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{Map, MapFn, boundary_mapped};
     use crate::difftest::{DATA, Rng, scramble};
-    use ssx3_ee::s15 as g;
     use ssx3_ee_rt::cpu::sx;
 
     /// Where the wrappers store the observed result.
@@ -2482,11 +2481,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $adapter:path, $kind:expr) => {
-            fn $old(c: &mut Cpu) {
-                $gen(c);
-                observe(c, $kind);
-            }
+        ($new:ident, $adapter:path, $kind:expr) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c, $kind);
@@ -2607,15 +2602,8 @@ mod tests {
     }
 
     /// Run one pair over `SEEDS` seeds with `setup(c, rng, seed)` after `base`.
-    fn run(
-        old: fn(&mut Cpu),
-        new: fn(&mut Cpu),
-        entry: u32,
-        map: MapFn,
-        setup: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(new: fn(&mut Cpu), entry: u32, map: MapFn, setup: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         boundary_mapped(
-            old,
             new,
             SEEDS,
             &|c, seed| {
@@ -2674,36 +2662,36 @@ mod tests {
 
     // ---------------------------------------------------------------- 64-bit division
 
-    pair!(o_udiv, n_udiv, g::f_00411538__generated, udivdi3_a, V64);
+    pair!(n_udiv, udivdi3_a, V64);
     #[test]
     fn udivdi3_matches() {
-        run(o_udiv, n_udiv, 0x0041_1538, keep, &two_ints);
+        run(n_udiv, 0x0041_1538, keep, &two_ints);
     }
 
-    pair!(o_umod, n_umod, g::f_0042dad8__generated, umoddi3_a, V64);
+    pair!(n_umod, umoddi3_a, V64);
     #[test]
     fn umoddi3_matches() {
-        run(o_umod, n_umod, 0x0042_dad8, keep, &two_ints);
+        run(n_umod, 0x0042_dad8, keep, &two_ints);
     }
 
-    pair!(o_div, n_div, g::f_0040fcb0__generated, divdi3_a, V64);
+    pair!(n_div, divdi3_a, V64);
     #[test]
     fn divdi3_matches() {
-        run(o_div, n_div, 0x0040_fcb0, keep, &two_ints);
+        run(n_div, 0x0040_fcb0, keep, &two_ints);
     }
 
-    pair!(o_mod, n_mod, g::f_0042d470__generated, moddi3_a, V64);
+    pair!(n_mod, moddi3_a, V64);
     #[test]
     fn moddi3_matches() {
-        run(o_mod, n_mod, 0x0042_d470, keep, &two_ints);
+        run(n_mod, 0x0042_d470, keep, &two_ints);
     }
 
     // ---------------------------------------------------------------- dtoa bit helpers
 
-    pair!(o_hi0, n_hi0, g::f_00420830__generated, hi0bits_a, V32);
+    pair!(n_hi0, hi0bits_a, V32);
     #[test]
     fn hi0bits_matches() {
-        run(o_hi0, n_hi0, 0x0042_0830, keep, &|c, r, _| {
+        run(n_hi0, 0x0042_0830, keep, &|c, r, _| {
             let x = match r.next_u32() % 6 {
                 0 => 0,
                 1 => 1u32 << (r.next_u32() % 32),
@@ -2714,10 +2702,10 @@ mod tests {
         });
     }
 
-    pair!(o_lo0, n_lo0, g::f_004208b8__generated, lo0bits_a, V32);
+    pair!(n_lo0, lo0bits_a, V32);
     #[test]
     fn lo0bits_matches() {
-        run(o_lo0, n_lo0, 0x0042_08b8, keep, &|c, r, _| {
+        run(n_lo0, 0x0042_08b8, keep, &|c, r, _| {
             let x = match r.next_u32() % 7 {
                 0 => 0,
                 1 => 1u32 << (r.next_u32() % 32),
@@ -2732,16 +2720,10 @@ mod tests {
 
     // ---------------------------------------------------------------- unpack / pack
 
-    pair!(
-        o_unpack,
-        n_unpack,
-        g::f_00411c38__generated,
-        unpack_d_a,
-        NONE
-    );
+    pair!(n_unpack, unpack_d_a, NONE);
     #[test]
     fn unpack_d_matches() {
-        run(o_unpack, n_unpack, 0x0041_1c38, keep, &|c, r, _| {
+        run(n_unpack, 0x0041_1c38, keep, &|c, r, _| {
             let v = edge_f64(r);
             c.bus.write64(SRC, v);
             for i in 0..12 {
@@ -2753,10 +2735,10 @@ mod tests {
         });
     }
 
-    pair!(o_pack, n_pack, g::f_00411b08__generated, pack_d_a, V64);
+    pair!(n_pack, pack_d_a, V64);
     #[test]
     fn pack_d_matches() {
-        run(o_pack, n_pack, 0x0041_1b08, keep, &|c, r, seed| {
+        run(n_pack, 0x0041_1b08, keep, &|c, r, seed| {
             let class = match r.next_u32() % 9 {
                 0 => 0u32,
                 1 => 1,
@@ -2806,30 +2788,24 @@ mod tests {
 
     // ---------------------------------------------------------------- double arithmetic
 
-    pair!(o_cmpdf2, n_cmpdf2, g::f_00412500__generated, cmpdf2_a, V32);
+    pair!(n_cmpdf2, cmpdf2_a, V32);
     #[test]
     fn cmpdf2_matches() {
-        run(o_cmpdf2, n_cmpdf2, 0x0041_2500, inner, &two_doubles);
+        run(n_cmpdf2, 0x0041_2500, inner, &two_doubles);
     }
 
-    pair!(o_negdf2, n_negdf2, g::f_00412740__generated, negdf2_a, V64);
+    pair!(n_negdf2, negdf2_a, V64);
     #[test]
     fn negdf2_matches() {
-        run(o_negdf2, n_negdf2, 0x0041_2740, inner, &|c, r, _| {
+        run(n_negdf2, 0x0041_2740, inner, &|c, r, _| {
             c.g[A0][0] = edge_f64(r);
         });
     }
 
-    pair!(
-        o_make_dp,
-        n_make_dp,
-        g::f_00412778__generated,
-        make_dp_a,
-        V64
-    );
+    pair!(n_make_dp, make_dp_a, V64);
     #[test]
     fn make_dp_matches() {
-        run(o_make_dp, n_make_dp, 0x0041_2778, inner, &|c, r, seed| {
+        run(n_make_dp, 0x0041_2778, inner, &|c, r, seed| {
             c.g[A0][0] = (seed % 6) as u64;
             c.g[A1][0] = r.next_u32() as u64 & 1;
             c.g[A2][0] = sx((r.next_u32() % 2200).wrapping_sub(1100));
@@ -2843,10 +2819,10 @@ mod tests {
         });
     }
 
-    pair!(o_trunc, n_trunc, g::f_004127a8__generated, truncdfsf2_a, F0);
+    pair!(n_trunc, truncdfsf2_a, F0);
     #[test]
     fn truncdfsf2_matches() {
-        run(o_trunc, n_trunc, 0x0041_27a8, inner, &|c, r, seed| {
+        run(n_trunc, 0x0041_27a8, inner, &|c, r, seed| {
             let v = if seed % 3 == 0 {
                 // doubles that are floats, and their neighbours
                 let f = edge_f32(r);
@@ -2859,10 +2835,10 @@ mod tests {
         });
     }
 
-    pair!(o_mul, n_mul, g::f_00411fd8__generated, muldf3_a, V64);
+    pair!(n_mul, muldf3_a, V64);
     #[test]
     fn muldf3_matches() {
-        run(o_mul, n_mul, 0x0041_1fd8, inner, &|c, r, seed| {
+        run(n_mul, 0x0041_1fd8, inner, &|c, r, seed| {
             // `__thenan_df` is read from guest memory by the infinity-times-zero path.
             c.bus.write32(0x0052_adc0, 1);
             c.bus.write32(0x0052_adc4, 0);
@@ -2881,30 +2857,24 @@ mod tests {
 
     // ---------------------------------------------------------------- float conversions
 
-    pair!(o_cmpsf2, n_cmpsf2, g::f_00413860__generated, cmpsf2_a, V32);
+    pair!(n_cmpsf2, cmpsf2_a, V32);
     #[test]
     fn cmpsf2_matches() {
-        run(o_cmpsf2, n_cmpsf2, 0x0041_3860, inner, &two_floats);
+        run(n_cmpsf2, 0x0041_3860, inner, &two_floats);
     }
 
-    pair!(o_negsf2, n_negsf2, g::f_00413a90__generated, negsf2_a, F0);
+    pair!(n_negsf2, negsf2_a, F0);
     #[test]
     fn negsf2_matches() {
-        run(o_negsf2, n_negsf2, 0x0041_3a90, inner, &|c, r, _| {
+        run(n_negsf2, 0x0041_3a90, inner, &|c, r, _| {
             c.f[12] = edge_f32(r);
         });
     }
 
-    pair!(
-        o_make_fp,
-        n_make_fp,
-        g::f_00413ac8__generated,
-        make_fp_a,
-        F0
-    );
+    pair!(n_make_fp, make_fp_a, F0);
     #[test]
     fn make_fp_matches() {
-        run(o_make_fp, n_make_fp, 0x0041_3ac8, inner, &|c, r, seed| {
+        run(n_make_fp, 0x0041_3ac8, inner, &|c, r, seed| {
             c.g[A0][0] = (seed % 6) as u64;
             c.g[A1][0] = r.next_u32() as u64 & 1;
             c.g[A2][0] = sx((r.next_u32() % 330).wrapping_sub(165));
@@ -2919,56 +2889,38 @@ mod tests {
         });
     }
 
-    pair!(
-        o_extend,
-        n_extend,
-        g::f_00413af8__generated,
-        extendsfdf2_a,
-        V64
-    );
+    pair!(n_extend, extendsfdf2_a, V64);
     #[test]
     fn extendsfdf2_matches() {
-        run(o_extend, n_extend, 0x0041_3af8, inner, &|c, r, _| {
+        run(n_extend, 0x0041_3af8, inner, &|c, r, _| {
             c.f[12] = edge_f32(r);
         });
     }
 
     // ---------------------------------------------------------------- double to 64-bit integer
 
-    pair!(
-        o_fixdfdi,
-        n_fixdfdi,
-        g::f_0042d320__generated,
-        fixdfdi_a,
-        V64
-    );
+    pair!(n_fixdfdi, fixdfdi_a, V64);
     #[test]
     fn fixdfdi_matches() {
-        run(o_fixdfdi, n_fixdfdi, 0x0042_d320, keep, &|c, r, _| {
+        run(n_fixdfdi, 0x0042_d320, keep, &|c, r, _| {
             c.g[A0][0] = edge_f64(r);
         });
     }
 
-    pair!(
-        o_fixunsdfdi,
-        n_fixunsdfdi,
-        g::f_0042d380__generated,
-        fixunsdfdi_a,
-        V64
-    );
+    pair!(n_fixunsdfdi, fixunsdfdi_a, V64);
     #[test]
     fn fixunsdfdi_matches() {
-        run(o_fixunsdfdi, n_fixunsdfdi, 0x0042_d380, keep, &|c, r, _| {
+        run(n_fixunsdfdi, 0x0042_d380, keep, &|c, r, _| {
             c.g[A0][0] = edge_f64(r);
         });
     }
 
     // ---------------------------------------------------------------- log
 
-    pair!(o_log, n_log, g::f_0041f3a8__generated, ieee754_log_2_a, V64);
+    pair!(n_log, ieee754_log_2_a, V64);
     #[test]
     fn ieee754_log_2_matches() {
-        run(o_log, n_log, 0x0041_f3a8, keep, &|c, r, seed| {
+        run(n_log, 0x0041_f3a8, keep, &|c, r, seed| {
             // -inf comes from the .lit pool word the body reads.
             c.bus.write64(LOG_NEG_INF, 0xfff0_0000_0000_0000);
             let frac = r64(r) & (u64::MAX >> 12);
@@ -3123,19 +3075,13 @@ mod tests {
 
     // ---------------------------------------------------------------- fpcmp_parts_d
 
-    pair!(
-        o_fpcmp_d,
-        n_fpcmp_d,
-        g::f_004123e8__generated,
-        fpcmp_parts_d_a,
-        V32
-    );
+    pair!(n_fpcmp_d, fpcmp_parts_d_a, V32);
     // Reaches: NaN either side, infinity pairs (same and opposite signs), infinity against a
     // number or zero, zero against zero and a number, numbers by sign, exponent, fraction (a
     // fraction one apart, equal numbers), and classes outside 0..4.
     #[test]
     fn fpcmp_parts_d_matches() {
-        run(o_fpcmp_d, n_fpcmp_d, 0x0041_23e8, keep, &|c, r, seed| {
+        run(n_fpcmp_d, 0x0041_23e8, keep, &|c, r, seed| {
             let a = fp_parts(r, true);
             let b = match seed % 6 {
                 0 => a,
@@ -3157,84 +3103,48 @@ mod tests {
 
     // ---------------------------------------------------------------- double conversions
 
-    pair!(
-        o_floatsidf,
-        n_floatsidf,
-        g::f_00412550__generated,
-        floatsidf_a,
-        V64
-    );
+    pair!(n_floatsidf, floatsidf_a, V64);
     // Reaches: zero, INT_MIN, positive and negative values of every bit length.
     #[test]
     fn floatsidf_matches() {
-        run(
-            o_floatsidf,
-            n_floatsidf,
-            0x0041_2550,
-            inner,
-            &|c, r, seed| {
-                let k = match seed % 8 {
-                    0 => 0i32,
-                    1 => i32::MIN,
-                    2 => i32::MIN + 1,
-                    3 => i32::MAX,
-                    4 => (1i32 << (r.next_u32() % 31)).wrapping_neg(),
-                    5 => 1i32 << (r.next_u32() % 31),
-                    _ => (r.next_u32() as i32) >> (r.next_u32() % 32),
-                };
-                c.g[A0][0] = sx(k as u32);
-            },
-        );
+        run(n_floatsidf, 0x0041_2550, inner, &|c, r, seed| {
+            let k = match seed % 8 {
+                0 => 0i32,
+                1 => i32::MIN,
+                2 => i32::MIN + 1,
+                3 => i32::MAX,
+                4 => (1i32 << (r.next_u32() % 31)).wrapping_neg(),
+                5 => 1i32 << (r.next_u32() % 31),
+                _ => (r.next_u32() as i32) >> (r.next_u32() % 32),
+            };
+            c.g[A0][0] = sx(k as u32);
+        });
     }
 
-    pair!(
-        o_fixunsdfsi,
-        n_fixunsdfsi,
-        g::f_004126a0__generated,
-        fixunsdfsi_a,
-        V32
-    );
+    pair!(n_fixunsdfsi, fixunsdfsi_a, V32);
     // Reaches: zero, NaN, negative, infinity, |x| < 1, |x| >= 2^32 and every exponent between.
     #[test]
     fn fixunsdfsi_matches() {
-        run(
-            o_fixunsdfsi,
-            n_fixunsdfsi,
-            0x0041_26a0,
-            inner,
-            &|c, r, _| {
-                c.g[A0][0] = int_range_f64(r);
-            },
-        );
-    }
-
-    pair!(
-        o_fixdfsi,
-        n_fixdfsi,
-        g::f_00412608__generated,
-        fixdfsi_a,
-        V32
-    );
-    // Reaches: zero, NaN, |x| < 1, infinity and |x| >= 2^31 of both signs, and every exponent
-    // below with both signs.
-    #[test]
-    fn fixdfsi_matches() {
-        run(o_fixdfsi, n_fixdfsi, 0x0041_2608, inner, &|c, r, _| {
+        run(n_fixunsdfsi, 0x0041_26a0, inner, &|c, r, _| {
             c.g[A0][0] = int_range_f64(r);
         });
     }
 
-    pair!(
-        o_floatdidf,
-        n_floatdidf,
-        g::f_00411438__generated,
-        floatdidf_a,
-        V64
-    );
+    pair!(n_fixdfsi, fixdfsi_a, V32);
+    // Reaches: zero, NaN, |x| < 1, infinity and |x| >= 2^31 of both signs, and every exponent
+    // below with both signs.
+    #[test]
+    fn fixdfsi_matches() {
+        run(n_fixdfsi, 0x0041_2608, inner, &|c, r, _| {
+            c.g[A0][0] = int_range_f64(r);
+        });
+    }
+
+    pair!(n_floatdidf, floatdidf_a, V64);
     // The calls of `__floatsidf`, `__muldf3` and `__adddf3` are compared (same arguments).
     #[test]
     fn floatdidf_matches() {
-        run(o_floatdidf, n_floatdidf, 0x0041_1438, inner, &|c, r, _| {
+        run(n_floatdidf, 0x0041_1438, inner, &|c, r, _| {
             the_nans(c);
             c.g[A0][0] = edge_u64(r);
         });
@@ -3242,72 +3152,66 @@ mod tests {
 
     // ---------------------------------------------------------------- double arithmetic
 
-    pair!(o_adddf3, n_adddf3, g::f_00411f18__generated, adddf3_a, V64);
+    pair!(n_adddf3, adddf3_a, V64);
     // Reaches: NaN either side, infinities (same sign and opposite: the canonical NaN), zeros
     // (zero + zero with all sign mixes), exponents equal / 1..63 apart / far apart, same signs,
     // different signs with either larger (a negative difference), exact cancellation, a carry
     // past bit 60 (same sign), normalizing left by many places.
     #[test]
     fn adddf3_matches() {
-        run(o_adddf3, n_adddf3, 0x0041_1f18, inner_add, &doubles_pair);
+        run(n_adddf3, 0x0041_1f18, inner_add, &doubles_pair);
     }
 
-    pair!(o_subdf3, n_subdf3, g::f_00411f70__generated, subdf3_a, V64);
+    pair!(n_subdf3, subdf3_a, V64);
     #[test]
     fn subdf3_matches() {
-        run(o_subdf3, n_subdf3, 0x0041_1f70, inner_add, &doubles_pair);
+        run(n_subdf3, 0x0041_1f70, inner_add, &doubles_pair);
     }
 
-    pair!(o_divdf3, n_divdf3, g::f_00412280__generated, divdf3_a, V64);
+    pair!(n_divdf3, divdf3_a, V64);
     // Reaches: NaN either side, infinity or zero over each class (same class: the NaN), a / inf,
     // a / 0, numerator smaller or larger than the denominator, exact quotients, rounding.
     // (A tie on the guard bits is only reached by chance.)
     #[test]
     fn divdf3_matches() {
-        run(o_divdf3, n_divdf3, 0x0041_2280, inner_add, &doubles_pair);
+        run(n_divdf3, 0x0041_2280, inner_add, &doubles_pair);
     }
 
     // ---------------------------------------------------------------- float arithmetic
 
-    pair!(o_addsf3, n_addsf3, g::f_00413330__generated, addsf3_a, F0);
+    pair!(n_addsf3, addsf3_a, F0);
     #[test]
     fn addsf3_matches() {
-        run(o_addsf3, n_addsf3, 0x0041_3330, inner_add, &floats_pair);
+        run(n_addsf3, 0x0041_3330, inner_add, &floats_pair);
     }
 
-    pair!(o_subsf3, n_subsf3, g::f_00413388__generated, subsf3_a, F0);
+    pair!(n_subsf3, subsf3_a, F0);
     #[test]
     fn subsf3_matches() {
-        run(o_subsf3, n_subsf3, 0x0041_3388, inner_add, &floats_pair);
+        run(n_subsf3, 0x0041_3388, inner_add, &floats_pair);
     }
 
-    pair!(o_mulsf3, n_mulsf3, g::f_004133f0__generated, mulsf3_a, F0);
+    pair!(n_mulsf3, mulsf3_a, F0);
     // Reaches every special class pair of `_fpmul` (NaN first / second, infinity times zero,
     // infinity or zero times a number) and the product: normalizing up by one and two places,
     // rounding ties. (The old body's loop for a negative high word cannot run.)
     #[test]
     fn mulsf3_matches() {
-        run(o_mulsf3, n_mulsf3, 0x0041_33f0, inner_add, &floats_pair);
+        run(n_mulsf3, 0x0041_33f0, inner_add, &floats_pair);
     }
 
-    pair!(o_divsf3, n_divsf3, g::f_004135e8__generated, divsf3_a, F0);
+    pair!(n_divsf3, divsf3_a, F0);
     #[test]
     fn divsf3_matches() {
-        run(o_divsf3, n_divsf3, 0x0041_35e8, inner_add, &floats_pair);
+        run(n_divsf3, 0x0041_35e8, inner_add, &floats_pair);
     }
 
     // ---------------------------------------------------------------- float unpack / pack
 
-    pair!(
-        o_unpack_f,
-        n_unpack_f,
-        g::f_00413068__generated,
-        unpack_f_a,
-        NONE
-    );
+    pair!(n_unpack_f, unpack_f_a, NONE);
     #[test]
     fn unpack_f_matches() {
-        run(o_unpack_f, n_unpack_f, 0x0041_3068, keep, &|c, r, _| {
+        run(n_unpack_f, 0x0041_3068, keep, &|c, r, _| {
             let v = edge_f32(r);
             c.bus.write32(SRC, v);
             for i in 0..8 {
@@ -3319,13 +3223,13 @@ mod tests {
         });
     }
 
-    pair!(o_pack_f, n_pack_f, g::f_00412f58__generated, pack_f_a, F0);
+    pair!(n_pack_f, pack_f_a, F0);
     // Reaches: NaN classes (quiet bit set), infinity, zero, class 7, a zero fraction, exponents
     // from the denormal range (shifted down) to overflow (exponent 128 and above), rounding
     // ties with bit 7 clear and set, and the carry out of bit 30.
     #[test]
     fn pack_f_matches() {
-        run(o_pack_f, n_pack_f, 0x0041_2f58, keep, &|c, r, seed| {
+        run(n_pack_f, 0x0041_2f58, keep, &|c, r, seed| {
             let class = match r.next_u32() % 9 {
                 0 => 0u32,
                 1 => 1,
@@ -3375,25 +3279,13 @@ mod tests {
 
     // ---------------------------------------------------------------- float conversion
 
-    pair!(
-        o_fixunssfsi,
-        n_fixunssfsi,
-        g::f_004139f8__generated,
-        fixunssfsi_a,
-        V32
-    );
+    pair!(n_fixunssfsi, fixunssfsi_a, V32);
     // Reaches: zero, NaN, negative, infinity, |x| < 1, |x| >= 2^32, exponents below 31 and 31.
     #[test]
     fn fixunssfsi_matches() {
-        run(
-            o_fixunssfsi,
-            n_fixunssfsi,
-            0x0041_39f8,
-            inner,
-            &|c, r, _| {
-                c.f[12] = int_range_f32(r);
-            },
-        );
+        run(n_fixunssfsi, 0x0041_39f8, inner, &|c, r, _| {
+            c.f[12] = int_range_f32(r);
+        });
     }
 
     // ---------------------------------------------------------------- libm on the PS2 float
@@ -3404,19 +3296,13 @@ mod tests {
         (lo + t * (hi - lo)).to_bits()
     }
 
-    pair!(
-        o_ktanf,
-        n_ktanf,
-        g::f_0040f5a8__generated,
-        kernel_tanf_a,
-        F0
-    );
+    pair!(n_ktanf, kernel_tanf_a, F0);
     // Reaches: |x| < 2^-28 with iy = 1 (x) and iy = -1 (-1/x, and 1/|x| for zero), the plain
     // polynomial for iy = 1 and iy = -1 (the careful -1/w), the reduction above 0.6744 for both
     // signs of x and both iy, and the boundaries of both thresholds.
     #[test]
     fn kernel_tanf_matches() {
-        run(o_ktanf, n_ktanf, 0x0040_f5a8, keep, &|c, r, seed| {
+        run(n_ktanf, 0x0040_f5a8, keep, &|c, r, seed| {
             const T: [u32; 13] = [
                 0x3eaa_aaab,
                 0x3e08_8889,
@@ -3461,13 +3347,13 @@ mod tests {
         });
     }
 
-    pair!(o_expf, n_expf, g::f_0040e048__generated, ieee754_expf_a, F0);
+    pair!(n_expf, ieee754_expf_a, F0);
     // Reaches: NaN patterns, +-infinity, overflow and underflow (and the values just inside
     // each threshold, scaled through 2^-100 below k = -125), |x| < 2^-28, the three reduction
     // ranges (none, k = +-1, k from the product with halF), and k = 0 and k != 0 tails.
     #[test]
     fn ieee754_expf_matches() {
-        run(o_expf, n_expf, 0x0040_e048, keep, &|c, r, seed| {
+        run(n_expf, 0x0040_e048, keep, &|c, r, seed| {
             // .rodata: halF[2], ln2HI[2], ln2LO[2], huge*huge
             for (at, w) in [
                 (0x0049_91a0u32, 0x3f00_0000u32),
@@ -3518,13 +3404,13 @@ mod tests {
         });
     }
 
-    pair!(o_logf, n_logf, g::f_0040e550__generated, ieee754_logf_a, F0);
+    pair!(n_logf, ieee754_logf_a, F0);
     // Reaches: zero (the table word), negative, subnormal, a pattern above 0x7f7fffff, the
     // short series (f == 0 with k == 0 and k != 0, f != 0), both i|j branches with k == 0 and
     // k != 0, around the sqrt(2) normalization boundary.
     #[test]
     fn ieee754_logf_matches() {
-        run(o_logf, n_logf, 0x0040_e550, keep, &|c, r, seed| {
+        run(n_logf, 0x0040_e550, keep, &|c, r, seed| {
             c.bus.write32(0x004a_0000 - 0x6ddc, 0xff7f_ffff);
             let e = if r.next_u32() % 3 == 0 {
                 127
@@ -3555,19 +3441,13 @@ mod tests {
         });
     }
 
-    pair!(
-        o_fmodf,
-        n_fmodf,
-        g::f_0040e300__generated,
-        ieee754_fmodf_a,
-        F0
-    );
+    pair!(n_fmodf, ieee754_fmodf_a, F0);
     // Reaches: y zero, NaN or infinite operands (x*y/(x*y)), |x| < |y|, |x| == |y|, exact
     // remainders (zero from the table, both signs), subnormal x and y (the shift-up counting),
     // the subnormal and the normal rebuild, and the shift-up of the remainder.
     #[test]
     fn ieee754_fmodf_matches() {
-        run(o_fmodf, n_fmodf, 0x0040_e300, keep, &|c, r, seed| {
+        run(n_fmodf, 0x0040_e300, keep, &|c, r, seed| {
             c.bus.write32(0x004a_0000 - 0x6e10, 0);
             c.bus.write32(0x004a_0000 - 0x6e0c, 0x8000_0000);
             let sx_ = (r.next_u32() & 1) << 31;
@@ -3621,12 +3501,12 @@ mod tests {
         });
     }
 
-    pair!(o_log1, n_log1, g::f_0040db58__generated, ieee754_log_a, V64);
+    pair!(n_log1, ieee754_log_a, V64);
     // The same fixtures as `ieee754_log_2_matches`, with the constants in the first copy's pool
     // (every call of the soft-double routines is compared).
     #[test]
     fn ieee754_log_matches() {
-        run(o_log1, n_log1, 0x0040_db58, keep, &|c, r, seed| {
+        run(n_log1, 0x0040_db58, keep, &|c, r, seed| {
             for (off, v) in [
                 (0x6ef0u32, 0xfff0_0000_0000_0000u64),
                 (0x6ee8, LOG_LN2_HI),
@@ -3685,19 +3565,13 @@ mod tests {
 
     // ---------------------------------------------------------------- fpcmp_parts_f
 
-    pair!(
-        o_fpcmp_f,
-        n_fpcmp_f,
-        g::f_00413748__generated,
-        fpcmp_parts_f_a,
-        V32
-    );
+    pair!(n_fpcmp_f, fpcmp_parts_f_a, V32);
     // Reaches (as `fpcmp_parts_d_matches`, float layout): NaN either side, infinity pairs, infinity
     // against a number or zero, zero against zero and a number, numbers by sign, exponent, fraction
     // (one apart, equal), classes outside 0..4; fractions with bit 31 set in some seeds.
     #[test]
     fn fpcmp_parts_f_matches() {
-        run(o_fpcmp_f, n_fpcmp_f, 0x0041_3748, keep, &|c, r, seed| {
+        run(n_fpcmp_f, 0x0041_3748, keep, &|c, r, seed| {
             let a = fp_parts(r, false);
             let b = match seed % 7 {
                 0 => a,
@@ -3716,48 +3590,30 @@ mod tests {
 
     // ---------------------------------------------------------------- floatsisf, fixsfsi
 
-    pair!(
-        o_floatsisf,
-        n_floatsisf,
-        g::f_004138b0__generated,
-        floatsisf_a,
-        F0
-    );
+    pair!(n_floatsisf, floatsisf_a, F0);
     // Reaches: zero, INT_MIN (no pack), positive and negative values of every bit length.
     #[test]
     fn floatsisf_matches() {
-        run(
-            o_floatsisf,
-            n_floatsisf,
-            0x0041_38b0,
-            inner,
-            &|c, r, seed| {
-                let k = match seed % 8 {
-                    0 => 0i32,
-                    1 => i32::MIN,
-                    2 => i32::MIN + 1,
-                    3 => i32::MAX,
-                    4 => (1i32 << (r.next_u32() % 31)).wrapping_neg(),
-                    5 => 1i32 << (r.next_u32() % 31),
-                    _ => (r.next_u32() as i32) >> (r.next_u32() % 32),
-                };
-                c.g[A0][0] = sx(k as u32);
-            },
-        );
+        run(n_floatsisf, 0x0041_38b0, inner, &|c, r, seed| {
+            let k = match seed % 8 {
+                0 => 0i32,
+                1 => i32::MIN,
+                2 => i32::MIN + 1,
+                3 => i32::MAX,
+                4 => (1i32 << (r.next_u32() % 31)).wrapping_neg(),
+                5 => 1i32 << (r.next_u32() % 31),
+                _ => (r.next_u32() as i32) >> (r.next_u32() % 32),
+            };
+            c.g[A0][0] = sx(k as u32);
+        });
     }
 
-    pair!(
-        o_fixsfsi,
-        n_fixsfsi,
-        g::f_00413968__generated,
-        fixsfsi_a,
-        V32
-    );
+    pair!(n_fixsfsi, fixsfsi_a, V32);
     // Reaches: zero, NaN, |x| < 1, infinity and |x| >= 2^31 of both signs, and every exponent
     // below with both signs.
     #[test]
     fn fixsfsi_matches() {
-        run(o_fixsfsi, n_fixsfsi, 0x0041_3968, inner, &|c, r, _| {
+        run(n_fixsfsi, 0x0041_3968, inner, &|c, r, _| {
             c.f[12] = int_range_f32(r);
         });
     }
@@ -3819,35 +3675,23 @@ mod tests {
         c.g[A2][0] = TMP as u64;
     }
 
-    pair!(
-        o_fpadd_d,
-        n_fpadd_d,
-        g::f_00411cd8__generated,
-        fpadd_parts_d_a,
-        V32
-    );
+    pair!(n_fpadd_d, fpadd_parts_d_a, V32);
     // Reaches: NaN either side (a first), infinity pairs of both sign mixes (the canonical NaN's
     // address), infinity or zero against a number, zero + zero with all sign mixes, two numbers:
     // exponents equal / one / many / 64 or more apart, same signs (carry past bit 60), different
     // signs with either larger (negative difference), exact cancellation, normalizing left.
     #[test]
     fn fpadd_parts_d_matches() {
-        run(o_fpadd_d, n_fpadd_d, 0x0041_1cd8, keep, &|c, r, seed| {
+        run(n_fpadd_d, 0x0041_1cd8, keep, &|c, r, seed| {
             add_parts_setup(c, r, seed, true)
         });
     }
 
-    pair!(
-        o_fpadd_f,
-        n_fpadd_f,
-        g::f_004130f8__generated,
-        fpadd_parts_f_a,
-        V32
-    );
+    pair!(n_fpadd_f, fpadd_parts_f_a, V32);
     // As `fpadd_parts_d_matches` with 32-bit fractions (distances of 32 or more drop the smaller).
     #[test]
     fn fpadd_parts_f_matches() {
-        run(o_fpadd_f, n_fpadd_f, 0x0041_30f8, keep, &|c, r, seed| {
+        run(n_fpadd_f, 0x0041_30f8, keep, &|c, r, seed| {
             add_parts_setup(c, r, seed, false)
         });
     }
@@ -3873,13 +3717,7 @@ mod tests {
         }
     }
 
-    pair!(
-        o_fmod,
-        n_fmod,
-        g::f_0041ef50__generated,
-        ieee754_fmod_a,
-        V64
-    );
+    pair!(n_fmod, ieee754_fmod_a, V64);
     // Reaches: y zero / NaN, x infinite / NaN (the three calls), |x| < |y| by the high word and by
     // the low word, |x| == |y| (the signed zero), subnormal x and y (zero and nonzero high words,
     // both ilogb loops), the aligned loop with an exactly zero remainder (y = x with a smaller
@@ -3887,7 +3725,7 @@ mod tests {
     // and subnormal results with n < 21, 21 <= n < 32 and n >= 32.
     #[test]
     fn ieee754_fmod_matches() {
-        run(o_fmod, n_fmod, 0x0041_ef50, inner_add, &|c, r, seed| {
+        run(n_fmod, 0x0041_ef50, inner_add, &|c, r, seed| {
             c.bus.write64(FMOD_ZERO, 0);
             c.bus.write64(FMOD_ZERO + 8, 1 << 63);
             let x = libm_f64(r);
@@ -3911,19 +3749,13 @@ mod tests {
         });
     }
 
-    pair!(
-        o_log10,
-        n_log10,
-        g::f_0041f9d8__generated,
-        ieee754_log10_a,
-        V64
-    );
+    pair!(n_log10, ieee754_log10_a, V64);
     // Reaches: +-0 (-inf from memory), negative x ((x - x) / 0), a subnormal (scaled by 2^54: the
     // multiply's answer decides what follows), inf / NaN (x + x), and ordinary x with k of both
     // signs (the log call, the three multiplies and two adds).
     #[test]
     fn ieee754_log10_matches() {
-        run(o_log10, n_log10, 0x0041_f9d8, inner_add, &|c, r, seed| {
+        run(n_log10, 0x0041_f9d8, inner_add, &|c, r, seed| {
             c.bus.write64(LOG10_NEG_INF, 0xfff0_0000_0000_0000);
             let x = match seed % 6 {
                 0 => libm_f64(r),

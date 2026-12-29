@@ -964,11 +964,7 @@ mod tests {
     /// (the typed side runs the owned cores instead), their behaviour-engine calls stay compared.
     fn fake_flip_progress(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_flip_progress),
-                ssx3_ee::s01::f_00135cb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_flip_progress));
         }
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
@@ -978,11 +974,7 @@ mod tests {
 
     fn fake_spin_progress(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_spin_progress),
-                ssx3_ee::s01::f_00135db0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spin_progress));
         }
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
@@ -994,11 +986,7 @@ mod tests {
     // the calls on both; the answers do not log through `fake`).
     fn fake_be_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_instance));
         }
         c.g[V0][0] = 0x1234_5000;
         c.pc = c.g[RA][0] as u32;
@@ -1006,11 +994,7 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_interface));
         }
         c.g[V0][0] = sx((c.g[A0][0] as u32) ^ (c.g[A1][0] as u32).wrapping_mul(0x40));
         c.pc = c.g[RA][0] as u32;
@@ -1020,11 +1004,7 @@ mod tests {
     /// state's angles), else a normal float from the player and character ids and the word.
     fn fake_be_attrib(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_attrib),
-                ssx3_ee::s01::f_001495a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_attrib));
         }
         let cfg = c.bus.read32(ATTRIB_CFG);
         c.f[0] = if cfg == 0 {
@@ -1042,11 +1022,7 @@ mod tests {
     /// `Path_QueryEvents`, real and folded.
     fn fake_path_query_events(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_path_query_events),
-                ssx3_ee::s07::f_0026aa80__generated,
-            );
+            return fall_back(c, prev_cell(fake_path_query_events));
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Reached from inside the folded reversed query: plain real code.
@@ -1059,11 +1035,7 @@ mod tests {
     /// inside, see [`fake_path_query_events`]).
     fn fake_path_query_events_reversed(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_path_query_events_reversed),
-                ssx3_ee::s07::f_0026a090__generated,
-            );
+            return fall_back(c, prev_cell(fake_path_query_events_reversed));
         }
         c.bus.write32(IN_FOLD, 1);
         fakes::fold(c, ssx3_ee::s07::f_0026a090__generated);
@@ -1072,11 +1044,7 @@ mod tests {
 
     fn fake_get_main_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_get_main_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_main_state));
         }
         c.g[V0][0] = c.bus.read64(MAIN_STATE_CFG);
         c.pc = c.g[RA][0] as u32;
@@ -1084,11 +1052,7 @@ mod tests {
 
     fn fake_set_sub_state(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_set_sub_state),
-                ssx3_ee::s00::f_0011fec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_sub_state));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1096,11 +1060,7 @@ mod tests {
 
     fn fake_rider_build_world_matrix(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_build_world_matrix),
-                ssx3_ee::s00::f_0011e098__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_build_world_matrix));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1108,11 +1068,7 @@ mod tests {
 
     fn fake_rider_toggle_stance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_toggle_stance),
-                ssx3_ee::s00::f_00115168__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_toggle_stance));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1120,11 +1076,7 @@ mod tests {
 
     fn fake_anim_play(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_play),
-                ssx3_ee::s10::f_003128e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_play));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1132,11 +1084,7 @@ mod tests {
 
     fn fake_apply_painter(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_painter),
-                ssx3_ee::s09::f_002f00a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_painter));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1144,11 +1092,7 @@ mod tests {
 
     fn fake_update_fade(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_update_fade),
-                ssx3_ee::s13::f_003b8de8__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_fade));
         }
         let i = c.g[A0][0] as u32;
         if c.bus.read32(FADE_MUT.wrapping_add(4 * i)) != 0 {
@@ -1161,11 +1105,7 @@ mod tests {
 
     fn fake_process_event(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_process_event),
-                ssx3_ee::s13::f_003b94b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_process_event));
         }
         let i = c.g[A0][0] as u32;
         if c.bus.read32(PRO_MUT.wrapping_add(4 * i)) != 0 {
@@ -1249,10 +1189,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1260,14 +1197,7 @@ mod tests {
     }
 
     macro_rules! pair_bool {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1291,17 +1221,11 @@ mod tests {
     // positive) and a nonzero attribute on some seeds. Not reached: a getter changing
     // `rider->state` between the two calls (the real getters write nothing), event back-edges.
 
-    pair_void!(
-        old_spin_plan,
-        new_spin_plan,
-        ssx3_ee::s00::f_0010b0e8__generated,
-        a_computer_actor_rider_update_spin_plan
-    );
+    pair_void!(new_spin_plan, a_computer_actor_rider_update_spin_plan);
 
     #[test]
     fn computer_actor_rider_update_spin_plan_boundary() {
         fakes::boundary_mapped(
-            old_spin_plan,
             new_spin_plan,
             256,
             &|c, seed| {
@@ -1404,16 +1328,13 @@ mod tests {
     // targets with signed deltas. Not reached: a third (unknown) target, which halts.
 
     pair_bool!(
-        old_find_speed_marker,
         new_find_speed_marker,
-        ssx3_ee::s00::f_0010bb18__generated,
         a_computer_actor_rider_find_speed_marker
     );
 
     #[test]
     fn computer_actor_rider_find_speed_marker_boundary() {
         fakes::boundary_mapped(
-            old_find_speed_marker,
             new_find_speed_marker,
             384,
             &|c, seed| {
@@ -1521,16 +1442,11 @@ mod tests {
     // dot equal to -limit (turn); quad lanes with random and edge float bits in rotation and
     // up vectors; signed vtable deltas in the held calls. Not reached: event checks (none).
 
-    pair_bool!(
-        old_turn_around,
-        new_turn_around,
-        ssx3_ee::s00::f_00114cc0__generated,
-        a_rider_turn_around_if_backward
-    );
+    pair_bool!(new_turn_around, a_rider_turn_around_if_backward);
 
     #[test]
     fn rider_turn_around_if_backward_boundary() {
-        fakes::boundary(old_turn_around, new_turn_around, 256, &|c, seed| {
+        fakes::boundary(new_turn_around, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x114cc0, 0x0011_4cc0);
             let rider = F + 0x1000;
             fill(c, &mut r, rider, 0x800 / 4);
@@ -1587,16 +1503,11 @@ mod tests {
     // store 1/2; whole incoming rider lane forwarded to GetMainState/SetSubState. Not
     // reached: event checks (none).
 
-    pair_bool!(
-        old_board_press,
-        new_board_press,
-        ssx3_ee::s00::f_001161d0__generated,
-        a_rider_try_enter_board_press
-    );
+    pair_bool!(new_board_press, a_rider_try_enter_board_press);
 
     #[test]
     fn rider_try_enter_board_press_boundary() {
-        fakes::boundary(old_board_press, new_board_press, 256, &|c, seed| {
+        fakes::boundary(new_board_press, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x1161d0, 0x0011_61d0);
             let rider = PRESS_RIDER;
             fill(c, &mut r, rider, 0x800 / 4);
@@ -1656,12 +1567,7 @@ mod tests {
     // keys.
     // Not reached: none (no loop event check in this function).
 
-    pair_void!(
-        old_fog_render,
-        new_fog_render,
-        ssx3_ee::s09::f_002dbf98__generated,
-        a_ps2_fog_particle_man_render
-    );
+    pair_void!(new_fog_render, a_ps2_fog_particle_man_render);
 
     fn fog_render_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
@@ -1673,7 +1579,6 @@ mod tests {
     #[test]
     fn ps2_fog_particle_man_render_boundary() {
         fakes::boundary_mapped(
-            old_fog_render,
             new_fog_render,
             112,
             &|c, seed| {
@@ -1721,16 +1626,11 @@ mod tests {
     // painter index) and ResetSlot(view) via the drawer vtable; count re-read per iteration.
     // Not reached: event back-edge delivery (native code charges no cycles).
 
-    pair_void!(
-        old_vfx_update,
-        new_vfx_update,
-        ssx3_ee::s09::f_002f0a98__generated,
-        a_ps2_visual_effects_man_update
-    );
+    pair_void!(new_vfx_update, a_ps2_visual_effects_man_update);
 
     #[test]
     fn ps2_visual_effects_man_update_boundary() {
-        fakes::boundary(old_vfx_update, new_vfx_update, 128, &|c, seed| {
+        fakes::boundary(new_vfx_update, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x2f0a98, 0x002f_0a98);
             let this = F + 0x1000;
             let vt = F + 0x3000;
@@ -1779,16 +1679,11 @@ mod tests {
     // Branches reached: all seventeen component Render slots in order, each with its own
     // vtable, signed delta and fake target. No branches in the body; no calls beyond the 17.
 
-    pair_void!(
-        old_vfx_render,
-        new_vfx_render,
-        ssx3_ee::s09::f_002f0cd0__generated,
-        a_ps2_visual_effects_man_render
-    );
+    pair_void!(new_vfx_render, a_ps2_visual_effects_man_render);
 
     #[test]
     fn ps2_visual_effects_man_render_boundary() {
-        fakes::boundary(old_vfx_render, new_vfx_render, 64, &|c, seed| {
+        fakes::boundary(new_vfx_render, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x2f0cd0, 0x002f_0cd0);
             let man = F + 0x1000;
             for k in 0..VFX_SYSTEMS {
@@ -1813,16 +1708,11 @@ mod tests {
     // process fake changing the state byte ending the event loop; next-event and tick stores.
     // Not reached: event back-edge delivery (native code charges no cycles).
 
-    pair_void!(
-        old_sndmidi,
-        new_sndmidi,
-        ssx3_ee::s13::f_003b96b8__generated,
-        a_sndmidi_service
-    );
+    pair_void!(new_sndmidi, a_sndmidi_service);
 
     #[test]
     fn sndmidi_service_boundary() {
-        fakes::boundary(old_sndmidi, new_sndmidi, 96, &|c, seed| {
+        fakes::boundary(new_sndmidi, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x3b96b8, 0x003b_96b8);
             fill(
                 c,

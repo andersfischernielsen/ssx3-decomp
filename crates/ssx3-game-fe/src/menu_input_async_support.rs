@@ -190,7 +190,7 @@ mod tests {
         ($name:ident, $generated:path, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -295,10 +295,7 @@ mod tests {
     }
 
     macro_rules! query_test {
-        ($test:ident, $old:ident, $new:ident, $entry:expr, $generated:path, $adapter:ident, $float:expr) => {
-            fn $old(c: &mut Cpu) {
-                run_query(c, $generated, $entry, $float);
-            }
+        ($test:ident, $new:ident, $entry:expr, $adapter:ident, $float:expr) => {
             fn $new(c: &mut Cpu) {
                 run_query(c, $adapter, $entry, $float);
             }
@@ -308,7 +305,6 @@ mod tests {
                 // second call; preserving/clobbering callbacks; first/second-call
                 // unwind; full result bits, including signed zero for floats.
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     96,
                     &|c, seed| {
@@ -333,62 +329,47 @@ mod tests {
 
     query_test!(
         feui_input_is_cam_zoom_boundary,
-        old_is_zoom,
         new_is_zoom,
         0x0018_0240,
-        ee::s02::f_00180240__generated,
         is_zoom_adapter,
         false
     );
     query_test!(
         feui_input_is_cam_pan_boundary,
-        old_is_pan,
         new_is_pan,
         0x0018_0260,
-        ee::s02::f_00180260__generated,
         is_pan_adapter,
         false
     );
     query_test!(
         feui_input_is_cam_rotate_boundary,
-        old_is_rotate,
         new_is_rotate,
         0x0018_0280,
-        ee::s02::f_00180280__generated,
         is_rotate_adapter,
         false
     );
     query_test!(
         feui_input_get_cam_zoom_boundary,
-        old_get_zoom,
         new_get_zoom,
         0x0018_02a0,
-        ee::s02::f_001802a0__generated,
         get_zoom_adapter,
         true
     );
     query_test!(
         feui_input_get_cam_pan_boundary,
-        old_get_pan,
         new_get_pan,
         0x0018_02c0,
-        ee::s02::f_001802c0__generated,
         get_pan_adapter,
         true
     );
     query_test!(
         feui_input_get_cam_rotate_boundary,
-        old_get_rotate,
         new_get_rotate,
         0x0018_02e0,
-        ee::s02::f_001802e0__generated,
         get_rotate_adapter,
         true
     );
 
-    fn old_binding(c: &mut Cpu) {
-        run_query(c, ee::s10::f_00320c48__generated, BINDING_BOOL, false);
-    }
     fn new_binding(c: &mut Cpu) {
         run_query(c, binding_bool_adapter, BINDING_BOOL, false);
     }
@@ -398,7 +379,6 @@ mod tests {
         // Null/high-bit pad/map words; wide states/results; first/second
         // map-call unwind; repeated evaluation after a live binding edit.
         fakes::boundary_mapped(
-            old_binding,
             new_binding,
             96,
             &|c, seed| {

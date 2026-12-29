@@ -1392,11 +1392,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         fakes::fake_call(c, 0x0031_7d70);
         c.g[V0][0] = c.bus.read64(MAIL_ALLOC);
@@ -1404,7 +1400,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s08::f_002c3fa8__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         fakes::fake_call(c, 0x002c_3fa8);
         c.g[V0][0] = c.bus.read64(MAIL_CTOR);
@@ -1412,7 +1408,7 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init), ssx3_ee::s08::f_002c4050__generated);
+            return fall_back(c, prev_cell(fake_init));
         }
         fakes::fake_call(c, 0x002c_4050);
         c.g[V0][0] = c.bus.read64(MAIL_INIT);
@@ -1420,44 +1416,28 @@ mod tests {
 
     fn fake_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_close),
-                ssx3_ee::s08::f_002c6360__generated,
-            );
+            return fall_back(c, prev_cell(fake_close));
         }
         fakes::fake_call(c, 0x002c_6360);
     }
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         fakes::fake_call(c, 0x0025_23a8);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         fakes::fake_call(c, 0x0031_7e50);
     }
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             // The typed side builds the text itself: the real copy runs unrecorded.
@@ -1468,44 +1448,28 @@ mod tests {
 
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_sprintf));
         }
         fakes::fake_call(c, 0x0041_7828);
     }
 
     fn fake_set_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_state),
-                ssx3_ee::s08::f_002c48c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_state));
         }
         fakes::fake_call(c, 0x002c_48c0);
     }
 
     fn fake_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_set),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_set));
         }
         fakes::fake_call(c, 0x003e_6448);
     }
 
     fn fake_get_dir(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_dir),
-                ssx3_ee::s15::f_0040a688__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_dir));
         }
         fakes::fake_call(c, 0x0040_a688);
         c.bus.write64(J_T0, c.g[T0][0]);
@@ -1515,11 +1479,7 @@ mod tests {
 
     fn fake_format(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_format),
-                ssx3_ee::s15::f_0040a998__generated,
-            );
+            return fall_back(c, prev_cell(fake_format));
         }
         fakes::fake_call(c, 0x0040_a998);
         c.g[V0][0] = c.bus.read64(MAIL_FORMAT);
@@ -1527,11 +1487,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_info),
-                ssx3_ee::s15::f_0040a498__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_info));
         }
         fakes::fake_call(c, 0x0040_a498);
         c.bus.write64(J_INFO_T0, c.g[T0][0]);
@@ -1540,11 +1496,7 @@ mod tests {
 
     fn fake_ustr_to_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_to_ascii),
-                ssx3_ee::s08::f_002c2580__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_to_ascii));
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             return fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
@@ -1569,11 +1521,7 @@ mod tests {
 
     fn fake_text_sink(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_text_sink),
-                ssx3_ee::s08::f_002c4720__generated,
-            );
+            return fall_back(c, prev_cell(fake_text_sink));
         }
         fakes::fake_call(c, 0x002c_4720);
         journal_text(c);
@@ -1581,11 +1529,7 @@ mod tests {
 
     fn fake_read_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_read_save),
-                ssx3_ee::s08::f_002c4788__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_save));
         }
         fakes::fake_call(c, 0x002c_4788);
         journal_text(c);
@@ -1625,12 +1569,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1640,10 +1579,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1663,17 +1599,11 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_flatten,
-        new_flatten,
-        ssx3_ee::s08::f_002c2088__generated,
-        a_quad_tree_flatten_node
-    );
+    pair_void!(new_flatten, a_quad_tree_flatten_node);
 
     #[test]
     fn quad_tree_flatten_node_boundary() {
         fakes::boundary_mapped(
-            old_flatten,
             new_flatten,
             64,
             &|c, seed| {
@@ -1757,47 +1687,37 @@ mod tests {
     // 1, 2, 3, 4, 8 with bytes across the ASCII and high-byte range; every call receives the
     // low byte and its 16-bit result is stored before the next source byte is read.
 
-    pair_void!(
-        old_ascii_to_sjis_string,
-        new_ascii_to_sjis_string,
-        ssx3_ee::s08::f_002c2210__generated,
-        a_mem_card_ascii_to_sjis_string
-    );
+    pair_void!(new_ascii_to_sjis_string, a_mem_card_ascii_to_sjis_string);
 
     #[test]
     fn mem_card_ascii_to_sjis_string_boundary() {
-        fakes::boundary(
-            old_ascii_to_sjis_string,
-            new_ascii_to_sjis_string,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_2210, 0);
-                let src = BUF + 0x100;
-                let dst = BUF + 0x2000;
-                let len = [0usize, 1, 2, 3, 4, 8][(seed % 6) as usize];
-                let mut bytes = Vec::new();
-                for i in 0..len {
-                    let b = match (seed as usize + i) % 10 {
-                        0 => 0x20,
-                        1 => 0x30,
-                        2 => 0x41,
-                        3 => 0x61,
-                        4 => 0x7e,
-                        5 => 0x7f,
-                        6 => 0x80,
-                        7 => 0xff,
-                        _ => (r.next_u32() & 0xff) as u8,
-                    };
-                    bytes.push(if b == 0 { 1 } else { b });
-                }
-                put_ascii(c, src, &bytes);
-                fill(c, &mut r, dst, 0x40 / 4);
-                c.g[A0][0] = full64(&mut r) | 0x1234;
-                c.g[A1][0] = ptr_hi(dst, high_bits(&mut r, seed));
-                c.g[A2][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ascii_to_sjis_string, 72, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_2210, 0);
+            let src = BUF + 0x100;
+            let dst = BUF + 0x2000;
+            let len = [0usize, 1, 2, 3, 4, 8][(seed % 6) as usize];
+            let mut bytes = Vec::new();
+            for i in 0..len {
+                let b = match (seed as usize + i) % 10 {
+                    0 => 0x20,
+                    1 => 0x30,
+                    2 => 0x41,
+                    3 => 0x61,
+                    4 => 0x7e,
+                    5 => 0x7f,
+                    6 => 0x80,
+                    7 => 0xff,
+                    _ => (r.next_u32() & 0xff) as u8,
+                };
+                bytes.push(if b == 0 { 1 } else { b });
+            }
+            put_ascii(c, src, &bytes);
+            fill(c, &mut r, dst, 0x40 / 4);
+            c.g[A0][0] = full64(&mut r) | 0x1234;
+            c.g[A1][0] = ptr_hi(dst, high_bits(&mut r, seed));
+            c.g[A2][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MemCard_SjisToAsciiString. ------------------------------------------------------------
@@ -1805,46 +1725,36 @@ mod tests {
     // punctuation lead, 0x82xx range lead, unmapped trails and sign-bit-set units (sign-extended
     // call argument); terminator byte after the last conversion.
 
-    pair_void!(
-        old_sjis_to_ascii_string,
-        new_sjis_to_ascii_string,
-        ssx3_ee::s08::f_002c2268__generated,
-        a_memcard_sjis_to_ascii_string
-    );
+    pair_void!(new_sjis_to_ascii_string, a_memcard_sjis_to_ascii_string);
 
     #[test]
     fn mem_card_sjis_to_ascii_string_boundary() {
-        fakes::boundary(
-            old_sjis_to_ascii_string,
-            new_sjis_to_ascii_string,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_2268, 0);
-                let src = BUF + 0x400;
-                let dst = BUF + 0x2400;
-                let len = [0usize, 1, 2, 4, 3][(seed % 5) as usize];
-                let mut units = Vec::new();
-                for i in 0..len {
-                    let u = match (seed as usize + i) % 8 {
-                        0 => 0x813f,
-                        1 => 0x8140,
-                        2 => 0x8250,
-                        3 => 0x8280,
-                        4 => 0x8200,
-                        5 => 0xff41,
-                        6 => 0x0041,
-                        _ => (r.next_u32() & 0xffff) as u16,
-                    };
-                    units.push(u);
-                }
-                put_units(c, src, &units);
-                fill(c, &mut r, dst, 0x20 / 4);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = ptr_hi(dst, high_bits(&mut r, seed));
-                c.g[A2][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_sjis_to_ascii_string, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_2268, 0);
+            let src = BUF + 0x400;
+            let dst = BUF + 0x2400;
+            let len = [0usize, 1, 2, 4, 3][(seed % 5) as usize];
+            let mut units = Vec::new();
+            for i in 0..len {
+                let u = match (seed as usize + i) % 8 {
+                    0 => 0x813f,
+                    1 => 0x8140,
+                    2 => 0x8250,
+                    3 => 0x8280,
+                    4 => 0x8200,
+                    5 => 0xff41,
+                    6 => 0x0041,
+                    _ => (r.next_u32() & 0xffff) as u16,
+                };
+                units.push(u);
+            }
+            put_units(c, src, &units);
+            fill(c, &mut r, dst, 0x20 / 4);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = ptr_hi(dst, high_bits(&mut r, seed));
+            c.g[A2][0] = ptr_hi(src, high_bits(&mut r, seed / 2));
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_Create. -------------------------------------------------------------------
@@ -1852,16 +1762,11 @@ mod tests {
     // its whole noncanonical v0 lane is forwarded to the constructor in a0; the constructor's
     // whole v0 lane is returned.
 
-    pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s08::f_002c22c8__generated,
-        a_c_ps2_mem_card_create
-    );
+    pair!(new_create, a_c_ps2_mem_card_create);
 
     #[test]
     fn c_ps2_mem_card_create_boundary() {
-        fakes::boundary(old_create, new_create, 64, &|c, seed| {
+        fakes::boundary(new_create, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_22c8, 0);
             let alloc = match seed % 4 {
                 0 => 0x0080_1000u64,
@@ -1889,16 +1794,11 @@ mod tests {
     // bits); vtable slot 1 delta values 0, positive, negative, extremes; the virtual call gets
     // the adjusted this in a0, flags 3 in a1 and the whole object in a2.
 
-    pair_void!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s08::f_002c2300__generated,
-        a_c_ps2_mem_card_destroy
-    );
+    pair_void!(new_destroy, a_c_ps2_mem_card_destroy);
 
     #[test]
     fn c_ps2_mem_card_destroy_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 64, &|c, seed| {
+        fakes::boundary(new_destroy, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_2300, 0);
             let obj = SELF + 0x1000;
             let vt = VTABLE;
@@ -1932,17 +1832,11 @@ mod tests {
     // 0x5a/0x5b, 0x60/0x61, 0x7a/0x7b, 0x7e/0x7f) and unmapped bytes 0, 0x80, 0xff; distinct
     // seeded range and punctuation tables; both byte-swap sign cases; high bits of a0 ignored.
 
-    pair!(
-        old_ascii_char_to_sjis,
-        new_ascii_char_to_sjis,
-        ssx3_ee::s08::f_002c2338__generated,
-        a_memcard_ascii_char_to_sjis
-    );
+    pair!(new_ascii_char_to_sjis, a_memcard_ascii_char_to_sjis);
 
     #[test]
     fn mem_card_ascii_char_to_sjis_boundary() {
         fakes::boundary_mapped(
-            old_ascii_char_to_sjis,
             new_ascii_char_to_sjis,
             80,
             &|c, seed| {
@@ -1999,17 +1893,11 @@ mod tests {
     // 0x9a/0x9b, 0x00, 0xff), all four range results (idx 0, 1, 2, fallback 0) and a distinct
     // gp+0x7a0 byte table; other trails returns 0; high bits of code ignored.
 
-    pair!(
-        old_sjis_char_to_ascii,
-        new_sjis_char_to_ascii,
-        ssx3_ee::s08::f_002c2430__generated,
-        a_memcard_sjis_char_to_ascii
-    );
+    pair!(new_sjis_char_to_ascii, a_memcard_sjis_char_to_ascii);
 
     #[test]
     fn mem_card_sjis_char_to_ascii_boundary() {
         fakes::boundary_mapped(
-            old_sjis_char_to_ascii,
             new_sjis_char_to_ascii,
             96,
             &|c, seed| {
@@ -2065,17 +1953,11 @@ mod tests {
     // Leaf: empty string, lengths 1, 2, 5 including high-bit-set units; high bits of the pointer
     // are ignored in address formation; result is the sign-extended 32-bit count.
 
-    pair!(
-        old_ustr_len_2,
-        new_ustr_len_2,
-        ssx3_ee::s08::f_002c24d0__generated,
-        a_ustr_len_2
-    );
+    pair!(new_ustr_len_2, a_ustr_len_2);
 
     #[test]
     fn ustr_len_2_boundary() {
         fakes::boundary_mapped(
-            old_ustr_len_2,
             new_ustr_len_2,
             64,
             &|c, seed| {
@@ -2109,17 +1991,11 @@ mod tests {
     // and 0xff bytes (sign-extended 16-bit stores); whole incoming dst returned including
     // noncanonical high bits.
 
-    pair!(
-        old_ustr_from_ascii_2,
-        new_ustr_from_ascii_2,
-        ssx3_ee::s08::f_002c2540__generated,
-        a_ustr_from_ascii_2
-    );
+    pair!(new_ustr_from_ascii_2, a_ustr_from_ascii_2);
 
     #[test]
     fn ustr_from_ascii_2_boundary() {
         fakes::boundary_mapped(
-            old_ustr_from_ascii_2,
             new_ustr_from_ascii_2,
             64,
             &|c, seed| {
@@ -2156,17 +2032,11 @@ mod tests {
     // high-word positive with low zero (0x1_0000_0000, whose first decrement sign-extends low
     // 0xffffffff to -1); source lengths 0, 1, 3, 5; whole dst return and high pointer bits.
 
-    pair!(
-        old_ustr_copy_n,
-        new_ustr_copy_n,
-        ssx3_ee::s08::f_002c25b8__generated,
-        a_ustr_copy_n
-    );
+    pair!(new_ustr_copy_n, a_ustr_copy_n);
 
     #[test]
     fn ustr_copy_n_boundary() {
         fakes::boundary_mapped(
-            old_ustr_copy_n,
             new_ustr_copy_n,
             80,
             &|c, seed| {
@@ -2205,16 +2075,11 @@ mod tests {
     // (scan to terminator with a0 sign-extended after each 2-byte step); every seed calls
     // UStr_Copy (0x2c2508) with the whole end pointer and whole incoming src lane.
 
-    pair_void!(
-        old_ustr_cat,
-        new_ustr_cat,
-        ssx3_ee::s08::f_002c2688__generated,
-        a_ustr_cat
-    );
+    pair_void!(new_ustr_cat, a_ustr_cat);
 
     #[test]
     fn ustr_cat_boundary() {
-        fakes::boundary(old_ustr_cat, new_ustr_cat, 64, &|c, seed| {
+        fakes::boundary(new_ustr_cat, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_2688, 0);
             let dst = BUF + 0x1400;
             let src = BUF + 0x3400;
@@ -2243,17 +2108,11 @@ mod tests {
     // case (store at each A-Z byte), digits/punctuation (no store), and bytes 0x80/0xff (signed
     // non-zero but not folded); terminator stops the loop.
 
-    pair_void!(
-        old_str_to_lower,
-        new_str_to_lower,
-        ssx3_ee::s08::f_002c2868__generated,
-        a_str_to_lower_in_place
-    );
+    pair_void!(new_str_to_lower, a_str_to_lower_in_place);
 
     #[test]
     fn str_to_lower_in_place_boundary() {
         fakes::boundary_mapped(
-            old_str_to_lower,
             new_str_to_lower,
             64,
             &|c, seed| {
@@ -2283,16 +2142,11 @@ mod tests {
     // Branches: single path; vtable word written at self low address; init call receives whole
     // self and writes its own v0 which the constructor ignores; ctor returns whole incoming self.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s08::f_002c3fa8__generated,
-        a_c_ps2_mem_card_ctor
-    );
+    pair!(new_ctor, a_c_ps2_mem_card_ctor);
 
     #[test]
     fn c_ps2_mem_card_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
+        fakes::boundary(new_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_3fa8, 0);
             let this = SELF + 0x1000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2315,16 +2169,11 @@ mod tests {
     // (whole sign-extended a0 to free); flags bit 0 clear (no delete) vs set including high bits,
     // and nonzero even flags; both vtable stores (class then base) and three call kinds.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s08::f_002c3fe0__generated,
-        a_c_ps2_mem_card_dtor
-    );
+    pair_void!(new_dtor, a_c_ps2_mem_card_dtor);
 
     #[test]
     fn c_ps2_mem_card_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_3fe0, 0);
             let this = SELF + 0x1400;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2353,31 +2202,21 @@ mod tests {
     // Branches: single path; strcpy gets the whole self+0x139 pointer in a0 and whole incoming
     // name in a1; SetState gets whole self and state 5; no memory writes except through callees.
 
-    pair_void!(
-        old_request_list_dir,
-        new_request_list_dir,
-        ssx3_ee::s08::f_002c41d8__generated,
-        a_c_ps2_mem_card_request_list_dir
-    );
+    pair_void!(new_request_list_dir, a_c_ps2_mem_card_request_list_dir);
 
     #[test]
     fn c_ps2_mem_card_request_list_dir_boundary() {
-        fakes::boundary(
-            old_request_list_dir,
-            new_request_list_dir,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_41d8, 0);
-                let this = SELF + 0x1800;
-                let name = BUF + 0x1c00;
-                fill(c, &mut r, this, 0x200 / 4);
-                put_ascii(c, name, b"BASCUS-12345");
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(name, high_bits(&mut r, seed / 2));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_request_list_dir, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_41d8, 0);
+            let this = SELF + 0x1800;
+            let name = BUF + 0x1c00;
+            fill(c, &mut r, this, 0x200 / 4);
+            put_ascii(c, name, b"BASCUS-12345");
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(name, high_bits(&mut r, seed / 2));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_RequestListDirW / v38 / v29. ----------------------------------------------
@@ -2420,17 +2259,11 @@ mod tests {
         this
     }
 
-    pair_void!(
-        old_request_list_dir_w,
-        new_request_list_dir_w,
-        ssx3_ee::s08::f_002c4198__generated,
-        a_c_ps2_mem_card_request_list_dir_w
-    );
+    pair_void!(new_request_list_dir_w, a_c_ps2_mem_card_request_list_dir_w);
 
     #[test]
     fn c_ps2_mem_card_request_list_dir_w_boundary() {
         fakes::boundary_mapped(
-            old_request_list_dir_w,
             new_request_list_dir_w,
             96,
             &|c, seed| {
@@ -2456,17 +2289,11 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_v38,
-        new_v38,
-        ssx3_ee::s08::f_002c46c0__generated,
-        a_c_ps2_mem_card_v38
-    );
+    pair_void!(new_v38, a_c_ps2_mem_card_v38);
 
     #[test]
     fn c_ps2_mem_card_v38_boundary() {
         fakes::boundary_mapped(
-            old_v38,
             new_v38,
             96,
             &|c, seed| {
@@ -2483,17 +2310,11 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_v29,
-        new_v29,
-        ssx3_ee::s08::f_002c4800__generated,
-        a_c_ps2_mem_card_v29
-    );
+    pair_void!(new_v29, a_c_ps2_mem_card_v29);
 
     #[test]
     fn c_ps2_mem_card_v29_boundary() {
         fakes::boundary_mapped(
-            old_v29,
             new_v29,
             96,
             &|c, seed| {
@@ -2564,16 +2385,11 @@ mod tests {
         r
     }
 
-    pair_void!(
-        old_do_list_dir,
-        new_do_list_dir,
-        ssx3_ee::s08::f_002c4210__generated,
-        a_c_ps2_mem_card_do_list_dir
-    );
+    pair_void!(new_do_list_dir, a_c_ps2_mem_card_do_list_dir);
 
     #[test]
     fn c_ps2_mem_card_do_list_dir_boundary() {
-        fakes::boundary(old_do_list_dir, new_do_list_dir, 64, &|c, seed| {
+        fakes::boundary(new_do_list_dir, 64, &|c, seed| {
             let _ = get_dir_pair_setup(c, seed, 0x002c_4210, false);
         });
     }
@@ -2585,22 +2401,15 @@ mod tests {
     // gp+0x850 and SetState state 0x23 vs 1.
 
     pair_void!(
-        old_do_get_save_dir_entry,
         new_do_get_save_dir_entry,
-        ssx3_ee::s08::f_002c42b0__generated,
         a_cps2_mem_card_do_get_save_dir_entry
     );
 
     #[test]
     fn c_ps2_mem_card_do_get_save_dir_entry_boundary() {
-        fakes::boundary(
-            old_do_get_save_dir_entry,
-            new_do_get_save_dir_entry,
-            64,
-            &|c, seed| {
-                let _ = get_dir_pair_setup(c, seed, 0x002c_42b0, true);
-            },
-        );
+        fakes::boundary(new_do_get_save_dir_entry, 64, &|c, seed| {
+            let _ = get_dir_pair_setup(c, seed, 0x002c_42b0, true);
+        });
     }
 
     // --- cPS2MemCard_DoFormat. -----------------------------------------------------------------
@@ -2608,16 +2417,11 @@ mod tests {
     // 0 / positive / high-only positive / high-only negative / all ones controls gp+0x850 and
     // SetState state 0x12 vs 1.
 
-    pair_void!(
-        old_do_format,
-        new_do_format,
-        ssx3_ee::s08::f_002c4388__generated,
-        a_c_ps2_mem_card_do_format
-    );
+    pair_void!(new_do_format, a_c_ps2_mem_card_do_format);
 
     #[test]
     fn c_ps2_mem_card_do_format_boundary() {
-        fakes::boundary(old_do_format, new_do_format, 64, &|c, seed| {
+        fakes::boundary(new_do_format, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_4388, 0);
             let this = SELF + 0x1000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -2655,57 +2459,47 @@ mod tests {
     // and a2/a3 payload; whole v0 answer zero (stores op at +0x10 and calls SetState 3) vs
     // nonzero including high-only nonzero (skips both); whole op forwarded in a1.
 
-    pair_void!(
-        old_request_get_info,
-        new_request_get_info,
-        ssx3_ee::s08::f_002c4480__generated,
-        a_ps2_memcard_request_get_info
-    );
+    pair_void!(new_request_get_info, a_ps2_memcard_request_get_info);
 
     #[test]
     fn c_ps2_mem_card_request_get_info_boundary() {
-        fakes::boundary(
-            old_request_get_info,
-            new_request_get_info,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_4480, 0);
-                let this = SELF + 0x1000;
-                let vt = VTABLE;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -8,
-                    3 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                put16(c, vt + 0x58, delta as u16);
-                put32(c, vt + 0x5c, 0x002c_3fa8);
-                put32(c, this, vt);
-                put64(
-                    c,
-                    MAIL_CTOR,
-                    match seed % 5 {
-                        0 => 0u64,
-                        1 => 1,
-                        2 => 0x0000_0001_0000_0000,
-                        3 => 0xffff_ffff_ffff_ffff,
-                        _ => 0x0000_0000_8000_0000,
-                    },
-                );
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = match seed % 4 {
+        fakes::boundary(new_request_get_info, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_4480, 0);
+            let this = SELF + 0x1000;
+            let vt = VTABLE;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 4,
+                2 => -8,
+                3 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            put16(c, vt + 0x58, delta as u16);
+            put32(c, vt + 0x5c, 0x002c_3fa8);
+            put32(c, this, vt);
+            put64(
+                c,
+                MAIL_CTOR,
+                match seed % 5 {
                     0 => 0u64,
-                    1 => 0x0000_0001_0000_0007,
-                    2 => 0xdead_beef_0000_0003,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    3 => 0xffff_ffff_ffff_ffff,
+                    _ => 0x0000_0000_8000_0000,
+                },
+            );
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_0007,
+                2 => 0xdead_beef_0000_0003,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_ClearPortChanged. ---------------------------------------------------------
@@ -2713,17 +2507,11 @@ mod tests {
     // 0xffffffff (-1, lw sign-extended equals all ones) vs 0, 1, 0xfffffffe, 0x7fffffff and
     // random (not cleared); level re-read for the second address.
 
-    pair_void!(
-        old_clear_port_changed,
-        new_clear_port_changed,
-        ssx3_ee::s08::f_002c44e0__generated,
-        a_c_ps2_mem_card_clear_port_changed
-    );
+    pair_void!(new_clear_port_changed, a_c_ps2_mem_card_clear_port_changed);
 
     #[test]
     fn c_ps2_mem_card_clear_port_changed_boundary() {
         fakes::boundary_mapped(
-            old_clear_port_changed,
             new_clear_port_changed,
             64,
             &|c, seed| {
@@ -2804,58 +2592,38 @@ mod tests {
         r
     }
 
-    pair_void!(
-        old_v34,
-        new_v34,
-        ssx3_ee::s08::f_002c4520__generated,
-        a_c_ps2_mem_card_v34
-    );
+    pair_void!(new_v34, a_c_ps2_mem_card_v34);
 
     #[test]
     fn c_ps2_mem_card_v34_boundary() {
-        fakes::boundary(old_v34, new_v34, 64, &|c, seed| {
+        fakes::boundary(new_v34, 64, &|c, seed| {
             let _ = name_call_setup(c, seed, 0x002c_4520, false);
         });
     }
 
-    pair_void!(
-        old_v35,
-        new_v35,
-        ssx3_ee::s08::f_002c4578__generated,
-        a_c_ps2_mem_card_v35
-    );
+    pair_void!(new_v35, a_c_ps2_mem_card_v35);
 
     #[test]
     fn c_ps2_mem_card_v35_boundary() {
-        fakes::boundary(old_v35, new_v35, 64, &|c, seed| {
+        fakes::boundary(new_v35, 64, &|c, seed| {
             let _ = name_call_setup(c, seed, 0x002c_4578, false);
         });
     }
 
-    pair_void!(
-        old_v37,
-        new_v37,
-        ssx3_ee::s08::f_002c45d0__generated,
-        a_cps2_mem_card_v37
-    );
+    pair_void!(new_v37, a_cps2_mem_card_v37);
 
     #[test]
     fn c_ps2_mem_card_v37_boundary() {
-        fakes::boundary(old_v37, new_v37, 64, &|c, seed| {
+        fakes::boundary(new_v37, 64, &|c, seed| {
             let _ = name_call_setup(c, seed, 0x002c_45d0, true);
         });
     }
 
-    pair_void!(
-        old_v36,
-        new_v36,
-        ssx3_ee::s08::f_002c4648__generated,
-        a_cps2_mem_card_v36
-    );
+    pair_void!(new_v36, a_cps2_mem_card_v36);
 
     #[test]
     fn c_ps2_mem_card_v36_boundary() {
-        fakes::boundary(old_v36, new_v36, 64, &|c, seed| {
+        fakes::boundary(new_v36, 64, &|c, seed| {
             let _ = name_call_setup(c, seed, 0x002c_4648, true);
         });
     }
@@ -2864,17 +2632,11 @@ mod tests {
     // Leaf: state word 0x34 (true) vs 0x35, 0, 0x80000034 (sign-extended compare false),
     // 0xffffffcb and random; high pointer bits ignored.
 
-    pair!(
-        old_is_state34,
-        new_is_state34,
-        ssx3_ee::s08::f_002c4748__generated,
-        a_c_ps2_mem_card_is_state34
-    );
+    pair!(new_is_state34, a_c_ps2_mem_card_is_state34);
 
     #[test]
     fn c_ps2_mem_card_is_state34_boundary() {
         fakes::boundary_mapped(
-            old_is_state34,
             new_is_state34,
             64,
             &|c, seed| {
@@ -2903,40 +2665,24 @@ mod tests {
         );
     }
 
-    pair_void!(
-        old_request_read_save,
-        new_request_read_save,
-        ssx3_ee::s08::f_002c4788__generated,
-        a_cps2_mem_card_request_read_save
-    );
+    pair_void!(new_request_read_save, a_cps2_mem_card_request_read_save);
 
     #[test]
     fn c_ps2_mem_card_request_read_save_boundary() {
-        fakes::boundary(
-            old_request_read_save,
-            new_request_read_save,
-            64,
-            &|c, seed| {
-                let _ = name_call_setup(c, seed, 0x002c_4788, true);
-            },
-        );
+        fakes::boundary(new_request_read_save, 64, &|c, seed| {
+            let _ = name_call_setup(c, seed, 0x002c_4788, true);
+        });
     }
 
     // --- cPS2MemCard_IsState35. ----------------------------------------------------------------
     // Leaf: state word 0x35 (true) vs 0x34, 0, 0x80000035 (sign-extended compare false),
     // 0xffffffca and random; high pointer bits ignored.
 
-    pair!(
-        old_is_state35,
-        new_is_state35,
-        ssx3_ee::s08::f_002c4880__generated,
-        a_c_ps2_mem_card_is_state35
-    );
+    pair!(new_is_state35, a_c_ps2_mem_card_is_state35);
 
     #[test]
     fn c_ps2_mem_card_is_state35_boundary() {
         fakes::boundary_mapped(
-            old_is_state35,
             new_is_state35,
             64,
             &|c, seed| {
@@ -2971,16 +2717,11 @@ mod tests {
     // whole v0 answer 0 (returns true) vs 1, high-only nonzero, negative, all ones (returns
     // false); store self+0x40 and self+0x4c = 5; whole 0/1 returned.
 
-    pair!(
-        old_do_get_info,
-        new_do_get_info,
-        ssx3_ee::s08::f_002c50e0__generated,
-        a_ps2_memcard_do_get_info
-    );
+    pair!(new_do_get_info, a_ps2_memcard_do_get_info);
 
     #[test]
     fn c_ps2_mem_card_do_get_info_boundary() {
-        fakes::boundary(old_do_get_info, new_do_get_info, 64, &|c, seed| {
+        fakes::boundary(new_do_get_info, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_50e0, 0);
             let this = SELF + 0x1000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -3019,17 +2760,11 @@ mod tests {
     // Leaf: state +4 zero vs nonzero, flag +0x40 zero vs nonzero; (0,0) false, (nonzero,*)
     // true including high-bit words, (0,nonzero) true; high pointer bits ignored.
 
-    pair!(
-        old_is_busy,
-        new_is_busy,
-        ssx3_ee::s08::f_002c5140__generated,
-        a_c_ps2_mem_card_is_busy
-    );
+    pair!(new_is_busy, a_c_ps2_mem_card_is_busy);
 
     #[test]
     fn c_ps2_mem_card_is_busy_boundary() {
         fakes::boundary_mapped(
-            old_is_busy,
             new_is_busy,
             64,
             &|c, seed| {

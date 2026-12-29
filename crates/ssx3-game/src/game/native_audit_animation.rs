@@ -264,11 +264,7 @@ mod tests {
     /// records `t0` and `t1` (the oracle compares only `a0`..`a3`, `f12` and `f13`).
     fn fake_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_entry),
-                ssx3_ee::s10::f_003115c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_entry));
         }
         let n = c.g[A0][0] as u32 & 7;
         answer(c, ENTRIES + 0x40 * n);
@@ -276,7 +272,7 @@ mod tests {
 
     fn fake_impl(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_impl), ssx3_ee::s10::f_00311f00__generated);
+            return fall_back(c, prev_cell(fake_impl));
         }
         let t0 = c.g[T0][0] as u32;
         let t1 = c.g[T1][0] as u32;
@@ -313,10 +309,8 @@ mod tests {
     /// and the user word reach `PlayAnimImpl` in `t0` and `t1`.
     #[test]
     fn anim_controller_play_anim_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003128e8__generated);
         store_v0!(t, a_anim_controller_play_anim);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -371,7 +365,6 @@ mod tests {
     #[test]
     fn anim_sequence_set_track_time_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00313cf0__generated,
             a_anim_sequence_set_track_time,
             SEEDS,
             &|c, seed| {

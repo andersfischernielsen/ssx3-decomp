@@ -1009,7 +1009,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous, ssx3_ee::$shard::$old);
+                        return fall_back(c, &$previous);
                     }
                     fake(c, $target, $arguments);
                 }
@@ -1200,7 +1200,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$previous, ssx3_ee::$shard::$old);
+                        return fall_back(c, &$previous);
                     }
                     let ra = c.g[RA][0];
                     let result: Result<Option<u32>, Unwound> = ($body)(c);
@@ -1280,11 +1280,7 @@ mod tests {
     }
 
     macro_rules! returned_pair {
-        ($old:ident, $new:ident, $shard:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::$shard::$generated(c);
-                capture(c);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 capture(c);
@@ -1292,19 +1288,13 @@ mod tests {
         };
     }
 
-    returned_pair!(
-        old_event,
-        new_event,
-        s03,
-        f_001a07c8__generated,
-        feuicustom_v03_a
-    );
+    returned_pair!(new_event, feuicustom_v03_a);
 
     // Wide equality, same-low-word inequality, null state, live state replacement,
     // signed vtable adjustments and unwinds at the hash and fade calls.
     #[test]
     fn feuicustom_v03_boundary() {
-        fakes::boundary(old_event, new_event, 48, &|c, seed| {
+        fakes::boundary(new_event, 48, &|c, seed| {
             setup(c, seed, 0x001a_07c8);
             vtable_entry(c, TRANSITION_VTABLE, START_FADE_SLOT, START_FADE);
             let case = seed / 4 % 6;
@@ -1340,7 +1330,6 @@ mod tests {
     #[test]
     fn fe_module_set_player_pad_mask_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a1cb8__generated,
             fe_module_set_player_pad_mask_a,
             32,
             &|c, seed| {
@@ -1358,38 +1347,27 @@ mod tests {
     // ordering, and unwinding independently from each of the three destructors.
     #[test]
     fn fe_module_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a1d50__generated,
-            fe_module_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001a_1d50);
-                c.g[A0][0] |= (seed as u64 % 3) << 40;
-                c.g[A1][0] = [0, 2, 3, 0x1234_5678_0000_0003][seed as usize % 4];
-                c.bus.write32(
-                    UNWIND,
-                    match seed % 4 {
-                        0 => u32::MAX,
-                        n => n - 1,
-                    },
-                );
-            },
-        );
+        fakes::boundary(fe_module_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001a_1d50);
+            c.g[A0][0] |= (seed as u64 % 3) << 40;
+            c.g[A1][0] = [0, 2, 3, 0x1234_5678_0000_0003][seed as usize % 4];
+            c.bus.write32(
+                UNWIND,
+                match seed % 4 {
+                    0 => u32::MAX,
+                    n => n - 1,
+                },
+            );
+        });
     }
 
-    returned_pair!(
-        old_try_exit,
-        new_try_exit,
-        s03,
-        f_001a2128__generated,
-        femodule_try_exit_a
-    );
+    returned_pair!(new_try_exit, femodule_try_exit_a);
 
     // Denied (zero) and allowed (including high-only true) exits, absent/live/
     // callback-replaced movie handles, cleanup ordering, and every unwind site.
     #[test]
     fn femodule_try_exit_boundary() {
-        fakes::boundary(old_try_exit, new_try_exit, 48, &|c, seed| {
+        fakes::boundary(new_try_exit, 48, &|c, seed| {
             setup(c, seed, 0x001a_2128);
             c.g[A0][0] = EXIT_THIS as u64 | (seed as u64 % 3) << 40;
             c.bus
@@ -1412,79 +1390,57 @@ mod tests {
     // replacement before stores, a wide audio handle, and all seven unwinds.
     #[test]
     fn fe_module_unload_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a2190__generated,
-            fe_module_unload_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x001a_2190);
-                vtable_entry(c, GRAPHICS_REAL_TABLE, WAIT_IDLE_SLOT, WAIT_IDLE);
-                c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
-                c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, TABLE);
-                c.bus.write16(
-                    TABLE + WAIT_IDLE_SLOT,
-                    if seed % 2 == 0 { 0xffe0 } else { 0x20 },
-                );
-                c.bus.write32(TABLE + WAIT_IDLE_SLOT + 4, WAIT_IDLE);
-                c.bus.write32(global(c, APP_GP), APP);
-                for app in [APP, OTHER_APP] {
-                    c.bus.write32(app + APP_FE, STATE);
-                    c.bus.write32(app + APP_UI, OTHER_STATE);
-                }
-                c.bus.write32(MUTATE, seed / 8 % 2);
-                c.bus.write64(ANSWER, 0x1234_5678_0000_0000 | STATE as u64);
-                c.bus.write32(
-                    UNWIND,
-                    match seed % 8 {
-                        0 => u32::MAX,
-                        n => n - 1,
-                    },
-                );
-            },
-        );
+        fakes::boundary(fe_module_unload_a, 32, &|c, seed| {
+            setup(c, seed, 0x001a_2190);
+            vtable_entry(c, GRAPHICS_REAL_TABLE, WAIT_IDLE_SLOT, WAIT_IDLE);
+            c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
+            c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, TABLE);
+            c.bus.write16(
+                TABLE + WAIT_IDLE_SLOT,
+                if seed % 2 == 0 { 0xffe0 } else { 0x20 },
+            );
+            c.bus.write32(TABLE + WAIT_IDLE_SLOT + 4, WAIT_IDLE);
+            c.bus.write32(global(c, APP_GP), APP);
+            for app in [APP, OTHER_APP] {
+                c.bus.write32(app + APP_FE, STATE);
+                c.bus.write32(app + APP_UI, OTHER_STATE);
+            }
+            c.bus.write32(MUTATE, seed / 8 % 2);
+            c.bus.write64(ANSWER, 0x1234_5678_0000_0000 | STATE as u64);
+            c.bus.write32(
+                UNWIND,
+                match seed % 8 {
+                    0 => u32::MAX,
+                    n => n - 1,
+                },
+            );
+        });
     }
 
     // Empty and populated bank table, callback-repointed table before clearing/
     // cache release, preserved original bank, and every destructor unwind.
     #[test]
     fn femodule_unload_anim_data_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a2bc0__generated,
-            femodule_unload_anim_data_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x001a_2bc0);
-                c.bus.write32(global(c, BANKS_GP), BANKS);
-                c.bus.write32(global(c, ANIM_MAP_GP), OTHER_STATE);
-                c.bus
-                    .write32(BANKS, if seed / 4 % 4 == 0 { 0 } else { BANK });
-                c.bus.write32(OTHER_BANKS, STATE);
-                c.bus.write32(MUTATE, seed / 8 % 2);
-                c.bus.write32(
-                    UNWIND,
-                    match seed % 4 {
-                        0 => u32::MAX,
-                        n => n - 1,
-                    },
-                );
-            },
-        );
+        fakes::boundary(femodule_unload_anim_data_a, 32, &|c, seed| {
+            setup(c, seed, 0x001a_2bc0);
+            c.bus.write32(global(c, BANKS_GP), BANKS);
+            c.bus.write32(global(c, ANIM_MAP_GP), OTHER_STATE);
+            c.bus
+                .write32(BANKS, if seed / 4 % 4 == 0 { 0 } else { BANK });
+            c.bus.write32(OTHER_BANKS, STATE);
+            c.bus.write32(MUTATE, seed / 8 % 2);
+            c.bus.write32(
+                UNWIND,
+                match seed % 4 {
+                    0 => u32::MAX,
+                    n => n - 1,
+                },
+            );
+        });
     }
 
-    returned_pair!(
-        old_fe_sound_ctor,
-        new_fe_sound_ctor,
-        s03,
-        f_001a2e20__generated,
-        feui_sound_ctor_a
-    );
-    returned_pair!(
-        old_ov_sound_ctor,
-        new_ov_sound_ctor,
-        s03,
-        f_001a2f38__generated,
-        ovui_sound_ctor_a
-    );
+    returned_pair!(new_fe_sound_ctor, feui_sound_ctor_a);
+    returned_pair!(new_ov_sound_ctor, ovui_sound_ctor_a);
 
     fn sound_ctor_setup(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
@@ -1498,14 +1454,14 @@ mod tests {
     // and no derived stores after the base constructor unwinds.
     #[test]
     fn feui_sound_ctor_boundary() {
-        fakes::boundary(old_fe_sound_ctor, new_fe_sound_ctor, 16, &|c, seed| {
+        fakes::boundary(new_fe_sound_ctor, 16, &|c, seed| {
             sound_ctor_setup(c, seed, 0x001a_2e20);
         });
     }
 
     #[test]
     fn ovui_sound_ctor_boundary() {
-        fakes::boundary(old_ov_sound_ctor, new_ov_sound_ctor, 16, &|c, seed| {
+        fakes::boundary(new_ov_sound_ctor, 16, &|c, seed| {
             sound_ctor_setup(c, seed, 0x001a_2f38);
         });
     }
@@ -1514,33 +1470,22 @@ mod tests {
     // ordering and delete unwinding. The destructor has no value result.
     #[test]
     fn feui_custom_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s04::f_001dcc78__generated,
-            feui_custom_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_cc78);
-                c.g[A0][0] |= (seed as u64 % 3) << 40;
-                c.g[A1][0] = [0, 1, 2, 3, 1 << 40, (1 << 40) | 1][seed as usize % 6];
-                c.bus
-                    .write32(UNWIND, if seed / 6 % 2 == 0 { 0 } else { u32::MAX });
-            },
-        );
+        fakes::boundary(feui_custom_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_cc78);
+            c.g[A0][0] |= (seed as u64 % 3) << 40;
+            c.g[A1][0] = [0, 1, 2, 3, 1 << 40, (1 << 40) | 1][seed as usize % 6];
+            c.bus
+                .write32(UNWIND, if seed / 6 % 2 == 0 { 0 } else { u32::MAX });
+        });
     }
 
-    returned_pair!(
-        old_module_ctor,
-        new_module_ctor,
-        s03,
-        f_001a1ce8__generated,
-        fe_module_ctor_a
-    );
+    returned_pair!(new_module_ctor, fe_module_ctor_a);
 
     // All constructor stages, full-width this result, derived stores after the
     // base call, and no subsequent initialization after any callee unwinds.
     #[test]
     fn fe_module_ctor_boundary() {
-        fakes::boundary(old_module_ctor, new_module_ctor, 24, &|c, seed| {
+        fakes::boundary(new_module_ctor, 24, &|c, seed| {
             setup(c, seed, 0x001a_1ce8);
             c.g[A0][0] = EXIT_THIS as u64 | (seed as u64 % 3) << 40;
             c.bus.write32(
@@ -1558,44 +1503,39 @@ mod tests {
     // and each of the 13 possible unwind positions.
     #[test]
     fn fe_module_enter_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a1dc0__generated,
-            fe_module_enter_a,
-            56,
-            &|c, seed| {
-                setup(c, seed, 0x001a_1dc0);
-                vtable_entry(
-                    c,
-                    GRAPHICS_REAL_TABLE,
-                    SET_CLEAR_COLOR_SLOT,
-                    SET_CLEAR_COLOR,
-                );
-                vtable_entry(c, MODULE_VTABLE, LOAD_START_STATE_SLOT, LOAD_START_STATE);
-                c.bus.write32(global(c, RESTART_GP), seed / 14 % 2);
-                c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
-                c.bus.write32(global(c, APP_GP), APP);
-                c.bus.write32(APP + APP_MUSIC, STATE);
-                c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, TABLE);
-                c.bus.write32(THIS, TABLE);
-                c.bus.write16(
-                    TABLE + SET_CLEAR_COLOR_SLOT,
-                    if seed % 2 == 0 { 0xffe0 } else { 0x20 },
-                );
-                c.bus
-                    .write32(TABLE + SET_CLEAR_COLOR_SLOT + 4, SET_CLEAR_COLOR);
-                c.bus.write16(TABLE + LOAD_START_STATE_SLOT, 0x10);
-                c.bus
-                    .write32(TABLE + LOAD_START_STATE_SLOT + 4, LOAD_START_STATE);
-                c.bus.write32(MUTATE, seed / 28 % 2);
-                c.bus.write32(
-                    UNWIND,
-                    match seed % 14 {
-                        0 => u32::MAX,
-                        n => n - 1,
-                    },
-                );
-            },
-        );
+        fakes::boundary(fe_module_enter_a, 56, &|c, seed| {
+            setup(c, seed, 0x001a_1dc0);
+            vtable_entry(
+                c,
+                GRAPHICS_REAL_TABLE,
+                SET_CLEAR_COLOR_SLOT,
+                SET_CLEAR_COLOR,
+            );
+            vtable_entry(c, MODULE_VTABLE, LOAD_START_STATE_SLOT, LOAD_START_STATE);
+            c.bus.write32(global(c, RESTART_GP), seed / 14 % 2);
+            c.bus.write32(global(c, GRAPHICS_GP), GRAPHICS);
+            c.bus.write32(global(c, APP_GP), APP);
+            c.bus.write32(APP + APP_MUSIC, STATE);
+            c.bus.write32(GRAPHICS + GRAPHICS_VTABLE, TABLE);
+            c.bus.write32(THIS, TABLE);
+            c.bus.write16(
+                TABLE + SET_CLEAR_COLOR_SLOT,
+                if seed % 2 == 0 { 0xffe0 } else { 0x20 },
+            );
+            c.bus
+                .write32(TABLE + SET_CLEAR_COLOR_SLOT + 4, SET_CLEAR_COLOR);
+            c.bus.write16(TABLE + LOAD_START_STATE_SLOT, 0x10);
+            c.bus
+                .write32(TABLE + LOAD_START_STATE_SLOT + 4, LOAD_START_STATE);
+            c.bus.write32(MUTATE, seed / 28 % 2);
+            c.bus.write32(
+                UNWIND,
+                match seed % 14 {
+                    0 => u32::MAX,
+                    n => n - 1,
+                },
+            );
+        });
     }
 
     // Title/lodge/online and ignored negative/other/large ids; callback-changed
@@ -1603,52 +1543,47 @@ mod tests {
     // background adjustment; each call of the full 17-call online path unwinds.
     #[test]
     fn cfe_real_fe_load_start_state_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a2c40__generated,
-            cfe_real_fe_load_start_state_a,
-            216,
-            &|c, seed| {
-                setup(c, seed, 0x001a_2c40);
-                vtable_entry(c, BACKGROUND_VTABLE, STATE_INIT_SLOT, BACKGROUND_INIT);
-                let starts = [0, 0x27, 0x34, 1, u32::MAX, 53];
-                let start = starts[seed as usize / 18 % starts.len()];
-                let mutate = seed / 108 % 2;
-                c.bus.write32(
-                    global(c, START_STATE_GP),
-                    if mutate != 0 { 53 } else { start },
-                );
-                c.bus.write32(START_AFTER_PUSH, start);
-                c.bus.write32(global(c, IN_LODGE_GP), 0x1234);
-                c.bus.write32(THIS + module::UI, STATE);
-                c.bus
-                    .write64(ALLOCATION, 0x1234_5678_0000_0000 | BACKGROUND as u64);
-                c.bus
-                    .write64(SECOND_ALLOCATION, 0x9876_5432_0000_0000 | NEW_STATE as u64);
-                c.bus.write64(
-                    CONSTRUCTOR_RESULT,
-                    [0, 1 << 40, 0x2345_6789_0000_0000 | NEW_STATE as u64][seed as usize % 3],
-                );
-                c.bus.write16(
-                    BACKGROUND_VTABLE + STATE_INIT_SLOT,
-                    if seed % 2 == 0 { 0xfff0 } else { 0x10 },
-                );
-                c.bus.write32(global(c, WORLD_GP), WORLD);
-                c.bus.write32(global(c, RENDERER_GP), STATE);
-                c.bus.write32(WORLD + WORLD_RENDER_SCENE, OTHER_STATE);
-                c.bus.write32(global(c, PARTICLES_GP), PARTICLES);
-                c.bus.write32(global(c, EFFECTS_GP), OTHER_STATE);
-                c.bus.write32(global(c, APP_GP), APP);
-                c.bus.write32(APP + APP_BACKEND, STATE);
-                c.bus.write32(MUTATE, mutate);
-                c.bus.write32(
-                    UNWIND,
-                    match seed % 18 {
-                        0 => u32::MAX,
-                        n => n - 1,
-                    },
-                );
-            },
-        );
+        fakes::boundary(cfe_real_fe_load_start_state_a, 216, &|c, seed| {
+            setup(c, seed, 0x001a_2c40);
+            vtable_entry(c, BACKGROUND_VTABLE, STATE_INIT_SLOT, BACKGROUND_INIT);
+            let starts = [0, 0x27, 0x34, 1, u32::MAX, 53];
+            let start = starts[seed as usize / 18 % starts.len()];
+            let mutate = seed / 108 % 2;
+            c.bus.write32(
+                global(c, START_STATE_GP),
+                if mutate != 0 { 53 } else { start },
+            );
+            c.bus.write32(START_AFTER_PUSH, start);
+            c.bus.write32(global(c, IN_LODGE_GP), 0x1234);
+            c.bus.write32(THIS + module::UI, STATE);
+            c.bus
+                .write64(ALLOCATION, 0x1234_5678_0000_0000 | BACKGROUND as u64);
+            c.bus
+                .write64(SECOND_ALLOCATION, 0x9876_5432_0000_0000 | NEW_STATE as u64);
+            c.bus.write64(
+                CONSTRUCTOR_RESULT,
+                [0, 1 << 40, 0x2345_6789_0000_0000 | NEW_STATE as u64][seed as usize % 3],
+            );
+            c.bus.write16(
+                BACKGROUND_VTABLE + STATE_INIT_SLOT,
+                if seed % 2 == 0 { 0xfff0 } else { 0x10 },
+            );
+            c.bus.write32(global(c, WORLD_GP), WORLD);
+            c.bus.write32(global(c, RENDERER_GP), STATE);
+            c.bus.write32(WORLD + WORLD_RENDER_SCENE, OTHER_STATE);
+            c.bus.write32(global(c, PARTICLES_GP), PARTICLES);
+            c.bus.write32(global(c, EFFECTS_GP), OTHER_STATE);
+            c.bus.write32(global(c, APP_GP), APP);
+            c.bus.write32(APP + APP_BACKEND, STATE);
+            c.bus.write32(MUTATE, mutate);
+            c.bus.write32(
+                UNWIND,
+                match seed % 18 {
+                    0 => u32::MAX,
+                    n => n - 1,
+                },
+            );
+        });
     }
 
     fn sound_setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -1669,41 +1604,25 @@ mod tests {
     // full-width audio handles and both call-unwind continuations.
     #[test]
     fn ovui_sound_v02_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a2f70__generated,
-            ovui_sound_v02_a,
-            60,
-            &|c, seed| {
-                sound_setup(c, seed, 0x001a_2f70);
-            },
-        );
+        fakes::boundary(ovui_sound_v02_a, 60, &|c, seed| {
+            sound_setup(c, seed, 0x001a_2f70);
+        });
     }
 
     #[test]
     fn fe_ui_sound_v02_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a2e58__generated,
-            fe_ui_sound_v02_a,
-            60,
-            &|c, seed| {
-                sound_setup(c, seed, 0x001a_2e58);
-            },
-        );
+        fakes::boundary(fe_ui_sound_v02_a, 60, &|c, seed| {
+            sound_setup(c, seed, 0x001a_2e58);
+        });
     }
 
-    returned_pair!(
-        old_select_multi,
-        new_select_multi,
-        s03,
-        f_001a3050__generated,
-        fe_screen_sel_multi_ctor_a
-    );
+    returned_pair!(new_select_multi, fe_screen_sel_multi_ctor_a);
 
     // Full-width this/owner, derived code/vtable stores after construction,
     // callback-mutated fields and base-constructor unwinding.
     #[test]
     fn fe_screen_sel_multi_ctor_boundary() {
-        fakes::boundary(old_select_multi, new_select_multi, 16, &|c, seed| {
+        fakes::boundary(new_select_multi, 16, &|c, seed| {
             setup(c, seed, 0x001a_3050);
             c.g[A0][0] |= (seed as u64 % 3) << 40;
             c.bus.write32(MUTATE, seed / 4 % 2);
@@ -1716,21 +1635,12 @@ mod tests {
     #[test]
     fn feui_custom_v02_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dcca8__generated,
             feui_custom_v02_001dcca8,
             8,
             &|c, seed| setup(c, seed, 0x001d_cca8),
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_boot_movies_update(c: &mut Cpu) {
-        let this = c.g[A0][0] as u32;
-        if c.bus.read32(this.wrapping_add(module::BOOT_PLAYER)) != 0 {
-            c.bus.write32(this.wrapping_add(module::BOOT_SKIPPABLE), 1);
-        }
-        ssx3_ee::s03::f_001a27a0__generated(c);
     }
 
     fn setup_boot(c: &mut Cpu, seed: u32, case: u32, unwind: u32) {
@@ -1897,7 +1807,6 @@ mod tests {
         fixtures.extend((0..8).map(|unwind| (3, unwind)));
         fixtures.extend((0..5).map(|unwind| (2, unwind)));
         fakes::boundary_mapped(
-            old_boot_movies_update,
             boot_movies_update_a,
             fixtures.len() as u32,
             &|c, seed| {
@@ -1917,7 +1826,6 @@ mod tests {
         fixtures.extend((0..11).map(|unwind| (5, unwind)));
         fixtures.extend((0..6).map(|unwind| (0, unwind)));
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a2b00__generated,
             fe_module_load_anim_data_2_a,
             fixtures.len() as u32,
             &|c, seed| {

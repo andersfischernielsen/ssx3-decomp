@@ -1394,7 +1394,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.pc = c.g[RA][0] as u32;
             }
@@ -1405,11 +1405,7 @@ mod tests {
     // what happens after it returns.
     fn fake_002ad5f0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002ad5f0),
-                ssx3_ee::s08::f_002ad5f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002ad5f0));
         }
         // Only the remove-source stop (flag 1) is checked, on the record inside the instance:
         // its last reference is gone, its sample and handle are still there.
@@ -1431,11 +1427,7 @@ mod tests {
     gated_noop!(fake_002a62f0, s08, f_002a62f0__generated);
     fn fake_002a6848(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a6848),
-                ssx3_ee::s08::f_002a6848__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a6848));
         }
         nobody_owns_voice_minus_one(c);
         leave(c);
@@ -1466,11 +1458,7 @@ mod tests {
 
     fn fake_002a78e0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a78e0),
-                ssx3_ee::s08::f_002a78e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a78e0));
         }
         let parser = c.g[A0][0] as u32;
         let cursor = c.bus.read32(parser.wrapping_add(INI_CURSOR));
@@ -1483,11 +1471,7 @@ mod tests {
 
     fn fake_002a7ef0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a7ef0),
-                ssx3_ee::s08::f_002a7ef0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a7ef0));
         }
         let parser = c.g[A0][0] as u32;
         let cursor = c.bus.read32(parser.wrapping_add(INI_CURSOR));
@@ -1500,11 +1484,7 @@ mod tests {
 
     fn fake_002a7b08(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a7b08),
-                ssx3_ee::s08::f_002a7b08__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a7b08));
         }
         if c.bus.read32(CFG_NEXT_MODE) == 0 {
             let parser = c.g[A0][0] as u32;
@@ -1523,11 +1503,7 @@ mod tests {
 
     fn fake_002a7a90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a7a90),
-                ssx3_ee::s08::f_002a7a90__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a7a90));
         }
         let v = c.bus.read32(CFG_SKIP_RESULT);
         c.g[V0][0] = sx(v);
@@ -1536,11 +1512,7 @@ mod tests {
 
     fn fake_0041aa88(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_0041aa88),
-                ssx3_ee::s15::f_0041aa88__generated,
-            );
+            return fall_back(c, prev_cell(fake_0041aa88));
         }
         let n = c.bus.read32(CTR_STRCMP);
         c.bus.write32(CTR_STRCMP, n.wrapping_add(1));
@@ -1551,11 +1523,7 @@ mod tests {
 
     fn fake_0041ad80(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_0041ad80),
-                ssx3_ee::s15::f_0041ad80__generated,
-            );
+            return fall_back(c, prev_cell(fake_0041ad80));
         }
         let n = c.bus.read32(CTR_STRSTR);
         c.bus.write32(CTR_STRSTR, n.wrapping_add(1));
@@ -1566,11 +1534,7 @@ mod tests {
 
     fn fake_002a7e60(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a7e60),
-                ssx3_ee::s08::f_002a7e60__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a7e60));
         }
         c.f[0] = c.bus.read32(CFG_FLOAT_BITS);
         c.g[V0][0] = 0;
@@ -1579,11 +1543,7 @@ mod tests {
 
     fn fake_002a7ea8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a7ea8),
-                ssx3_ee::s08::f_002a7ea8__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a7ea8));
         }
         let v = c.bus.read32(CFG_INT_RESULT);
         c.g[V0][0] = sx(v);
@@ -1621,13 +1581,8 @@ mod tests {
 
     // --- Harnesses. ----------------------------------------------------------------------------
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
             arm(c);
@@ -1636,14 +1591,12 @@ mod tests {
     }
 
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1668,12 +1621,7 @@ mod tests {
     }
 
     macro_rules! value_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1683,53 +1631,19 @@ mod tests {
     }
 
     value_pair!(
-        old_crowd_audio_instance_start_anticipate,
         new_crowd_audio_instance_start_anticipate,
-        ssx3_ee::s08::f_002a67f0__generated,
         a_crowd_audio_instance_start_anticipate
     );
+    value_pair!(new_ini_parser_get_char, a_ini_parser_get_char);
+    value_pair!(new_ini_parser_skip_comment, a_ini_parser_skip_comment);
+    value_pair!(new_ini_parser_skip_to_eol, a_ini_parser_skip_to_eol);
+    value_pair!(new_ini_parser_find_section, a_ini_parser_find_section);
     value_pair!(
-        old_ini_parser_get_char,
-        new_ini_parser_get_char,
-        ssx3_ee::s08::f_002a78e0__generated,
-        a_ini_parser_get_char
-    );
-    value_pair!(
-        old_ini_parser_skip_comment,
-        new_ini_parser_skip_comment,
-        ssx3_ee::s08::f_002a79c8__generated,
-        a_ini_parser_skip_comment
-    );
-    value_pair!(
-        old_ini_parser_skip_to_eol,
-        new_ini_parser_skip_to_eol,
-        ssx3_ee::s08::f_002a7a90__generated,
-        a_ini_parser_skip_to_eol
-    );
-    value_pair!(
-        old_ini_parser_find_section,
-        new_ini_parser_find_section,
-        ssx3_ee::s08::f_002a7bf8__generated,
-        a_ini_parser_find_section
-    );
-    value_pair!(
-        old_ini_parser_find_section_prefix,
         new_ini_parser_find_section_prefix,
-        ssx3_ee::s08::f_002a7c68__generated,
         a_ini_parser_find_section_prefix
     );
-    value_pair!(
-        old_ini_parser_get_float,
-        new_ini_parser_get_float,
-        ssx3_ee::s08::f_002a8070__generated,
-        a_ini_parser_get_float
-    );
-    value_pair!(
-        old_ini_parser_get_int,
-        new_ini_parser_get_int,
-        ssx3_ee::s08::f_002a80d8__generated,
-        a_ini_parser_get_int
-    );
+    value_pair!(new_ini_parser_get_float, a_ini_parser_get_float);
+    value_pair!(new_ini_parser_get_int, a_ini_parser_get_int);
 
     // --- CrowdAudio fixtures and tests. --------------------------------------------------------
 
@@ -1832,11 +1746,6 @@ mod tests {
         adopt_vbase(c, seed, SND_MGR);
     }
 
-    fn old_instance_remove_source(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s08::f_002a62f0__generated(c);
-    }
-
     /// `CrowdAudio_InstanceRemoveSource`: negative 64-bit id (including a noncanonical high
     /// word with a positive low word), empty/non-empty source slot, reference count > 1 and
     /// reaching zero, record handle negative/non-negative (call a2=1), remaining sources
@@ -1844,15 +1753,10 @@ mod tests {
     /// fade zero/denormal/non-zero (call a2=2), state 2 and other, noncanonical positive id.
     #[test]
     fn crowd_audio_instance_remove_source_boundary() {
-        run(
-            old_instance_remove_source,
-            a_crowd_audio_instance_remove_source,
-            90,
-            &|c, r, seed| {
-                c.pc = 0x002a_62f0;
-                fix_instance_remove_source(c, r, seed)
-            },
-        );
+        run(a_crowd_audio_instance_remove_source, 90, &|c, r, seed| {
+            c.pc = 0x002a_62f0;
+            fix_instance_remove_source(c, r, seed)
+        });
     }
 
     fn fix_instance_remove_all(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1884,7 +1788,6 @@ mod tests {
     #[test]
     fn crowd_audio_instance_remove_all_sources_boundary() {
         run(
-            ssx3_ee::s08::f_002a6430__generated,
             a_crowd_audio_instance_remove_all_sources,
             12,
             &|c, r, seed| {
@@ -1908,7 +1811,6 @@ mod tests {
     #[test]
     fn crowd_audio_instance_start_anticipate_boundary() {
         run_mapped(
-            old_crowd_audio_instance_start_anticipate,
             new_crowd_audio_instance_start_anticipate,
             8,
             fakes::kernel_map,
@@ -1941,15 +1843,10 @@ mod tests {
     /// states 0/1 (clears without a call).
     #[test]
     fn crowd_audio_instance_stop_anticipate_boundary() {
-        run(
-            ssx3_ee::s08::f_002a6808__generated,
-            a_crowd_audio_instance_stop_anticipate,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_6808;
-                fix_instance_stop_anticipate(c, r, seed)
-            },
-        );
+        run(a_crowd_audio_instance_stop_anticipate, 16, &|c, r, seed| {
+            c.pc = 0x002a_6808;
+            fix_instance_stop_anticipate(c, r, seed)
+        });
     }
 
     fn fix_instance_stop_sound(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1982,15 +1879,10 @@ mod tests {
     /// and negative (no call or handle write).
     #[test]
     fn crowd_audio_instance_stop_sound_boundary() {
-        run(
-            ssx3_ee::s08::f_002a6848__generated,
-            a_crowd_audio_instance_stop_sound,
-            24,
-            &|c, r, seed| {
-                c.pc = 0x002a_6848;
-                fix_instance_stop_sound(c, r, seed)
-            },
-        );
+        run(a_crowd_audio_instance_stop_sound, 24, &|c, r, seed| {
+            c.pc = 0x002a_6848;
+            fix_instance_stop_sound(c, r, seed)
+        });
     }
 
     /// The three calls on voice -1, every other seed unwinding out of the stop they make:
@@ -2015,7 +1907,7 @@ mod tests {
                 fix_instance_stop_sound,
             ),
         ];
-        for (old, typed, fixture) in calls {
+        for (_, typed, fixture) in calls {
             for seed in 0..12 {
                 let run = |f: fn(&mut Cpu)| {
                     let mut c = crate::difftest::fresh();
@@ -2030,13 +1922,8 @@ mod tests {
                     let bytes: Vec<u8> = (0..0x190).map(|i| c.bus.read8(THIS + i)).collect();
                     (c.pc == 0x0040_0000, bytes)
                 };
-                // A replay has no old body: the typed side's result against the recorded one.
-                if vectors::replay() {
-                    vectors::note_debug(&run(typed));
-                    vectors::check_outcome(seed, &vectors::Digest::default());
-                    continue;
-                }
-                assert_eq!(run(typed), run(old), "seed {seed}");
+                vectors::note_debug(&run(typed));
+                vectors::check_outcome(seed, &vectors::Digest::default());
             }
         }
     }
@@ -2077,15 +1964,10 @@ mod tests {
     /// seeds run the three 0x54-byte sample-list groups (9 FreeSampleList calls).
     #[test]
     fn crowd_audio_unload_boundary() {
-        run(
-            ssx3_ee::s08::f_002a6f38__generated,
-            a_crowd_audio_unload,
-            12,
-            &|c, r, seed| {
-                c.pc = 0x002a_6f38;
-                fix_crowd_unload(c, r, seed)
-            },
-        );
+        run(a_crowd_audio_unload, 12, &|c, r, seed| {
+            c.pc = 0x002a_6f38;
+            fix_crowd_unload(c, r, seed)
+        });
     }
 
     fn fix_decode_source_handle(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2105,7 +1987,6 @@ mod tests {
     #[test]
     fn crowd_audio_decode_source_handle_boundary() {
         run_mapped(
-            ssx3_ee::s08::f_002a72c0__generated,
             a_crowd_audio_decode_source_handle,
             8,
             fakes::kernel_map,
@@ -2142,7 +2023,6 @@ mod tests {
     #[test]
     fn crowd_audio_remove_source_boundary() {
         run_mapped(
-            ssx3_ee::s08::f_002a72d8__generated,
             a_crowd_audio_remove_source,
             16,
             map_drop_decode,
@@ -2180,7 +2060,6 @@ mod tests {
     #[test]
     fn crowd_audio_set_source_param_boundary() {
         run_mapped(
-            ssx3_ee::s08::f_002a7340__generated,
             a_crowd_audio_set_source_param,
             16,
             map_drop_decode,
@@ -2216,43 +2095,28 @@ mod tests {
     /// argument; the computed voice pointer is `*(self + 0x18) + voice * 0x190`.
     #[test]
     fn crowd_audio_play_trick_boundary() {
-        run(
-            ssx3_ee::s08::f_002a73a8__generated,
-            a_crowd_audio_play_trick,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_73a8;
-                fix_crowd_play(c, r, seed, true)
-            },
-        );
+        run(a_crowd_audio_play_trick, 16, &|c, r, seed| {
+            c.pc = 0x002a_73a8;
+            fix_crowd_play(c, r, seed, true)
+        });
     }
 
     /// `CrowdAudio_PlayFall`: same branches through the fall instance player.
     #[test]
     fn crowd_audio_play_fall_boundary() {
-        run(
-            ssx3_ee::s08::f_002a73d8__generated,
-            a_crowd_audio_play_fall,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_73d8;
-                fix_crowd_play(c, r, seed, true)
-            },
-        );
+        run(a_crowd_audio_play_fall, 16, &|c, r, seed| {
+            c.pc = 0x002a_73d8;
+            fix_crowd_play(c, r, seed, true)
+        });
     }
 
     /// `CrowdAudio_StopAnticipate`: no voice pool (no call) and voice index in `a1` forwarded.
     #[test]
     fn crowd_audio_stop_anticipate_boundary() {
-        run(
-            ssx3_ee::s08::f_002a7438__generated,
-            a_crowd_audio_stop_anticipate,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_7438;
-                fix_crowd_play(c, r, seed, false)
-            },
-        );
+        run(a_crowd_audio_stop_anticipate, 16, &|c, r, seed| {
+            c.pc = 0x002a_7438;
+            fix_crowd_play(c, r, seed, false)
+        });
     }
 
     fn fix_push_play_params(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2298,15 +2162,10 @@ mod tests {
     /// (Straight-line body: no branches.)
     #[test]
     fn crowd_audio_push_play_params_boundary() {
-        run(
-            ssx3_ee::s08::f_002a7468__generated,
-            a_crowd_audio_push_play_params,
-            8,
-            &|c, r, seed| {
-                c.pc = 0x002a_7468;
-                fix_push_play_params(c, r, seed)
-            },
-        );
+        run(a_crowd_audio_push_play_params, 8, &|c, r, seed| {
+            c.pc = 0x002a_7468;
+            fix_push_play_params(c, r, seed)
+        });
     }
 
     // --- IniParser fixtures and tests. ---------------------------------------------------------
@@ -2332,7 +2191,6 @@ mod tests {
     #[test]
     fn ini_parser_get_char_boundary() {
         run_mapped(
-            old_ini_parser_get_char,
             new_ini_parser_get_char,
             8,
             fakes::kernel_map,
@@ -2366,15 +2224,10 @@ mod tests {
     /// returning 1 and 0, other ASCII (returns 0, no call), and high-bit byte.
     #[test]
     fn ini_parser_skip_comment_boundary() {
-        run(
-            old_ini_parser_skip_comment,
-            new_ini_parser_skip_comment,
-            20,
-            &|c, r, seed| {
-                c.pc = 0x002a_79c8;
-                fix_ini_skip_comment(c, r, seed)
-            },
-        );
+        run(new_ini_parser_skip_comment, 20, &|c, r, seed| {
+            c.pc = 0x002a_79c8;
+            fix_ini_skip_comment(c, r, seed)
+        });
     }
 
     fn fix_ini_skip_section_headers(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2391,15 +2244,10 @@ mod tests {
     /// call) and consecutive `[...]` headers (loop runs three times, then ends).
     #[test]
     fn ini_parser_skip_section_headers_boundary() {
-        run(
-            ssx3_ee::s08::f_002a7a20__generated,
-            a_ini_parser_skip_section_headers,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_7a20;
-                fix_ini_skip_section_headers(c, r, seed)
-            },
-        );
+        run(a_ini_parser_skip_section_headers, 16, &|c, r, seed| {
+            c.pc = 0x002a_7a20;
+            fix_ini_skip_section_headers(c, r, seed)
+        });
     }
 
     fn fix_ini_skip_to_eol(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2422,15 +2270,10 @@ mod tests {
     /// (1) and ending in CR/LF (0), through the advancing GetChar fake.
     #[test]
     fn ini_parser_skip_to_eol_boundary() {
-        run(
-            old_ini_parser_skip_to_eol,
-            new_ini_parser_skip_to_eol,
-            24,
-            &|c, r, seed| {
-                c.pc = 0x002a_7a90;
-                fix_ini_skip_to_eol(c, r, seed)
-            },
-        );
+        run(new_ini_parser_skip_to_eol, 24, &|c, r, seed| {
+            c.pc = 0x002a_7a90;
+            fix_ini_skip_to_eol(c, r, seed)
+        });
     }
 
     fn fix_ini_find_section(c: &mut Cpu, _r: &mut Rng, seed: u32) {
@@ -2470,12 +2313,9 @@ mod tests {
     /// then a match (1), and two mismatches then end of sections (0).
     #[test]
     fn ini_parser_find_section_boundary() {
-        run(
-            old_ini_parser_find_section,
-            new_ini_parser_find_section,
-            24,
-            &|c, r, seed| fix_ini_find_section(c, r, seed),
-        );
+        run(new_ini_parser_find_section, 24, &|c, r, seed| {
+            fix_ini_find_section(c, r, seed)
+        });
     }
 
     fn fix_ini_find_section_prefix(c: &mut Cpu, _r: &mut Rng, seed: u32) {
@@ -2525,12 +2365,9 @@ mod tests {
     /// section null, and both missing then a later section matching.
     #[test]
     fn ini_parser_find_section_prefix_boundary() {
-        run(
-            old_ini_parser_find_section_prefix,
-            new_ini_parser_find_section_prefix,
-            24,
-            &|c, r, seed| fix_ini_find_section_prefix(c, r, seed),
-        );
+        run(new_ini_parser_find_section_prefix, 24, &|c, r, seed| {
+            fix_ini_find_section_prefix(c, r, seed)
+        });
     }
 
     fn fix_ini_read_quoted(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2567,15 +2404,10 @@ mod tests {
     /// strings, including high-bit bytes; the buffer gets the copied bytes and a NUL terminator.
     #[test]
     fn ini_parser_read_quoted_string_boundary() {
-        run(
-            ssx3_ee::s08::f_002a7cf0__generated,
-            a_ini_parser_read_quoted_string,
-            16,
-            &|c, r, seed| {
-                c.pc = 0x002a_7cf0;
-                fix_ini_read_quoted(c, r, seed)
-            },
-        );
+        run(a_ini_parser_read_quoted_string, 16, &|c, r, seed| {
+            c.pc = 0x002a_7cf0;
+            fix_ini_read_quoted(c, r, seed)
+        });
     }
 
     fn fix_ini_get_float(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2600,15 +2432,10 @@ mod tests {
     /// 0, no read), and success (ReadFloat's `f0` stored raw to the output word, returns 1).
     #[test]
     fn ini_parser_get_float_boundary() {
-        run(
-            old_ini_parser_get_float,
-            new_ini_parser_get_float,
-            24,
-            &|c, r, seed| {
-                c.pc = 0x002a_8070;
-                fix_ini_get_float(c, r, seed)
-            },
-        );
+        run(new_ini_parser_get_float, 24, &|c, r, seed| {
+            c.pc = 0x002a_8070;
+            fix_ini_get_float(c, r, seed)
+        });
     }
 
     fn fix_ini_get_int(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2633,15 +2460,10 @@ mod tests {
     /// to the output word, returns 1).
     #[test]
     fn ini_parser_get_int_boundary() {
-        run(
-            old_ini_parser_get_int,
-            new_ini_parser_get_int,
-            24,
-            &|c, r, seed| {
-                c.pc = 0x002a_80d8;
-                fix_ini_get_int(c, r, seed)
-            },
-        );
+        run(new_ini_parser_get_int, 24, &|c, r, seed| {
+            c.pc = 0x002a_80d8;
+            fix_ini_get_int(c, r, seed)
+        });
     }
     // --- Owned IniParser value. ----------------------------------------------------------------
 

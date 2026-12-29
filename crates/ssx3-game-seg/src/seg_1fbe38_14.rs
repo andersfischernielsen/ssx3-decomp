@@ -732,7 +732,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row
@@ -809,11 +808,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -832,11 +827,7 @@ mod tests {
 
     fn fake_avalanche_set_emitter(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_avalanche_set_emitter),
-                ssx3_ee::s09::f_002d9538__generated,
-            );
+            return fall_back(c, prev_cell(fake_avalanche_set_emitter));
         }
         let rec = c.g[A1][0] as u32;
         for i in 0..(AE_RECORD_SIZE / 4) {
@@ -849,11 +840,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_interface));
         }
         c.bus.write64(J_BE, c.g[A0][0]);
         c.bus.write64(J_BE + 8, c.g[A1][0]);
@@ -862,11 +849,7 @@ mod tests {
 
     fn fake_request_message_center(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_request_message_center),
-                ssx3_ee::s04::f_001e3510__generated,
-            );
+            return fall_back(c, prev_cell(fake_request_message_center));
         }
         c.bus.write64(J_MSG, c.g[A0][0]);
         c.bus.write64(J_MSG + 8, c.g[A1][0]);
@@ -875,11 +858,7 @@ mod tests {
 
     fn fake_add_danger_elem(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_add_danger_elem),
-                ssx3_ee::s00::f_00101728__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_danger_elem));
         }
         let buf = c.g[A1][0] as u32;
         c.bus.write64(J_ADD, c.g[A0][0]);
@@ -892,11 +871,7 @@ mod tests {
 
     fn fake_remove_danger_elem(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_remove_danger_elem),
-                ssx3_ee::s00::f_00101888__generated,
-            );
+            return fall_back(c, prev_cell(fake_remove_danger_elem));
         }
         let buf = c.g[A1][0] as u32;
         c.bus.write64(J_REM, c.g[A0][0]);
@@ -907,11 +882,7 @@ mod tests {
 
     fn fake_acquire_danger_zone(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_acquire_danger_zone),
-                ssx3_ee::s00::f_00101900__generated,
-            );
+            return fall_back(c, prev_cell(fake_acquire_danger_zone));
         }
         let rid_ptr = c.g[A1][0] as u32;
         c.bus.write64(J_ACQ, c.g[A0][0]);
@@ -924,11 +895,7 @@ mod tests {
 
     fn fake_release_danger_zone(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_release_danger_zone),
-                ssx3_ee::s00::f_00101970__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_danger_zone));
         }
         let rid_ptr = c.g[A1][0] as u32;
         c.bus.write64(J_REL, c.g[A0][0]);
@@ -940,11 +907,7 @@ mod tests {
 
     fn fake_check_rider_gate(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_check_rider_gate),
-                ssx3_ee::s10::f_0030bfc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_check_rider_gate));
         }
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus.write64(J_GATE.wrapping_add(8 * i as u32), c.g[r][0]);
@@ -955,11 +918,7 @@ mod tests {
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_get_instance),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_get_instance));
         }
         let v = c.bus.read64(CTRL_AUDIO);
         done(c, v);
@@ -967,11 +926,7 @@ mod tests {
 
     fn fake_world_sound_play(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_sound_play),
-                ssx3_ee::s08::f_002974a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_sound_play));
         }
         c.bus.write64(J_SOUND, c.g[A0][0]);
         c.bus.write64(J_SOUND + 8, c.g[A1][0]);
@@ -981,11 +936,7 @@ mod tests {
 
     fn fake_luno_var_cast(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_luno_var_cast),
-                ssx3_ee::s05::f_00226610__generated,
-            );
+            return fall_back(c, prev_cell(fake_luno_var_cast));
         }
         c.bus.write64(J_IDENT, c.g[A0][0]);
         done(c, c.g[A0][0]);
@@ -1055,12 +1006,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1210,98 +1156,91 @@ mod tests {
     // due).
 
     pair!(
-        old_set_avalanche_emitter,
         new_set_avalanche_emitter,
-        ssx3_ee::s10::f_00305f40__generated,
         a_wscript_set_avalanche_node_emitter
     );
 
     #[test]
     fn wscript_set_avalanche_node_emitter_boundary() {
-        fakes::boundary(
-            old_set_avalanche_emitter,
-            new_set_avalanche_emitter,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_5f40);
-                seed_common(c, &mut r);
-                let initialized = seed % 2 == 0;
-                let cat = (seed / 2) % 4;
-                let id = match cat {
-                    0 => u32::MAX,
-                    1 => {
-                        let low = (seed / 4) % 8;
-                        let hi = (seed / 32) % 4;
-                        put32(c, SECTIONS.wrapping_add(4 * low), 0);
-                        (hi << 8) | low
-                    }
-                    2 => {
-                        let low = (seed / 4) % 8;
-                        let hi = (seed / 32) % 4;
-                        put32(c, SECTIONS.wrapping_add(4 * low), SECTION);
-                        put32(c, ENTRIES.wrapping_add(4 * hi), 0x0000_00ff);
-                        (hi << 8) | low
-                    }
-                    _ => {
-                        let low = (seed / 4) % 8;
-                        let hi = (seed / 32) % 4;
-                        put32(c, SECTIONS.wrapping_add(4 * low), SECTION);
-                        put32(
-                            c,
-                            ENTRIES.wrapping_add(4 * hi),
-                            ((OBJECT >> 2) << 8) | (seed & 0xff),
-                        );
-                        (hi << 8) | low
-                    }
+        fakes::boundary(new_set_avalanche_emitter, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_5f40);
+            seed_common(c, &mut r);
+            let initialized = seed % 2 == 0;
+            let cat = (seed / 2) % 4;
+            let id = match cat {
+                0 => u32::MAX,
+                1 => {
+                    let low = (seed / 4) % 8;
+                    let hi = (seed / 32) % 4;
+                    put32(c, SECTIONS.wrapping_add(4 * low), 0);
+                    (hi << 8) | low
+                }
+                2 => {
+                    let low = (seed / 4) % 8;
+                    let hi = (seed / 32) % 4;
+                    put32(c, SECTIONS.wrapping_add(4 * low), SECTION);
+                    put32(c, ENTRIES.wrapping_add(4 * hi), 0x0000_00ff);
+                    (hi << 8) | low
+                }
+                _ => {
+                    let low = (seed / 4) % 8;
+                    let hi = (seed / 32) % 4;
+                    put32(c, SECTIONS.wrapping_add(4 * low), SECTION);
+                    put32(
+                        c,
+                        ENTRIES.wrapping_add(4 * hi),
+                        ((OBJECT >> 2) << 8) | (seed & 0xff),
+                    );
+                    (hi << 8) | low
+                }
+            };
+            put32(
+                c,
+                GAME_GP.wrapping_add(AVALANCHE_EMITTER_INIT_FLAG),
+                if initialized { 1 } else { 0 },
+            );
+            fill(c, &mut r, AVALANCHE_EMITTER_TEMPLATE, (0xe0 / 4) as u32);
+            if initialized {
+                put32(c, AVALANCHE_EMITTER_TEMPLATE.wrapping_add(AE_INST_ID), id);
+            }
+            for i in 0..4u32 {
+                put32(c, AVALANCHE_EMITTER_TYPES.wrapping_add(4 * i), kind_at(i));
+            }
+            put32(c, AVALANCHE_EMITTER_TYPES.wrapping_add(4 * 54), kind_at(54));
+            let count = COUNTS[((seed / 4) % 8) as usize];
+            let iters = loop_iters(count).min(4);
+            let id_slot_needed = !initialized && cat != 0;
+            let normal_n = if id_slot_needed && iters > 0 {
+                iters - 1
+            } else {
+                iters
+            };
+            for j in 0..normal_n {
+                let index = j % 4;
+                let expected = kind_at(index);
+                let mode = ((seed / 8 + j * 7) % 3) as u32;
+                let kind = match mode {
+                    0 => expected,
+                    1 => expected.wrapping_add(1),
+                    _ => 0,
                 };
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(AVALANCHE_EMITTER_INIT_FLAG),
-                    if initialized { 1 } else { 0 },
-                );
-                fill(c, &mut r, AVALANCHE_EMITTER_TEMPLATE, (0xe0 / 4) as u32);
-                if initialized {
-                    put32(c, AVALANCHE_EMITTER_TEMPLATE.wrapping_add(AE_INST_ID), id);
-                }
-                for i in 0..4u32 {
-                    put32(c, AVALANCHE_EMITTER_TYPES.wrapping_add(4 * i), kind_at(i));
-                }
-                put32(c, AVALANCHE_EMITTER_TYPES.wrapping_add(4 * 54), kind_at(54));
-                let count = COUNTS[((seed / 4) % 8) as usize];
-                let iters = loop_iters(count).min(4);
-                let id_slot_needed = !initialized && cat != 0;
-                let normal_n = if id_slot_needed && iters > 0 {
-                    iters - 1
-                } else {
-                    iters
+                let raw = match ((seed as usize + j as usize) % 5) as u32 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xffff_ffff,
+                    3 => 0x8000_0000,
+                    _ => r.next_u32(),
                 };
-                for j in 0..normal_n {
-                    let index = j % 4;
-                    let expected = kind_at(index);
-                    let mode = ((seed / 8 + j * 7) % 3) as u32;
-                    let kind = match mode {
-                        0 => expected,
-                        1 => expected.wrapping_add(1),
-                        _ => 0,
-                    };
-                    let raw = match ((seed as usize + j as usize) % 5) as u32 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xffff_ffff,
-                        3 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    };
-                    record(c, j, index, raw, kind);
-                }
-                if id_slot_needed && iters > 0 {
-                    record(c, iters - 1, 54, id, kind_at(54));
-                }
-                let out = OUT + 4 * (((seed / 5) % 2) as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = PARAMS as u64;
-            },
-        );
+                record(c, j, index, raw, kind);
+            }
+            if id_slot_needed && iters > 0 {
+                record(c, iters - 1, 54, id, kind_at(54));
+            }
+            let out = OUT + 4 * (((seed / 5) % 2) as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_CareerAction. --------------------------------------------------------------
@@ -1310,16 +1249,11 @@ mod tests {
     // values, network game word 0 (requestMessageCenter call) vs nonzero (skipped), BE pointer
     // whole-lane journal, whole 64-bit out high words, and aligned/4-byte-offset output.
 
-    pair!(
-        old_career_action,
-        new_career_action,
-        ssx3_ee::s10::f_00306300__generated,
-        a_wscript_fn_career_action
-    );
+    pair!(new_career_action, a_wscript_fn_career_action);
 
     #[test]
     fn wscript_fn_career_action_boundary() {
-        fakes::boundary(old_career_action, new_career_action, 128, &|c, seed| {
+        fakes::boundary(new_career_action, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_6300);
             seed_common(c, &mut r);
             let initialized = seed % 2 == 0;
@@ -1373,16 +1307,11 @@ mod tests {
     // section, zero tag, live tag), tagged add call with danger-manager argument, scratch RID
     // and raw f12/f13 words journaled, high-bit level/radius/delay values, whole 64-bit out.
 
-    pair!(
-        old_add_danger,
-        new_add_danger,
-        ssx3_ee::s10::f_00306438__generated,
-        a_wscript_fn_add_danger
-    );
+    pair!(new_add_danger, a_wscript_fn_add_danger);
 
     #[test]
     fn wscript_fn_add_danger_boundary() {
-        fakes::boundary(old_add_danger, new_add_danger, 160, &|c, seed| {
+        fakes::boundary(new_add_danger, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_6438);
             seed_common(c, &mut r);
             let initialized = seed % 2 == 0;
@@ -1445,16 +1374,11 @@ mod tests {
     // conversion on slot 1, all five zone-lookup branches, tagged remove call journaling the
     // danger manager, scratch RID and whole 64-bit out high words.
 
-    pair!(
-        old_remove_danger,
-        new_remove_danger,
-        ssx3_ee::s10::f_003065e8__generated,
-        a_wscript_fn_remove_danger
-    );
+    pair!(new_remove_danger, a_wscript_fn_remove_danger);
 
     #[test]
     fn wscript_fn_remove_danger_boundary() {
-        fakes::boundary(old_remove_danger, new_remove_danger, 160, &|c, seed| {
+        fakes::boundary(new_remove_danger, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_65e8);
             seed_common(c, &mut r);
             let initialized = seed % 2 == 0;
@@ -1513,89 +1437,79 @@ mod tests {
     // acquire call journaling danger manager, RID pointer, its word and the whole sign-extended
     // level word, whole 64-bit out high words.
 
-    pair!(
-        old_acquire_danger_zone,
-        new_acquire_danger_zone,
-        ssx3_ee::s10::f_00306770__generated,
-        a_wscript_fn_acquire_danger_zone
-    );
+    pair!(new_acquire_danger_zone, a_wscript_fn_acquire_danger_zone);
 
     #[test]
     fn wscript_fn_acquire_danger_zone_boundary() {
-        fakes::boundary(
-            old_acquire_danger_zone,
-            new_acquire_danger_zone,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_6770);
-                seed_common(c, &mut r);
-                let initialized = seed % 2 == 0;
-                let cat = (seed / 2) % 5;
-                let id = seed_zone(c, seed, cat);
-                if (seed / 10) % 2 == 1 {
-                    adopt_stale::<WScriptMan>(c, MANAGER);
-                }
+        fakes::boundary(new_acquire_danger_zone, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_6770);
+            seed_common(c, &mut r);
+            let initialized = seed % 2 == 0;
+            let cat = (seed / 2) % 5;
+            let id = seed_zone(c, seed, cat);
+            if (seed / 10) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
+            put32(
+                c,
+                GAME_GP.wrapping_add(ACQUIRE_DANGER_ZONE_INIT_FLAG),
+                if initialized { 1 } else { 0 },
+            );
+            fill(c, &mut r, DANGER_ZONE_DEFAULTS, 3);
+            if initialized {
                 put32(
                     c,
-                    GAME_GP.wrapping_add(ACQUIRE_DANGER_ZONE_INIT_FLAG),
-                    if initialized { 1 } else { 0 },
+                    DANGER_ZONE_DEFAULTS.wrapping_add(DANGER_ZONE_INST_ID),
+                    id,
                 );
-                fill(c, &mut r, DANGER_ZONE_DEFAULTS, 3);
-                if initialized {
-                    put32(
-                        c,
-                        DANGER_ZONE_DEFAULTS.wrapping_add(DANGER_ZONE_INST_ID),
-                        id,
-                    );
-                }
-                put32(c, GAME_GP.wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET), 1);
-                put32(
-                    c,
-                    GAME_GP
-                        .wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET)
-                        .wrapping_add(4),
-                    2,
-                );
-                put32(
-                    c,
-                    GAME_GP
-                        .wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET)
-                        .wrapping_add(8),
-                    0,
-                );
-                let count = COUNTS[((seed / 4) % 8) as usize];
-                let iters = loop_iters(count).min(4);
-                for j in 0..iters {
-                    if j == 0 {
-                        let kind = if (seed / 8) % 2 == 0 { 1 } else { 0 };
-                        record(c, 0, 0, id, kind);
+            }
+            put32(c, GAME_GP.wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET), 1);
+            put32(
+                c,
+                GAME_GP
+                    .wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET)
+                    .wrapping_add(4),
+                2,
+            );
+            put32(
+                c,
+                GAME_GP
+                    .wrapping_add(ACQUIRE_DANGER_ZONE_TYPES_OFFSET)
+                    .wrapping_add(8),
+                0,
+            );
+            let count = COUNTS[((seed / 4) % 8) as usize];
+            let iters = loop_iters(count).min(4);
+            for j in 0..iters {
+                if j == 0 {
+                    let kind = if (seed / 8) % 2 == 0 { 1 } else { 0 };
+                    record(c, 0, 0, id, kind);
+                } else {
+                    let index = 1 + ((j - 1) % 2);
+                    let expected = if index == 1 { 2 } else { 0 };
+                    let mode = ((seed / 8 + j) % 2) as u32;
+                    let kind = if mode == 0 {
+                        expected
+                    } else if expected == 2 {
+                        0
                     } else {
-                        let index = 1 + ((j - 1) % 2);
-                        let expected = if index == 1 { 2 } else { 0 };
-                        let mode = ((seed / 8 + j) % 2) as u32;
-                        let kind = if mode == 0 {
-                            expected
-                        } else if expected == 2 {
-                            0
-                        } else {
-                            2
-                        };
-                        let raw = match ((seed as usize + j as usize) % 5) as u32 {
-                            0 => 0,
-                            1 => 1,
-                            2 => 0xffff_ffff,
-                            3 => 0x8000_0000,
-                            _ => r.next_u32(),
-                        };
-                        record(c, j, index, raw, kind);
-                    }
+                        2
+                    };
+                    let raw = match ((seed as usize + j as usize) % 5) as u32 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 0xffff_ffff,
+                        3 => 0x8000_0000,
+                        _ => r.next_u32(),
+                    };
+                    record(c, j, index, raw, kind);
                 }
-                let out = OUT + 4 * (((seed / 3) % 2) as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = PARAMS as u64;
-            },
-        );
+            }
+            let out = OUT + 4 * (((seed / 3) % 2) as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_ReleaseDangerZone. ----------------------------------------------------------
@@ -1604,70 +1518,60 @@ mod tests {
     // conversion on slot 1, all five zone-lookup branches, tagged release call journaling the
     // danger manager, RID pointer and its word, whole 64-bit out high words.
 
-    pair!(
-        old_release_danger_zone,
-        new_release_danger_zone,
-        ssx3_ee::s10::f_00306908__generated,
-        a_wscript_fn_release_danger_zone
-    );
+    pair!(new_release_danger_zone, a_wscript_fn_release_danger_zone);
 
     #[test]
     fn wscript_fn_release_danger_zone_boundary() {
-        fakes::boundary(
-            old_release_danger_zone,
-            new_release_danger_zone,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_6908);
-                seed_common(c, &mut r);
-                let initialized = seed % 2 == 0;
-                let cat = (seed / 2) % 5;
-                let id = seed_zone(c, seed, cat);
-                if (seed / 10) % 2 == 1 {
-                    adopt_stale::<WScriptMan>(c, MANAGER);
+        fakes::boundary(new_release_danger_zone, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_6908);
+            seed_common(c, &mut r);
+            let initialized = seed % 2 == 0;
+            let cat = (seed / 2) % 5;
+            let id = seed_zone(c, seed, cat);
+            if (seed / 10) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
+            let base = GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_DEFAULTS_OFFSET);
+            put32(
+                c,
+                GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_INIT_FLAG),
+                if initialized { 1 } else { 0 },
+            );
+            fill(c, &mut r, base, 2);
+            if initialized {
+                put32(c, base, id);
+            }
+            put32(c, GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_TYPES_OFFSET), 1);
+            put32(
+                c,
+                GAME_GP
+                    .wrapping_add(RELEASE_DANGER_ZONE_TYPES_OFFSET)
+                    .wrapping_add(4),
+                2,
+            );
+            let count = COUNTS[((seed / 4) % 8) as usize];
+            let iters = loop_iters(count).min(4);
+            for j in 0..iters {
+                if j == 0 {
+                    let kind = if (seed / 8) % 2 == 0 { 1 } else { 0 };
+                    record(c, 0, 0, id, kind);
+                } else {
+                    let kind = if (seed / 8 + j) % 2 == 0 { 2 } else { 0 };
+                    let raw = match ((seed as usize + j as usize) % 5) as u32 {
+                        0 => 0,
+                        1 => 1,
+                        2 => 0xffff_ffff,
+                        3 => 0x8000_0000,
+                        _ => r.next_u32(),
+                    };
+                    record(c, j, 1, raw, kind);
                 }
-                let base = GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_DEFAULTS_OFFSET);
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_INIT_FLAG),
-                    if initialized { 1 } else { 0 },
-                );
-                fill(c, &mut r, base, 2);
-                if initialized {
-                    put32(c, base, id);
-                }
-                put32(c, GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_TYPES_OFFSET), 1);
-                put32(
-                    c,
-                    GAME_GP
-                        .wrapping_add(RELEASE_DANGER_ZONE_TYPES_OFFSET)
-                        .wrapping_add(4),
-                    2,
-                );
-                let count = COUNTS[((seed / 4) % 8) as usize];
-                let iters = loop_iters(count).min(4);
-                for j in 0..iters {
-                    if j == 0 {
-                        let kind = if (seed / 8) % 2 == 0 { 1 } else { 0 };
-                        record(c, 0, 0, id, kind);
-                    } else {
-                        let kind = if (seed / 8 + j) % 2 == 0 { 2 } else { 0 };
-                        let raw = match ((seed as usize + j as usize) % 5) as u32 {
-                            0 => 0,
-                            1 => 1,
-                            2 => 0xffff_ffff,
-                            3 => 0x8000_0000,
-                            _ => r.next_u32(),
-                        };
-                        record(c, j, 1, raw, kind);
-                    }
-                }
-                let out = OUT + 4 * (((seed / 3) % 2) as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = PARAMS as u64;
-            },
-        );
+            }
+            let out = OUT + 4 * (((seed / 3) % 2) as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = PARAMS as u64;
+        });
     }
 
     // --- WScriptFn_CheckRiderGate. -------------------------------------------------------------
@@ -1678,114 +1582,104 @@ mod tests {
     // get + world-sound-92 pair with whole 64-bit audio return, identity call whole 64-bit out,
     // type word and gate result stores, and closed-gate high-bit id arguments journaled.
 
-    pair!(
-        old_check_rider_gate,
-        new_check_rider_gate,
-        ssx3_ee::s10::f_00306e68__generated,
-        a_wscript_fn_check_rider_gate
-    );
+    pair!(new_check_rider_gate, a_wscript_fn_check_rider_gate);
 
     #[test]
     fn wscript_fn_check_rider_gate_boundary() {
-        fakes::boundary(
-            old_check_rider_gate,
-            new_check_rider_gate,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0030_6e68);
-                seed_common(c, &mut r);
-                // CheckRiderGate only forwards the manager pointer; it never dereferences it.
-                put32(c, GAME_GP.wrapping_add(GP_MANAGER), 0x8000_0000 | MANAGER);
-                let gate_control: u64 = match seed % 8 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 0x0000_0001_0000_0001,
-                    3 => 0xdead_beef_0000_0001,
-                    _ => 1,
-                };
-                c.bus.write64(CTRL_GATE_RESULT, gate_control);
-                let audio = match seed % 3 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_0000,
-                    _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
-                };
-                c.bus.write64(CTRL_AUDIO, audio);
-                let open = gate_control == 1;
-                let count: u64 = if open {
-                    [2u64, 3, 4][((seed / 8) % 3) as usize]
-                } else {
-                    COUNTS[((seed / 4) % 8) as usize]
-                };
-                let iters = loop_iters(count).min(4);
-                let cat = if open { ((seed / 24) % 3) as u32 } else { 0 };
-                let id2 = if open {
-                    seed_gate_lookup(c, seed, cat)
-                } else {
-                    0x8000_0000 | (seed & 0xffff)
-                };
-                let id1 = [0x0000_0000u32, 0xffff_ffff, 0x8000_0001, 0x1234_5678]
-                    [((seed / 3) % 4) as usize];
-                let id3 = [0xffff_ffffu32, 0x7fff_ffff, 0x0000_0002, 0x8000_0000]
-                    [((seed / 5) % 4) as usize];
-                let initialized = seed % 2 == 0;
+        fakes::boundary(new_check_rider_gate, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0030_6e68);
+            seed_common(c, &mut r);
+            // CheckRiderGate only forwards the manager pointer; it never dereferences it.
+            put32(c, GAME_GP.wrapping_add(GP_MANAGER), 0x8000_0000 | MANAGER);
+            let gate_control: u64 = match seed % 8 {
+                0 => 0,
+                1 => 2,
+                2 => 0x0000_0001_0000_0001,
+                3 => 0xdead_beef_0000_0001,
+                _ => 1,
+            };
+            c.bus.write64(CTRL_GATE_RESULT, gate_control);
+            let audio = match seed % 3 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000,
+                _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
+            };
+            c.bus.write64(CTRL_AUDIO, audio);
+            let open = gate_control == 1;
+            let count: u64 = if open {
+                [2u64, 3, 4][((seed / 8) % 3) as usize]
+            } else {
+                COUNTS[((seed / 4) % 8) as usize]
+            };
+            let iters = loop_iters(count).min(4);
+            let cat = if open { ((seed / 24) % 3) as u32 } else { 0 };
+            let id2 = if open {
+                seed_gate_lookup(c, seed, cat)
+            } else {
+                0x8000_0000 | (seed & 0xffff)
+            };
+            let id1 =
+                [0x0000_0000u32, 0xffff_ffff, 0x8000_0001, 0x1234_5678][((seed / 3) % 4) as usize];
+            let id3 =
+                [0xffff_ffffu32, 0x7fff_ffff, 0x0000_0002, 0x8000_0000][((seed / 5) % 4) as usize];
+            let initialized = seed % 2 == 0;
+            put32(
+                c,
+                GAME_GP.wrapping_add(CHECK_RIDER_GATE_INIT_FLAG),
+                if initialized { 1 } else { 0 },
+            );
+            fill(c, &mut r, CHECK_RIDER_GATE_DEFAULTS, 4);
+            if initialized {
                 put32(
                     c,
-                    GAME_GP.wrapping_add(CHECK_RIDER_GATE_INIT_FLAG),
-                    if initialized { 1 } else { 0 },
+                    CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID1),
+                    id1,
                 );
-                fill(c, &mut r, CHECK_RIDER_GATE_DEFAULTS, 4);
-                if initialized {
-                    put32(
-                        c,
-                        CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID1),
-                        id1,
-                    );
-                    put32(
-                        c,
-                        CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID2),
-                        id2,
-                    );
-                    put32(
-                        c,
-                        CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID3),
-                        id3,
-                    );
-                }
-                let types = [1u32, 0, 2, 2];
-                for i in 0..4u32 {
-                    put32(
-                        c,
-                        CHECK_RIDER_GATE_TYPES.wrapping_add(4 * i),
-                        types[i as usize],
-                    );
-                }
-                for j in 0..iters {
-                    match j {
-                        0 => {
-                            let kind = if (seed / 7) % 2 == 0 { 1 } else { 2 };
-                            record(c, 0, 0, id1, kind);
-                        }
-                        1 => {
-                            let kind = if (seed / 9) % 2 == 0 { 0 } else { 2 };
-                            record(c, 1, 1, id2, kind);
-                        }
-                        2 => {
-                            let kind = if (seed / 11) % 2 == 0 { 2 } else { 0 };
-                            record(c, 2, 2, id3, kind);
-                        }
-                        3 => {
-                            let kind = if (seed / 13) % 2 == 0 { 2 } else { 1 };
-                            record(c, 3, 3, r.next_u32(), kind);
-                        }
-                        _ => {}
+                put32(
+                    c,
+                    CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID2),
+                    id2,
+                );
+                put32(
+                    c,
+                    CHECK_RIDER_GATE_DEFAULTS.wrapping_add(CHECK_GATE_INST_ID3),
+                    id3,
+                );
+            }
+            let types = [1u32, 0, 2, 2];
+            for i in 0..4u32 {
+                put32(
+                    c,
+                    CHECK_RIDER_GATE_TYPES.wrapping_add(4 * i),
+                    types[i as usize],
+                );
+            }
+            for j in 0..iters {
+                match j {
+                    0 => {
+                        let kind = if (seed / 7) % 2 == 0 { 1 } else { 2 };
+                        record(c, 0, 0, id1, kind);
                     }
+                    1 => {
+                        let kind = if (seed / 9) % 2 == 0 { 0 } else { 2 };
+                        record(c, 1, 1, id2, kind);
+                    }
+                    2 => {
+                        let kind = if (seed / 11) % 2 == 0 { 2 } else { 0 };
+                        record(c, 2, 2, id3, kind);
+                    }
+                    3 => {
+                        let kind = if (seed / 13) % 2 == 0 { 2 } else { 1 };
+                        record(c, 3, 3, r.next_u32(), kind);
+                    }
+                    _ => {}
                 }
-                fill(c, &mut r, OUT, 8);
-                let out = OUT + 4 * (((seed / 3) % 2) as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = PARAMS as u64;
-            },
-        );
+            }
+            fill(c, &mut r, OUT, 8);
+            let out = OUT + 4 * (((seed / 3) % 2) as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = PARAMS as u64;
+        });
     }
 }

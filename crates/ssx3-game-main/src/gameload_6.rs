@@ -743,7 +743,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?]) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -757,7 +757,7 @@ mod tests {
         ($name:ident, $gen:path, $slot:expr, [$($reg:ident),* $(,)?], $off:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let lanes: &[u64] = &[$(c.g[$reg][0]),*];
                 journal(c, $slot, lanes);
@@ -929,11 +929,7 @@ mod tests {
 
     fn fake_pre_game_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pre_game_load_screen_ctor),
-                ssx3_ee::s06::f_00232720__generated,
-            );
+            return fall_back(c, prev_cell(fake_pre_game_load_screen_ctor));
         }
         let a0 = c.g[A0][0];
         journal(c, 25, &[a0]);
@@ -947,11 +943,7 @@ mod tests {
 
     fn fake_pre_fe_load_screen_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pre_fe_load_screen_ctor),
-                ssx3_ee::s06::f_00232738__generated,
-            );
+            return fall_back(c, prev_cell(fake_pre_fe_load_screen_ctor));
         }
         let a0 = c.g[A0][0];
         journal(c, 26, &[a0]);
@@ -1538,12 +1530,7 @@ mod tests {
     }
 
     macro_rules! pair_bool {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1552,12 +1539,7 @@ mod tests {
         };
     }
 
-    pair_bool!(
-        old_can_restart,
-        new_can_restart,
-        ssx3_ee::s06::f_00231ab8__generated,
-        a_game_module_can_restart_from_pause
-    );
+    pair_bool!(new_can_restart, a_game_module_can_restart_from_pause);
 
     /// `cLoadScreen_drawSplash`: fixed four-vertex build, the texture-id halfword store into
     /// `gfx->curState+0x10`, and the slot-71 draw call with `a1 = 4`, the scratch frame pointer
@@ -1566,12 +1548,9 @@ mod tests {
     /// branch in the old body is unreached (only its event checks and fixed loop counters).
     #[test]
     fn c_load_screen_draw_splash_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00231b50__generated,
-            a_load_screen_draw_splash,
-            24,
-            &|c, seed| setup_draw_splash(c, seed),
-        );
+        fakes::boundary(a_load_screen_draw_splash, 24, &|c, seed| {
+            setup_draw_splash(c, seed)
+        });
     }
 
     /// `GameModule_ResetRace`: all calls in old order, with the HUD/state lookup result zero
@@ -1582,12 +1561,9 @@ mod tests {
     /// scrambled incoming registers.
     #[test]
     fn game_module_reset_race_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230180__generated,
-            a_game_module_reset_race,
-            32,
-            &|c, seed| setup_reset_race(c, seed),
-        );
+        fakes::boundary(a_game_module_reset_race, 32, &|c, seed| {
+            setup_reset_race(c, seed)
+        });
     }
 
     /// `GameModule_QuitToLoadScreen`: comm present/absent, voip present/absent, toFrontEnd zero
@@ -1596,12 +1572,9 @@ mod tests {
     /// and the constructor changing `gp - 0x848` so the app pointer is read after the call.
     #[test]
     fn game_module_quit_to_load_screen_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230488__generated,
-            a_game_module_quit_to_load_screen,
-            64,
-            &|c, seed| setup_quit_to_load_screen(c, seed),
-        );
+        fakes::boundary(a_game_module_quit_to_load_screen, 64, &|c, seed| {
+            setup_quit_to_load_screen(c, seed)
+        });
     }
 
     /// `GameModule_BeginReplayPlayback`: pause-stack index 0, 1, 2, 3 and `0xffff_ffff` (the
@@ -1609,12 +1582,9 @@ mod tests {
     /// arguments.
     #[test]
     fn game_module_begin_replay_playback_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_00230558__generated,
-            a_game_module_begin_replay_playback,
-            20,
-            &|c, seed| setup_begin_replay(c, seed),
-        );
+        fakes::boundary(a_game_module_begin_replay_playback, 20, &|c, seed| {
+            setup_begin_replay(c, seed)
+        });
     }
 
     /// `GameModule_CanRestartFromPause`: pending state 0 (query), 5/14/1/10 (early false, no
@@ -1623,9 +1593,7 @@ mod tests {
     /// (excluded and allowed), return value stored in RESULT and compared.
     #[test]
     fn game_module_can_restart_from_pause_boundary() {
-        fakes::boundary(old_can_restart, new_can_restart, 120, &|c, seed| {
-            setup_can_restart(c, seed)
-        });
+        fakes::boundary(new_can_restart, 120, &|c, seed| setup_can_restart(c, seed));
     }
 
     /// `GameModule_LoadState` (child process, because the saved-state virtual stubs need a
@@ -1641,12 +1609,9 @@ mod tests {
     fn game_module_load_state_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_6_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary(
-                ssx3_ee::s06::f_002314d0__generated,
-                a_game_module_load_state,
-                80,
-                &|c, seed| setup_load_state(c, seed),
-            );
+            fakes::boundary(a_game_module_load_state, 80, &|c, seed| {
+                setup_load_state(c, seed)
+            });
             return;
         }
         let name = format!(
@@ -1671,7 +1636,7 @@ mod tests {
 
     /// The old and the typed leaf from the same machine, compared in full (every register and
     /// `pc`). A replay has no old body: the typed side's registers and `pc` are its outcome.
-    fn leaf_registers(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
+    fn leaf_registers(typed: fn(&mut Cpu), entry: u32) {
         use crate::difftest::vectors;
         for seed in 0..4 {
             let mut b = crate::difftest::fresh();
@@ -1683,14 +1648,6 @@ mod tests {
                 d.u64(v);
             }
             vectors::check_outcome(seed, &d);
-            if vectors::replay() {
-                continue;
-            }
-            let mut a = crate::difftest::fresh();
-            setup_leaf(&mut a, seed, entry);
-            old(&mut a);
-            assert_eq!(a.pc, b.pc, "seed {seed}");
-            assert_eq!(a.g, b.g, "seed {seed}");
         }
     }
 
@@ -1699,7 +1656,6 @@ mod tests {
     #[test]
     fn app_module_unload_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dc930__generated,
             a_app_module_unload,
             8,
             &|c, seed| {
@@ -1709,11 +1665,7 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        leaf_registers(
-            ssx3_ee::s04::f_001dc930__generated,
-            a_app_module_unload,
-            0x001d_c930,
-        );
+        leaf_registers(a_app_module_unload, 0x001d_c930);
     }
 
     /// `AppModule_Enter` (0x001dc938): no calls and no writes; the adapter returns to the full
@@ -1721,7 +1673,6 @@ mod tests {
     #[test]
     fn app_module_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001dc938__generated,
             a_app_module_enter,
             8,
             &|c, seed| {
@@ -1731,10 +1682,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        leaf_registers(
-            ssx3_ee::s04::f_001dc938__generated,
-            a_app_module_enter,
-            0x001d_c938,
-        );
+        leaf_registers(a_app_module_enter, 0x001d_c938);
     }
 }

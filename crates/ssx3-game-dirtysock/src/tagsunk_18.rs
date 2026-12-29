@@ -504,7 +504,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -591,11 +590,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -614,22 +609,14 @@ mod tests {
 
     fn fake_query_own_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_query_own_stats),
-                ssx3_ee::s06::f_0025cfe0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query_own_stats));
         }
         finish(c, 0);
     }
 
     fn fake_parse_name_suggestions(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_parse_name_suggestions),
-                ssx3_ee::s06::f_0025bc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_parse_name_suggestions));
         }
         finish(c, 0);
     }
@@ -653,13 +640,12 @@ mod tests {
     }
 
     fn run_boundary(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(seed.wrapping_mul(8)));
@@ -682,7 +668,6 @@ mod tests {
     #[test]
     fn lobby_man_on_select_persona_reply_boundary() {
         run_boundary(
-            ssx3_ee::s06::f_0025ceb0__generated,
             a_lobby_man_on_select_persona_reply,
             0x0025_ceb0,
             16,
@@ -712,7 +697,6 @@ mod tests {
     #[test]
     fn lobby_man_on_create_persona_reply_boundary() {
         run_boundary(
-            ssx3_ee::s06::f_0025d2d8__generated,
             a_lobby_man_on_create_persona_reply,
             0x0025_d2d8,
             24,

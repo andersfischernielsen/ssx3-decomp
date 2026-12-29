@@ -998,7 +998,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1102,11 +1101,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_profile));
         }
         if check_unwind(c) {
             return;
@@ -1117,11 +1112,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         if check_unwind(c) {
             return;
@@ -1132,11 +1123,7 @@ mod tests {
 
     fn fake_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_instance));
         }
         if check_unwind(c) {
             return;
@@ -1147,11 +1134,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_interface));
         }
         if check_unwind(c) {
             return;
@@ -1167,11 +1150,7 @@ mod tests {
 
     fn fake_high_score_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_high_score_table),
-                ssx3_ee::s01::f_0014ab20__generated,
-            );
+            return fall_back(c, prev_cell(fake_high_score_table));
         }
         if check_unwind(c) {
             return;
@@ -1182,11 +1161,7 @@ mod tests {
 
     fn fake_update_best_stats(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_best_stats),
-                ssx3_ee::s01::f_00154a58__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_best_stats));
         }
         if check_unwind(c) {
             return;
@@ -1197,11 +1172,7 @@ mod tests {
 
     fn fake_can_submit_score(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_can_submit_score),
-                ssx3_ee::s01::f_001557e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_can_submit_score));
         }
         if check_unwind(c) {
             return;
@@ -1212,11 +1183,7 @@ mod tests {
 
     fn fake_update_records(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_records),
-                ssx3_ee::s01::f_00155420__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_records));
         }
         if check_unwind(c) {
             return;
@@ -1227,11 +1194,7 @@ mod tests {
 
     fn fake_handicap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_handicap),
-                ssx3_ee::s01::f_0014f810__generated,
-            );
+            return fall_back(c, prev_cell(fake_handicap));
         }
         if check_unwind(c) {
             return;
@@ -1248,11 +1211,7 @@ mod tests {
 
     fn fake_get_event_record(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_event_record),
-                ssx3_ee::s01::f_00152398__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_event_record));
         }
         if check_unwind(c) {
             return;
@@ -1263,11 +1222,7 @@ mod tests {
 
     fn fake_get_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_name),
-                ssx3_ee::s01::f_00147170__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_name));
         }
         if check_unwind(c) {
             return;
@@ -1278,11 +1233,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         if check_unwind(c) {
             return;
@@ -1302,11 +1253,7 @@ mod tests {
 
     fn fake_record_char_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_record_char_profile),
-                ssx3_ee::s01::f_00152460__generated,
-            );
+            return fall_back(c, prev_cell(fake_record_char_profile));
         }
         if check_unwind(c) {
             return;
@@ -1317,11 +1264,7 @@ mod tests {
 
     fn fake_event_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_target),
-                ssx3_ee::s01::f_001456a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_target));
         }
         if check_unwind(c) {
             return;
@@ -1332,11 +1275,7 @@ mod tests {
 
     fn fake_event_callback_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_callback_a),
-                ssx3_ee::s04::f_001e25d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_callback_a));
         }
         if check_unwind(c) {
             return;
@@ -1347,11 +1286,7 @@ mod tests {
 
     fn fake_event_callback_b(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_callback_b),
-                ssx3_ee::s04::f_001e1eb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_callback_b));
         }
         if check_unwind(c) {
             return;
@@ -1366,11 +1301,7 @@ mod tests {
 
     fn fake_event_callback_c(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_callback_c),
-                ssx3_ee::s04::f_001e1550__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_callback_c));
         }
         if check_unwind(c) {
             return;
@@ -1381,11 +1312,7 @@ mod tests {
 
     fn fake_on_event_result(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_on_event_result),
-                ssx3_ee::s01::f_001591e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_on_event_result));
         }
         let a = [
             c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0], c.g[T1][0],
@@ -1402,11 +1329,7 @@ mod tests {
 
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_fill),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_fill));
         }
         if check_unwind(c) {
             return;
@@ -1423,11 +1346,7 @@ mod tests {
 
     fn fake_score_v02(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_score_v02),
-                ssx3_ee::s01::f_001549e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_score_v02));
         }
         let self_lo = c.g[A0][0] as u32;
         let seen = c.bus.read32(self_lo.wrapping_add(SCORE_VTABLE_OFFSET));
@@ -1531,14 +1450,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    let v = c.g[V0][0];
-                    c.bus.write64(RESULT, v);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -1553,16 +1465,11 @@ mod tests {
     // Branches: the vtable store before the call (the fake records the word it sees at
     // self+0xc), normal and unwound v02 returns, and the whole incoming self lane returned.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s01::f_001549a8__generated,
-        a_be_score_int_ctor
-    );
+    pair!(new_ctor, a_be_score_int_ctor);
 
     #[test]
     fn be_score_int_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 24, &|c, seed| {
+        fakes::boundary(new_ctor, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             fill(c, &mut r, FIX + 0x2000, 0x400 / 4);
             let low = FIX + 0x2000 + 8 * (seed % 16);
@@ -1577,16 +1484,11 @@ mod tests {
     // self+0x20 pointer, normal and unwound returns, the two rank stores (self+0x17c and
     // self+0xcc), and final v0 all ones.
 
-    pair!(
-        old_v02,
-        new_v02,
-        ssx3_ee::s01::f_001549e8__generated,
-        a_be_score_int_v02
-    );
+    pair!(new_v02, a_be_score_int_v02);
 
     #[test]
     fn be_score_int_v02_boundary() {
-        fakes::boundary(old_v02, new_v02, 24, &|c, seed| {
+        fakes::boundary(new_v02, 24, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V02);
             fill(c, &mut r, FIX + 0x2000, 0x1000 / 4);
             let low = FIX + 0x2000 + 8 * (seed % 16) * 4;
@@ -1600,12 +1502,7 @@ mod tests {
     // 0), in-range profile (calls UpdateRecords with both -1 lanes), and unwinds at the
     // profile lookup and at UpdateRecords; the whole callee v0 is returned.
 
-    pair!(
-        old_update_best_stats,
-        new_update_best_stats,
-        ssx3_ee::s01::f_00154a58__generated,
-        a_be_score_int_update_best_stats
-    );
+    pair!(new_update_best_stats, a_be_score_int_update_best_stats);
 
     #[test]
     fn be_score_int_update_best_stats_boundary() {
@@ -1619,77 +1516,62 @@ mod tests {
             0xffff_ffff_0000_0000,
             0x8000_0000_0000_0000,
         ];
-        fakes::boundary(
-            old_update_best_stats,
-            new_update_best_stats,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_UPDATE_BEST_STATS);
-                let flag = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xff,
-                    _ => (r.next_u32() & 0xff) as u8,
-                };
-                put8(c, RACE_SETTINGS.wrapping_add(RACE_B49), flag);
-                put64(
-                    c,
-                    CFG_PROFILE,
-                    PROFILES[(seed as usize / 5) % PROFILES.len()],
-                );
-                put64(c, CFG_UPDATE_RECORDS_V0, full64(&mut r));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 9 {
-                        4 => 0,
-                        5 => 1,
-                        _ => u32::MAX,
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_update_best_stats, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_UPDATE_BEST_STATS);
+            let flag = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xff,
+                _ => (r.next_u32() & 0xff) as u8,
+            };
+            put8(c, RACE_SETTINGS.wrapping_add(RACE_B49), flag);
+            put64(
+                c,
+                CFG_PROFILE,
+                PROFILES[(seed as usize / 5) % PROFILES.len()],
+            );
+            put64(c, CFG_UPDATE_RECORDS_V0, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 9 {
+                    4 => 0,
+                    5 => 1,
+                    _ => u32::MAX,
+                },
+            );
+        });
     }
 
     // --- BEScoreInt_GetHighScoreFor. -----------------------------------------------------------
     // Branches: absent table (returns 0), present table read at table + i*0x14 (values with
     // bit 31 set sign-extend), whole a/b lanes forwarded to the lookup, and unwinds.
 
-    pair!(
-        old_get_high_score_for,
-        new_get_high_score_for,
-        ssx3_ee::s01::f_001550e8__generated,
-        a_be_score_int_get_high_score_for
-    );
+    pair!(new_get_high_score_for, a_be_score_int_get_high_score_for);
 
     #[test]
     fn be_score_int_get_high_score_for_boundary() {
-        fakes::boundary(
-            old_get_high_score_for,
-            new_get_high_score_for,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_FOR);
-                fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
-                put64(c, CFG_TABLE, high_bits(&mut r, seed + 1) | (TABLE as u64));
-                if seed % 6 == 0 {
-                    put64(c, CFG_TABLE, 0);
-                }
-                let index = match seed % 5 {
-                    0 => 0,
-                    1 => 4,
-                    2 => 7,
-                    3 => u32::MAX,
-                    _ => r.next_u32() & 0x0f,
-                };
-                c.g[A1][0] = high_bits(&mut r, seed + 2) | index as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                put32(c, CFG_UNWIND, if seed % 8 == 3 { 0 } else { u32::MAX });
-            },
-        );
+        fakes::boundary(new_get_high_score_for, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_FOR);
+            fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
+            put64(c, CFG_TABLE, high_bits(&mut r, seed + 1) | (TABLE as u64));
+            if seed % 6 == 0 {
+                put64(c, CFG_TABLE, 0);
+            }
+            let index = match seed % 5 {
+                0 => 0,
+                1 => 4,
+                2 => 7,
+                3 => u32::MAX,
+                _ => r.next_u32() & 0x0f,
+            };
+            c.g[A1][0] = high_bits(&mut r, seed + 2) | index as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            put32(c, CFG_UNWIND, if seed % 8 == 3 { 0 } else { u32::MAX });
+        });
     }
 
     // --- BEScoreInt_GetHighScore. --------------------------------------------------------------
@@ -1697,16 +1579,11 @@ mod tests {
     // (returns 0) and present table with signed values, sign-extended event/mode lanes, whole
     // index low word, and unwinds at each call.
 
-    pair!(
-        old_get_high_score,
-        new_get_high_score,
-        ssx3_ee::s01::f_00155130__generated,
-        a_be_score_int_get_high_score
-    );
+    pair!(new_get_high_score, a_be_score_int_get_high_score);
 
     #[test]
     fn be_score_int_get_high_score_boundary() {
-        fakes::boundary(old_get_high_score, new_get_high_score, 72, &|c, seed| {
+        fakes::boundary(new_get_high_score, 72, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE);
             fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
             put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), r.next_u32());
@@ -1752,117 +1629,100 @@ mod tests {
     // event/mode sign-extended lanes, and unwinds at each call.
 
     pair!(
-        old_get_high_score_owner,
         new_get_high_score_owner,
-        ssx3_ee::s01::f_00155190__generated,
         a_be_score_int_get_high_score_owner
     );
 
     #[test]
     fn be_score_int_get_high_score_owner_boundary() {
-        fakes::boundary(
-            old_get_high_score_owner,
-            new_get_high_score_owner,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_OWNER);
-                fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
-                put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), r.next_u32());
-                put8(
-                    c,
-                    RACE_GLOBAL.wrapping_add(RACE_MODE),
-                    (seed % 7) as u8 * 37,
-                );
-                put32(c, GAME_GP.wrapping_sub(GP_DEFAULT_NAME), r.next_u32());
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_IFACE0, full64(&mut r));
-                put64(
-                    c,
-                    CFG_TABLE,
-                    if seed % 4 == 0 {
-                        0
-                    } else {
-                        high_bits(&mut r, seed + 2) | TABLE as u64
-                    },
-                );
-                let index = match seed % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => u32::MAX,
-                    _ => r.next_u32() & 0x0f,
-                };
-                c.g[A1][0] = high_bits(&mut r, seed + 4) | index as u64;
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 12 {
-                        9 => 0,
-                        10 => 1,
-                        11 => 2,
-                        _ => u32::MAX,
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_get_high_score_owner, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_OWNER);
+            fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
+            put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), r.next_u32());
+            put8(
+                c,
+                RACE_GLOBAL.wrapping_add(RACE_MODE),
+                (seed % 7) as u8 * 37,
+            );
+            put32(c, GAME_GP.wrapping_sub(GP_DEFAULT_NAME), r.next_u32());
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_IFACE0, full64(&mut r));
+            put64(
+                c,
+                CFG_TABLE,
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    high_bits(&mut r, seed + 2) | TABLE as u64
+                },
+            );
+            let index = match seed % 4 {
+                0 => 0,
+                1 => 4,
+                2 => u32::MAX,
+                _ => r.next_u32() & 0x0f,
+            };
+            c.g[A1][0] = high_bits(&mut r, seed + 4) | index as u64;
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 12 {
+                    9 => 0,
+                    10 => 1,
+                    11 => 2,
+                    _ => u32::MAX,
+                },
+            );
+        });
     }
 
     // --- BEScoreInt_GetHighScoreName. ---------------------------------------------------------
     // Branches: absent table (default pointer from gp-0x1eac), present table address
     // table + i*0x14 + 8, sign-extended event/mode lanes, and unwinds at each call.
 
-    pair!(
-        old_get_high_score_name,
-        new_get_high_score_name,
-        ssx3_ee::s01::f_00155208__generated,
-        a_be_score_int_get_high_score_name
-    );
+    pair!(new_get_high_score_name, a_be_score_int_get_high_score_name);
 
     #[test]
     fn be_score_int_get_high_score_name_boundary() {
-        fakes::boundary(
-            old_get_high_score_name,
-            new_get_high_score_name,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_NAME);
-                fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
-                put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), r.next_u32());
-                put8(
-                    c,
-                    RACE_GLOBAL.wrapping_add(RACE_MODE),
-                    (seed % 7) as u8 * 37,
-                );
-                put32(c, GAME_GP.wrapping_sub(GP_DEFAULT_NAME), r.next_u32());
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_IFACE0, full64(&mut r));
-                put64(
-                    c,
-                    CFG_TABLE,
-                    if seed % 4 == 0 {
-                        0
-                    } else {
-                        high_bits(&mut r, seed + 2) | TABLE as u64
-                    },
-                );
-                let index = match seed % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => u32::MAX,
-                    _ => r.next_u32() & 0x0f,
-                };
-                c.g[A1][0] = high_bits(&mut r, seed + 4) | index as u64;
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 12 {
-                        9 => 0,
-                        10 => 1,
-                        11 => 2,
-                        _ => u32::MAX,
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_get_high_score_name, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GET_HIGH_SCORE_NAME);
+            fill(c, &mut r, TABLE - 0x40, 0x240 / 4);
+            put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), r.next_u32());
+            put8(
+                c,
+                RACE_GLOBAL.wrapping_add(RACE_MODE),
+                (seed % 7) as u8 * 37,
+            );
+            put32(c, GAME_GP.wrapping_sub(GP_DEFAULT_NAME), r.next_u32());
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_IFACE0, full64(&mut r));
+            put64(
+                c,
+                CFG_TABLE,
+                if seed % 4 == 0 {
+                    0
+                } else {
+                    high_bits(&mut r, seed + 2) | TABLE as u64
+                },
+            );
+            let index = match seed % 4 {
+                0 => 0,
+                1 => 4,
+                2 => u32::MAX,
+                _ => r.next_u32() & 0x0f,
+            };
+            c.g[A1][0] = high_bits(&mut r, seed + 4) | index as u64;
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 12 {
+                    9 => 0,
+                    10 => 1,
+                    11 => 2,
+                    _ => u32::MAX,
+                },
+            );
+        });
     }
 
     // --- BEScoreInt_GetPlayerResult. -----------------------------------------------------------
@@ -1870,17 +1730,11 @@ mod tests {
     // Branches: none. Wrapping player stride 0xb0 + 0x20 + self, high words ignored, sign-
     // extended 32-bit return.
 
-    pair!(
-        old_get_player_result,
-        new_get_player_result,
-        ssx3_ee::s01::f_00155270__generated,
-        a_be_score_int_get_player_result
-    );
+    pair!(new_get_player_result, a_be_score_int_get_player_result);
 
     #[test]
     fn be_score_int_get_player_result_boundary() {
         fakes::boundary_mapped(
-            old_get_player_result,
             new_get_player_result,
             48,
             &|c, seed| {
@@ -1905,17 +1759,11 @@ mod tests {
     // Branches: none. Wrapping rider/character strides and base+0xde4, high words ignored,
     // sign-extended return.
 
-    pair!(
-        old_get_best_records,
-        new_get_best_records,
-        ssx3_ee::s01::f_00155288__generated,
-        a_be_score_int_get_best_records
-    );
+    pair!(new_get_best_records, a_be_score_int_get_best_records);
 
     #[test]
     fn be_score_int_get_best_records_boundary() {
         fakes::boundary_mapped(
-            old_get_best_records,
             new_get_best_records,
             48,
             &|c, seed| {
@@ -1947,12 +1795,7 @@ mod tests {
     // Branches: place 1 -> 2, place 2 -> 3, place 0 -> 1, negative/other low values -> -1,
     // high-word-only values and whole signed-64 comparison arms -> -1.
 
-    pair!(
-        old_place_to_medal,
-        new_place_to_medal,
-        ssx3_ee::s01::f_00155328__generated,
-        a_be_score_int_place_to_medal
-    );
+    pair!(new_place_to_medal, a_be_score_int_place_to_medal);
 
     #[test]
     fn be_score_int_place_to_medal_boundary() {
@@ -1971,7 +1814,6 @@ mod tests {
             0xffff_ffff_0000_0001,
         ];
         fakes::boundary_mapped(
-            old_place_to_medal,
             new_place_to_medal,
             48,
             &|c, seed| {
@@ -1991,12 +1833,7 @@ mod tests {
     // extension, whole signed-64 score compare including high-word-only values, cur < level
     // true/false with signed byte cur, store vs no store, and the live v0 = self+idx.
 
-    pair!(
-        old_update_record_level,
-        new_update_record_level,
-        ssx3_ee::s01::f_00155390__generated,
-        a_bescore_int_update_record_level
-    );
+    pair!(new_update_record_level, a_bescore_int_update_record_level);
 
     #[test]
     fn bescore_int_update_record_level_boundary() {
@@ -2012,7 +1849,6 @@ mod tests {
         ];
         const CURS: [u8; 8] = [0, 1, 2, 3, 4, 127, 128, 0xff];
         fakes::boundary_mapped(
-            old_update_record_level,
             new_update_record_level,
             64,
             &|c, seed| {
@@ -2053,12 +1889,7 @@ mod tests {
     // 0), no handicap then numHumans < 2 (returns 1) or >= 2 with second handicap lookup
     // returning its whole v0 ^ 1, and unwinds at each of the up-to-four calls.
 
-    pair!(
-        old_can_submit_score,
-        new_can_submit_score,
-        ssx3_ee::s01::f_001557e0__generated,
-        a_be_score_int_can_submit_score
-    );
+    pair!(new_can_submit_score, a_be_score_int_can_submit_score);
 
     #[test]
     fn be_score_int_can_submit_score_boundary() {
@@ -2071,53 +1902,48 @@ mod tests {
             3,
             0x0000_0001_0000_0000,
         ];
-        fakes::boundary(
-            old_can_submit_score,
-            new_can_submit_score,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_CAN_SUBMIT_SCORE);
-                c.g[A1][0] = RIDERS[(seed as usize / 4) % RIDERS.len()];
-                c.g[A0][0] = full64(&mut r);
-                let humans = match seed % 5 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, RACE_GLOBAL.wrapping_add(RACE_NUM_HUMANS), humans);
-                let h1 = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                let h2 = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG_HANDICAP1, h1);
-                put64(c, CFG_HANDICAP2, h2);
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_IFACE0, full64(&mut r));
-                put32(c, CFG_HANDICAP_CALLS, 0);
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 12 {
-                        8 => 0,
-                        9 => 1,
-                        10 => 2,
-                        11 => 3,
-                        _ => u32::MAX,
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_can_submit_score, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_CAN_SUBMIT_SCORE);
+            c.g[A1][0] = RIDERS[(seed as usize / 4) % RIDERS.len()];
+            c.g[A0][0] = full64(&mut r);
+            let humans = match seed % 5 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, RACE_GLOBAL.wrapping_add(RACE_NUM_HUMANS), humans);
+            let h1 = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            let h2 = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                3 => 0xffff_ffff_ffff_ffff,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_HANDICAP1, h1);
+            put64(c, CFG_HANDICAP2, h2);
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_IFACE0, full64(&mut r));
+            put32(c, CFG_HANDICAP_CALLS, 0);
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 12 {
+                    8 => 0,
+                    9 => 1,
+                    10 => 2,
+                    11 => 3,
+                    _ => u32::MAX,
+                },
+            );
+        });
     }
 
     // --- BEScoreInt_GetEventBestPlace. ---------------------------------------------------------
@@ -2126,12 +1952,7 @@ mod tests {
     // byte +1 positive/negative (sign-extended), whole event/place lanes forwarded, and
     // unwinds at each call.
 
-    pair!(
-        old_get_event_best_place,
-        new_get_event_best_place,
-        ssx3_ee::s01::f_001558f8__generated,
-        a_bescore_int_get_event_best_place
-    );
+    pair!(new_get_event_best_place, a_bescore_int_get_event_best_place);
 
     #[test]
     fn bescore_int_get_event_best_place_boundary() {
@@ -2145,59 +1966,54 @@ mod tests {
             0x0000_0001_0000_0000,
             0x0000_0001_0000_0001,
         ];
-        fakes::boundary(
-            old_get_event_best_place,
-            new_get_event_best_place,
-            72,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GET_EVENT_BEST_PLACE);
-                fill(c, &mut r, RECORD, 0x100 / 4);
-                put8(
-                    c,
-                    RECORD + 1,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 127,
-                        3 => 128,
-                        _ => 0xff,
-                    },
-                );
-                put8(
-                    c,
-                    RACE_SETTINGS.wrapping_add(RACE_B49),
-                    if seed % 6 == 0 { 1 } else { 0 },
-                );
-                put64(
-                    c,
-                    CFG_PROFILE,
-                    PROFILES[(seed as usize / 6) % PROFILES.len()],
-                );
-                put64(c, CFG_CHAR, full64(&mut r));
-                put64(
-                    c,
-                    CFG_EVENT_RECORD,
-                    if seed % 4 == 1 {
-                        0
-                    } else {
-                        high_bits(&mut r, seed + 2) | RECORD as u64
-                    },
-                );
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    match seed % 12 {
-                        9 => 0,
-                        10 => 1,
-                        11 => 2,
-                        _ => u32::MAX,
-                    },
-                );
-            },
-        );
+        fakes::boundary(new_get_event_best_place, 72, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GET_EVENT_BEST_PLACE);
+            fill(c, &mut r, RECORD, 0x100 / 4);
+            put8(
+                c,
+                RECORD + 1,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 127,
+                    3 => 128,
+                    _ => 0xff,
+                },
+            );
+            put8(
+                c,
+                RACE_SETTINGS.wrapping_add(RACE_B49),
+                if seed % 6 == 0 { 1 } else { 0 },
+            );
+            put64(
+                c,
+                CFG_PROFILE,
+                PROFILES[(seed as usize / 6) % PROFILES.len()],
+            );
+            put64(c, CFG_CHAR, full64(&mut r));
+            put64(
+                c,
+                CFG_EVENT_RECORD,
+                if seed % 4 == 1 {
+                    0
+                } else {
+                    high_bits(&mut r, seed + 2) | RECORD as u64
+                },
+            );
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            put32(
+                c,
+                CFG_UNWIND,
+                match seed % 12 {
+                    9 => 0,
+                    10 => 1,
+                    11 => 2,
+                    _ => u32::MAX,
+                },
+            );
+        });
     }
 
     // --- BEScoreInt_SubmitRaceResult. ----------------------------------------------------------
@@ -2213,216 +2029,206 @@ mod tests {
     // BE_RecordCharProfileEventScore, stores its low word in bNewHighScore and returns its
     // whole v0); unwinds at calls 0..11.
 
-    pair!(
-        old_submit_race_result,
-        new_submit_race_result,
-        ssx3_ee::s01::f_00154ab8__generated,
-        a_be_score_int_submit_race_result
-    );
+    pair!(new_submit_race_result, a_be_score_int_submit_race_result);
 
     #[test]
     fn be_score_int_submit_race_result_boundary() {
-        fakes::boundary(
-            old_submit_race_result,
-            new_submit_race_result,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_SUBMIT_RACE_RESULT);
-                put32(c, GAME_GP.wrapping_sub(0x6dec), tick::STEP_60);
-                fill(c, &mut r, SELF, 0x400 / 4);
-                fill(c, &mut r, STATS, 0x200 / 4);
-                fill(c, &mut r, TABLE - 0x40, 0x400 / 4);
-                fill(c, &mut r, NAME, 0x100 / 4);
+        fakes::boundary(new_submit_race_result, 240, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_SUBMIT_RACE_RESULT);
+            put32(c, GAME_GP.wrapping_sub(0x6dec), tick::STEP_60);
+            fill(c, &mut r, SELF, 0x400 / 4);
+            fill(c, &mut r, STATS, 0x200 / 4);
+            fill(c, &mut r, TABLE - 0x40, 0x400 / 4);
+            fill(c, &mut r, NAME, 0x100 / 4);
 
-                let self_lo = SELF;
-                let stats_lo = if seed % 3 == 0 { STATS + 4 } else { STATS };
-                let profile = match seed % 9 {
-                    0 => 2u64,
-                    1 => 3,
-                    2 => u64::MAX,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 1,
-                    5 => 0xffff_ffff_0000_0000,
-                    _ => 0,
-                };
-                put64(c, CFG_PROFILE, profile);
+            let self_lo = SELF;
+            let stats_lo = if seed % 3 == 0 { STATS + 4 } else { STATS };
+            let profile = match seed % 9 {
+                0 => 2u64,
+                1 => 3,
+                2 => u64::MAX,
+                3 => 0x0000_0001_0000_0000,
+                4 => 1,
+                5 => 0xffff_ffff_0000_0000,
+                _ => 0,
+            };
+            put64(c, CFG_PROFILE, profile);
 
-                let char_id = match seed % 4 {
-                    0 => 0u64,
+            let char_id = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                _ => 0x0000_0001_0000_0000,
+            };
+            put64(c, CFG_CHAR, char_id | high_bits(&mut r, seed + 1));
+
+            let b48 = match seed % 6 {
+                0 => 0u8,
+                1 => 5,
+                2 => 1,
+                3 => 4,
+                4 => 0x85,
+                _ => (r.next_u32() & 0xff) as u8,
+            };
+            put8(c, RACE_SETTINGS.wrapping_add(RACE_B48), b48);
+            let timed = b48 == 0 || b48 == 5;
+            put8(
+                c,
+                RACE_SETTINGS.wrapping_add(RACE_B49),
+                if seed % 11 == 10 { 1 } else { 0 },
+            );
+
+            let event_index = (seed % 4) as u32;
+            put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), event_index);
+            let ev_word = if seed % 7 == 0 {
+                0x16u32
+            } else {
+                match seed % 5 {
+                    0 => 0,
                     1 => 1,
-                    2 => 2,
-                    _ => 0x0000_0001_0000_0000,
-                };
-                put64(c, CFG_CHAR, char_id | high_bits(&mut r, seed + 1));
-
-                let b48 = match seed % 6 {
-                    0 => 0u8,
-                    1 => 5,
-                    2 => 1,
-                    3 => 4,
-                    4 => 0x85,
-                    _ => (r.next_u32() & 0xff) as u8,
-                };
-                put8(c, RACE_SETTINGS.wrapping_add(RACE_B48), b48);
-                let timed = b48 == 0 || b48 == 5;
-                put8(
-                    c,
-                    RACE_SETTINGS.wrapping_add(RACE_B49),
-                    if seed % 11 == 10 { 1 } else { 0 },
-                );
-
-                let event_index = (seed % 4) as u32;
-                put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), event_index);
-                let ev_word = if seed % 7 == 0 {
-                    0x16u32
-                } else {
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x8000_0002,
-                        _ => r.next_u32(),
-                    }
-                };
-                put32(
-                    c,
-                    EVENT_TABLE + event_index * EVENT_STRIDE + EVENT_ID,
-                    ev_word,
-                );
-
-                let mode = match seed % 6 {
-                    0 => 0u8,
-                    1 => 4,
-                    2 => 5,
-                    3 => 0x80,
-                    _ => (r.next_u32() & 0xff) as u8,
-                };
-                put8(c, RACE_GLOBAL.wrapping_add(RACE_MODE), mode);
-
-                // Controlled score for table insertion on most seeds; arbitrary/negative whole
-                // values for the timed unsigned conversion and unsigned comparison arms.
-                let score = if seed % 5 == 4 {
-                    match (seed / 5) % 4 {
-                        0 => 0xffff_ffff_ffff_ffffu64,
-                        1 => 0x8000_0005u64,
-                        2 => 0x0000_0001_0000_0000u64,
-                        _ => full64(&mut r),
-                    }
-                } else {
-                    (600 + (seed as u64 % 1200)) as u64
-                };
-                let score_cur = if timed {
-                    scale_timed_score(score, f32::from_bits(tick::STEP_60))
-                } else {
-                    score
-                };
-
-                // Table entries: force insertion at i = 0..4, or all-better (5), except arbitrary
-                // score seeds where the random table is left alone.
-                let table_lo = TABLE;
-                let ins = (seed as usize / 10) % 6;
-                if score < 0x8000_0000 {
-                    for i in 0..5u32 {
-                        let entry = table_lo + i * HIGH_SCORE_STRIDE;
-                        let better = if timed {
-                            // existing lower value is better
-                            (i as usize) < ins
-                        } else {
-                            (i as usize) < ins
-                        };
-                        let value: u32 = if better {
-                            if timed {
-                                (score_cur as u32).wrapping_sub(1 + i)
-                            } else {
-                                (score_cur as u32).wrapping_add(1 + i)
-                            }
-                        } else if ins < 5 {
-                            if timed {
-                                (score_cur as u32).wrapping_add(1 + i)
-                            } else {
-                                (score_cur as u32).wrapping_sub(1 + i)
-                            }
-                        } else {
-                            if timed {
-                                (score_cur as u32).wrapping_sub(1 + i)
-                            } else {
-                                (score_cur as u32).wrapping_add(1 + i)
-                            }
-                        };
-                        put32(c, entry + HIGH_SCORE_VALUE, value);
-                    }
-                }
-
-                // Ranks of the other profile for the bump branch.
-                let other_rank: u32 = match seed % 5 {
-                    0 => u32::MAX,
-                    1 => (ins as u32).wrapping_sub(1),
-                    2 => ins as u32,
-                    3 => 4,
+                    2 => 0x8000_0002,
                     _ => r.next_u32(),
-                };
-                put32(
-                    c,
-                    self_lo
-                        .wrapping_add(SCORE_NEW_TRACK_INDEX)
-                        .wrapping_add(1u32.wrapping_sub(profile as u32).wrapping_mul(4)),
-                    other_rank,
-                );
-                let humans = match seed % 4 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    _ => 3,
-                };
-                put32(c, RACE_GLOBAL.wrapping_add(RACE_NUM_HUMANS), humans);
-
-                // Fakes configuration.
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_IFACE0, full64(&mut r));
-                put64(c, CFG_IFACE1, full64(&mut r));
-                put64(
-                    c,
-                    CFG_CAN_SUBMIT,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x0000_0001_0000_0000,
-                        _ => full64(&mut r),
-                    },
-                );
-                put64(
-                    c,
-                    CFG_TABLE,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 0x0000_0001_0000_0000 | table_lo as u64,
-                        _ => high_bits(&mut r, seed + 3) | table_lo as u64,
-                    },
-                );
-                put64(c, CFG_UPDATE_BEST_V0, full64(&mut r));
-                put64(c, CFG_UPDATE_RECORDS_V0, full64(&mut r));
-                put64(c, CFG_RECORD_V0, full64(&mut r));
-                put64(c, CFG_NAME_PTR, high_bits(&mut r, seed + 4) | NAME as u64);
-                let slen = 3 + (seed % 5) as u32;
-                for i in 0..slen {
-                    put8(c, NAME + i, b'a' + (seed as u8).wrapping_add(i as u8) % 26);
                 }
-                put8(c, NAME + slen, 0);
+            };
+            put32(
+                c,
+                EVENT_TABLE + event_index * EVENT_STRIDE + EVENT_ID,
+                ev_word,
+            );
 
-                c.g[A0][0] = high_bits(&mut r, seed) | self_lo as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = high_bits(&mut r, seed + 5) | stats_lo as u64;
-                c.g[A3][0] = score;
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    if seed % 12 == 11 {
-                        ((seed / 12) % 12) as u32
+            let mode = match seed % 6 {
+                0 => 0u8,
+                1 => 4,
+                2 => 5,
+                3 => 0x80,
+                _ => (r.next_u32() & 0xff) as u8,
+            };
+            put8(c, RACE_GLOBAL.wrapping_add(RACE_MODE), mode);
+
+            // Controlled score for table insertion on most seeds; arbitrary/negative whole
+            // values for the timed unsigned conversion and unsigned comparison arms.
+            let score = if seed % 5 == 4 {
+                match (seed / 5) % 4 {
+                    0 => 0xffff_ffff_ffff_ffffu64,
+                    1 => 0x8000_0005u64,
+                    2 => 0x0000_0001_0000_0000u64,
+                    _ => full64(&mut r),
+                }
+            } else {
+                (600 + (seed as u64 % 1200)) as u64
+            };
+            let score_cur = if timed {
+                scale_timed_score(score, f32::from_bits(tick::STEP_60))
+            } else {
+                score
+            };
+
+            // Table entries: force insertion at i = 0..4, or all-better (5), except arbitrary
+            // score seeds where the random table is left alone.
+            let table_lo = TABLE;
+            let ins = (seed as usize / 10) % 6;
+            if score < 0x8000_0000 {
+                for i in 0..5u32 {
+                    let entry = table_lo + i * HIGH_SCORE_STRIDE;
+                    let better = if timed {
+                        // existing lower value is better
+                        (i as usize) < ins
                     } else {
-                        u32::MAX
-                    },
-                );
-            },
-        );
+                        (i as usize) < ins
+                    };
+                    let value: u32 = if better {
+                        if timed {
+                            (score_cur as u32).wrapping_sub(1 + i)
+                        } else {
+                            (score_cur as u32).wrapping_add(1 + i)
+                        }
+                    } else if ins < 5 {
+                        if timed {
+                            (score_cur as u32).wrapping_add(1 + i)
+                        } else {
+                            (score_cur as u32).wrapping_sub(1 + i)
+                        }
+                    } else {
+                        if timed {
+                            (score_cur as u32).wrapping_sub(1 + i)
+                        } else {
+                            (score_cur as u32).wrapping_add(1 + i)
+                        }
+                    };
+                    put32(c, entry + HIGH_SCORE_VALUE, value);
+                }
+            }
+
+            // Ranks of the other profile for the bump branch.
+            let other_rank: u32 = match seed % 5 {
+                0 => u32::MAX,
+                1 => (ins as u32).wrapping_sub(1),
+                2 => ins as u32,
+                3 => 4,
+                _ => r.next_u32(),
+            };
+            put32(
+                c,
+                self_lo
+                    .wrapping_add(SCORE_NEW_TRACK_INDEX)
+                    .wrapping_add(1u32.wrapping_sub(profile as u32).wrapping_mul(4)),
+                other_rank,
+            );
+            let humans = match seed % 4 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                _ => 3,
+            };
+            put32(c, RACE_GLOBAL.wrapping_add(RACE_NUM_HUMANS), humans);
+
+            // Fakes configuration.
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_IFACE0, full64(&mut r));
+            put64(c, CFG_IFACE1, full64(&mut r));
+            put64(
+                c,
+                CFG_CAN_SUBMIT,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x0000_0001_0000_0000,
+                    _ => full64(&mut r),
+                },
+            );
+            put64(
+                c,
+                CFG_TABLE,
+                match seed % 5 {
+                    0 => 0,
+                    1 => 0x0000_0001_0000_0000 | table_lo as u64,
+                    _ => high_bits(&mut r, seed + 3) | table_lo as u64,
+                },
+            );
+            put64(c, CFG_UPDATE_BEST_V0, full64(&mut r));
+            put64(c, CFG_UPDATE_RECORDS_V0, full64(&mut r));
+            put64(c, CFG_RECORD_V0, full64(&mut r));
+            put64(c, CFG_NAME_PTR, high_bits(&mut r, seed + 4) | NAME as u64);
+            let slen = 3 + (seed % 5) as u32;
+            for i in 0..slen {
+                put8(c, NAME + i, b'a' + (seed as u8).wrapping_add(i as u8) % 26);
+            }
+            put8(c, NAME + slen, 0);
+
+            c.g[A0][0] = high_bits(&mut r, seed) | self_lo as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = high_bits(&mut r, seed + 5) | stats_lo as u64;
+            c.g[A3][0] = score;
+            put32(
+                c,
+                CFG_UNWIND,
+                if seed % 12 == 11 {
+                    ((seed / 12) % 12) as u32
+                } else {
+                    u32::MAX
+                },
+            );
+        });
     }
 
     /// A race time is recorded in seconds at every rate, a score as it is.
@@ -2480,12 +2286,7 @@ mod tests {
     // non--1 with timed (mode 0/4, best*rate wrapping compare) and score>=best arms, both medal
     // outcomes; OnEventResult six-lane call including t0/t1 journal; unwinds at calls 0..9.
 
-    pair!(
-        old_submit_placement,
-        new_submit_placement,
-        ssx3_ee::s01::f_00154ee8__generated,
-        a_be_score_int_submit_placement
-    );
+    pair!(new_submit_placement, a_be_score_int_submit_placement);
 
     #[test]
     fn be_score_int_submit_placement_boundary() {
@@ -2511,103 +2312,98 @@ mod tests {
             0x0000_0001_0000_0002,
             0x8000_0000_0000_0000,
         ];
-        fakes::boundary(
-            old_submit_placement,
-            new_submit_placement,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_SUBMIT_PLACEMENT);
-                fill(c, &mut r, SELF, 0x400 / 4);
-                let self_lo = SELF;
-                let profile = PROFILES[(seed as usize / 5) % PROFILES.len()];
-                put64(c, CFG_PROFILE, profile);
-                put64(c, CFG_CHAR, full64(&mut r));
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_IFACE0, full64(&mut r));
-                put64(c, CFG_IFACE_D, full64(&mut r));
-                put64(
-                    c,
-                    CFG_EVENT_TARGET,
-                    match seed % 5 {
-                        0 => u64::MAX,
-                        1 => 0,
-                        2 => 4,
-                        3 => 0x0000_0001_0000_0000,
-                        _ => full64(&mut r),
-                    },
-                );
-                put64(c, CFG_REWARD_V0, full64(&mut r));
-                put32(c, CFG_MUTATE_FLAG, if seed % 13 == 12 { 0xff } else { 0 });
-
-                let event_index = (seed % 4) as u32;
-                put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), event_index);
-                let ev_word = if seed % 6 == 0 {
-                    0x16u32
-                } else {
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x8000_0002,
-                        _ => r.next_u32(),
-                    }
-                };
-                put32(
-                    c,
-                    EVENT_TABLE + event_index * EVENT_STRIDE + EVENT_ID,
-                    ev_word,
-                );
-                let mode = match seed % 7 {
-                    0 => 0u8,
-                    1 => 4,
-                    2 => 5,
-                    3 => 6,
-                    4 => 0x80,
-                    5 => 0xff,
-                    _ => (r.next_u32() & 0xff) as u8,
-                };
-                put8(c, RACE_GLOBAL.wrapping_add(RACE_MODE), mode);
-                put8(
-                    c,
-                    RACE_SETTINGS.wrapping_add(RACE_B48),
-                    match seed % 5 {
-                        0 => 4,
-                        1 => 0,
-                        2 => 5,
-                        3 => 0x80,
-                        _ => (r.next_u32() & 0xff) as u8,
-                    },
-                );
-                put8(
-                    c,
-                    RACE_SETTINGS.wrapping_add(RACE_B49),
-                    match seed % 6 {
-                        0 => 1,
-                        1 => 0xff,
-                        _ => 0,
-                    },
-                );
-                let result = RESULTS[(seed as usize / 7) % RESULTS.len()];
-                let score = match seed % 4 {
-                    0 => (seed as u64) * 100,
-                    1 => 0xffff_ffff_ffff_ffff,
-                    2 => 0x0000_0001_0000_0000,
+        fakes::boundary(new_submit_placement, 240, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_SUBMIT_PLACEMENT);
+            fill(c, &mut r, SELF, 0x400 / 4);
+            let self_lo = SELF;
+            let profile = PROFILES[(seed as usize / 5) % PROFILES.len()];
+            put64(c, CFG_PROFILE, profile);
+            put64(c, CFG_CHAR, full64(&mut r));
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_IFACE0, full64(&mut r));
+            put64(c, CFG_IFACE_D, full64(&mut r));
+            put64(
+                c,
+                CFG_EVENT_TARGET,
+                match seed % 5 {
+                    0 => u64::MAX,
+                    1 => 0,
+                    2 => 4,
+                    3 => 0x0000_0001_0000_0000,
                     _ => full64(&mut r),
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | self_lo as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = result;
-                c.g[A3][0] = score;
-                put32(
-                    c,
-                    CFG_UNWIND,
-                    if seed % 12 == 11 {
-                        ((seed / 12) % 10) as u32
-                    } else {
-                        u32::MAX
-                    },
-                );
-            },
-        );
+                },
+            );
+            put64(c, CFG_REWARD_V0, full64(&mut r));
+            put32(c, CFG_MUTATE_FLAG, if seed % 13 == 12 { 0xff } else { 0 });
+
+            let event_index = (seed % 4) as u32;
+            put32(c, RACE_SETTINGS.wrapping_add(RACE_EVENT), event_index);
+            let ev_word = if seed % 6 == 0 {
+                0x16u32
+            } else {
+                match seed % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0002,
+                    _ => r.next_u32(),
+                }
+            };
+            put32(
+                c,
+                EVENT_TABLE + event_index * EVENT_STRIDE + EVENT_ID,
+                ev_word,
+            );
+            let mode = match seed % 7 {
+                0 => 0u8,
+                1 => 4,
+                2 => 5,
+                3 => 6,
+                4 => 0x80,
+                5 => 0xff,
+                _ => (r.next_u32() & 0xff) as u8,
+            };
+            put8(c, RACE_GLOBAL.wrapping_add(RACE_MODE), mode);
+            put8(
+                c,
+                RACE_SETTINGS.wrapping_add(RACE_B48),
+                match seed % 5 {
+                    0 => 4,
+                    1 => 0,
+                    2 => 5,
+                    3 => 0x80,
+                    _ => (r.next_u32() & 0xff) as u8,
+                },
+            );
+            put8(
+                c,
+                RACE_SETTINGS.wrapping_add(RACE_B49),
+                match seed % 6 {
+                    0 => 1,
+                    1 => 0xff,
+                    _ => 0,
+                },
+            );
+            let result = RESULTS[(seed as usize / 7) % RESULTS.len()];
+            let score = match seed % 4 {
+                0 => (seed as u64) * 100,
+                1 => 0xffff_ffff_ffff_ffff,
+                2 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | self_lo as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = result;
+            c.g[A3][0] = score;
+            put32(
+                c,
+                CFG_UNWIND,
+                if seed % 12 == 11 {
+                    ((seed / 12) % 10) as u32
+                } else {
+                    u32::MAX
+                },
+            );
+        });
     }
 
     /// The best medal goes to a time up to the target, in seconds, at every rate.
@@ -2640,48 +2436,38 @@ mod tests {
     // 0x4a6ca8 + character*0xf88 + idx + 0xbb8 returned sign-extended, high bits ignored, and
     // unwind at the lookup.
 
-    pair!(
-        old_get_record_level,
-        new_get_record_level,
-        ssx3_ee::s01::f_001552b0__generated,
-        a_be_score_int_get_record_level
-    );
+    pair!(new_get_record_level, a_be_score_int_get_record_level);
 
     #[test]
     fn be_score_int_get_record_level_boundary() {
-        fakes::boundary(
-            old_get_record_level,
-            new_get_record_level,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GET_RECORD_LEVEL);
-                let character = (seed % 3) as u64;
-                put64(c, CFG_CHAR, high_bits(&mut r, seed) | character);
-                let index = match seed % 4 {
-                    0 => 0u32,
+        fakes::boundary(new_get_record_level, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GET_RECORD_LEVEL);
+            let character = (seed % 3) as u64;
+            put64(c, CFG_CHAR, high_bits(&mut r, seed) | character);
+            let index = match seed % 4 {
+                0 => 0u32,
+                1 => 1,
+                2 => 7,
+                _ => r.next_u32() & 0xff,
+            };
+            let at = PROFILE_TABLE
+                .wrapping_add((character as u32).wrapping_mul(CHARACTER_STRIDE))
+                .wrapping_add(index)
+                .wrapping_add(HIGHLIGHT_OFFSET);
+            put8(
+                c,
+                at,
+                match seed % 5 {
+                    0 => 0,
                     1 => 1,
-                    2 => 7,
-                    _ => r.next_u32() & 0xff,
-                };
-                let at = PROFILE_TABLE
-                    .wrapping_add((character as u32).wrapping_mul(CHARACTER_STRIDE))
-                    .wrapping_add(index)
-                    .wrapping_add(HIGHLIGHT_OFFSET);
-                put8(
-                    c,
-                    at,
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 127,
-                        3 => 128,
-                        _ => 0xff,
-                    },
-                );
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | index as u64;
-                c.g[A0][0] = full64(&mut r);
-                put32(c, CFG_UNWIND, if seed % 8 == 3 { 0 } else { u32::MAX });
-            },
-        );
+                    2 => 127,
+                    3 => 128,
+                    _ => 0xff,
+                },
+            );
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | index as u64;
+            c.g[A0][0] = full64(&mut r);
+            put32(c, CFG_UNWIND, if seed % 8 == 3 { 0 } else { u32::MAX });
+        });
     }
 }

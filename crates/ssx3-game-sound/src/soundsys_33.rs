@@ -707,7 +707,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
@@ -846,7 +845,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1134,9 +1133,8 @@ mod tests {
         };
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             8,
             &|c, seed| {
@@ -1151,13 +1149,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1175,7 +1172,6 @@ mod tests {
     #[test]
     fn ssxaudio_rider_say_20d3_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a1138__generated,
             a_ssxaudio_rider_say_20d3,
             0x002a_1138,
             360,
@@ -1204,7 +1200,6 @@ mod tests {
     #[test]
     fn ssxaudio_rider_say_20d4_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a1280__generated,
             a_ssxaudio_rider_say_20d4,
             0x002a_1280,
             320,
@@ -1228,30 +1223,23 @@ mod tests {
 
     // --- SSXAudioSystem_RiderSay20B9. -----------------------------------------------------------
 
-    wrapped!(old_rider_say_20b9, ssx3_ee::s08::f_002a1400__generated);
     wrapped!(new_rider_say_20b9, a_ssxaudio_rider_say_20b9);
 
     // Branches: speech off; replay playing; camera negative; SetEventContext refused; finish
     // mask 1, 2, 4, other; race type 4/5; game path 2; all table selections.
     #[test]
     fn ssxaudio_rider_say_20b9_boundary() {
-        run_calls(
-            old_rider_say_20b9,
-            new_rider_say_20b9,
-            0x002a_1400,
-            320,
-            &|c, r, seed| {
-                common(c, r, seed);
-                c.g[A0][0] = if seed % 5 == 0 {
-                    (2u64 << 32) | SELF as u64
-                } else {
-                    SELF as u64
-                };
-                c.g[A1][0] = rider_in(seed);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_calls(new_rider_say_20b9, 0x002a_1400, 320, &|c, r, seed| {
+            common(c, r, seed);
+            c.g[A0][0] = if seed % 5 == 0 {
+                (2u64 << 32) | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = rider_in(seed);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SSXAudioSystem_RiderSay20B8. -----------------------------------------------------------
@@ -1262,7 +1250,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_rider_say_20b8_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a1560__generated,
             a_ssx_audio_system_rider_say_20b8,
             0x002a_1560,
             360,
@@ -1282,10 +1269,6 @@ mod tests {
 
     // --- SSXAudioSystem_TriggerSpeechEvent. -----------------------------------------------------
 
-    wrapped!(
-        old_trigger_speech_event,
-        ssx3_ee::s08::f_002a19d8__generated
-    );
     wrapped!(
         new_trigger_speech_event,
         a_ssx_audio_system_trigger_speech_event
@@ -1313,48 +1296,40 @@ mod tests {
             (1u64 << 32) | 1,
             (1u64 << 40) | 5,
         ];
-        run_calls(
-            old_trigger_speech_event,
-            new_trigger_speech_event,
-            0x002a_19d8,
-            300,
-            &|c, r, seed| {
-                common(c, r, seed);
-                c.g[A0][0] = if seed % 5 == 0 {
-                    (2u64 << 32) | SELF as u64
-                } else {
-                    SELF as u64
-                };
-                c.g[A1][0] = events[seed as usize % events.len()];
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                // The two virtual-base words (`SELF+0x118`, `MP`), adopted (stale blocks) on
-                // about half the seeds.
-                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    for at in [SELF + AUDIO_MUSIC_PLAYER, MP] {
-                        crate::difftest::adopt_stale::<VbPtr>(c, at);
-                    }
+        run_calls(new_trigger_speech_event, 0x002a_19d8, 300, &|c, r, seed| {
+            common(c, r, seed);
+            c.g[A0][0] = if seed % 5 == 0 {
+                (2u64 << 32) | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = events[seed as usize % events.len()];
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            // The two virtual-base words (`SELF+0x118`, `MP`), adopted (stale blocks) on
+            // about half the seeds.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                for at in [SELF + AUDIO_MUSIC_PLAYER, MP] {
+                    crate::difftest::adopt_stale::<VbPtr>(c, at);
                 }
-            },
-        );
+            }
+        });
     }
 
     // --- SSXAudioSystem_ReturnTrue_1bd0. --------------------------------------------------------
 
-    wrapped!(old_return_true, ssx3_ee::s08::f_002a1bd0__generated);
     wrapped!(new_return_true, a_ssx_audio_system_return_true_1bd0);
 
     // No branches: always returns 1 (written to RESULT by the wrappers).
     #[test]
     fn ssx_audio_system_return_true_1bd0_boundary() {
-        run_leaf(old_return_true, new_return_true, &|c, _, _| {
+        run_leaf(new_return_true, &|c, _, _| {
             c.pc = 0x002a_1bd0;
         });
     }
 
     // --- SSXAudioSystem_GetFinishSpeechMask. ----------------------------------------------------
 
-    wrapped!(old_finish_speech_mask, ssx3_ee::s08::f_002a1e68__generated);
     wrapped!(
         new_finish_speech_mask,
         a_ssx_audio_system_get_finish_speech_mask
@@ -1366,50 +1341,40 @@ mod tests {
     // 0,1,2,3,4 and unknown (including negative full 64).
     #[test]
     fn ssx_audio_system_get_finish_speech_mask_boundary() {
-        run_calls(
-            old_finish_speech_mask,
-            new_finish_speech_mask,
-            0x002a_1e68,
-            400,
-            &|c, r, seed| {
-                common(c, r, seed);
-                let single = seed % 3 != 0;
-                if single {
-                    if seed % 23 == 0 {
-                        put32(c, RANKING_GLOBAL, 9);
-                        put32(c, FINISH_TABLE + 4 * 9, 0x00de_ad00);
-                        fakes::may_not_return();
-                    } else if seed % 29 == 0 {
-                        put32(c, RANKING_GLOBAL, 3);
-                        put32(c, FINISH_TABLE + 4 * 3, FINISH_LABEL_1F7C);
-                    } else if seed % 31 == 0 {
-                        put32(c, RANKING_GLOBAL, 0xffff_ffff);
-                    } else {
-                        put32(c, RANKING_GLOBAL, (seed / 3 % 12) as u32);
-                    }
+        run_calls(new_finish_speech_mask, 0x002a_1e68, 400, &|c, r, seed| {
+            common(c, r, seed);
+            let single = seed % 3 != 0;
+            if single {
+                if seed % 23 == 0 {
+                    put32(c, RANKING_GLOBAL, 9);
+                    put32(c, FINISH_TABLE + 4 * 9, 0x00de_ad00);
+                    fakes::may_not_return();
+                } else if seed % 29 == 0 {
+                    put32(c, RANKING_GLOBAL, 3);
+                    put32(c, FINISH_TABLE + 4 * 3, FINISH_LABEL_1F7C);
+                } else if seed % 31 == 0 {
+                    put32(c, RANKING_GLOBAL, 0xffff_ffff);
+                } else {
+                    put32(c, RANKING_GLOBAL, (seed / 3 % 12) as u32);
                 }
-                c.g[A0][0] = if seed % 5 == 0 {
-                    (2u64 << 32) | SELF as u64
-                } else {
-                    SELF as u64
-                };
-                c.g[A1][0] = if seed % 4 == 0 {
-                    (1u64 << 32) | RIDER as u64
-                } else {
-                    RIDER as u64
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+            }
+            c.g[A0][0] = if seed % 5 == 0 {
+                (2u64 << 32) | SELF as u64
+            } else {
+                SELF as u64
+            };
+            c.g[A1][0] = if seed % 4 == 0 {
+                (1u64 << 32) | RIDER as u64
+            } else {
+                RIDER as u64
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- SSXAudioSystem_GetCharacterVoiceGroup. -------------------------------------------------
 
-    wrapped!(
-        old_character_voice_group,
-        ssx3_ee::s08::f_002a1fa0__generated
-    );
     wrapped!(
         new_character_voice_group,
         a_ssx_audio_system_get_character_voice_group
@@ -1420,7 +1385,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_character_voice_group_boundary() {
         run_calls(
-            old_character_voice_group,
             new_character_voice_group,
             0x002a_1fa0,
             280,
@@ -1461,7 +1425,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_210b_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a2a10__generated,
             a_ssx_audio_system_dj_say_210b,
             0x002a_2a10,
             200,
@@ -1486,7 +1449,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_212d_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a2c30__generated,
             a_ssx_audio_system_dj_say_212d,
             0x002a_2c30,
             200,

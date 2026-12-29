@@ -904,7 +904,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
@@ -1034,7 +1033,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1163,13 +1162,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1179,14 +1177,8 @@ mod tests {
         });
     }
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1203,7 +1195,6 @@ mod tests {
 
     // --- SSXAudioSystem_SectionSpeechTimerCallback. --------------------------------------------
 
-    wrapped!(old_section_cb, ssx3_ee::s08::f_002a4a68__generated);
     wrapped!(
         new_section_cb,
         a_ssx_audio_system_section_speech_timer_callback
@@ -1213,7 +1204,7 @@ mod tests {
     // ignored (the old body uses the low 32 bits).
     #[test]
     fn ssx_audio_system_section_speech_timer_callback_boundary() {
-        run_leaf(old_section_cb, new_section_cb, 40, &|c, r, seed| {
+        run_leaf(new_section_cb, 40, &|c, r, seed| {
             c.pc = 0x002a_4a68;
             let this = DATA + 0x20000 + 0x200 * (seed % 8);
             put32(c, this + 0x5814, r.next_u32());
@@ -1225,7 +1216,6 @@ mod tests {
 
     // --- SSXAudioSystem_PASay20C4. -------------------------------------------------------------
 
-    wrapped!(old_pa_say, ssx3_ee::s08::f_002a34d0__generated);
     wrapped!(new_pa_say, a_ssx_audio_system_pa_say20_c4);
 
     fn fixture_pa(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1436,8 +1426,7 @@ mod tests {
     // value 0/1 compared in RESULT.
     #[test]
     fn ssx_audio_system_pa_say20_c4_boundary() {
-        let old = |c: &mut Cpu| fakes::run_past_last_call(c, old_pa_say);
-        run_calls(old, new_pa_say, PA_SAY_ENTRY, 256, &|c, r, seed| {
+        run_calls(new_pa_say, PA_SAY_ENTRY, 256, &|c, r, seed| {
             fixture_pa(c, r, seed)
         });
     }
@@ -1451,60 +1440,53 @@ mod tests {
     // MIDIBanks_BaseDtor, SndBankMan_dtor, SoundManagerRef_dtor, __builtin_delete).
     #[test]
     fn midi_banks_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002a82d8__generated,
-            a_midi_banks_dtor,
-            0x002a_82d8,
-            120,
-            &|c, r, seed| {
-                let flag_values: [u64; 12] = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    0x1_0000_0000,
-                    0x1_0000_0001,
-                    0x1_0000_0002,
-                    0x1_0000_0003,
-                    0x8000_0000_0000_0000,
-                    0xffff_ffff_ffff_fffe,
-                    0xffff_ffff_ffff_ffff,
-                    4,
-                ];
-                fill(c, r, DT_THIS, 0x100 / 4);
-                fill(c, r, DT_OWNER, 0x1000 / 4);
-                fill(c, r, DT_SUB, 0x100 / 4);
-                for i in 0..4u32 {
-                    put64(c, 0x0048_39f0 + 8 * i, rand64(r));
-                }
-                for i in 0..7u32 {
-                    put64(c, 0x0048_3a10 + 8 * i, rand64(r));
-                }
-                put32(c, DT_THIS + MB_OWNER, DT_OWNER);
-                put32(c, DT_OWNER + MB_OWNER_MONITOR, DT_SUB);
-                put32(c, DT_SUB + MB_SUB_VT, r.next_u32());
-                put32(c, DT_OWNER + MB_OWNER_VT_AB0, r.next_u32());
-                put32(c, DT_OWNER + MB_OWNER_VT_1D4, r.next_u32());
-                if seed % 3 == 0 {
-                    put32(c, DT_THIS + MB_BANKS, 0);
-                } else {
-                    put32(
-                        c,
-                        DT_THIS + MB_BANKS,
-                        (DATA + 0x23000) | (r.next_u32() & 0xf0),
-                    );
-                }
-                put32(c, GAME_GP.wrapping_add(GP_MIDI_SYS), r.next_u32() | 1);
-                adopt_vbases(c, seed, &[DT_THIS + MB_OWNER, DT_OWNER + MB_OWNER_MONITOR]);
-                c.g[A0][0] = (sx(DT_THIS) as u64) | if seed % 5 == 0 { 1u64 << 32 } else { 0 };
-                c.g[A1][0] = flag_values[(seed as usize) % flag_values.len()];
-            },
-        );
+        run_calls(a_midi_banks_dtor, 0x002a_82d8, 120, &|c, r, seed| {
+            let flag_values: [u64; 12] = [
+                0,
+                1,
+                2,
+                3,
+                0x1_0000_0000,
+                0x1_0000_0001,
+                0x1_0000_0002,
+                0x1_0000_0003,
+                0x8000_0000_0000_0000,
+                0xffff_ffff_ffff_fffe,
+                0xffff_ffff_ffff_ffff,
+                4,
+            ];
+            fill(c, r, DT_THIS, 0x100 / 4);
+            fill(c, r, DT_OWNER, 0x1000 / 4);
+            fill(c, r, DT_SUB, 0x100 / 4);
+            for i in 0..4u32 {
+                put64(c, 0x0048_39f0 + 8 * i, rand64(r));
+            }
+            for i in 0..7u32 {
+                put64(c, 0x0048_3a10 + 8 * i, rand64(r));
+            }
+            put32(c, DT_THIS + MB_OWNER, DT_OWNER);
+            put32(c, DT_OWNER + MB_OWNER_MONITOR, DT_SUB);
+            put32(c, DT_SUB + MB_SUB_VT, r.next_u32());
+            put32(c, DT_OWNER + MB_OWNER_VT_AB0, r.next_u32());
+            put32(c, DT_OWNER + MB_OWNER_VT_1D4, r.next_u32());
+            if seed % 3 == 0 {
+                put32(c, DT_THIS + MB_BANKS, 0);
+            } else {
+                put32(
+                    c,
+                    DT_THIS + MB_BANKS,
+                    (DATA + 0x23000) | (r.next_u32() & 0xf0),
+                );
+            }
+            put32(c, GAME_GP.wrapping_add(GP_MIDI_SYS), r.next_u32() | 1);
+            adopt_vbases(c, seed, &[DT_THIS + MB_OWNER, DT_OWNER + MB_OWNER_MONITOR]);
+            c.g[A0][0] = (sx(DT_THIS) as u64) | if seed % 5 == 0 { 1u64 << 32 } else { 0 };
+            c.g[A1][0] = flag_values[(seed as usize) % flag_values.len()];
+        });
     }
 
     // --- MIDIBanks_PlayTimerCallback. ----------------------------------------------------------
 
-    wrapped!(old_play_timer, ssx3_ee::s08::f_002a8b28__generated);
     wrapped!(new_play_timer, a_midibanks_play_timer_callback);
 
     // Branches: the base-volume word (stored into the base array and read back) is negative
@@ -1512,53 +1494,47 @@ mod tests {
     // the depth index; PushPlayParams gets (mgr, obj+0x1c, obj+0x20) and Play gets mgr; v0 = 1.
     #[test]
     fn midibanks_play_timer_callback_boundary() {
-        run_calls(
-            old_play_timer,
-            new_play_timer,
-            0x002a_8b28,
-            160,
-            &|c, r, seed| {
-                fill(c, r, MT_MGR, 0x100 / 4);
-                fill(c, r, MT_OWNER, 0x400 / 4);
-                fill(c, r, MT_OBJ, 0x100 / 4);
-                fill(c, r, MT_VOL, 0x40 / 4);
-                fill(c, r, MT_BASE, 0x40 / 4);
-                fill(c, r, MT_PARAMS, 0x200 / 4);
-                let depth = (seed % 5) as u32;
-                put32(c, MT_MGR, MT_OWNER);
-                put32(c, MT_OWNER + OWNER_DEPTH, depth);
-                put32(c, MT_OWNER + OWNER_VOL_CONTROL, MT_VOL);
-                let mon = MT_OWNER + MON_OFFSET;
-                put32(c, mon + MON_BASE_VOL, MT_BASE);
-                put32(c, mon + MON_PARAMS, MT_PARAMS);
-                let base_vals: [i32; 12] = [
-                    -1,
-                    -500,
-                    0,
-                    1,
-                    50,
-                    126,
-                    127,
-                    128,
-                    200,
-                    0x8000_0000u32 as i32,
-                    0xffff_ffffu32 as i32,
-                    0x100,
-                ];
-                put32(
-                    c,
-                    MT_OBJ + OBC_BASE_VOL,
-                    base_vals[(seed as usize / 5) % base_vals.len()] as u32,
-                );
-                put32(c, MT_OBJ + OBC_PTR, r.next_u32());
-                put32(c, MT_OBJ + OBC_PARAM_A, r.next_u32());
-                put32(c, MT_OBJ + OBC_PARAM_B, r.next_u32());
-                put32(c, GAME_GP.wrapping_add(GP_MIDI_SYS), MT_MGR);
-                adopt_vbases(c, seed, &[MT_MGR]);
-                c.g[A0][0] = rand64(r);
-                c.g[A1][0] = (sx(MT_OBJ) as u64) | if seed % 6 == 0 { 1u64 << 32 } else { 0 };
-            },
-        );
+        run_calls(new_play_timer, 0x002a_8b28, 160, &|c, r, seed| {
+            fill(c, r, MT_MGR, 0x100 / 4);
+            fill(c, r, MT_OWNER, 0x400 / 4);
+            fill(c, r, MT_OBJ, 0x100 / 4);
+            fill(c, r, MT_VOL, 0x40 / 4);
+            fill(c, r, MT_BASE, 0x40 / 4);
+            fill(c, r, MT_PARAMS, 0x200 / 4);
+            let depth = (seed % 5) as u32;
+            put32(c, MT_MGR, MT_OWNER);
+            put32(c, MT_OWNER + OWNER_DEPTH, depth);
+            put32(c, MT_OWNER + OWNER_VOL_CONTROL, MT_VOL);
+            let mon = MT_OWNER + MON_OFFSET;
+            put32(c, mon + MON_BASE_VOL, MT_BASE);
+            put32(c, mon + MON_PARAMS, MT_PARAMS);
+            let base_vals: [i32; 12] = [
+                -1,
+                -500,
+                0,
+                1,
+                50,
+                126,
+                127,
+                128,
+                200,
+                0x8000_0000u32 as i32,
+                0xffff_ffffu32 as i32,
+                0x100,
+            ];
+            put32(
+                c,
+                MT_OBJ + OBC_BASE_VOL,
+                base_vals[(seed as usize / 5) % base_vals.len()] as u32,
+            );
+            put32(c, MT_OBJ + OBC_PTR, r.next_u32());
+            put32(c, MT_OBJ + OBC_PARAM_A, r.next_u32());
+            put32(c, MT_OBJ + OBC_PARAM_B, r.next_u32());
+            put32(c, GAME_GP.wrapping_add(GP_MIDI_SYS), MT_MGR);
+            adopt_vbases(c, seed, &[MT_MGR]);
+            c.g[A0][0] = rand64(r);
+            c.g[A1][0] = (sx(MT_OBJ) as u64) | if seed % 6 == 0 { 1u64 << 32 } else { 0 };
+        });
     }
 
     // --- PS2SoundManager_ReleaseSpuBlock. ------------------------------------------------------
@@ -1653,7 +1629,6 @@ mod tests {
     #[test]
     fn ps2_sound_manager_release_spu_block_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002a9128__generated,
             a_ps2_sound_manager_release_spu_block,
             SPU_RELEASE_ENTRY,
             200,
@@ -1703,7 +1678,6 @@ mod tests {
     #[test]
     fn audio_push_default_params_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b9ff8__generated,
             a_audio_push_default_params,
             0x002b_9ff8,
             64,
@@ -1723,20 +1697,14 @@ mod tests {
     // bank id (low word stored) and monitor/handle reload after the push.
     #[test]
     fn audio_push_params_bank_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002ba208__generated,
-            a_audio_push_params_bank,
-            0x002b_a208,
-            64,
-            &|c, r, seed| {
-                let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
-                setup_monitor(c, r, count);
-                adopt_vbases(c, seed, &[HD_HANDLE + HANDLE_MONITOR]);
-                c.g[A0][0] = sx(HD_HANDLE) as u64;
-                c.g[A1][0] = rand64(r);
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(a_audio_push_params_bank, 0x002b_a208, 64, &|c, r, seed| {
+            let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
+            setup_monitor(c, r, count);
+            adopt_vbases(c, seed, &[HD_HANDLE + HANDLE_MONITOR]);
+            c.g[A0][0] = sx(HD_HANDLE) as u64;
+            c.g[A1][0] = rand64(r);
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 }

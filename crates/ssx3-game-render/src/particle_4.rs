@@ -1098,7 +1098,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_4`).
@@ -1172,55 +1171,35 @@ mod tests {
 
     fn fake_fixture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fixture),
-                ssx3_ee::s12::f_00382688__generated,
-            );
+            return fall_back(c, prev_cell(fake_fixture));
         }
         fake_ret(c);
     }
 
     fn fake_intern(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_intern),
-                ssx3_ee::s12::f_003645b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_intern));
         }
         fake_ret(c);
     }
 
     fn fake_tex_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_free),
-                ssx3_ee::s12::f_00367bc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_free));
         }
         fake_ret(c);
     }
 
     fn fake_tex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_unlock),
-                ssx3_ee::s12::f_00367b60__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_unlock));
         }
         fake_ret(c);
     }
 
     fn fake_tex_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_load),
-                ssx3_ee::s12::f_00367440__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_load));
         }
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             c.bus.write64(JOURNAL + 8 * i as u32, c.g[reg][0]);
@@ -1260,11 +1239,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1283,212 +1258,169 @@ mod tests {
     // edge/denormal/NaN bits, and an rgb pointer aliasing the output words.
 
     pair!(
-        old_set_brightness_rgb,
         new_set_brightness_rgb,
-        ssx3_ee::s12::f_0037c570__generated,
         a_ps2_graphics_man_set_brightness_rgb
     );
 
     #[test]
     fn ps2_graphics_man_set_brightness_rgb_boundary() {
-        fakes::boundary(
-            old_set_brightness_rgb,
-            new_set_brightness_rgb,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_c570);
-                let this = FIX + 0x1_0000;
-                let rgb = FIX + 0x3000;
-                fill(c, &mut r, this, 0x6000 / 4);
-                let vals = match seed % 5 {
-                    0 => [0xbf00_0000, 0x3f00_0000, 0x3fc0_0000],
-                    1 => [0xbf80_0000, 0x4000_0000, 0x3e80_0000],
-                    2 => [r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                    3 => {
-                        let ptr = this + GM_BRIGHT_R;
-                        w32(c, ptr, r.edge_f32());
-                        w32(c, ptr + 4, r.edge_f32());
-                        w32(c, ptr + 8, r.edge_f32());
-                        c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                        c.g[A1][0] = high_bits(&mut r, seed / 2) | ptr as u64;
-                        return;
-                    }
-                    _ => [r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                };
-                for (i, v) in vals.into_iter().enumerate() {
-                    w32(c, rgb + 4 * i as u32, v);
+        fakes::boundary(new_set_brightness_rgb, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_c570);
+            let this = FIX + 0x1_0000;
+            let rgb = FIX + 0x3000;
+            fill(c, &mut r, this, 0x6000 / 4);
+            let vals = match seed % 5 {
+                0 => [0xbf00_0000, 0x3f00_0000, 0x3fc0_0000],
+                1 => [0xbf80_0000, 0x4000_0000, 0x3e80_0000],
+                2 => [r.edge_f32(), r.edge_f32(), r.edge_f32()],
+                3 => {
+                    let ptr = this + GM_BRIGHT_R;
+                    w32(c, ptr, r.edge_f32());
+                    w32(c, ptr + 4, r.edge_f32());
+                    w32(c, ptr + 8, r.edge_f32());
+                    c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                    c.g[A1][0] = high_bits(&mut r, seed / 2) | ptr as u64;
+                    return;
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | rgb as u64;
-            },
-        );
+                _ => [r.edge_f32(), r.edge_f32(), r.edge_f32()],
+            };
+            for (i, v) in vals.into_iter().enumerate() {
+                w32(c, rgb + 4 * i as u32, v);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | rgb as u64;
+        });
     }
 
     // --- PS2GraphicsMan_SetBrightnessAlpha. ---------------------------------------------------
     // Branches: alpha negative, 0, 0..1, 1, >1, random edge bits.
 
     pair!(
-        old_set_brightness_alpha,
         new_set_brightness_alpha,
-        ssx3_ee::s12::f_0037c720__generated,
         a_ps2_graphics_man_set_brightness_alpha
     );
 
     #[test]
     fn ps2_graphics_man_set_brightness_alpha_boundary() {
-        fakes::boundary(
-            old_set_brightness_alpha,
-            new_set_brightness_alpha,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_c720);
-                let this = FIX + 0x1_0000;
-                fill(c, &mut r, this, 0x6000 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.f[12] = match seed % 6 {
-                    0 => 0xbf80_0000,
-                    1 => 0,
-                    2 => 0x3f00_0000,
-                    3 => 0x3f80_0000,
-                    4 => 0x4000_0000,
-                    _ => r.edge_f32(),
-                };
-            },
-        );
+        fakes::boundary(new_set_brightness_alpha, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_c720);
+            let this = FIX + 0x1_0000;
+            fill(c, &mut r, this, 0x6000 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.f[12] = match seed % 6 {
+                0 => 0xbf80_0000,
+                1 => 0,
+                2 => 0x3f00_0000,
+                3 => 0x3f80_0000,
+                4 => 0x4000_0000,
+                _ => r.edge_f32(),
+            };
+        });
     }
 
     // --- PS2GraphicsMan_ResetTextureSlots. ----------------------------------------------------
     // Straight line: EA_MemSet(self+0x3838, 0, 0x1f40) then TexMan_SetAllocFlags(texMan, flags).
 
     pair!(
-        old_reset_texture_slots,
         new_reset_texture_slots,
-        ssx3_ee::s12::f_0037c7c0__generated,
         a_ps2_graphics_man_reset_texture_slots
     );
 
     #[test]
     fn ps2_graphics_man_reset_texture_slots_boundary() {
-        fakes::boundary(
-            old_reset_texture_slots,
-            new_reset_texture_slots,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_c7c0);
-                let this = FIX + 0x1_0000;
-                let texman = FIX + 0x3_0000;
-                fill(c, &mut r, this, 0x6000 / 4);
-                fill(c, &mut r, texman, 0x2000 / 4);
-                w32(c, this + GM_TEXTURES, texman);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_reset_texture_slots, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_c7c0);
+            let this = FIX + 0x1_0000;
+            let texman = FIX + 0x3_0000;
+            fill(c, &mut r, this, 0x6000 / 4);
+            fill(c, &mut r, texman, 0x2000 / 4);
+            w32(c, this + GM_TEXTURES, texman);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- PS2GraphicsMan_FreeAllTextures. ------------------------------------------------------
     // Branches: zero count path (all 2000 slots null), sparse non-null slots including the last
     // index, signed vtable deltas, kept (v0==1) and rejected answers, and a fake unwind.
 
-    pair!(
-        old_free_all_textures,
-        new_free_all_textures,
-        ssx3_ee::s12::f_0037c830__generated,
-        a_ps2_graphics_man_free_all_textures
-    );
+    pair!(new_free_all_textures, a_ps2_graphics_man_free_all_textures);
 
     #[test]
     fn ps2_graphics_man_free_all_textures_boundary() {
-        fakes::boundary(
-            old_free_all_textures,
-            new_free_all_textures,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_c830);
-                let this = FIX + 0x2_0000;
-                let vt = FIX + 0x2_8000;
-                fill(c, &mut r, this, 0x4000 / 4);
-                fill(c, &mut r, vt, 0x400 / 4);
-                w32(c, this + GM_DISPLAY, vt);
-                let delta = match seed % 4 {
-                    0 => 0i16,
-                    1 => 4,
-                    2 => -4,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                set_slot(c, vt, SLOT_50, delta, FIXTURE_TARGET);
-                if seed % 6 != 0 {
-                    let n = 1 + (seed % 4);
-                    for k in 0..n {
-                        let at = ((seed / 3 + k * 37) % GM_SLOT_COUNT) as u32;
-                        w32(c, this + GM_SLOTS + 4 * at, r.next_u32() | 1);
-                    }
-                    w32(
-                        c,
-                        this + GM_SLOTS + 4 * (GM_SLOT_COUNT - 1),
-                        r.next_u32() | 1,
-                    );
+        fakes::boundary(new_free_all_textures, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_c830);
+            let this = FIX + 0x2_0000;
+            let vt = FIX + 0x2_8000;
+            fill(c, &mut r, this, 0x4000 / 4);
+            fill(c, &mut r, vt, 0x400 / 4);
+            w32(c, this + GM_DISPLAY, vt);
+            let delta = match seed % 4 {
+                0 => 0i16,
+                1 => 4,
+                2 => -4,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            set_slot(c, vt, SLOT_50, delta, FIXTURE_TARGET);
+            if seed % 6 != 0 {
+                let n = 1 + (seed % 4);
+                for k in 0..n {
+                    let at = ((seed / 3 + k * 37) % GM_SLOT_COUNT) as u32;
+                    w32(c, this + GM_SLOTS + 4 * at, r.next_u32() | 1);
                 }
-                let ret = match seed % 5 {
-                    0 => 1,
-                    1 => 0,
-                    2 => 2,
-                    3 => 0x1_0000_0001,
-                    _ => full64(&mut r),
-                };
-                set_cfg(c, ret, seed % 13 == 7);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-            },
-        );
+                w32(
+                    c,
+                    this + GM_SLOTS + 4 * (GM_SLOT_COUNT - 1),
+                    r.next_u32() | 1,
+                );
+            }
+            let ret = match seed % 5 {
+                0 => 1,
+                1 => 0,
+                2 => 2,
+                3 => 0x1_0000_0001,
+                _ => full64(&mut r),
+            };
+            set_cfg(c, ret, seed % 13 == 7);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+        });
     }
 
     // --- PS2GraphicsMan_SetTexAllocFlags. -----------------------------------------------------
     // Straight-line forwarding wrapper: texMan pointer from +0x18f4 and the full 64-bit flags lane.
 
     pair!(
-        old_set_tex_alloc_flags,
         new_set_tex_alloc_flags,
-        ssx3_ee::s12::f_0037c8a0__generated,
         a_ps2_graphics_man_set_tex_alloc_flags
     );
 
     #[test]
     fn ps2_graphics_man_set_tex_alloc_flags_boundary() {
-        fakes::boundary(
-            old_set_tex_alloc_flags,
-            new_set_tex_alloc_flags,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_c8a0);
-                let this = FIX + 0x1_0000;
-                let texman = FIX + 0x2_0000;
-                fill(c, &mut r, this, 0x200 / 4);
-                fill(c, &mut r, texman, 0x2000 / 4);
-                w32(c, this + GM_TEXTURES, texman);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = if seed % 3 == 0 {
-                    full64(&mut r)
-                } else {
-                    (seed as u64) << 4
-                };
-            },
-        );
+        fakes::boundary(new_set_tex_alloc_flags, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_c8a0);
+            let this = FIX + 0x1_0000;
+            let texman = FIX + 0x2_0000;
+            fill(c, &mut r, this, 0x200 / 4);
+            fill(c, &mut r, texman, 0x2000 / 4);
+            w32(c, this + GM_TEXTURES, texman);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = if seed % 3 == 0 {
+                full64(&mut r)
+            } else {
+                (seed as u64) << 4
+            };
+        });
     }
 
     // --- PS2GraphicsMan_LoadTexture. ----------------------------------------------------------
     // Branches: all 8 register argument lanes and the four stack arguments forwarded; slot ids 0,
     // 1, 3, wrapped 0xffffffff; whole 64-bit return value; fake unwind.
 
-    pair!(
-        old_load_texture,
-        new_load_texture,
-        ssx3_ee::s12::f_0037caf8__generated,
-        a_ps2_graphics_man_load_texture
-    );
+    pair!(new_load_texture, a_ps2_graphics_man_load_texture);
 
     #[test]
     fn ps2_graphics_man_load_texture_boundary() {
-        fakes::boundary(old_load_texture, new_load_texture, 48, &|c, seed| {
+        fakes::boundary(new_load_texture, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_caf8);
             let this = FIX + 0x1_0000;
             let texman = FIX + 0x3_0000;
@@ -1519,16 +1451,11 @@ mod tests {
     // Branches: slot index 0/1/3/32-bit high-bit/wrapped values, full 64-bit idx forwarding,
     // clearing `+0x18f8+4*idx`, whole 64-bit callee v0, and fake unwind.
 
-    pair!(
-        old_free_texture,
-        new_free_texture,
-        ssx3_ee::s12::f_0037cb50__generated,
-        a_ps2_graphics_man_free_texture
-    );
+    pair!(new_free_texture, a_ps2_graphics_man_free_texture);
 
     #[test]
     fn ps2_graphics_man_free_texture_boundary() {
-        fakes::boundary(old_free_texture, new_free_texture, 32, &|c, seed| {
+        fakes::boundary(new_free_texture, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_cb50);
             let this = FIX + 0x1_0000;
             let texman = FIX + 0x2_0000;
@@ -1559,17 +1486,11 @@ mod tests {
     // Leaf. Branches: negative whole-64 index (including high-word sign bits), >=2000, in-range
     // 0..1999 with null and non-null entries (including a 0x80000000 entry word).
 
-    pair!(
-        old_is_texture_valid,
-        new_is_texture_valid,
-        ssx3_ee::s12::f_0037cb90__generated,
-        a_ps2_graphics_man_is_texture_valid
-    );
+    pair!(new_is_texture_valid, a_ps2_graphics_man_is_texture_valid);
 
     #[test]
     fn ps2_graphics_man_is_texture_valid_boundary() {
         fakes::boundary_mapped(
-            old_is_texture_valid,
             new_is_texture_valid,
             96,
             &|c, seed| {
@@ -1605,16 +1526,11 @@ mod tests {
     // Branches: signed vtable delta, a2/a3 forwarded whole, low 32-bit store at out+4, whole v0
     // returned, and fake unwind.
 
-    pair!(
-        old_v59,
-        new_v59,
-        ssx3_ee::s12::f_0037cbe8__generated,
-        a_ps2_graphics_man_v59
-    );
+    pair!(new_v59, a_ps2_graphics_man_v59);
 
     #[test]
     fn ps2_graphics_man_v59_boundary() {
-        fakes::boundary(old_v59, new_v59, 48, &|c, seed| {
+        fakes::boundary(new_v59, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_cbe8);
             let this = FIX + 0x1000;
             let out = FIX + 0x2000;
@@ -1642,16 +1558,11 @@ mod tests {
     // Branches: item id -1 (skip), valid id through UnlockVram and slot 50, id reloaded after
     // UnlockVram, item+4 set to -1, and unwind at both calls.
 
-    pair!(
-        old_v60,
-        new_v60,
-        ssx3_ee::s12::f_0037cc30__generated,
-        a_ps2_graphics_man_v60
-    );
+    pair!(new_v60, a_ps2_graphics_man_v60);
 
     #[test]
     fn ps2_graphics_man_v60_boundary() {
-        fakes::boundary(old_v60, new_v60, 48, &|c, seed| {
+        fakes::boundary(new_v60, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_cc30);
             let this = FIX + 0x1000;
             let item = FIX + 0x2000;
@@ -1687,17 +1598,11 @@ mod tests {
     // Leaf. Branches: count -1, 0, 1 and 3; unaligned/matrix/quad pointers; exact 16-byte row
     // copies; re-reading the count between pieces; all stores in the light record.
 
-    pair!(
-        old_add_light,
-        new_add_light,
-        ssx3_ee::s12::f_0037d758__generated,
-        a_ps2_graphics_man_add_light
-    );
+    pair!(new_add_light, a_ps2_graphics_man_add_light);
 
     #[test]
     fn ps2_graphics_man_add_light_boundary() {
         fakes::boundary_mapped(
-            old_add_light,
             new_add_light,
             64,
             &|c, seed| {
@@ -1776,17 +1681,11 @@ mod tests {
         r
     }
 
-    pair!(
-        old_get_texture_width,
-        new_get_texture_width,
-        ssx3_ee::s12::f_0037d908__generated,
-        a_ps2_graphics_man_get_texture_width
-    );
+    pair!(new_get_texture_width, a_ps2_graphics_man_get_texture_width);
 
     #[test]
     fn ps2_graphics_man_get_texture_width_boundary() {
         fakes::boundary_mapped(
-            old_get_texture_width,
             new_get_texture_width,
             112,
             &|c, seed| {
@@ -1798,16 +1697,13 @@ mod tests {
     }
 
     pair!(
-        old_get_texture_height,
         new_get_texture_height,
-        ssx3_ee::s12::f_0037d938__generated,
         a_ps2_graphics_man_get_texture_height
     );
 
     #[test]
     fn ps2_graphics_man_get_texture_height_boundary() {
         fakes::boundary_mapped(
-            old_get_texture_height,
             new_get_texture_height,
             112,
             &|c, seed| {
@@ -1823,36 +1719,29 @@ mod tests {
     // +0x5780), matrix products, TEX_READY, intern call and fake unwind.
 
     pair!(
-        old_update_view_matrices,
         new_update_view_matrices,
-        ssx3_ee::s12::f_0037d968__generated,
         a_ps2_graphics_man_update_view_matrices
     );
 
     #[test]
     fn ps2_graphics_man_update_view_matrices_boundary() {
-        fakes::boundary(
-            old_update_view_matrices,
-            new_update_view_matrices,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_d968);
-                let gfx = FIX + 0x3_0000;
-                let cam = FIX + 0x1_0000;
-                fill(c, &mut r, gfx, 0x6c00 / 4);
-                fill(c, &mut r, cam, 0x100 / 4);
-                let cam_ptr = match seed % 4 {
-                    0 => cam,
-                    1 => gfx + GM_CAM_MAT2,
-                    2 => gfx + GM_VIEW_PROJ,
-                    _ => gfx + GM_CAM_MAT,
-                };
-                w32(c, gfx + GM_CAMERA, cam_ptr);
-                w32(c, gfx + GM_DEFER, FIX + 0x2_0000);
-                set_cfg(c, full64(&mut r), seed % 9 == 6);
-                c.g[A0][0] = high_bits(&mut r, seed) | gfx as u64;
-            },
-        );
+        fakes::boundary(new_update_view_matrices, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_d968);
+            let gfx = FIX + 0x3_0000;
+            let cam = FIX + 0x1_0000;
+            fill(c, &mut r, gfx, 0x6c00 / 4);
+            fill(c, &mut r, cam, 0x100 / 4);
+            let cam_ptr = match seed % 4 {
+                0 => cam,
+                1 => gfx + GM_CAM_MAT2,
+                2 => gfx + GM_VIEW_PROJ,
+                _ => gfx + GM_CAM_MAT,
+            };
+            w32(c, gfx + GM_CAMERA, cam_ptr);
+            w32(c, gfx + GM_DEFER, FIX + 0x2_0000);
+            set_cfg(c, full64(&mut r), seed % 9 == 6);
+            c.g[A0][0] = high_bits(&mut r, seed) | gfx as u64;
+        });
     }
 
     // --- PS2GraphicsMan_ClipTestBox. ----------------------------------------------------------
@@ -1861,12 +1750,7 @@ mod tests {
     // in one typed box (`hi = lo + 0x10`, adopted stale) so the entry reads both corners typed (the
     // unaligned seeds among them too: the loads align down onto the box).
 
-    pair!(
-        old_clip_test_box,
-        new_clip_test_box,
-        ssx3_ee::s12::f_0037de88__generated,
-        a_ps2_graphics_man_clip_test_box
-    );
+    pair!(new_clip_test_box, a_ps2_graphics_man_clip_test_box);
 
     /// The value core on its own: the corners read as the guest bytes the old `lqc2` loads.
     fn new_clip_test_box_core(c: &mut Cpu) {
@@ -1962,7 +1846,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_clip_test_box_boundary() {
         fakes::boundary_mapped(
-            old_clip_test_box,
             new_clip_test_box,
             96,
             &|c, seed| clip_test_box_fixture(c, seed, true),
@@ -1975,7 +1858,6 @@ mod tests {
     #[test]
     fn clip_test_box_core_boundary() {
         fakes::boundary_mapped(
-            old_clip_test_box,
             new_clip_test_box_core,
             96,
             &|c, seed| clip_test_box_fixture(c, seed, false),
@@ -1989,58 +1871,51 @@ mod tests {
     // whole-64 answers, count re-read after a callee write, and fake unwind.
 
     pair!(
-        old_cull_against_lights,
         new_cull_against_lights,
-        ssx3_ee::s12::f_0037df88__generated,
         a_ps2graphics_man_cull_against_lights
     );
 
     #[test]
     fn ps2graphics_man_cull_against_lights_boundary() {
-        fakes::boundary(
-            old_cull_against_lights,
-            new_cull_against_lights,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_df88);
-                let this = FIX + 0x4000;
-                let vt = FIX + 0x8000;
-                fill(c, &mut r, this, 0x3000 / 4);
-                fill(c, &mut r, vt, 0x400 / 4);
-                w32(c, this + GM_DISPLAY, vt);
-                let delta = match seed % 8 {
-                    0 | 3 => 0i16,
-                    1 | 5 => 8,
-                    2 | 6 => -8,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                set_slot(c, vt, SLOT_93, delta, FIXTURE_TARGET);
-                let count = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 35,
-                    _ => (seed % 4) + 1,
-                };
-                w32(c, this + GM_LIGHTS, count);
-                let ret = match seed % 5 {
-                    0 => 1u64,
-                    1 => 0,
-                    2 => 2,
-                    3 => 0x1_0000_0001,
-                    _ => full64(&mut r),
-                };
-                set_cfg(c, ret, seed % 17 == 9);
-                if seed % 8 == 3 && delta == 0 {
-                    w32(c, CFG_WRITE_ADDR, this + GM_LIGHTS);
-                    w32(c, CFG_WRITE_VAL, 1);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (FIX + 0x100) as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | (FIX + 0x200) as u64;
-            },
-        );
+        fakes::boundary(new_cull_against_lights, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_df88);
+            let this = FIX + 0x4000;
+            let vt = FIX + 0x8000;
+            fill(c, &mut r, this, 0x3000 / 4);
+            fill(c, &mut r, vt, 0x400 / 4);
+            w32(c, this + GM_DISPLAY, vt);
+            let delta = match seed % 8 {
+                0 | 3 => 0i16,
+                1 | 5 => 8,
+                2 | 6 => -8,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            set_slot(c, vt, SLOT_93, delta, FIXTURE_TARGET);
+            let count = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 35,
+                _ => (seed % 4) + 1,
+            };
+            w32(c, this + GM_LIGHTS, count);
+            let ret = match seed % 5 {
+                0 => 1u64,
+                1 => 0,
+                2 => 2,
+                3 => 0x1_0000_0001,
+                _ => full64(&mut r),
+            };
+            set_cfg(c, ret, seed % 17 == 9);
+            if seed % 8 == 3 && delta == 0 {
+                w32(c, CFG_WRITE_ADDR, this + GM_LIGHTS);
+                w32(c, CFG_WRITE_VAL, 1);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (FIX + 0x100) as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | (FIX + 0x200) as u64;
+        });
     }
 
     // --- PS2GraphicsMan_EmitModelMatrix2. -----------------------------------------------------
@@ -2048,16 +1923,13 @@ mod tests {
     // (+0x10/+0x20), pp pointing inside the packet, and the returned new cursor.
 
     pair!(
-        old_emit_model_matrix2,
         new_emit_model_matrix2,
-        ssx3_ee::s12::f_0037e040__generated,
         a_ps2_graphics_man_emit_model_matrix2
     );
 
     #[test]
     fn ps2_graphics_man_emit_model_matrix2_boundary() {
         fakes::boundary_mapped(
-            old_emit_model_matrix2,
             new_emit_model_matrix2,
             64,
             &|c, seed| {
@@ -2093,14 +1965,6 @@ mod tests {
     /// adopted set at any of them before the old body reads the block.
     const EMIT_SRC: u32 = FIX + 0x2_2000;
 
-    fn old_emit_model_lighting(c: &mut Cpu) {
-        for at in [EMIT_SRC, EMIT_SRC + 0x10, EMIT_SRC + 0x20] {
-            c.release_object(at);
-        }
-        ssx3_ee::s12::f_0037e098__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_emit_model_lighting(c: &mut Cpu) {
         a_ps2_graphics_man_emit_model_lighting(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -2110,7 +1974,6 @@ mod tests {
     fn ps2_graphics_man_emit_model_lighting_boundary() {
         use ssx3_game_base::lighting::Irradiance;
         fakes::boundary_mapped(
-            old_emit_model_lighting,
             new_emit_model_lighting,
             64,
             &|c, seed| {
@@ -2148,17 +2011,11 @@ mod tests {
     // Leaf. Branches: four vertices, signed/unsigned shorts, packed colour channels/alpha,
     // unaligned model scale ldl/ldr, gp constants read from guest memory, and the last alpha bit.
 
-    pair!(
-        old_v97,
-        new_v97,
-        ssx3_ee::s12::f_00380380__generated,
-        a_ps2_graphics_man_v97
-    );
+    pair!(new_v97, a_ps2_graphics_man_v97);
 
     #[test]
     fn ps2_graphics_man_v97_boundary() {
         fakes::boundary_mapped(
-            old_v97,
             new_v97,
             48,
             &|c, seed| {
@@ -2251,16 +2108,11 @@ mod tests {
     // Branches: valid cause 1 calls OnVif1DmaEnd with whole 64-bit man pointer, returns 1 and
     // restores interrupt enable; fake unwind. The invalid-cause branch is a fatal trap (untested).
 
-    pair!(
-        old_vif1_dmac,
-        new_vif1_dmac,
-        ssx3_ee::s12::f_00382650__generated,
-        a_renderer_vif1_dmac_handler
-    );
+    pair!(new_vif1_dmac, a_renderer_vif1_dmac_handler);
 
     #[test]
     fn renderer_vif1_dmac_handler_boundary() {
-        fakes::boundary(old_vif1_dmac, new_vif1_dmac, 48, &|c, seed| {
+        fakes::boundary(new_vif1_dmac, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_2650);
             let man = FIX + 0x1000;
             fill(c, &mut r, man, 0x100 / 4);
@@ -2276,17 +2128,11 @@ mod tests {
     // Leaf. Branches: buffer aliasing this, this+4, this+8, this+0xc and separate storage; whole
     // incoming a0 returned.
 
-    pair!(
-        old_line_strip_init,
-        new_line_strip_init,
-        ssx3_ee::s12::f_00384d98__generated,
-        a_line_strip_init
-    );
+    pair!(new_line_strip_init, a_line_strip_init);
 
     #[test]
     fn line_strip_init_boundary() {
         fakes::boundary_mapped(
-            old_line_strip_init,
             new_line_strip_init,
             64,
             &|c, seed| {
@@ -2315,17 +2161,11 @@ mod tests {
     // buffer cursor +8), flag words with bit 31 set, unaligned header pointers, and header cursor
     // aliasing the flags word; returned new cursor.
 
-    pair!(
-        old_line_strip_close,
-        new_line_strip_close,
-        ssx3_ee::s12::f_00384dc0__generated,
-        a_line_strip_close
-    );
+    pair!(new_line_strip_close, a_line_strip_close);
 
     #[test]
     fn line_strip_close_boundary() {
         fakes::boundary_mapped(
-            old_line_strip_close,
             new_line_strip_close,
             64,
             &|c, seed| {

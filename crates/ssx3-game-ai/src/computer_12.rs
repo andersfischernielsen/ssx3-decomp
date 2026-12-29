@@ -487,7 +487,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -519,12 +519,6 @@ mod tests {
         fake_fx8 s09 OVERRIDE_002DE4A8 f_002de4a8__generated |c| { snap(c, 14); 0 }
         fake_fx9 s09 OVERRIDE_002F0E88 f_002f0e88__generated |c| { snap(c, 15); 0 }
         fake_fx10 s09 OVERRIDE_002F6238 f_002f6238__generated |c| { snap(c, 16); 0 }
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010fcd8__generated(c);
-        let v0 = c.g[V0][0] as u32;
-        c.bus.write32(RET, v0);
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -615,7 +609,6 @@ mod tests {
     #[test]
     fn rider_base_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ctor,
             new_ctor,
             200,
             &|c, seed| {

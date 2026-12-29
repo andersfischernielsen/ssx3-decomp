@@ -132,7 +132,7 @@ mod tests {
     /// of small ones, so the view and its flag are kept in memory.
     fn node(c: &mut Cpu) {
         if !gated(c, GATE) {
-            return fall_back(c, prev_cell(node), ssx3_ee::s13::f_003aa028__generated);
+            return fall_back(c, prev_cell(node));
         }
         let n = c.bus.read32(WALKS);
         put(c, WALKS, n + 1);
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn section_count_boundary() {
-        compare(old_count, new_count, 24, (0, 0), &[], &|c, seed| {
+        compare(new_count, 24, (0, 0), &[], &|c, seed| {
             machine(c, GATE, seed, 0x003a_9800, 0);
             put(
                 c,
@@ -247,6 +247,6 @@ mod tests {
             c.g[A1][0] = view as u64 | (r.next_u32() as u64) << 32;
             maybe_stale::<Streamer>(c, &mut r, STREAMER);
         };
-        compare(old_view, new_view, 700, (5, 0), &[0x003a_9dc8], &setup);
+        compare(new_view, 700, (5, 0), &[0x003a_9dc8], &setup);
     }
 }

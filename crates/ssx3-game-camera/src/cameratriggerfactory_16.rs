@@ -693,7 +693,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident, $after:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 $after(c, ra);
@@ -1076,12 +1076,6 @@ mod tests {
         }
     }
 
-    fn old_read_spline(c: &mut Cpu) {
-        ssx3_ee::s02::f_00171d58__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_read_spline(c: &mut Cpu) {
         a_camera_trigger_read_spline(c);
         let v = c.g[V0][0];
@@ -1095,7 +1089,7 @@ mod tests {
     /// old order and their whole return values summed. Branches: none.
     #[test]
     fn camera_trigger_read_spline_boundary() {
-        fakes::boundary(old_read_spline, new_read_spline, 150, &|c, seed| {
+        fakes::boundary(new_read_spline, 150, &|c, seed| {
             rspl_fixture(c, seed);
         });
     }
@@ -1163,12 +1157,6 @@ mod tests {
         c.g[A2][0] = sx(ADW_TAG);
     }
 
-    fn old_add_world(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017a830__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_add_world(c: &mut Cpu) {
         a_debug_menu_add_world_if_missing(c);
         let v = c.g[V0][0];
@@ -1183,7 +1171,7 @@ mod tests {
     /// `World_SdbHasSections` (high word set). Not reached: event delivery at the loop back edge.
     #[test]
     fn debug_menu_add_world_if_missing_boundary() {
-        fakes::boundary(old_add_world, new_add_world, 240, &|c, seed| {
+        fakes::boundary(new_add_world, 240, &|c, seed| {
             adw_fixture(c, seed);
         });
     }
@@ -1292,12 +1280,6 @@ mod tests {
             .write32(FND_VT + VOLUME_CONTAINS_SLOT + 4, fakes::FAKE + 0x10);
     }
 
-    fn old_find_boundary(c: &mut Cpu) {
-        ssx3_ee::s02::f_00171fa8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_find_boundary(c: &mut Cpu) {
         a_camera_trigger_find_boundary_point(c);
         let v = c.g[V0][0];
@@ -1313,7 +1295,7 @@ mod tests {
     /// unwinds (the deterministic boundary fakes do not unwind).
     #[test]
     fn camera_trigger_find_boundary_point_boundary() {
-        fakes::boundary(old_find_boundary, new_find_boundary, 200, &|c, seed| {
+        fakes::boundary(new_find_boundary, 200, &|c, seed| {
             fnd_fixture(c, seed);
         });
     }
@@ -1443,12 +1425,6 @@ mod tests {
         maybe_stale::<RiderCameraTarget>(c, &mut r, RST_TARGET);
     }
 
-    fn old_reset_for_rider(c: &mut Cpu) {
-        ssx3_ee::s02::f_001732e8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_reset_for_rider(c: &mut Cpu) {
         a_bounded_camera_algorithm_base_reset_for_rider(c);
         let v = c.g[V0][0];
@@ -1466,7 +1442,7 @@ mod tests {
     /// correction (the square root is non-negative) and callee unwind/event paths.
     #[test]
     fn bounded_camera_algorithm_base_reset_for_rider_boundary() {
-        fakes::boundary(old_reset_for_rider, new_reset_for_rider, 270, &|c, seed| {
+        fakes::boundary(new_reset_for_rider, 270, &|c, seed| {
             rst_fixture(c, seed);
         });
     }
@@ -1572,12 +1548,6 @@ mod tests {
         c.g[A3][0] = 0xdead_beef;
     }
 
-    fn old_dispatch(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017a158__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_dispatch(c: &mut Cpu) {
         a_debug_menu_dispatch_item_op(c);
         let v = c.g[V0][0];
@@ -1593,7 +1563,7 @@ mod tests {
     /// nonzero. Not reached: the jump table default arm (kind is bounded by the <7 test).
     #[test]
     fn debug_menu_dispatch_item_op_boundary() {
-        fakes::boundary(old_dispatch, new_dispatch, 360, &|c, seed| {
+        fakes::boundary(new_dispatch, 360, &|c, seed| {
             dsp_fixture(c, seed);
         });
     }

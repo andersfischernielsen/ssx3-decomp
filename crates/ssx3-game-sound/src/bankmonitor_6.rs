@@ -345,9 +345,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{self, BASE, Returns, Row, Script, VIRTUAL_A, pick, rand64};
+    use crate::driver_fakes::{self, BASE, Row, Script, VIRTUAL_A, pick, rand64};
     use crate::path_fakes::{self, MAP, NODE_COUNT, node_at};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 
     const EVENTS: u32 = BASE + 0x8000;
@@ -440,9 +439,7 @@ mod tests {
     fn path_track_queue_node_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_3900,
-            old: ssx3_ee::s14::f_003d3900__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 1800,
             unwind_seeds: 60,
             fixture: queue_node_fixture,
@@ -533,9 +530,7 @@ mod tests {
     fn path_track_advance_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_3d20,
-            old: ssx3_ee::s14::f_003d3d20__generated,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 2400,
             unwind_seeds: 60,
             fixture: advance_fixture,

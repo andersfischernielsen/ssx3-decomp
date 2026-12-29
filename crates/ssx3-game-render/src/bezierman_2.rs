@@ -694,7 +694,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::s12::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     finish($c, $addr, v);
@@ -762,56 +762,51 @@ mod tests {
     #[test]
     fn ps2_bezier_man_emit_patch_type1_boundary() {
         install_fakes();
-        fakes::boundary(
-            ssx3_ee::s12::f_0038ca70__generated,
-            a_ps2_bezier_man_emit_patch_type1,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x0038_ca70;
-                let mut r = setup_common(c, seed, 0x3710_0001);
-                c.bus
-                    .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
-                world(c, &mut r, 0x5400 / 4);
-                fill(c, &mut r, PROGS, 0x100 / 4);
-                fill(c, &mut r, TABLE, 0x400 / 4);
-                for k in 0..4u32 {
-                    c.bus.write32(SELF + MAN_BASE28 + 4 * k, r.next_u32());
-                    c.bus.write32(SELF + MAN_BASE44C + 4 * k, r.next_u32());
-                    c.bus.write32(STR_AT_HP + 4 * k, TABLE + 0x100 * k);
-                }
-                c.bus.write32(SELF + MAN_DEFER_COUNT, r.next_u32() % 4);
-                let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0xffff_ffff];
-                c.bus
-                    .write32(RING, counts[(seed % counts.len() as u32) as usize]);
-                c.bus.write32(
-                    GP_BASE + GP_DISABLE_PATCH_REFLECTION,
-                    pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
-                );
-                c.bus.write32(
-                    GP_BASE + GP_DISABLE_PATCH_SHADOW,
-                    pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
-                );
-                let kind: u32 = match seed % 11 {
-                    0 | 1 | 2 => 2,
-                    3 => 0xffff_fffe,
-                    _ => (seed / 2) % 4,
-                };
-                let sub = r.next_u32() & 7;
-                let mode = [0u32, 0x8_0000, 0x10_0000, 0x18_0000][((seed / 7) % 4) as usize];
-                let high = [0u32, 0x20_0000, 0x40_0000, 0x60_0000][((seed / 3) % 4) as usize];
-                let flags = if kind == 0xffff_fffe {
-                    (r.next_u32() & !0x0078_0000) | 0x0060_0000
-                } else {
-                    (r.next_u32() & !0x0078_0000) | mode | high
-                };
-                c.bus.write32(COPY + PATCH_FLAGS, flags);
-                c.bus.write32(PATCH + PATCH_OBJ, OBJ);
-                c.bus.write32(PATCH + PATCH_EXTRA, r.next_u32() % 8);
-                c.bus.write32(HANDLE, PKT + (seed % 16) * 0x10);
-                args(c, &[SELF, kind, sub, PATCH]);
-                c.g[T0][0] = sx(HANDLE);
-            },
-        );
+        fakes::boundary(a_ps2_bezier_man_emit_patch_type1, SEEDS, &|c, seed| {
+            c.pc = 0x0038_ca70;
+            let mut r = setup_common(c, seed, 0x3710_0001);
+            c.bus
+                .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
+            world(c, &mut r, 0x5400 / 4);
+            fill(c, &mut r, PROGS, 0x100 / 4);
+            fill(c, &mut r, TABLE, 0x400 / 4);
+            for k in 0..4u32 {
+                c.bus.write32(SELF + MAN_BASE28 + 4 * k, r.next_u32());
+                c.bus.write32(SELF + MAN_BASE44C + 4 * k, r.next_u32());
+                c.bus.write32(STR_AT_HP + 4 * k, TABLE + 0x100 * k);
+            }
+            c.bus.write32(SELF + MAN_DEFER_COUNT, r.next_u32() % 4);
+            let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0xffff_ffff];
+            c.bus
+                .write32(RING, counts[(seed % counts.len() as u32) as usize]);
+            c.bus.write32(
+                GP_BASE + GP_DISABLE_PATCH_REFLECTION,
+                pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
+            );
+            c.bus.write32(
+                GP_BASE + GP_DISABLE_PATCH_SHADOW,
+                pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
+            );
+            let kind: u32 = match seed % 11 {
+                0 | 1 | 2 => 2,
+                3 => 0xffff_fffe,
+                _ => (seed / 2) % 4,
+            };
+            let sub = r.next_u32() & 7;
+            let mode = [0u32, 0x8_0000, 0x10_0000, 0x18_0000][((seed / 7) % 4) as usize];
+            let high = [0u32, 0x20_0000, 0x40_0000, 0x60_0000][((seed / 3) % 4) as usize];
+            let flags = if kind == 0xffff_fffe {
+                (r.next_u32() & !0x0078_0000) | 0x0060_0000
+            } else {
+                (r.next_u32() & !0x0078_0000) | mode | high
+            };
+            c.bus.write32(COPY + PATCH_FLAGS, flags);
+            c.bus.write32(PATCH + PATCH_OBJ, OBJ);
+            c.bus.write32(PATCH + PATCH_EXTRA, r.next_u32() % 8);
+            c.bus.write32(HANDLE, PKT + (seed % 16) * 0x10);
+            args(c, &[SELF, kind, sub, PATCH]);
+            c.g[T0][0] = sx(HANDLE);
+        });
     }
 
     // Branches reached: mode 0x180000 all four cases, flags 0x600000 clear and nonzero, reflection
@@ -822,46 +817,41 @@ mod tests {
     #[test]
     fn ps2_bezier_man_emit_patch_type2_boundary() {
         install_fakes();
-        fakes::boundary(
-            ssx3_ee::s12::f_0038ce20__generated,
-            a_ps2_bezier_man_emit_patch_type2,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x0038_ce20;
-                let mut r = setup_common(c, seed, 0x3710_0002);
-                c.bus
-                    .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
-                world(c, &mut r, 0x600 / 4);
-                fill(c, &mut r, PROGS, 0x100 / 4);
-                fill(c, &mut r, EXT, 1);
-                for extra in 0..8u32 {
-                    let entry = MIXED_PATCH_PROGRAM_TABLE + (extra + 2) * PROG_STRIDE;
-                    c.bus.write32(entry, r.next_u32());
-                }
-                let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0xffff_ffff];
-                c.bus
-                    .write32(RING, counts[(seed % counts.len() as u32) as usize]);
-                c.bus.write32(
-                    GP_BASE + GP_DISABLE_PATCH_REFLECTION,
-                    pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
-                );
-                c.bus.write32(
-                    GP_BASE + GP_DISABLE_PATCH_SHADOW,
-                    pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
-                );
-                let mode = [0u32, 0x8_0000, 0x10_0000, 0x18_0000][((seed / 2) % 4) as usize];
-                let high = [0u32, 0x20_0000, 0x40_0000, 0x60_0000][((seed / 3) % 4) as usize];
-                let flags = (r.next_u32() & !0x0078_0000) | mode | high;
-                c.bus.write32(COPY + PATCH_FLAGS, flags);
-                c.bus.write32(PATCH + PATCH_OBJ, OBJ);
-                c.bus.write32(PATCH + PATCH_EXTRA, r.next_u32() % 8);
-                c.bus.write32(HANDLE, PKT + (seed % 16) * 0x10);
-                let sub = r.next_u32() & 7;
-                let ext = if seed % 2 == 0 { 0 } else { EXT };
-                args(c, &[SELF, sub, PATCH, ext]);
-                c.g[T0][0] = sx(HANDLE);
-            },
-        );
+        fakes::boundary(a_ps2_bezier_man_emit_patch_type2, SEEDS, &|c, seed| {
+            c.pc = 0x0038_ce20;
+            let mut r = setup_common(c, seed, 0x3710_0002);
+            c.bus
+                .write32(CTRL_BOUNDS, pick(&mut r, &[0, 0, 1, 2, 0xffff_ffff]));
+            world(c, &mut r, 0x600 / 4);
+            fill(c, &mut r, PROGS, 0x100 / 4);
+            fill(c, &mut r, EXT, 1);
+            for extra in 0..8u32 {
+                let entry = MIXED_PATCH_PROGRAM_TABLE + (extra + 2) * PROG_STRIDE;
+                c.bus.write32(entry, r.next_u32());
+            }
+            let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0xffff_ffff];
+            c.bus
+                .write32(RING, counts[(seed % counts.len() as u32) as usize]);
+            c.bus.write32(
+                GP_BASE + GP_DISABLE_PATCH_REFLECTION,
+                pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
+            );
+            c.bus.write32(
+                GP_BASE + GP_DISABLE_PATCH_SHADOW,
+                pick(&mut r, &[0, 0, 1, 0xffff_ffff]),
+            );
+            let mode = [0u32, 0x8_0000, 0x10_0000, 0x18_0000][((seed / 2) % 4) as usize];
+            let high = [0u32, 0x20_0000, 0x40_0000, 0x60_0000][((seed / 3) % 4) as usize];
+            let flags = (r.next_u32() & !0x0078_0000) | mode | high;
+            c.bus.write32(COPY + PATCH_FLAGS, flags);
+            c.bus.write32(PATCH + PATCH_OBJ, OBJ);
+            c.bus.write32(PATCH + PATCH_EXTRA, r.next_u32() % 8);
+            c.bus.write32(HANDLE, PKT + (seed % 16) * 0x10);
+            let sub = r.next_u32() & 7;
+            let ext = if seed % 2 == 0 { 0 } else { EXT };
+            args(c, &[SELF, sub, PATCH, ext]);
+            c.g[T0][0] = sx(HANDLE);
+        });
     }
 
     // Branches reached: kind 0, 1, 2 and the default cases 3, -1, 5; positive and negative
@@ -870,7 +860,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_emit_patch_matrix_pass_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038d168__generated,
             a_ps2_bezier_man_emit_patch_matrix_pass,
             SEEDS,
             &|c, seed| {
@@ -911,7 +900,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_free_caches_stub_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038d660__generated,
             a_ps2_bezier_man_free_caches_stub,
             40,
             &|c, seed| {

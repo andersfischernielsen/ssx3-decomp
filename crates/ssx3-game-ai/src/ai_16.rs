@@ -981,7 +981,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1026,15 +1026,8 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with scripts of results, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1222,9 +1215,7 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident :: $gen:ident, $adapter:ident, |$c:ident, $r:ident| $fix:expr) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::$shard::$gen, $adapter, $addr, SEEDS, &|$c, $r| {
-                    $fix
-                });
+                run($adapter, $addr, SEEDS, &|$c, $r| $fix);
             }
         };
     }
@@ -1243,16 +1234,14 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_listed, ssx3_ee::s00::f_0012aa78__generated);
     wrapped_v0!(new_listed, a_ai_listed_riders_have_render_slots);
-    wrapped_v0!(old_mission, ssx3_ee::s00::f_0012adc0__generated);
     wrapped_v0!(new_mission, a_ai_mission_riders_have_render_slots);
 
     // Branches: no entries or a negative count (1), entries safe to delete (skipped) or not (the
     // vtable call, then the special-list answer zero or not: 1 or 0), several entries.
     #[test]
     fn ai_listed_riders_have_render_slots_boundary() {
-        run(old_listed, new_listed, 0x0012_aa78, SEEDS, &|c, r| {
+        run(new_listed, 0x0012_aa78, SEEDS, &|c, r| {
             world(c, r);
             stale_entries(c, r);
             args(c, &[AI]);
@@ -1262,7 +1251,7 @@ mod tests {
     // Branches: no mission riders or a negative count (1), riders safe (1) or one not (0).
     #[test]
     fn ai_mission_riders_have_render_slots_boundary() {
-        run(old_mission, new_mission, 0x0012_adc0, SEEDS, &|c, r| {
+        run(new_mission, 0x0012_adc0, SEEDS, &|c, r| {
             world(c, r);
             stale_entries(c, r);
             args(c, &[AI]);
@@ -1343,12 +1332,6 @@ mod tests {
 
     // --- The spin sub-state. ---------------------------------------------------------------------
 
-    fn old_flip(c: &mut Cpu) {
-        ssx3_ee::s01::f_00136168__generated(c);
-        let v = c.f[0];
-        c.bus.write32(RESULT, v);
-    }
-
     fn new_flip(c: &mut Cpu) {
         a_rider_spin_sub_get_flip_hud_blend(c);
         let v = c.f[0];
@@ -1360,7 +1343,7 @@ mod tests {
     // constants (wrap 1/2pi, distance 2pi, mirror 2/pi, out 4/3) half the time.
     #[test]
     fn rider_spin_sub_get_flip_hud_blend_boundary() {
-        run(old_flip, new_flip, 0x0013_6168, SEEDS, &|c, r| {
+        run(new_flip, 0x0013_6168, SEEDS, &|c, r| {
             world(c, r);
             if r.next_u32() % 2 == 0 {
                 let spin = (r.next_u32() % 4000) as f32 / 500.0 - 4.0;

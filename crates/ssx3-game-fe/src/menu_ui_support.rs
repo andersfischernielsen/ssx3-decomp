@@ -360,7 +360,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f1a0;
@@ -465,7 +464,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -730,7 +729,7 @@ mod tests {
         if !unwind_real(c, index) {
             // The node dtor's port (the slot's body before the hook): both sides run
             // no generated callee, so the typed side replays without the oracle.
-            fall_back(c, prev_cell(node_dtor), ee::s13::f_003a4868__generated);
+            fall_back(c, prev_cell(node_dtor));
         }
     });
 
@@ -738,7 +737,7 @@ mod tests {
         native_list(c, LIST_RESET);
     });
     fake!(unlink, ee::s13::f_00397740__generated, |c| {
-        fall_back(c, prev_cell(unlink), ee::s13::f_00397740__generated);
+        fall_back(c, prev_cell(unlink));
     });
 
     fake!(child_dtor, ee::s13::f_0039e390__generated, |c| {
@@ -790,10 +789,6 @@ mod tests {
         }
     }
 
-    fn old_open_screen(c: &mut Cpu) {
-        run_void(c, ee::s05::f_0020ab50__generated);
-    }
-
     fn new_open_screen(c: &mut Cpu) {
         run_void(c, open_screen_adapter);
     }
@@ -803,7 +798,7 @@ mod tests {
         // All forty ids, null/invalid/wide ids, noncanonical whole pointer
         // returns and distinct constructor returns. Engine captured before
         // allocation; chat/flags live after callbacks; every unwind point.
-        fakes::boundary(old_open_screen, new_open_screen, 448, &|c, seed| {
+        fakes::boundary(new_open_screen, 448, &|c, seed| {
             setup(c, seed, 0x0020_ab50);
             macro_rules! install {
                 ($slot:path, $callback:ident) => {
@@ -852,10 +847,6 @@ mod tests {
         });
     }
 
-    fn old_engine_update(c: &mut Cpu) {
-        run_void(c, ee::s13::f_00398038__generated);
-    }
-
     fn new_engine_update(c: &mut Cpu) {
         run_void(c, engine_update_adapter);
     }
@@ -865,7 +856,7 @@ mod tests {
         // Both actual slot-46 implementations, positive/negative deltas,
         // wide engine values, preserving/clobbering input callbacks, live
         // manager mutation, and unwind from either call.
-        fakes::boundary(old_engine_update, new_engine_update, 96, &|c, seed| {
+        fakes::boundary(new_engine_update, 96, &|c, seed| {
             setup(c, seed, 0x0039_8038);
             hook(0x0018_04b8, poll_input, prev_cell(poll_input));
             hook(0x001e_12a8, poll_base, prev_cell(poll_base));
@@ -890,10 +881,6 @@ mod tests {
         });
     }
 
-    fn old_selection(c: &mut Cpu) {
-        run_void(c, ee::s13::f_0039b960__generated);
-    }
-
     fn new_selection(c: &mut Cpu) {
         run_void(c, selection_adapter);
     }
@@ -907,7 +894,6 @@ mod tests {
         // Notify changes screen/owner/delta/top, GetAt changes top, and
         // every callback can preserve, clobber or unwind.
         fakes::boundary_mapped(
-            old_selection,
             new_selection,
             256,
             &|c, seed| {
@@ -966,10 +952,6 @@ mod tests {
         );
     }
 
-    fn old_background(c: &mut Cpu) {
-        run_void(c, ee::s13::f_0039f238__generated);
-    }
-
     fn new_background(c: &mut Cpu) {
         run_void(c, background_adapter);
     }
@@ -979,7 +961,7 @@ mod tests {
         // Actual base/title Init slots; wide state/manager, sign-bit flags,
         // signed this adjustments; Init mutates flags/table/list, preserves
         // or clobbers lanes; unwind before and during insertion.
-        fakes::boundary(old_background, new_background, 96, &|c, seed| {
+        fakes::boundary(new_background, 96, &|c, seed| {
             setup(c, seed, 0x0039_f238);
             hook(0x003a_5aa8, state_init, prev_cell(state_init));
             hook(0x0019_4778, title_init, prev_cell(title_init));
@@ -1014,10 +996,6 @@ mod tests {
         });
     }
 
-    fn old_list_dtor(c: &mut Cpu) {
-        run_void(c, ee::s13::f_003a4888__generated);
-    }
-
     fn new_list_dtor(c: &mut Cpu) {
         run_void(c, list_dtor_adapter);
     }
@@ -1029,7 +1007,7 @@ mod tests {
         // State dtor slot +8, full-width this/flags and callback mutation.
         // DeleteAll kills the unused entry a3 before any child or Reset;
         // every numbered real/fake callback can unwind before the next write.
-        fakes::boundary(old_list_dtor, new_list_dtor, 256, &|c, seed| {
+        fakes::boundary(new_list_dtor, 256, &|c, seed| {
             setup(c, seed, 0x003a_4888);
             macro_rules! install {
                 ($slot:path, $callback:ident) => {

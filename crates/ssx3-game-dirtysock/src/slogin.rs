@@ -1047,7 +1047,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2880;
     const MAGIC: u32 = 0x5e21_0019;
@@ -1138,11 +1137,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s07::f_00266728__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = begin_call(c, S_ALLOC);
         for lane in 0..4u32 {
@@ -1155,7 +1150,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s07::f_00266760__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         let idx = begin_call(c, S_FREE);
         for lane in 0..4u32 {
@@ -1168,11 +1163,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let idx = begin_call(c, S_MEMSET);
         let a0 = c.g[A0][0];
@@ -1188,11 +1179,7 @@ mod tests {
 
     fn fake_cipher(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cipher),
-                ssx3_ee::s15::f_003fb800__generated,
-            );
+            return fall_back(c, prev_cell(fake_cipher));
         }
         let idx = begin_call(c, S_CIPHER);
         for lane in 0..4u32 {
@@ -1209,11 +1196,7 @@ mod tests {
 
     fn fake_store_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_init),
-                ssx3_ee::s15::f_003fc0e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_init));
         }
         let idx = begin_call(c, S_STORE_INIT);
         let cfg = c.g[A0][0] as u32;
@@ -1246,11 +1229,7 @@ mod tests {
 
     fn fake_map_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_map_error),
-                ssx3_ee::s14::f_003f8178__generated,
-            );
+            return fall_back(c, prev_cell(fake_map_error));
         }
         let idx = begin_call(c, S_MAP_ERR);
         let a0 = c.g[A0][0];
@@ -1265,11 +1244,7 @@ mod tests {
 
     fn fake_shutdown(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_shutdown),
-                ssx3_ee::s15::f_003fc260__generated,
-            );
+            return fall_back(c, prev_cell(fake_shutdown));
         }
         let idx = begin_call(c, S_SHUTDOWN);
         for lane in 0..4u32 {
@@ -1282,11 +1257,7 @@ mod tests {
 
     fn fake_reset_op(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_op),
-                ssx3_ee::s14::f_003f7990__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_op));
         }
         let idx = begin_call(c, S_RESET_OP);
         for lane in 0..2u32 {
@@ -1299,11 +1270,7 @@ mod tests {
 
     fn fake_set_step(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_step),
-                ssx3_ee::s14::f_003f7a60__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_step));
         }
         let idx = begin_call(c, S_SET_STEP);
         for lane in 0..4u32 {
@@ -1316,11 +1283,7 @@ mod tests {
 
     fn fake_end_seq(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_seq),
-                ssx3_ee::s14::f_003f7bd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_seq));
         }
         let idx = begin_call(c, S_END_SEQ);
         for lane in 0..4u32 {
@@ -1333,11 +1296,7 @@ mod tests {
 
     fn fake_store_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_create),
-                ssx3_ee::s15::f_003fc390__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_create));
         }
         let idx = begin_call(c, S_CREATE);
         for lane in 0..4u32 {
@@ -1350,11 +1309,7 @@ mod tests {
 
     fn fake_store_open(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_open),
-                ssx3_ee::s15::f_003fc4c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_open));
         }
         let idx = begin_call(c, S_OPEN);
         for lane in 0..4u32 {
@@ -1367,11 +1322,7 @@ mod tests {
 
     fn fake_store_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_delete),
-                ssx3_ee::s15::f_003fc3c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_delete));
         }
         let idx = begin_call(c, S_DELETE);
         for lane in 0..4u32 {
@@ -1384,11 +1335,7 @@ mod tests {
 
     fn fake_alloc_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_block),
-                ssx3_ee::s15::f_003fce10__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_block));
         }
         let idx = begin_call(c, S_ALLOC_BLOCK);
         for lane in 0..4u32 {
@@ -1401,11 +1348,7 @@ mod tests {
 
     fn fake_store_write(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_write),
-                ssx3_ee::s15::f_003fc548__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_write));
         }
         let idx = begin_call(c, S_WRITE);
         for lane in 0..4u32 {
@@ -1420,11 +1363,7 @@ mod tests {
 
     fn fake_store_read(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_read),
-                ssx3_ee::s15::f_003fc708__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_read));
         }
         let idx = begin_call(c, S_READ);
         for lane in 0..4u32 {
@@ -1439,11 +1378,7 @@ mod tests {
 
     fn fake_store_close(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_store_close),
-                ssx3_ee::s15::f_003fc4e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_store_close));
         }
         let idx = begin_call(c, S_CLOSE);
         for lane in 0..4u32 {
@@ -1456,11 +1391,7 @@ mod tests {
 
     fn fake_get_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_info),
-                ssx3_ee::s15::f_003fc990__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_info));
         }
         let idx = begin_call(c, S_GET_INFO);
         for lane in 0..4u32 {
@@ -1473,11 +1404,7 @@ mod tests {
 
     fn fake_fetch_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_fetch_info),
-                ssx3_ee::s14::f_003f77f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_fetch_info));
         }
         let idx = begin_call(c, S_FETCH_INFO);
         for lane in 0..4u32 {
@@ -1566,14 +1493,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             base(c, &mut r, seed, entry);
             fix(c, &mut r, seed);
@@ -1582,14 +1503,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1619,32 +1538,18 @@ mod tests {
     // --- Leaf flag setters. --------------------------------------------------------------------
     // No data branches; the active byte is initialized to varied values.
 
-    wrapped!(old_set_active, ssx3_ee::s14::f_003f6c50__generated);
     wrapped!(new_set_active, a_slogin_set_active);
 
     #[test]
     fn slogin_set_active_boundary() {
-        run_leaf(
-            old_set_active,
-            new_set_active,
-            0x003f_6c50,
-            32,
-            &|_, _, _| {},
-        );
+        run_leaf(new_set_active, 0x003f_6c50, 32, &|_, _, _| {});
     }
 
-    wrapped!(old_clear_active, ssx3_ee::s14::f_003f6c60__generated);
     wrapped!(new_clear_active, a_slogin_clear_active);
 
     #[test]
     fn slogin_clear_active_boundary() {
-        run_leaf(
-            old_clear_active,
-            new_clear_active,
-            0x003f_6c60,
-            32,
-            &|_, _, _| {},
-        );
+        run_leaf(new_clear_active, 0x003f_6c60, 32, &|_, _, _| {});
     }
 
     // --- AllocState. --------------------------------------------------------------------------
@@ -1652,53 +1557,39 @@ mod tests {
     // offset 1..7); noncanonical 64-bit allocator answer forwarded whole to memset; store word
     // varied including high bit; two copy chunks plus trailing word and the seven state words.
 
-    wrapped!(old_alloc_state, ssx3_ee::s14::f_003f6c70__generated);
     wrapped!(new_alloc_state, a_slogin_alloc_state);
 
     #[test]
     fn slogin_alloc_state_boundary() {
-        run(
-            old_alloc_state,
-            new_alloc_state,
-            0x003f_6c70,
-            64,
-            &|c, r, seed| {
-                fill_script(c, r, S_ALLOC, 4);
-                let high = (r.next_u32() as u64) << 32;
-                set_script(c, S_ALLOC, 0, high | STATE as u64);
-                let source = SRC + (seed % 8);
-                put32(c, SETTINGS, source);
-                put32(c, SETTINGS + 4, r.next_u32());
-                let a3 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A0][0] = SETTINGS as u64;
-                c.g[A3][0] = a3;
-            },
-        );
+        run(new_alloc_state, 0x003f_6c70, 64, &|c, r, seed| {
+            fill_script(c, r, S_ALLOC, 4);
+            let high = (r.next_u32() as u64) << 32;
+            set_script(c, S_ALLOC, 0, high | STATE as u64);
+            let source = SRC + (seed % 8);
+            put32(c, SETTINGS, source);
+            put32(c, SETTINGS + 4, r.next_u32());
+            let a3 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A0][0] = SETTINGS as u64;
+            c.g[A3][0] = a3;
+        });
     }
 
     // --- FreeState. ---------------------------------------------------------------------------
     // No data branches; all four forwarded register lanes (store pointer, login state, 0x14c,
     // 4) are journaled by the fake and the state global is cleared.
 
-    wrapped!(old_free_state, ssx3_ee::s14::f_003f6d98__generated);
     wrapped!(new_free_state, a_slogin_free_state);
 
     #[test]
     fn slogin_free_state_boundary() {
-        run(
-            old_free_state,
-            new_free_state,
-            0x003f_6d98,
-            32,
-            &|c, r, seed| {
-                fill_script(c, r, S_FREE, 2);
-                let store = r.next_u32();
-                put32(c, LOGIN + LOGIN_STORE, store);
-                if seed % 3 == 0 {
-                    put32(c, LOGIN_STATE_GP_ADDR, LOGIN);
-                }
-            },
-        );
+        run(new_free_state, 0x003f_6d98, 32, &|c, r, seed| {
+            fill_script(c, r, S_FREE, 2);
+            let store = r.next_u32();
+            put32(c, LOGIN + LOGIN_STORE, store);
+            if seed % 3 == 0 {
+                put32(c, LOGIN_STATE_GP_ADDR, LOGIN);
+            }
+        });
     }
 
     // --- InitStore. ---------------------------------------------------------------------------
@@ -1708,153 +1599,118 @@ mod tests {
     // redirects the gp state pointer to an alternate login so the `+0x140` read is after the
     // call, not hoisted.
 
-    wrapped!(old_init_store, ssx3_ee::s14::f_003f6dc8__generated);
     wrapped!(new_init_store, a_slogin_init_store);
 
     #[test]
     fn slogin_init_store_boundary() {
-        run(
-            old_init_store,
-            new_init_store,
-            0x003f_6dc8,
-            48,
-            &|c, r, seed| {
-                fill_script(c, r, S_CIPHER, 4);
-                fill_script(c, r, S_STORE_INIT, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                for i in 0..0x1a_u32 {
-                    let b = if i == 0x18 && seed % 2 == 0 {
-                        0x80 | (r.next_u32() as u8 & 0x7f)
-                    } else {
-                        r.next_u32() as u8
-                    };
-                    c.bus.write8(LOGIN_STORE_TEMPLATE + i, b);
-                }
-                let store = r.next_u32();
-                put32(c, LOGIN + LOGIN_STORE, store);
-                put32(c, LOGIN_ALT + LOGIN_STORE, r.next_u32());
-                if seed % 4 == 0 {
-                    put32(c, MUTATE, 1);
-                    put32(c, MUTATE_VAL, LOGIN_ALT);
-                }
-            },
-        );
+        run(new_init_store, 0x003f_6dc8, 48, &|c, r, seed| {
+            fill_script(c, r, S_CIPHER, 4);
+            fill_script(c, r, S_STORE_INIT, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            for i in 0..0x1a_u32 {
+                let b = if i == 0x18 && seed % 2 == 0 {
+                    0x80 | (r.next_u32() as u8 & 0x7f)
+                } else {
+                    r.next_u32() as u8
+                };
+                c.bus.write8(LOGIN_STORE_TEMPLATE + i, b);
+            }
+            let store = r.next_u32();
+            put32(c, LOGIN + LOGIN_STORE, store);
+            put32(c, LOGIN_ALT + LOGIN_STORE, r.next_u32());
+            if seed % 4 == 0 {
+                put32(c, MUTATE, 1);
+                put32(c, MUTATE_VAL, LOGIN_ALT);
+            }
+        });
     }
 
     // --- ShutdownStore. -----------------------------------------------------------------------
     // No data branches; all four incoming lanes are forwarded whole to the shutdown call
     // (journaled), and the whole 64-bit shutdown answer is forwarded to MapStoreError.
 
-    wrapped!(old_shutdown_store, ssx3_ee::s14::f_003f6e70__generated);
     wrapped!(new_shutdown_store, a_slogin_shutdown_store);
 
     #[test]
     fn slogin_shutdown_store_boundary() {
-        run(
-            old_shutdown_store,
-            new_shutdown_store,
-            0x003f_6e70,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_SHUTDOWN, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                for lane in 0..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_shutdown_store, 0x003f_6e70, 32, &|c, r, _seed| {
+            fill_script(c, r, S_SHUTDOWN, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            for lane in 0..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- StartOp. -----------------------------------------------------------------------------
     // Branches: operation word ==4 (calls ResetForOp with the whole 64-bit operation register and
     // forwarded a2/a3; returns 0) and !=4 (no call; returns 0x16).
 
-    wrapped!(old_start_op, ssx3_ee::s14::f_003f6e98__generated);
     wrapped!(new_start_op, a_slogin_start_op);
 
     #[test]
     fn slogin_start_op_boundary() {
-        run(
-            old_start_op,
-            new_start_op,
-            0x003f_6e98,
-            64,
-            &|c, r, seed| {
-                fill_script(c, r, S_RESET_OP, 4);
-                let ready = seed % 2 == 0;
-                let operation = if ready {
-                    4u32
-                } else {
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 3,
-                        2 => 5,
-                        3 => 0xffff_ffff,
-                        _ => r.next_u32() | 1,
-                    }
-                };
-                put32(c, LOGIN + LOGIN_OPERATION, operation);
-                let op = if seed % 3 == 0 {
-                    ((r.next_u32() as u64) << 32) | (seed % 4) as u64
-                } else {
-                    sx(seed % 4)
-                };
-                c.g[A0][0] = op;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_start_op, 0x003f_6e98, 64, &|c, r, seed| {
+            fill_script(c, r, S_RESET_OP, 4);
+            let ready = seed % 2 == 0;
+            let operation = if ready {
+                4u32
+            } else {
+                match seed % 5 {
+                    0 => 0,
+                    1 => 3,
+                    2 => 5,
+                    3 => 0xffff_ffff,
+                    _ => r.next_u32() | 1,
+                }
+            };
+            put32(c, LOGIN + LOGIN_OPERATION, operation);
+            let op = if seed % 3 == 0 {
+                ((r.next_u32() as u64) << 32) | (seed % 4) as u64
+            } else {
+                sx(seed % 4)
+            };
+            c.g[A0][0] = op;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- OnStepError. -------------------------------------------------------------------------
     // No data branches; the result word is set to 1, the error word is copied to the login's
     // +0x148 and cleared, and SetStep gets (7, 0, whole error-pointer register, whole a3).
 
-    wrapped!(old_on_step_error, ssx3_ee::s14::f_003f71b8__generated);
     wrapped!(new_on_step_error, a_slogin_on_step_error);
 
     #[test]
     fn slogin_on_step_error_boundary() {
-        run(
-            old_on_step_error,
-            new_on_step_error,
-            0x003f_71b8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_SET_STEP, 4);
-                let error_hi = (r.next_u32() as u64) << 32;
-                let result_hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = result_hi | OUT_A as u64;
-                c.g[A1][0] = error_hi | OUT_B as u64;
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_on_step_error, 0x003f_71b8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_SET_STEP, 4);
+            let error_hi = (r.next_u32() as u64) << 32;
+            let result_hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = result_hi | OUT_A as u64;
+            c.g[A1][0] = error_hi | OUT_B as u64;
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- OnFinalError. -----------------------------------------------------------------------
     // No data branches; all four incoming whole lanes are forwarded to EndSequence (journaled)
     // and its whole 64-bit answer is returned.
 
-    wrapped!(old_on_final_error, ssx3_ee::s14::f_003f71f8__generated);
     wrapped!(new_on_final_error, a_slogin_on_final_error);
 
     #[test]
     fn slogin_on_final_error_boundary() {
-        run(
-            old_on_final_error,
-            new_on_final_error,
-            0x003f_71f8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_END_SEQ, 4);
-                for lane in 0..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_on_final_error, 0x003f_71f8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_END_SEQ, 4);
+            for lane in 0..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- OnStepDone. --------------------------------------------------------------------------
@@ -1863,71 +1719,57 @@ mod tests {
     // guard rejecting negative/6/100 as error 0xc, result/error stores including aliasing order,
     // and the whole result register/a3 forwarded to SetStep.
 
-    wrapped!(old_on_step_done, ssx3_ee::s14::f_003f7218__generated);
     wrapped!(new_on_step_done, a_slogin_on_step_done);
 
     #[test]
     fn slogin_on_step_done_boundary() {
-        run(
-            old_on_step_done,
-            new_on_step_done,
-            0x003f_7218,
-            280,
-            &|c, r, seed| {
-                fill_script(c, r, S_SET_STEP, 4);
-                let kind = seed % 14;
-                let (step, op) = match kind {
-                    0 => (0xffff_ffffu32, r.next_u32()),
-                    1 => (6, r.next_u32()),
-                    2 => (0x7fff_ffff, r.next_u32()),
-                    3 => (0, r.next_u32()),
-                    4 => (1, 0),
-                    5 => (1, 1),
-                    6 => (1, 2),
-                    7 => (1, 3),
-                    8 => (2, r.next_u32()),
-                    9 => (3, r.next_u32()),
-                    10 => (4, r.next_u32()),
-                    11 => (5, r.next_u32()),
-                    12 => (1, 0xffff_ffff),
-                    _ => (1, 4),
-                };
-                put32(c, LOGIN + LOGIN_STEP, step);
-                put32(c, LOGIN + LOGIN_OPERATION, op);
-                let result_hi = (r.next_u32() as u64) << 32;
-                let error_hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = result_hi | OUT_A as u64;
-                c.g[A1][0] = error_hi | OUT_B as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_on_step_done, 0x003f_7218, 280, &|c, r, seed| {
+            fill_script(c, r, S_SET_STEP, 4);
+            let kind = seed % 14;
+            let (step, op) = match kind {
+                0 => (0xffff_ffffu32, r.next_u32()),
+                1 => (6, r.next_u32()),
+                2 => (0x7fff_ffff, r.next_u32()),
+                3 => (0, r.next_u32()),
+                4 => (1, 0),
+                5 => (1, 1),
+                6 => (1, 2),
+                7 => (1, 3),
+                8 => (2, r.next_u32()),
+                9 => (3, r.next_u32()),
+                10 => (4, r.next_u32()),
+                11 => (5, r.next_u32()),
+                12 => (1, 0xffff_ffff),
+                _ => (1, 4),
+            };
+            put32(c, LOGIN + LOGIN_STEP, step);
+            put32(c, LOGIN + LOGIN_OPERATION, op);
+            let result_hi = (r.next_u32() as u64) << 32;
+            let error_hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = result_hi | OUT_A as u64;
+            c.g[A1][0] = error_hi | OUT_B as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- OnFinalDone. ------------------------------------------------------------------------
     // No data branches; all four whole incoming lanes are forwarded to EndSequence (journaled),
     // 2 is stored at the result pointer afterwards, and the callee's whole v0 is returned.
 
-    wrapped!(old_on_final_done, ssx3_ee::s14::f_003f72c8__generated);
     wrapped!(new_on_final_done, a_slogin_on_final_done);
 
     #[test]
     fn slogin_on_final_done_boundary() {
-        run(
-            old_on_final_done,
-            new_on_final_done,
-            0x003f_72c8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_END_SEQ, 4);
-                let hi = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = hi | OUT_A as u64;
-                for lane in 1..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_on_final_done, 0x003f_72c8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_END_SEQ, 4);
+            let hi = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = hi | OUT_A as u64;
+            for lane in 1..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- OnErrorCloseDone. --------------------------------------------------------------------
@@ -1936,36 +1778,29 @@ mod tests {
     // alternate login, whose final-error word is then cleared), and all four whole lanes are
     // forwarded to EndSequence.
 
-    wrapped!(old_on_error_close_done, ssx3_ee::s14::f_003f72f8__generated);
     wrapped!(new_on_error_close_done, a_slogin_on_error_close_done);
 
     #[test]
     fn slogin_on_error_close_done_boundary() {
-        run(
-            old_on_error_close_done,
-            new_on_error_close_done,
-            0x003f_72f8,
-            48,
-            &|c, r, seed| {
-                fill_script(c, r, S_END_SEQ, 4);
-                let hi = (r.next_u32() as u64) << 32;
-                if seed % 4 == 0 {
-                    c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A1][0] = hi | LOGIN_STATE_GP_ADDR as u64;
-                    put32(c, LOGIN + LOGIN_FINAL_ERROR, LOGIN_ALT);
-                    put32(c, LOGIN_ALT + LOGIN_FINAL_ERROR, r.next_u32());
-                } else {
-                    c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A1][0] = hi | OUT_B as u64;
-                    put32(c, LOGIN + LOGIN_FINAL_ERROR, r.next_u32());
-                    put32(c, LOGIN_ALT + LOGIN_FINAL_ERROR, r.next_u32());
-                }
-                for lane in 2..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_on_error_close_done, 0x003f_72f8, 48, &|c, r, seed| {
+            fill_script(c, r, S_END_SEQ, 4);
+            let hi = (r.next_u32() as u64) << 32;
+            if seed % 4 == 0 {
+                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A1][0] = hi | LOGIN_STATE_GP_ADDR as u64;
+                put32(c, LOGIN + LOGIN_FINAL_ERROR, LOGIN_ALT);
+                put32(c, LOGIN_ALT + LOGIN_FINAL_ERROR, r.next_u32());
+            } else {
+                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A1][0] = hi | OUT_B as u64;
+                put32(c, LOGIN + LOGIN_FINAL_ERROR, r.next_u32());
+                put32(c, LOGIN_ALT + LOGIN_FINAL_ERROR, r.next_u32());
+            }
+            for lane in 2..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- BeginSequence. ----------------------------------------------------------------------
@@ -1973,38 +1808,31 @@ mod tests {
     // 1, operation 3 -> step 8 (calls SetStep with initial login and whole a3), and operation
     // 4/0xffffffff/0x80000000 -> error 0xc; success leaves the result word 1, error clears it.
 
-    wrapped!(old_begin_sequence, ssx3_ee::s14::f_003f7328__generated);
     wrapped!(new_begin_sequence, a_slogin_begin_sequence);
 
     #[test]
     fn slogin_begin_sequence_boundary() {
-        run(
-            old_begin_sequence,
-            new_begin_sequence,
-            0x003f_7328,
-            200,
-            &|c, r, seed| {
-                fill_script(c, r, S_SET_STEP, 4);
-                let (step, op) = match seed % 10 {
-                    0 => (8, r.next_u32()),
-                    1 => (10, r.next_u32()),
-                    2 => (9, 0),
-                    3 => (9, 1),
-                    4 => (9, 2),
-                    5 => (9, 3),
-                    6 => (9, 4),
-                    7 => (9, 0xffff_ffff),
-                    8 => (9, 0x8000_0000),
-                    _ => (9, 2),
-                };
-                put32(c, LOGIN + LOGIN_STEP, step);
-                put32(c, LOGIN + LOGIN_OPERATION, op);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | OUT_A as u64;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | OUT_B as u64;
-                c.g[A2][0] = r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_begin_sequence, 0x003f_7328, 200, &|c, r, seed| {
+            fill_script(c, r, S_SET_STEP, 4);
+            let (step, op) = match seed % 10 {
+                0 => (8, r.next_u32()),
+                1 => (10, r.next_u32()),
+                2 => (9, 0),
+                3 => (9, 1),
+                4 => (9, 2),
+                5 => (9, 3),
+                6 => (9, 4),
+                7 => (9, 0xffff_ffff),
+                8 => (9, 0x8000_0000),
+                _ => (9, 2),
+            };
+            put32(c, LOGIN + LOGIN_STEP, step);
+            put32(c, LOGIN + LOGIN_OPERATION, op);
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | OUT_A as u64;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | OUT_B as u64;
+            c.g[A2][0] = r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- StepCreate. ------------------------------------------------------------------------
@@ -2012,69 +1840,48 @@ mod tests {
     // gets (login globals, -1, 0, whole incoming a3), and the whole store answer and MapStoreError
     // answer are forwarded/returned whole.
 
-    wrapped!(old_step_create, ssx3_ee::s14::f_003f73a8__generated);
     wrapped!(new_step_create, a_slogin_step_create);
 
     #[test]
     fn slogin_step_create_boundary() {
-        run(
-            old_step_create,
-            new_step_create,
-            0x003f_73a8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_CREATE, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_step_create, 0x003f_73a8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_CREATE, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- StepOpen. ---------------------------------------------------------------------------
     // No data branches; done callback OnOpenDone and release 0 stored, the store-open call gets
     // (login globals, -1, 0, whole incoming a3), and the whole answers are forwarded/returned.
 
-    wrapped!(old_step_open, ssx3_ee::s14::f_003f73f0__generated);
     wrapped!(new_step_open, a_slogin_step_open);
 
     #[test]
     fn slogin_step_open_boundary() {
-        run(
-            old_step_open,
-            new_step_open,
-            0x003f_73f0,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_OPEN, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_step_open, 0x003f_73f0, 32, &|c, r, _seed| {
+            fill_script(c, r, S_OPEN, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- StepDelete. ------------------------------------------------------------------------
     // No data branches; both callbacks cleared, the store-delete call gets (login globals, -1,
     // 0, whole incoming a3), and the whole answers are forwarded/returned.
 
-    wrapped!(old_step_delete, ssx3_ee::s14::f_003f7438__generated);
     wrapped!(new_step_delete, a_slogin_step_delete);
 
     #[test]
     fn slogin_step_delete_boundary() {
-        run(
-            old_step_delete,
-            new_step_delete,
-            0x003f_7438,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_DELETE, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+        run(new_step_delete, 0x003f_7438, 32, &|c, r, _seed| {
+            fill_script(c, r, S_DELETE, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- StepWriteAcct. ----------------------------------------------------------------------
@@ -2084,78 +1891,64 @@ mod tests {
     // copy; alternate-login redirect by the first MapStoreError so the copy reads the re-read
     // login; all argument lanes and t0 journaled.
 
-    wrapped!(old_step_write_acct, ssx3_ee::s14::f_003f7478__generated);
     wrapped!(new_step_write_acct, a_slogin_step_write_acct);
 
     #[test]
     fn slogin_step_write_acct_boundary() {
-        run(
-            old_step_write_acct,
-            new_step_write_acct,
-            0x003f_7478,
-            120,
-            &|c, r, seed| {
-                fill_script(c, r, S_ALLOC_BLOCK, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                fill_script(c, r, S_WRITE, 4);
-                match seed % 4 {
-                    0 => set_script(c, S_MAP_ERR, 0, 0),
-                    1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
-                    _ => {}
-                }
-                let store = r.next_u32();
-                put32(c, LOGIN + LOGIN_STORE, store);
-                let block = if seed % 5 == 0 {
-                    LOGIN + LOGIN_STORE
-                } else {
-                    BLOCK
-                };
-                put32(c, LOGIN + LOGIN_BLOCK, block);
-                if seed % 3 == 0 {
-                    put32(c, MUTATE, 1);
-                    put32(c, MUTATE_VAL, LOGIN_ALT);
-                }
-            },
-        );
+        run(new_step_write_acct, 0x003f_7478, 120, &|c, r, seed| {
+            fill_script(c, r, S_ALLOC_BLOCK, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            fill_script(c, r, S_WRITE, 4);
+            match seed % 4 {
+                0 => set_script(c, S_MAP_ERR, 0, 0),
+                1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
+                _ => {}
+            }
+            let store = r.next_u32();
+            put32(c, LOGIN + LOGIN_STORE, store);
+            let block = if seed % 5 == 0 {
+                LOGIN + LOGIN_STORE
+            } else {
+                BLOCK
+            };
+            put32(c, LOGIN + LOGIN_BLOCK, block);
+            if seed % 3 == 0 {
+                put32(c, MUTATE, 1);
+                put32(c, MUTATE_VAL, LOGIN_ALT);
+            }
+        });
     }
 
     // --- StepWritePass. ----------------------------------------------------------------------
     // Same branches as StepWriteAcct with the password record offset/tag/callbacks; the
     // record copy starts at the unaligned +0xb9 source.
 
-    wrapped!(old_step_write_pass, ssx3_ee::s14::f_003f7528__generated);
     wrapped!(new_step_write_pass, a_slogin_step_write_pass);
 
     #[test]
     fn slogin_step_write_pass_boundary() {
-        run(
-            old_step_write_pass,
-            new_step_write_pass,
-            0x003f_7528,
-            120,
-            &|c, r, seed| {
-                fill_script(c, r, S_ALLOC_BLOCK, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                fill_script(c, r, S_WRITE, 4);
-                match seed % 4 {
-                    0 => set_script(c, S_MAP_ERR, 0, 0),
-                    1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
-                    _ => {}
-                }
-                let store = r.next_u32();
-                put32(c, LOGIN + LOGIN_STORE, store);
-                let block = if seed % 5 == 0 {
-                    LOGIN + LOGIN_STORE
-                } else {
-                    BLOCK
-                };
-                put32(c, LOGIN + LOGIN_BLOCK, block);
-                if seed % 3 == 0 {
-                    put32(c, MUTATE, 1);
-                    put32(c, MUTATE_VAL, LOGIN_ALT);
-                }
-            },
-        );
+        run(new_step_write_pass, 0x003f_7528, 120, &|c, r, seed| {
+            fill_script(c, r, S_ALLOC_BLOCK, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            fill_script(c, r, S_WRITE, 4);
+            match seed % 4 {
+                0 => set_script(c, S_MAP_ERR, 0, 0),
+                1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
+                _ => {}
+            }
+            let store = r.next_u32();
+            put32(c, LOGIN + LOGIN_STORE, store);
+            let block = if seed % 5 == 0 {
+                LOGIN + LOGIN_STORE
+            } else {
+                BLOCK
+            };
+            put32(c, LOGIN + LOGIN_BLOCK, block);
+            if seed % 3 == 0 {
+                put32(c, MUTATE, 1);
+                put32(c, MUTATE_VAL, LOGIN_ALT);
+            }
+        });
     }
 
     // --- StepReadAcct. ----------------------------------------------------------------------
@@ -2163,143 +1956,108 @@ mod tests {
     // t0=0x11, then maps its answer) and nonzero including high-word-only; alternate login
     // redirect by the first MapStoreError.
 
-    wrapped!(old_step_read_acct, ssx3_ee::s14::f_003f75d8__generated);
     wrapped!(new_step_read_acct, a_slogin_step_read_acct);
 
     #[test]
     fn slogin_step_read_acct_boundary() {
-        run(
-            old_step_read_acct,
-            new_step_read_acct,
-            0x003f_75d8,
-            120,
-            &|c, r, seed| {
-                fill_script(c, r, S_ALLOC_BLOCK, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                fill_script(c, r, S_READ, 4);
-                match seed % 4 {
-                    0 => set_script(c, S_MAP_ERR, 0, 0),
-                    1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
-                    _ => {}
-                }
-                put32(c, LOGIN + LOGIN_STORE, r.next_u32());
-                put32(c, LOGIN + LOGIN_BLOCK, BLOCK);
-                if seed % 3 == 0 {
-                    put32(c, MUTATE, 1);
-                    put32(c, MUTATE_VAL, LOGIN_ALT);
-                }
-            },
-        );
+        run(new_step_read_acct, 0x003f_75d8, 120, &|c, r, seed| {
+            fill_script(c, r, S_ALLOC_BLOCK, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            fill_script(c, r, S_READ, 4);
+            match seed % 4 {
+                0 => set_script(c, S_MAP_ERR, 0, 0),
+                1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
+                _ => {}
+            }
+            put32(c, LOGIN + LOGIN_STORE, r.next_u32());
+            put32(c, LOGIN + LOGIN_BLOCK, BLOCK);
+            if seed % 3 == 0 {
+                put32(c, MUTATE, 1);
+                put32(c, MUTATE_VAL, LOGIN_ALT);
+            }
+        });
     }
 
     // --- StepReadPass. ----------------------------------------------------------------------
     // Same branches as StepReadAcct with the password tag/callbacks.
 
-    wrapped!(old_step_read_pass, ssx3_ee::s14::f_003f7658__generated);
     wrapped!(new_step_read_pass, a_slogin_step_read_pass);
 
     #[test]
     fn slogin_step_read_pass_boundary() {
-        run(
-            old_step_read_pass,
-            new_step_read_pass,
-            0x003f_7658,
-            120,
-            &|c, r, seed| {
-                fill_script(c, r, S_ALLOC_BLOCK, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                fill_script(c, r, S_READ, 4);
-                match seed % 4 {
-                    0 => set_script(c, S_MAP_ERR, 0, 0),
-                    1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
-                    _ => {}
-                }
-                put32(c, LOGIN + LOGIN_STORE, r.next_u32());
-                put32(c, LOGIN + LOGIN_BLOCK, BLOCK);
-                if seed % 3 == 0 {
-                    put32(c, MUTATE, 1);
-                    put32(c, MUTATE_VAL, LOGIN_ALT);
-                }
-            },
-        );
+        run(new_step_read_pass, 0x003f_7658, 120, &|c, r, seed| {
+            fill_script(c, r, S_ALLOC_BLOCK, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            fill_script(c, r, S_READ, 4);
+            match seed % 4 {
+                0 => set_script(c, S_MAP_ERR, 0, 0),
+                1 => set_script(c, S_MAP_ERR, 0, 1u64 << 32),
+                _ => {}
+            }
+            put32(c, LOGIN + LOGIN_STORE, r.next_u32());
+            put32(c, LOGIN + LOGIN_BLOCK, BLOCK);
+            if seed % 3 == 0 {
+                put32(c, MUTATE, 1);
+                put32(c, MUTATE_VAL, LOGIN_ALT);
+            }
+        });
     }
 
     // --- StepClose. -------------------------------------------------------------------------
     // No data branches; both callbacks cleared, SLoginStore_Close gets the header pointer and
     // the three whole forwarded incoming lanes, and both answers are forwarded whole.
 
-    wrapped!(old_step_close, ssx3_ee::s14::f_003f76d8__generated);
     wrapped!(new_step_close, a_slogin_step_close);
 
     #[test]
     fn slogin_step_close_boundary() {
-        run(
-            old_step_close,
-            new_step_close,
-            0x003f_76d8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_CLOSE, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                put32(c, LOGIN + LOGIN_STORE, r.next_u32());
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                for lane in 1..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_step_close, 0x003f_76d8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_CLOSE, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            put32(c, LOGIN + LOGIN_STORE, r.next_u32());
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            for lane in 1..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- FetchStoreInfo. --------------------------------------------------------------------
     // No data branches; SLoginStore_GetInfo gets the login store header and the three whole
     // forwarded incoming lanes, and both answers are forwarded whole.
 
-    wrapped!(old_fetch_store_info, ssx3_ee::s14::f_003f77f8__generated);
     wrapped!(new_fetch_store_info, a_slogin_fetch_store_info);
 
     #[test]
     fn slogin_fetch_store_info_boundary() {
-        run(
-            old_fetch_store_info,
-            new_fetch_store_info,
-            0x003f_77f8,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_GET_INFO, 4);
-                fill_script(c, r, S_MAP_ERR, 4);
-                put32(c, LOGIN + LOGIN_STORE, r.next_u32());
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                for lane in 1..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_fetch_store_info, 0x003f_77f8, 32, &|c, r, _seed| {
+            fill_script(c, r, S_GET_INFO, 4);
+            fill_script(c, r, S_MAP_ERR, 4);
+            put32(c, LOGIN + LOGIN_STORE, r.next_u32());
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            for lane in 1..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 
     // --- OnOpenDone. ------------------------------------------------------------------------
     // No data branches; all four whole incoming lanes are forwarded to FetchStoreInfo
     // (journaled) and its whole 64-bit answer is returned.
 
-    wrapped!(old_on_open_done, ssx3_ee::s14::f_003f7820__generated);
     wrapped!(new_on_open_done, a_slogin_on_open_done);
 
     #[test]
     fn slogin_on_open_done_boundary() {
-        run(
-            old_on_open_done,
-            new_on_open_done,
-            0x003f_7820,
-            32,
-            &|c, r, _seed| {
-                fill_script(c, r, S_FETCH_INFO, 4);
-                for lane in 0..4u32 {
-                    let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                    c.g[A0 + lane as usize][0] = v;
-                }
-            },
-        );
+        run(new_on_open_done, 0x003f_7820, 32, &|c, r, _seed| {
+            fill_script(c, r, S_FETCH_INFO, 4);
+            for lane in 0..4u32 {
+                let v = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+                c.g[A0 + lane as usize][0] = v;
+            }
+        });
     }
 }
 
@@ -2308,7 +2066,6 @@ mod update_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::login_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const DONE: u32 = SPARE;
     const STEP_UPDATE: u32 = LOGIN_CALL + LOGIN_STEP_UPDATE;
@@ -2348,7 +2105,6 @@ mod update_tests {
     fn slogin_op_update_boundary() {
         check(Row {
             entry: 0x003f_6ee0,
-            old: s14::f_003f6ee0__generated,
             table: TYPED,
             seeds: 48,
             fixture: op_update,
@@ -2402,7 +2158,6 @@ mod update_tests {
     fn slogin_step_update_boundary() {
         check(Row {
             entry: 0x003f_6f68,
-            old: s14::f_003f6f68__generated,
             table: TYPED,
             seeds: 72,
             fixture: step_update,
@@ -2430,7 +2185,6 @@ mod update_tests {
         for seed in 72..76 {
             let row = Row {
                 entry: 0x003f_6f68,
-                old: s14::f_003f6f68__generated,
                 table: TYPED,
                 seeds: 76,
                 fixture: step_update,
@@ -2466,7 +2220,6 @@ mod update_tests {
         const MAP: u32 = SLOGIN_MAP_STORE_ERROR;
         check(Row {
             entry: 0x003f_7708,
-            old: s14::f_003f7708__generated,
             table: TYPED,
             seeds: 48,
             fixture: step_poll,

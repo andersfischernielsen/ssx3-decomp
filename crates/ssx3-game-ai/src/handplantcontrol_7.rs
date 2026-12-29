@@ -947,7 +947,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr);
                     $body
@@ -1094,11 +1094,10 @@ mod tests {
 
     /// `SaveState`: the interface's slot 1 at a random `this` delta, answered by the oracle's
     /// fake; the state size and the interface go on as arguments.
-    fn save_state_test(old: fn(&mut Cpu), typed: fn(&mut Cpu), pc: u32) {
+    fn save_state_test(typed: fn(&mut Cpu), pc: u32) {
         const IFACE: u32 = DATA + 0x1_d000;
         const IVT: u32 = DATA + 0x1_d100;
         fakes::boundary_mapped(
-            old,
             typed,
             60,
             &|c, seed| {
@@ -1118,38 +1117,22 @@ mod tests {
 
     #[test]
     fn rider_handplant_state_save_state_boundary() {
-        save_state_test(
-            ssx3_ee::s01::f_00139970__generated,
-            a_rider_handplant_state_save_state,
-            0x0013_9970,
-        );
+        save_state_test(a_rider_handplant_state_save_state, 0x0013_9970);
     }
 
     #[test]
     fn rider_air_state_save_state_boundary() {
-        save_state_test(
-            ssx3_ee::s01::f_0013acb0__generated,
-            a_rider_air_state_save_state,
-            0x0013_acb0,
-        );
+        save_state_test(a_rider_air_state_save_state, 0x0013_acb0);
     }
 
     #[test]
     fn rider_railslide_state_save_state_boundary() {
-        save_state_test(
-            ssx3_ee::s01::f_0013c5e0__generated,
-            a_rider_railslide_state_save_state,
-            0x0013_c5e0,
-        );
+        save_state_test(a_rider_railslide_state_save_state, 0x0013_c5e0);
     }
 
     #[test]
     fn rider_ground_state_save_state_boundary() {
-        save_state_test(
-            ssx3_ee::s01::f_0013f848__generated,
-            a_rider_ground_state_save_state,
-            0x0013_f848,
-        );
+        save_state_test(a_rider_ground_state_save_state, 0x0013_f848);
     }
 
     // --- RiderAirState_Enter. --------------------------------------------------------------
@@ -1177,7 +1160,6 @@ mod tests {
     #[test]
     fn rider_air_state_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001399e0__generated,
             a_rider_air_state_enter,
             60,
             &air_enter_setup,
@@ -1228,7 +1210,6 @@ mod tests {
     #[test]
     fn rider_air_state_play_land_anim2_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013a968__generated,
             a_rider_air_state_play_land_anim2,
             SEEDS,
             &land_setup,
@@ -1341,7 +1322,6 @@ mod tests {
     fn rider_ground_state_post_update_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013f178__generated,
             a_rider_ground_state_post_update,
             SEEDS,
             &post_setup,
@@ -1486,7 +1466,6 @@ mod tests {
     fn rider_ground_state_collide_walls_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013f488__generated,
             a_rider_ground_state_collide_walls,
             SEEDS,
             &walls_setup,
@@ -1571,7 +1550,6 @@ mod tests {
     #[test]
     fn obj_ptr_array_merge_sort_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013f8f8__generated,
             a_obj_ptr_array_merge_sort,
             SEEDS,
             &|c, seed| sort_setup(c, seed, 0x0013_f8f8, sort_count(seed)),
@@ -1584,7 +1562,6 @@ mod tests {
     #[test]
     fn obj_ptr_array_sort_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013fad8__generated,
             a_obj_ptr_array_sort,
             SEEDS,
             &|c, seed| sort_setup(c, seed, 0x0013_fad8, sort_count(seed)),

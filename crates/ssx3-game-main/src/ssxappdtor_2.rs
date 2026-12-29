@@ -1265,7 +1265,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -1439,12 +1439,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1457,40 +1452,30 @@ mod tests {
     // Branches: world-mode byte == 2 (MP setup 0x246278) vs 0/1/7/0x82 (QP setup 0x2464e8);
     // whole BE/interface/self/widget lanes (including noncanonical high words).
 
-    pair_u64!(
-        old_on_widget_created,
-        new_on_widget_created,
-        ssx3_ee::s06::f_00245598__generated,
-        a_c_game_load_state_on_widget_created
-    );
+    pair_u64!(new_on_widget_created, a_c_game_load_state_on_widget_created);
 
     #[test]
     fn c_game_load_state_on_widget_created_boundary() {
-        fakes::boundary(
-            old_on_widget_created,
-            new_on_widget_created,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_5598);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                fill(c, &mut r, SELF2, 0x40 / 4);
-                let be = match (seed / 4) % 3 {
-                    0 => 0,
-                    1 => high_bits(&mut r, seed) | SELF2 as u64,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG + CFG_BE, be);
-                put64(c, CFG + CFG_IFACE, full64(&mut r));
-                let mode = if seed % 2 == 0 {
-                    2u8
-                } else {
-                    [0u8, 1, 7, 0x82][(seed / 2) as usize % 4]
-                };
-                put8(c, WORLD_MODE_BYTE, mode);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | SELF2 as u64;
-            },
-        );
+        fakes::boundary(new_on_widget_created, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_5598);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, SELF2, 0x40 / 4);
+            let be = match (seed / 4) % 3 {
+                0 => 0,
+                1 => high_bits(&mut r, seed) | SELF2 as u64,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG + CFG_BE, be);
+            put64(c, CFG + CFG_IFACE, full64(&mut r));
+            let mode = if seed % 2 == 0 {
+                2u8
+            } else {
+                [0u8, 1, 7, 0x82][(seed / 2) as usize % 4]
+            };
+            put8(c, WORLD_MODE_BYTE, mode);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | SELF2 as u64;
+        });
     }
 
     // --- Load-state destructors (0x245600 / 0x245708 / 0x245928). --------------------------
@@ -1504,49 +1489,31 @@ mod tests {
         c.g[A1][0] = full64(&mut r);
     }
 
-    pair_u64!(
-        old_out_lodge_dtor,
-        new_out_lodge_dtor,
-        ssx3_ee::s06::f_00245600__generated,
-        a_c_game_load_state_out_lodge_dtor
-    );
+    pair_u64!(new_out_lodge_dtor, a_c_game_load_state_out_lodge_dtor);
 
     #[test]
     fn c_game_load_state_out_lodge_dtor_boundary() {
-        fakes::boundary(old_out_lodge_dtor, new_out_lodge_dtor, 16, &|c, seed| {
+        fakes::boundary(new_out_lodge_dtor, 16, &|c, seed| {
             load_state_dtor_fixture(c, seed, 0x0024_5600)
         });
     }
 
-    pair_u64!(
-        old_conquer_dtor,
-        new_conquer_dtor,
-        ssx3_ee::s06::f_00245708__generated,
-        a_c_game_load_state_conquer_dtor
-    );
+    pair_u64!(new_conquer_dtor, a_c_game_load_state_conquer_dtor);
 
     #[test]
     fn c_game_load_state_conquer_dtor_boundary() {
-        fakes::boundary(old_conquer_dtor, new_conquer_dtor, 16, &|c, seed| {
+        fakes::boundary(new_conquer_dtor, 16, &|c, seed| {
             load_state_dtor_fixture(c, seed, 0x0024_5708)
         });
     }
 
-    pair_u64!(
-        old_fe_load_hint_dtor,
-        new_fe_load_hint_dtor,
-        ssx3_ee::s06::f_00245928__generated,
-        a_c_fe_load_hint_state_dtor
-    );
+    pair_u64!(new_fe_load_hint_dtor, a_c_fe_load_hint_state_dtor);
 
     #[test]
     fn c_fe_load_hint_state_dtor_boundary() {
-        fakes::boundary(
-            old_fe_load_hint_dtor,
-            new_fe_load_hint_dtor,
-            16,
-            &|c, seed| load_state_dtor_fixture(c, seed, 0x0024_5928),
-        );
+        fakes::boundary(new_fe_load_hint_dtor, 16, &|c, seed| {
+            load_state_dtor_fixture(c, seed, 0x0024_5928)
+        });
     }
 
     // --- cGameLoadStateOutLodge_Init (0x00245628). ------------------------------------------
@@ -1554,16 +1521,11 @@ mod tests {
     // screen result null vs non-null (including high-only noncanonical non-null); whole hash/self
     // lanes; sign-extended engine word.
 
-    pair_u64!(
-        old_out_lodge_init,
-        new_out_lodge_init,
-        ssx3_ee::s06::f_00245628__generated,
-        a_c_game_load_state_out_lodge_init
-    );
+    pair_u64!(new_out_lodge_init, a_c_game_load_state_out_lodge_init);
 
     #[test]
     fn c_game_load_state_out_lodge_init_boundary() {
-        fakes::boundary(old_out_lodge_init, new_out_lodge_init, 32, &|c, seed| {
+        fakes::boundary(new_out_lodge_init, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_5628);
             fill(c, &mut r, SELF, 0x80 / 4);
             fill(c, &mut r, ENGINE, 0x20 / 4);
@@ -1625,58 +1587,38 @@ mod tests {
     }
 
     pair_u64!(
-        old_out_lodge_transition_in,
         new_out_lodge_transition_in,
-        ssx3_ee::s06::f_00245698__generated,
         a_c_game_load_state_out_lodge_transition_in
     );
 
     #[test]
     fn c_game_load_state_out_lodge_transition_in_boundary() {
-        fakes::boundary(
-            old_out_lodge_transition_in,
-            new_out_lodge_transition_in,
-            64,
-            &|c, seed| {
-                transition_fixture(c, seed, 0x0024_5698);
-            },
-        );
+        fakes::boundary(new_out_lodge_transition_in, 64, &|c, seed| {
+            transition_fixture(c, seed, 0x0024_5698);
+        });
     }
 
     pair_u64!(
-        old_conquer_transition_in,
         new_conquer_transition_in,
-        ssx3_ee::s06::f_002458b8__generated,
         a_c_game_load_state_conquer_transition_in
     );
 
     #[test]
     fn c_game_load_state_conquer_transition_in_boundary() {
-        fakes::boundary(
-            old_conquer_transition_in,
-            new_conquer_transition_in,
-            64,
-            &|c, seed| {
-                transition_fixture(c, seed, 0x0024_58b8);
-            },
-        );
+        fakes::boundary(new_conquer_transition_in, 64, &|c, seed| {
+            transition_fixture(c, seed, 0x0024_58b8);
+        });
     }
 
     // --- ValuePair setters (0x244400 / 0x244408). -------------------------------------------
     // Leaf (boundary_mapped, kernel map, no skip): store at +0 / +4 with the whole incoming value
     // word's low 32 bits and the low-32 self address; no branches.
 
-    pair_u64!(
-        old_set_first,
-        new_set_first,
-        ssx3_ee::s06::f_00244400__generated,
-        a_value_pair_set_first
-    );
+    pair_u64!(new_set_first, a_value_pair_set_first);
 
     #[test]
     fn value_pair_set_first_boundary() {
         fakes::boundary_mapped(
-            old_set_first,
             new_set_first,
             16,
             &|c, seed| {
@@ -1696,17 +1638,11 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_set_second,
-        new_set_second,
-        ssx3_ee::s06::f_00244408__generated,
-        a_value_pair_set_second
-    );
+    pair_u64!(new_set_second, a_value_pair_set_second);
 
     #[test]
     fn value_pair_set_second_boundary() {
         fakes::boundary_mapped(
-            old_set_second,
             new_set_second,
             16,
             &|c, seed| {
@@ -1737,68 +1673,42 @@ mod tests {
         c.g[A1][0] = full64(&mut r);
     }
 
-    pair_u64!(
-        old_vt47d818_ctor,
-        new_vt47d818_ctor,
-        ssx3_ee::s06::f_00243b18__generated,
-        a_app_module_vt47d818_ctor
-    );
+    pair_u64!(new_vt47d818_ctor, a_app_module_vt47d818_ctor);
 
     #[test]
     fn app_module_vt47d818_ctor_boundary() {
-        fakes::boundary(old_vt47d818_ctor, new_vt47d818_ctor, 16, &|c, seed| {
+        fakes::boundary(new_vt47d818_ctor, 16, &|c, seed| {
             load_screen_ctor_fixture(c, seed, 0x0024_3b18)
         });
     }
 
-    pair_u64!(
-        old_game_load_screen_ctor,
-        new_game_load_screen_ctor,
-        ssx3_ee::s06::f_00243bb0__generated,
-        a_c_game_load_screen_ctor
-    );
+    pair_u64!(new_game_load_screen_ctor, a_c_game_load_screen_ctor);
 
     #[test]
     fn c_game_load_screen_ctor_boundary() {
-        fakes::boundary(
-            old_game_load_screen_ctor,
-            new_game_load_screen_ctor,
-            16,
-            &|c, seed| load_screen_ctor_fixture(c, seed, 0x0024_3bb0),
-        );
+        fakes::boundary(new_game_load_screen_ctor, 16, &|c, seed| {
+            load_screen_ctor_fixture(c, seed, 0x0024_3bb0)
+        });
     }
 
-    pair_u64!(
-        old_fe_load_screen_ctor,
-        new_fe_load_screen_ctor,
-        ssx3_ee::s06::f_00243c30__generated,
-        a_cfe_load_screen_ctor
-    );
+    pair_u64!(new_fe_load_screen_ctor, a_cfe_load_screen_ctor);
 
     #[test]
     fn cfe_load_screen_ctor_boundary() {
-        fakes::boundary(
-            old_fe_load_screen_ctor,
-            new_fe_load_screen_ctor,
-            16,
-            &|c, seed| load_screen_ctor_fixture(c, seed, 0x0024_3c30),
-        );
+        fakes::boundary(new_fe_load_screen_ctor, 16, &|c, seed| {
+            load_screen_ctor_fixture(c, seed, 0x0024_3c30)
+        });
     }
 
     // --- GMHandler_CallHook78 (0x244770). ---------------------------------------------------
     // Straight line: function pointer at +0x78 (synthetic miss-hook target), call with incoming
     // self lane live in a0; target both ways.
 
-    pair_u64!(
-        old_call_hook78,
-        new_call_hook78,
-        ssx3_ee::s06::f_00244770__generated,
-        a_gm_handler_call_hook78
-    );
+    pair_u64!(new_call_hook78, a_gm_handler_call_hook78);
 
     #[test]
     fn gm_handler_call_hook78_boundary() {
-        fakes::boundary(old_call_hook78, new_call_hook78, 16, &|c, seed| {
+        fakes::boundary(new_call_hook78, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_4770);
             fill(c, &mut r, SELF, 0x100 / 4);
             let target = fakes::FAKE + if seed % 2 == 0 { 0 } else { 0x10 };
@@ -1811,17 +1721,11 @@ mod tests {
     // --- GameStateFinish_ClearFlag40 (0x244880). --------------------------------------------
     // Leaf (boundary_mapped, kernel map, no skip): clears the word at +0x40; no branches.
 
-    pair_u64!(
-        old_clear_flag40,
-        new_clear_flag40,
-        ssx3_ee::s06::f_00244880__generated,
-        a_game_state_finish_clear_flag40
-    );
+    pair_u64!(new_clear_flag40, a_game_state_finish_clear_flag40);
 
     #[test]
     fn game_state_finish_clear_flag40_boundary() {
         fakes::boundary_mapped(
-            old_clear_flag40,
             new_clear_flag40,
             16,
             &|c, seed| {
@@ -1840,65 +1744,50 @@ mod tests {
     // whole-nonzero (returns 1) vs zero (sets +0x9c/+0xa0 and returns 0); first callee mutates
     // +0x84 on some seeds to check the reload before the second call.
 
-    pair_u64!(
-        old_wait_views_ready,
-        new_wait_views_ready,
-        ssx3_ee::s06::f_00244888__generated,
-        a_game_module_wait_views_ready
-    );
+    pair_u64!(new_wait_views_ready, a_game_module_wait_views_ready);
 
     #[test]
     fn game_module_wait_views_ready_boundary() {
-        fakes::boundary(
-            old_wait_views_ready,
-            new_wait_views_ready,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4888);
-                fill(c, &mut r, SELF, 0x100 / 4);
-                let view_word = if seed % 4 == 0 {
-                    0x8000_0000 | VIEW
-                } else {
-                    VIEW
-                };
-                put32(c, SELF + MODULE_VIEW_MAN, view_word);
-                let paused_word = match seed % 4 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => 2,
-                };
-                put32(c, SELF + MODULE_PAUSED, paused_word);
-                let answer = match (seed / 4) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x8000_0000_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG + CFG_READY_ANS, answer);
-                if (seed / 4) % 4 == 3 {
-                    put32(c, CFG + CFG_FOCUS_MUT_ADDR, SELF + MODULE_VIEW_MAN);
-                    put32(c, CFG + CFG_FOCUS_MUT_VAL, VIEW2);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            },
-        );
+        fakes::boundary(new_wait_views_ready, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4888);
+            fill(c, &mut r, SELF, 0x100 / 4);
+            let view_word = if seed % 4 == 0 {
+                0x8000_0000 | VIEW
+            } else {
+                VIEW
+            };
+            put32(c, SELF + MODULE_VIEW_MAN, view_word);
+            let paused_word = match seed % 4 {
+                0 => 0u32,
+                1 => 1,
+                2 => 0x8000_0000,
+                _ => 2,
+            };
+            put32(c, SELF + MODULE_PAUSED, paused_word);
+            let answer = match (seed / 4) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x8000_0000_0000_0000,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG + CFG_READY_ANS, answer);
+            if (seed / 4) % 4 == 3 {
+                put32(c, CFG + CFG_FOCUS_MUT_ADDR, SELF + MODULE_VIEW_MAN);
+                put32(c, CFG + CFG_FOCUS_MUT_VAL, VIEW2);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 
     // --- cGameComm_UpdateIfActive / NetConn_IdleIfActive (0x245118 / 0x245140). -------------
     // Branches: global pointer null (skip) vs non-null (call), including sign-bit words; the
     // NetConn call path returns the callee's whole result, the skip path 0.
 
-    pair_u64!(
-        old_comm_update,
-        new_comm_update,
-        ssx3_ee::s06::f_00245118__generated,
-        a_cgame_comm_update_if_active
-    );
+    pair_u64!(new_comm_update, a_cgame_comm_update_if_active);
 
     #[test]
     fn cgame_comm_update_if_active_boundary() {
-        fakes::boundary(old_comm_update, new_comm_update, 16, &|c, seed| {
+        fakes::boundary(new_comm_update, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_5118);
             let comm = match seed % 3 {
                 0 => 0u32,
@@ -1911,16 +1800,11 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_netconn_idle,
-        new_netconn_idle,
-        ssx3_ee::s06::f_00245140__generated,
-        a_netconn_idle_if_active
-    );
+    pair_u64!(new_netconn_idle, a_netconn_idle_if_active);
 
     #[test]
     fn netconn_idle_if_active_boundary() {
-        fakes::boundary(old_netconn_idle, new_netconn_idle, 16, &|c, seed| {
+        fakes::boundary(new_netconn_idle, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_5140);
             let conn = match seed % 4 {
                 0 => 0u32,
@@ -1944,16 +1828,11 @@ mod tests {
     // Branches: world flag at +4 zero (returns 1, no store) vs nonzero (sets this+8=1, returns 0);
     // whole self lane forwarded to UpdateFade.
 
-    pair_u64!(
-        old_poll_exit,
-        new_poll_exit,
-        ssx3_ee::s06::f_00245168__generated,
-        a_app_module_poll_exit_request
-    );
+    pair_u64!(new_poll_exit, a_app_module_poll_exit_request);
 
     #[test]
     fn app_module_poll_exit_request_boundary() {
-        fakes::boundary(old_poll_exit, new_poll_exit, 32, &|c, seed| {
+        fakes::boundary(new_poll_exit, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_5168);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, WORLD, 0x40 / 4);
@@ -1970,81 +1849,61 @@ mod tests {
     // entries, signed delta-adjusted virtual reset call with whole entry in a1, returns 0);
     // signed 16-bit deltas (0, +/-4, 0x7ffc, i16::MIN) and both miss-hook targets.
 
-    pair_u64!(
-        old_reset_all_riders,
-        new_reset_all_riders,
-        ssx3_ee::s06::f_002451b0__generated,
-        a_game_module_reset_all_riders
-    );
+    pair_u64!(new_reset_all_riders, a_game_module_reset_all_riders);
 
     #[test]
     fn game_module_reset_all_riders_boundary() {
-        fakes::boundary(
-            old_reset_all_riders,
-            new_reset_all_riders,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_51b0);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, LIST, 0x100 / 4);
-                fill(c, &mut r, LIST2, 0x100 / 4);
-                put32(c, SELF + MODULE_LIST, LIST);
-                let count = match seed % 8 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 1,
-                    4 => 2,
-                    5 => 3,
-                    6 => 4,
-                    _ => 2,
-                };
-                put32(c, LIST + LIST_COUNT, count);
-                put32(c, LIST2 + LIST_COUNT, 0);
-                for i in 0..4u32 {
-                    let entry = ENTRY0 + 0x700 * i;
-                    let rider = RIDER0 + 0x100 * i;
-                    put32(c, LIST + 0x28 + 4 * i, entry);
-                    put32(c, entry + ENTRY_RIDER, rider);
-                    put16(
-                        c,
-                        rider.wrapping_add(RIDER_DELTA),
-                        delta_for(seed + i * 3) as u16,
-                    );
-                    put32(
-                        c,
-                        rider.wrapping_add(RIDER_RESET_SLOT),
-                        fakes::FAKE + if (seed + i) % 2 == 0 { 0 } else { 0x10 },
-                    );
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            },
-        );
+        fakes::boundary(new_reset_all_riders, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_51b0);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, LIST, 0x100 / 4);
+            fill(c, &mut r, LIST2, 0x100 / 4);
+            put32(c, SELF + MODULE_LIST, LIST);
+            let count = match seed % 8 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                3 => 1,
+                4 => 2,
+                5 => 3,
+                6 => 4,
+                _ => 2,
+            };
+            put32(c, LIST + LIST_COUNT, count);
+            put32(c, LIST2 + LIST_COUNT, 0);
+            for i in 0..4u32 {
+                let entry = ENTRY0 + 0x700 * i;
+                let rider = RIDER0 + 0x100 * i;
+                put32(c, LIST + 0x28 + 4 * i, entry);
+                put32(c, entry + ENTRY_RIDER, rider);
+                put16(
+                    c,
+                    rider.wrapping_add(RIDER_DELTA),
+                    delta_for(seed + i * 3) as u16,
+                );
+                put32(
+                    c,
+                    rider.wrapping_add(RIDER_RESET_SLOT),
+                    fakes::FAKE + if (seed + i) % 2 == 0 { 0 } else { 0x10 },
+                );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 
     // --- cFEStateProgressive_dtor (0x245228). -----------------------------------------------
     // Straight line: UIState_dtor with whole incoming self and flags.
 
-    pair_u64!(
-        old_progressive_dtor,
-        new_progressive_dtor,
-        ssx3_ee::s06::f_00245228__generated,
-        a_cfe_state_progressive_dtor
-    );
+    pair_u64!(new_progressive_dtor, a_cfe_state_progressive_dtor);
 
     #[test]
     fn cfe_state_progressive_dtor_boundary() {
-        fakes::boundary(
-            old_progressive_dtor,
-            new_progressive_dtor,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_5228);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_progressive_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_5228);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- GameModule_UpdateSections (0x244a40). ----------------------------------------------
@@ -2055,16 +1914,11 @@ mod tests {
     // focus, cache flush, clear flush); mutations from the view-update and state-change callees
     // to check field reloads; whole noncanonical ready answers.
 
-    pair_u64!(
-        old_update_sections,
-        new_update_sections,
-        ssx3_ee::s06::f_00244a40__generated,
-        a_game_module_update_sections
-    );
+    pair_u64!(new_update_sections, a_game_module_update_sections);
 
     #[test]
     fn game_module_update_sections_boundary() {
-        fakes::boundary(old_update_sections, new_update_sections, 96, &|c, seed| {
+        fakes::boundary(new_update_sections, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0024_4a40);
             fill(c, &mut r, SELF, 0x300 / 4);
             fill(c, &mut r, WORLD, 0x40 / 4);
@@ -2196,91 +2050,84 @@ mod tests {
     // after the UI-state constructor mutation.
 
     pair_u64!(
-        old_on_widget_action,
         new_on_widget_action,
-        ssx3_ee::s06::f_002452d8__generated,
         a_fe_state_progressive_on_widget_action
     );
 
     #[test]
     fn fe_state_progressive_on_widget_action_boundary() {
-        fakes::boundary(
-            old_on_widget_action,
-            new_on_widget_action,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_52d8);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, MSG, 0x60 / 4);
-                fill(c, &mut r, GFX, 0x1100 / 4);
-                fill(c, &mut r, GFX_VT, 0x200 / 4);
-                put32(c, SELF + STATE_ENGINE, ENGINE);
-                put32(c, GAME_GP.wrapping_add(0x2a90), GFX);
-                put32(c, GFX + GRAPHICS_VTABLE_FIELD, GFX_VT);
-                put16(
-                    c,
-                    GFX_VT.wrapping_add(GRAPHICS_FRAME_DELTA),
-                    delta_for(seed) as u16,
-                );
-                put32(
-                    c,
-                    GFX_VT.wrapping_add(GRAPHICS_FRAME_SLOT),
-                    fakes::FAKE + if seed % 2 == 0 { 0 } else { 0x10 },
-                );
-                let k = seed % 8;
-                let v = seed / 8;
-                let (msg, kind) = match k {
-                    0 => (0u64, 5u64),
-                    1 => (0x8000_0000_0000_0000u64, 0u64),
-                    2 => (
-                        high_bits(&mut r, seed) | MSG as u64,
-                        0x0000_0001_0000_0005u64,
-                    ),
-                    _ => (high_bits(&mut r, seed) | MSG as u64, 5u64),
-                };
-                if k >= 3 {
-                    match k {
-                        3 => {
-                            put32(c, MSG + MESSAGE_HASH, 0x8000_0000);
-                            put64(c, CFG + CFG_HASH, 0xffff_ffff_8000_0000u64);
-                        }
-                        4 => {
-                            put32(c, MSG + MESSAGE_HASH, 0x10);
-                            put64(c, CFG + CFG_HASH, 0x8000_0000_0000_0010u64);
-                        }
-                        5 => {
-                            put32(c, MSG + MESSAGE_HASH, 0);
-                            put64(c, CFG + CFG_HASH, 0);
-                        }
-                        _ => {
-                            let h = 0x4000_0000u32 | (v as u32 & 0xffff);
-                            put32(c, MSG + MESSAGE_HASH, h);
-                            let full = 0x8000_0000_0000_0000u64 | h as u64;
-                            put64(
-                                c,
-                                CFG + CFG_HASH,
-                                if k % 2 == 0 { full } else { full | 0x1 },
-                            );
-                        }
+        fakes::boundary(new_on_widget_action, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_52d8);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, MSG, 0x60 / 4);
+            fill(c, &mut r, GFX, 0x1100 / 4);
+            fill(c, &mut r, GFX_VT, 0x200 / 4);
+            put32(c, SELF + STATE_ENGINE, ENGINE);
+            put32(c, GAME_GP.wrapping_add(0x2a90), GFX);
+            put32(c, GFX + GRAPHICS_VTABLE_FIELD, GFX_VT);
+            put16(
+                c,
+                GFX_VT.wrapping_add(GRAPHICS_FRAME_DELTA),
+                delta_for(seed) as u16,
+            );
+            put32(
+                c,
+                GFX_VT.wrapping_add(GRAPHICS_FRAME_SLOT),
+                fakes::FAKE + if seed % 2 == 0 { 0 } else { 0x10 },
+            );
+            let k = seed % 8;
+            let v = seed / 8;
+            let (msg, kind) = match k {
+                0 => (0u64, 5u64),
+                1 => (0x8000_0000_0000_0000u64, 0u64),
+                2 => (
+                    high_bits(&mut r, seed) | MSG as u64,
+                    0x0000_0001_0000_0005u64,
+                ),
+                _ => (high_bits(&mut r, seed) | MSG as u64, 5u64),
+            };
+            if k >= 3 {
+                match k {
+                    3 => {
+                        put32(c, MSG + MESSAGE_HASH, 0x8000_0000);
+                        put64(c, CFG + CFG_HASH, 0xffff_ffff_8000_0000u64);
+                    }
+                    4 => {
+                        put32(c, MSG + MESSAGE_HASH, 0x10);
+                        put64(c, CFG + CFG_HASH, 0x8000_0000_0000_0010u64);
+                    }
+                    5 => {
+                        put32(c, MSG + MESSAGE_HASH, 0);
+                        put64(c, CFG + CFG_HASH, 0);
+                    }
+                    _ => {
+                        let h = 0x4000_0000u32 | (v as u32 & 0xffff);
+                        put32(c, MSG + MESSAGE_HASH, h);
+                        let full = 0x8000_0000_0000_0000u64 | h as u64;
+                        put64(
+                            c,
+                            CFG + CFG_HASH,
+                            if k % 2 == 0 { full } else { full | 0x1 },
+                        );
                     }
                 }
-                let alloc = match v % 4 {
-                    0 => 0u64,
-                    1 => SELF2 as u64,
-                    2 => 0x8000_0000_0000_0000u64 | SELF2 as u64,
-                    _ => full64(&mut r) | SELF2 as u64,
-                };
-                put64(c, CFG + CFG_ALLOC, alloc);
-                if v % 3 == 1 {
-                    put32(c, CFG + CFG_CTOR_MUT_ADDR, SELF + STATE_ENGINE);
-                    put32(c, CFG + CFG_CTOR_MUT_VAL, ENGINE2);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = msg;
-                c.g[A2][0] = kind;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            let alloc = match v % 4 {
+                0 => 0u64,
+                1 => SELF2 as u64,
+                2 => 0x8000_0000_0000_0000u64 | SELF2 as u64,
+                _ => full64(&mut r) | SELF2 as u64,
+            };
+            put64(c, CFG + CFG_ALLOC, alloc);
+            if v % 3 == 1 {
+                put32(c, CFG + CFG_CTOR_MUT_ADDR, SELF + STATE_ENGINE);
+                put32(c, CFG + CFG_CTOR_MUT_VAL, ENGINE2);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = msg;
+            c.g[A2][0] = kind;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- GameModule_UpdatePauseAndUI (0x244b48). --------------------------------------------
@@ -2299,12 +2146,7 @@ mod tests {
     //   active check nonzero vs zero, paused mask 0/1 and mutation flipping the current bit.
     // Whole noncanonical callee answers are used in both true and false branches.
 
-    pair_u64!(
-        old_update_pause_and_ui,
-        new_update_pause_and_ui,
-        ssx3_ee::s06::f_00244b48__generated,
-        a_game_module_update_pause_and_ui
-    );
+    pair_u64!(new_update_pause_and_ui, a_game_module_update_pause_and_ui);
 
     fn set_active(c: &mut Cpu, idx: u32, val: u64) {
         put64(c, CFG + CFG_ACTIVE_ANS + 8 * idx, val);
@@ -2312,222 +2154,217 @@ mod tests {
 
     #[test]
     fn game_module_update_pause_and_ui_boundary() {
-        fakes::boundary(
-            old_update_pause_and_ui,
-            new_update_pause_and_ui,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0024_4b48);
-                fill(c, &mut r, SELF, 0x300 / 4);
-                fill(c, &mut r, REPLAY, 0x80 / 4);
-                fill(c, &mut r, SCRIPT, 0x200 / 4);
-                fill(c, &mut r, PLAYBACK, 0x100 / 4);
-                fill(c, &mut r, UI, 0x100 / 4);
-                fill(c, &mut r, NODE, 0x40 / 4);
-                fill(c, &mut r, UI_VT, 0x200 / 4);
-                fill(c, &mut r, MSG, 0x40 / 4);
-                put32(c, SELF + MODULE_FA4, PAD);
-                put32(c, SELF + MODULE_SCRIPT, SCRIPT);
-                put32(c, SELF + MODULE_PLAYBACK, PLAYBACK);
-                put32(c, SELF + MODULE_UI, UI);
-                put32(c, SELF + MODULE_REPLAY, REPLAY);
-                put8(
-                    c,
-                    SELF + MODULE_NODE_BYTE,
-                    [0u8, 1, 0x80, 0xff][(seed % 4) as usize],
-                );
-                put32(c, UI + UI_NODE, NODE);
-                put32(c, NODE + NODE_VTABLE, UI_VT);
-                put16(
-                    c,
-                    UI_VT.wrapping_add(UI_NODE_ACTION_DELTA),
-                    delta_for(seed) as u16,
-                );
-                put32(
-                    c,
-                    UI_VT.wrapping_add(UI_NODE_ACTION_SLOT),
-                    fakes::FAKE + if seed % 2 == 0 { 0 } else { 0x10 },
-                );
-                put32(c, GAME_GP.wrapping_sub(0x850), PAD);
-                put32(c, GAME_GP.wrapping_add(0xce8), WSCRIPT);
-                put32(c, GAME_GP.wrapping_sub(0x69c), (seed % 4) as u32);
-                put32(c, GAME_GP.wrapping_sub(0x6a0), 0);
-                put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                put32(c, SCRIPT + MENU_QUEUE, 0);
-                put32(c, SCRIPT + MENU_QUEUE + 4, 0);
-                put32(c, PLAYBACK + PLAYBACK_PAUSED, 0);
-                put32(c, MSG + ENTRY_CMD, 0);
-                put32(c, REPLAY, 0);
-                put64(c, CFG + CFG_HASH, full64(&mut r));
-                put64(c, CFG + CFG_MSG, MSG as u64);
-                put64(c, CFG + CFG_AUDIO, whole_any(&mut r, seed));
+        fakes::boundary(new_update_pause_and_ui, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0024_4b48);
+            fill(c, &mut r, SELF, 0x300 / 4);
+            fill(c, &mut r, REPLAY, 0x80 / 4);
+            fill(c, &mut r, SCRIPT, 0x200 / 4);
+            fill(c, &mut r, PLAYBACK, 0x100 / 4);
+            fill(c, &mut r, UI, 0x100 / 4);
+            fill(c, &mut r, NODE, 0x40 / 4);
+            fill(c, &mut r, UI_VT, 0x200 / 4);
+            fill(c, &mut r, MSG, 0x40 / 4);
+            put32(c, SELF + MODULE_FA4, PAD);
+            put32(c, SELF + MODULE_SCRIPT, SCRIPT);
+            put32(c, SELF + MODULE_PLAYBACK, PLAYBACK);
+            put32(c, SELF + MODULE_UI, UI);
+            put32(c, SELF + MODULE_REPLAY, REPLAY);
+            put8(
+                c,
+                SELF + MODULE_NODE_BYTE,
+                [0u8, 1, 0x80, 0xff][(seed % 4) as usize],
+            );
+            put32(c, UI + UI_NODE, NODE);
+            put32(c, NODE + NODE_VTABLE, UI_VT);
+            put16(
+                c,
+                UI_VT.wrapping_add(UI_NODE_ACTION_DELTA),
+                delta_for(seed) as u16,
+            );
+            put32(
+                c,
+                UI_VT.wrapping_add(UI_NODE_ACTION_SLOT),
+                fakes::FAKE + if seed % 2 == 0 { 0 } else { 0x10 },
+            );
+            put32(c, GAME_GP.wrapping_sub(0x850), PAD);
+            put32(c, GAME_GP.wrapping_add(0xce8), WSCRIPT);
+            put32(c, GAME_GP.wrapping_sub(0x69c), (seed % 4) as u32);
+            put32(c, GAME_GP.wrapping_sub(0x6a0), 0);
+            put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+            put32(c, SCRIPT + MENU_QUEUE, 0);
+            put32(c, SCRIPT + MENU_QUEUE + 4, 0);
+            put32(c, PLAYBACK + PLAYBACK_PAUSED, 0);
+            put32(c, MSG + ENTRY_CMD, 0);
+            put32(c, REPLAY, 0);
+            put64(c, CFG + CFG_HASH, full64(&mut r));
+            put64(c, CFG + CFG_MSG, MSG as u64);
+            put64(c, CFG + CFG_AUDIO, whole_any(&mut r, seed));
 
-                let k = seed % 24;
-                let v = seed / 24;
-                match k {
-                    0 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        set_active(c, 1, whole_nonzero(&mut r, v + 1));
-                    }
-                    1 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_FIND_STATE, 0);
-                    }
-                    2 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
-                    }
-                    3 => {
-                        put32(
-                            c,
-                            GAME_GP.wrapping_sub(0x1024),
-                            [0u32, 0x7fff_ffff, 0x8000_0000, 1][(v % 4) as usize],
-                        );
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v + 1));
-                    }
-                    4 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_PAUSE_OPEN, whole_nonzero(&mut r, v));
-                    }
-                    5 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        set_active(c, 2, whole_nonzero(&mut r, v + 2));
-                    }
-                    6 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
-                        put32(c, CFG + CFG_MASK_MUT_ADDR, GAME_GP.wrapping_sub(0x6a0));
-                        put32(c, CFG + CFG_MASK_MUT_VAL, 0);
-                    }
-                    7 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
-                        put32(c, CFG + CFG_MASK_MUT_ADDR, GAME_GP.wrapping_sub(0x6a0));
-                        put32(c, CFG + CFG_MASK_MUT_VAL, 3);
-                    }
-                    8 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 0);
-                    }
-                    9 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
-                        put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
-                        put32(c, MSG + ENTRY_CMD, 8);
-                        put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
-                    }
-                    10 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
-                        put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
-                        put32(c, MSG + ENTRY_CMD, 9);
-                        put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
-                        put64(c, CFG + CFG_FIND_STATE, whole_nonzero(&mut r, v + 1));
-                    }
-                    11 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
-                        put64(c, CFG + CFG_MSG, MSG as u64);
-                        put32(c, MSG + ENTRY_CMD, 9);
-                        put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
-                        put64(c, CFG + CFG_FIND_STATE, 0);
-                    }
-                    12 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
-                        put64(c, CFG + CFG_MSG, MSG as u64);
-                        put32(
-                            c,
-                            MSG + ENTRY_CMD,
-                            [7u32, 0, 10, 0xffff_ffff][(v % 4) as usize],
-                        );
-                    }
-                    13 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
-                        put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
-                        put32(
-                            c,
-                            REPLAY,
-                            [1u32, 9, 0xffff_ffff, 0x8000_0000][(v % 4) as usize],
-                        );
-                    }
-                    14 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
-                        put32(c, REPLAY, [0u32, 10, 0x7fff_ffff][(v % 3) as usize]);
-                        put32(c, PLAYBACK + PLAYBACK_PAUSED, 1);
-                    }
-                    15 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
-                        put32(c, REPLAY, 10);
-                        put32(
-                            c,
-                            PLAYBACK + PLAYBACK_PAUSED,
-                            if v % 2 == 0 { 0 } else { 0xffff_ffff },
-                        );
-                    }
-                    17 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
-                        put64(c, CFG + CFG_MSG, MSG as u64);
-                        put32(c, MSG + ENTRY_CMD, 7);
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0);
-                        put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
-                    }
-                    18 => {
-                        put32(c, SCRIPT + MENU_QUEUE, 0);
-                        put32(c, SCRIPT + MENU_QUEUE + 4, 0);
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 1, whole_nonzero(&mut r, v + 3));
-                    }
-                    16 | 19..=23 => {
-                        put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        set_active(c, 0, whole_nonzero(&mut r, v));
-                        put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
-                        put32(c, REPLAY, 10);
-                        put32(c, PLAYBACK + PLAYBACK_PAUSED, 0);
-                        put64(c, CFG + CFG_CAN_PAUSE, whole_nonzero(&mut r, v + 2));
-                        put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v + k));
-                    }
-                    _ => {
-                        // k == 16 or 19..=23 are covered above; this is unreachable.
-                    }
+            let k = seed % 24;
+            let v = seed / 24;
+            match k {
+                0 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    set_active(c, 1, whole_nonzero(&mut r, v + 1));
                 }
-                if v % 4 == 2 && c.bus.read64(CFG + CFG_MSG) as u32 == MSG {
-                    // The pop answers an entry inside the queue, as the typed ring does.
-                    let entry = SCRIPT + MENU_QUEUE + 8 + 0xc * (r.next_u32() % 16);
-                    for w in 0..3 {
-                        let word = c.bus.read32(MSG + 4 * w);
-                        put32(c, entry + 4 * w, word);
-                    }
-                    let high = c.bus.read64(CFG + CFG_MSG) & !0xffff_ffff;
-                    put64(c, CFG + CFG_MSG, high | entry as u64);
+                1 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_FIND_STATE, 0);
                 }
-                if v % 2 == 0 {
-                    adopt_stale::<MissionMenuQueue>(c, SCRIPT + MENU_QUEUE);
+                2 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
                 }
-                if seed % 2 == 0 {
-                    ssx3_game_base::replay::adopt_replay(c, REPLAY);
+                3 => {
+                    put32(
+                        c,
+                        GAME_GP.wrapping_sub(0x1024),
+                        [0u32, 0x7fff_ffff, 0x8000_0000, 1][(v % 4) as usize],
+                    );
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v + 1));
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                4 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_PAUSE_OPEN, whole_nonzero(&mut r, v));
+                }
+                5 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    set_active(c, 2, whole_nonzero(&mut r, v + 2));
+                }
+                6 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
+                    put32(c, CFG + CFG_MASK_MUT_ADDR, GAME_GP.wrapping_sub(0x6a0));
+                    put32(c, CFG + CFG_MASK_MUT_VAL, 0);
+                }
+                7 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
+                    put32(c, CFG + CFG_MASK_MUT_ADDR, GAME_GP.wrapping_sub(0x6a0));
+                    put32(c, CFG + CFG_MASK_MUT_VAL, 3);
+                }
+                8 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 0);
+                }
+                9 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 1);
+                    put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
+                    put32(c, MSG + ENTRY_CMD, 8);
+                    put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
+                }
+                10 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 1);
+                    put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
+                    put32(c, MSG + ENTRY_CMD, 9);
+                    put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
+                    put64(c, CFG + CFG_FIND_STATE, whole_nonzero(&mut r, v + 1));
+                }
+                11 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 1);
+                    put64(c, CFG + CFG_MSG, MSG as u64);
+                    put32(c, MSG + ENTRY_CMD, 9);
+                    put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
+                    put64(c, CFG + CFG_FIND_STATE, 0);
+                }
+                12 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 1);
+                    put64(c, CFG + CFG_MSG, MSG as u64);
+                    put32(
+                        c,
+                        MSG + ENTRY_CMD,
+                        [7u32, 0, 10, 0xffff_ffff][(v % 4) as usize],
+                    );
+                }
+                13 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
+                    put32(c, GAME_GP.wrapping_sub(0x6a0), 1);
+                    put32(
+                        c,
+                        REPLAY,
+                        [1u32, 9, 0xffff_ffff, 0x8000_0000][(v % 4) as usize],
+                    );
+                }
+                14 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
+                    put32(c, REPLAY, [0u32, 10, 0x7fff_ffff][(v % 3) as usize]);
+                    put32(c, PLAYBACK + PLAYBACK_PAUSED, 1);
+                }
+                15 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
+                    put32(c, REPLAY, 10);
+                    put32(
+                        c,
+                        PLAYBACK + PLAYBACK_PAUSED,
+                        if v % 2 == 0 { 0 } else { 0xffff_ffff },
+                    );
+                }
+                17 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 1);
+                    put64(c, CFG + CFG_MSG, MSG as u64);
+                    put32(c, MSG + ENTRY_CMD, 7);
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0);
+                    put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
+                }
+                18 => {
+                    put32(c, SCRIPT + MENU_QUEUE, 0);
+                    put32(c, SCRIPT + MENU_QUEUE + 4, 0);
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 1, whole_nonzero(&mut r, v + 3));
+                }
+                16 | 19..=23 => {
+                    put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
+                    set_active(c, 0, whole_nonzero(&mut r, v));
+                    put64(c, CFG + CFG_PAUSE_REQ, whole_nonzero(&mut r, v + 1));
+                    put32(c, REPLAY, 10);
+                    put32(c, PLAYBACK + PLAYBACK_PAUSED, 0);
+                    put64(c, CFG + CFG_CAN_PAUSE, whole_nonzero(&mut r, v + 2));
+                    put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v + k));
+                }
+                _ => {
+                    // k == 16 or 19..=23 are covered above; this is unreachable.
+                }
+            }
+            if v % 4 == 2 && c.bus.read64(CFG + CFG_MSG) as u32 == MSG {
+                // The pop answers an entry inside the queue, as the typed ring does.
+                let entry = SCRIPT + MENU_QUEUE + 8 + 0xc * (r.next_u32() % 16);
+                for w in 0..3 {
+                    let word = c.bus.read32(MSG + 4 * w);
+                    put32(c, entry + 4 * w, word);
+                }
+                let high = c.bus.read64(CFG + CFG_MSG) & !0xffff_ffff;
+                put64(c, CFG + CFG_MSG, high | entry as u64);
+            }
+            if v % 2 == 0 {
+                adopt_stale::<MissionMenuQueue>(c, SCRIPT + MENU_QUEUE);
+            }
+            if seed % 2 == 0 {
+                ssx3_game_base::replay::adopt_replay(c, REPLAY);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

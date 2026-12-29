@@ -241,11 +241,7 @@ mod tests {
     /// the script, returns or unwinds. With its gate off the real body runs.
     fn fake_table_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_table_entry),
-                ssx3_ee::s13::f_003adc50__generated,
-            );
+            return fall_back(c, prev_cell(fake_table_entry));
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -369,10 +365,8 @@ mod tests {
     /// lookups of any class in any row (the slot word's sign shows in the whole `v0`).
     #[test]
     fn wscript_cache_get_object_slot_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003ad120__generated);
         store_v0!(t, a_wscript_cache_get_object_slot);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -406,9 +400,8 @@ mod tests {
             0x7fff_ffff,
             0x0000_0201,
         ];
-        store_v0!(o, ssx3_ee::s13::f_003a6d18__generated);
         store_v0!(t, a_world_get_section_script_func);
-        fakes::boundary(o, t, SEEDS, &|c, seed| {
+        fakes::boundary(t, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x5e0a_0000 ^ 0x003a_6d18, 0);
             c.pc = 0x003a_6d18;
             arm(c);
@@ -467,9 +460,8 @@ mod tests {
     /// `a0` and `a1` (the old body's `a2` and `a3` against `gcall`'s zeros) would show.
     #[test]
     fn world_get_section_script_func_real_callee_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003a6d18__generated);
         store_v0!(t, a_world_get_section_script_func);
-        fakes::boundary(o, t, SEEDS, &|c, seed| {
+        fakes::boundary(t, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x5e0a_0001 ^ 0x003a_6d18, 0);
             c.pc = 0x003a_6d18;
             c.bus.write64(RESULT, 0);

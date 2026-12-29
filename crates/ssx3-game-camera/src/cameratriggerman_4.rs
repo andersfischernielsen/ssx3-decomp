@@ -701,7 +701,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -767,14 +767,8 @@ mod tests {
         fake_reset_switches s01 OVERRIDE_0015DC18 f_0015dc18__generated |c| answer(c, 0);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -788,11 +782,6 @@ mod tests {
     }
 
     // --- CameraBoundObj_GetWorldPoint ----------------------------------------------------------
-
-    fn old_world_point(c: &mut Cpu) {
-        ssx3_ee::s02::f_00170d20__generated(c);
-        store_v0(c);
-    }
 
     fn typed_world_point(c: &mut Cpu) {
         a_camera_bound_obj_get_world_point(c);
@@ -835,20 +824,12 @@ mod tests {
     /// returns).
     #[test]
     fn camera_bound_obj_get_world_point_boundary() {
-        run(
-            old_world_point,
-            typed_world_point,
-            ENTRY_WORLD_POINT,
-            &|c, r, seed| world_point_fixture(c, r, seed),
-        );
+        run(typed_world_point, ENTRY_WORLD_POINT, &|c, r, seed| {
+            world_point_fixture(c, r, seed)
+        });
     }
 
     // --- CameraTriggerMan_EmptyHook ------------------------------------------------------------
-
-    fn old_empty_hook(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016ca10__generated(c);
-        store_v0(c);
-    }
 
     fn typed_empty_hook(c: &mut Cpu) {
         a_camera_trigger_man_empty_hook(c);
@@ -865,20 +846,12 @@ mod tests {
     /// none. Unreached: none.
     #[test]
     fn camera_trigger_man_empty_hook_boundary() {
-        run(
-            old_empty_hook,
-            typed_empty_hook,
-            ENTRY_EMPTY_HOOK,
-            &|c, r, seed| empty_hook_fixture(c, r, seed),
-        );
+        run(typed_empty_hook, ENTRY_EMPTY_HOOK, &|c, r, seed| {
+            empty_hook_fixture(c, r, seed)
+        });
     }
 
     // --- CameraTriggerMan_Reload ---------------------------------------------------------------
-
-    fn old_reload(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016ce30__generated(c);
-        store_v0(c);
-    }
 
     fn typed_reload(c: &mut Cpu) {
         a_camera_trigger_man_reload(c);
@@ -912,17 +885,12 @@ mod tests {
     /// fakes. Unreached: unwinds out of the three calls (the fakes always return).
     #[test]
     fn camera_trigger_man_reload_boundary() {
-        run(old_reload, typed_reload, ENTRY_RELOAD, &|c, r, seed| {
+        run(typed_reload, ENTRY_RELOAD, &|c, r, seed| {
             reload_fixture(c, r, seed)
         });
     }
 
     // --- CameraTriggerMan_ReloadIf_Global ------------------------------------------------------
-
-    fn old_reload_if_global(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016cec8__generated(c);
-        store_v0(c);
-    }
 
     fn typed_reload_if_global(c: &mut Cpu) {
         a_camera_trigger_man_reload_if_global(c);
@@ -958,7 +926,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_reload_if_global_boundary() {
         run(
-            old_reload_if_global,
             typed_reload_if_global,
             ENTRY_RELOAD_IF_GLOBAL,
             &|c, r, seed| reload_if_global_fixture(c, r, seed),
@@ -966,11 +933,6 @@ mod tests {
     }
 
     // --- CameraTriggerMan_ReloadIf -------------------------------------------------------------
-
-    fn old_reload_if(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016cef0__generated(c);
-        store_v0(c);
-    }
 
     fn typed_reload_if(c: &mut Cpu) {
         a_camera_trigger_man_reload_if(c);
@@ -1002,20 +964,12 @@ mod tests {
     /// unwind out of `Reload` (the fake always returns).
     #[test]
     fn camera_trigger_man_reload_if_boundary() {
-        run(
-            old_reload_if,
-            typed_reload_if,
-            ENTRY_RELOAD_IF,
-            &|c, r, seed| reload_if_fixture(c, r, seed),
-        );
+        run(typed_reload_if, ENTRY_RELOAD_IF, &|c, r, seed| {
+            reload_if_fixture(c, r, seed)
+        });
     }
 
     // --- CameraTriggerMan_UpdateTriggersMask2 --------------------------------------------------
-
-    fn old_mask2(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016d1b8__generated(c);
-        store_v0(c);
-    }
 
     fn typed_mask2(c: &mut Cpu) {
         a_camera_trigger_man_update_triggers_mask2(c);
@@ -1035,17 +989,12 @@ mod tests {
     /// returns).
     #[test]
     fn camera_trigger_man_update_triggers_mask2_boundary() {
-        run(old_mask2, typed_mask2, ENTRY_MASK2, &|c, r, seed| {
+        run(typed_mask2, ENTRY_MASK2, &|c, r, seed| {
             mask2_fixture(c, r, seed)
         });
     }
 
     // --- CameraTriggerStack_Clear --------------------------------------------------------------
-
-    fn old_stack_clear(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016d200__generated(c);
-        store_v0(c);
-    }
 
     fn typed_stack_clear(c: &mut Cpu) {
         a_camera_trigger_stack_clear(c);
@@ -1068,12 +1017,9 @@ mod tests {
     /// none. Unreached: none.
     #[test]
     fn camera_trigger_stack_clear_boundary() {
-        run(
-            old_stack_clear,
-            typed_stack_clear,
-            ENTRY_STACK_CLEAR,
-            &|c, r, seed| stack_clear_fixture(c, r, seed),
-        );
+        run(typed_stack_clear, ENTRY_STACK_CLEAR, &|c, r, seed| {
+            stack_clear_fixture(c, r, seed)
+        });
     }
     // --- CameraTriggerMan_UpdateTriggers -------------------------------------------------------
 
@@ -1103,12 +1049,6 @@ mod tests {
         if remove {
             c.bus.write64(at + 0x18, c.g[T0][0]);
         }
-    }
-
-    /// A void function: `v0` is not compared (the old body leaves its last callee's answer, the
-    /// typed side leaves what it had), so neither wrapper stores it.
-    fn old_update_triggers(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016cf48__generated(c);
     }
 
     fn typed_update_triggers(c: &mut Cpu) {
@@ -1215,7 +1155,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_update_triggers_boundary() {
         fakes::boundary_mapped(
-            old_update_triggers,
             typed_update_triggers,
             192,
             &|c, seed| {
@@ -1226,10 +1165,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_remove_all(c: &mut Cpu) {
-        ssx3_ee::s02::f_0016cbe0__generated(c);
     }
 
     fn typed_remove_all(c: &mut Cpu) {
@@ -1248,7 +1183,6 @@ mod tests {
     #[test]
     fn camera_trigger_man_remove_all_triggers_boundary() {
         fakes::boundary_mapped(
-            old_remove_all,
             typed_remove_all,
             192,
             &|c, seed| {

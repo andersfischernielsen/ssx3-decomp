@@ -674,7 +674,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use crate::view_colours::wp_fixture::{entry_of, getter_boundary};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_game_base::vbase::adopt_vbase;
@@ -760,7 +759,7 @@ mod tests {
         ($fake:ident, $addr:literal, $shard:ident, $slot:ident, $gen:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -881,11 +880,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $a:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $a:ident) => {
             fn $new(c: &mut Cpu) {
                 $a(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1004,19 +999,13 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | AI_SELF as u64;
     }
 
-    pair_u64!(
-        old_update,
-        new_update,
-        ssx3_ee::s09::f_002f04b0__generated,
-        a_ps2_ai_visual_effects_man_update
-    );
+    pair_u64!(new_update, a_ps2_ai_visual_effects_man_update);
 
     /// One path: load the implementation pointer, call its v-table slot 0x10 and return the
     /// callee's whole answer. The call's unwind path is not reached by boundary.
     #[test]
     fn ps2_ai_visual_effects_man_update_boundary() {
         fakes::boundary_mapped(
-            old_update,
             new_update,
             64,
             &|c, seed| {
@@ -1028,19 +1017,13 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_render,
-        new_render,
-        ssx3_ee::s09::f_002f04e0__generated,
-        a_ps2_ai_visual_effects_man_render
-    );
+    pair_u64!(new_render, a_ps2_ai_visual_effects_man_render);
 
     /// One path: load the implementation pointer, call its v-table slot 0x18 and return the
     /// callee's whole answer. The call's unwind path is not reached by boundary.
     #[test]
     fn ps2_ai_visual_effects_man_render_boundary() {
         fakes::boundary_mapped(
-            old_render,
             new_render,
             64,
             &|c, seed| {
@@ -1074,12 +1057,7 @@ mod tests {
         };
     }
 
-    pair_u64!(
-        old_air_ctor,
-        new_air_ctor,
-        ssx3_ee::s09::f_002ef3b0__generated,
-        a_c_air_streamer_fx_ctor
-    );
+    pair_u64!(new_air_ctor, a_c_air_streamer_fx_ctor);
 
     /// Both `a1` modes: nonzero runs `Rider_ctor` on `self + 0x20`, stores that pointer at
     /// `self + 0` and skips the table copies; zero copies and patches both static tables into
@@ -1090,7 +1068,6 @@ mod tests {
     #[test]
     fn c_air_streamer_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_air_ctor,
             new_air_ctor,
             48,
             &|c, seed| {
@@ -1120,12 +1097,7 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | VEF_SELF as u64;
     }
 
-    pair_u64!(
-        old_vef,
-        new_vef,
-        ssx3_ee::s09::f_002eff98__generated,
-        a_visual_effects_man_ctor
-    );
+    pair_u64!(new_vef, a_visual_effects_man_ctor);
 
     /// Leaf straight line (no calls, no branches at the entry): the 17 cleared fields, v-table,
     /// the three `gp` stores and the four texture ids plus 30 cleared words of the render-state
@@ -1133,7 +1105,6 @@ mod tests {
     #[test]
     fn visual_effects_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_vef,
             new_vef,
             64,
             &|c, seed| vef_setup(c, seed),
@@ -1206,12 +1177,7 @@ mod tests {
         c.g[A1][0] = flags;
     }
 
-    pair_u64!(
-        old_air_dtor,
-        new_air_dtor,
-        ssx3_ee::s09::f_002ef530__generated,
-        a_c_air_streamer_fx_dtor
-    );
+    pair_u64!(new_air_dtor, a_c_air_streamer_fx_dtor);
 
     /// Branches: flags zero copies/patches the two tables and points `+0x6e8`/`+0x6c0` at the
     /// frame (with the buffer pointer null and nonzero); flags nonzero skips the copies (low
@@ -1220,7 +1186,7 @@ mod tests {
     /// unwind paths and the copy-loop event back edges are not reached by boundary.
     #[test]
     fn c_air_streamer_fx_dtor_boundary() {
-        fakes::boundary(old_air_dtor, new_air_dtor, 96, &|c, seed| {
+        fakes::boundary(new_air_dtor, 96, &|c, seed| {
             c.pc = 0x002e_f530;
             air_dtor_setup(c, seed)
         });
@@ -1240,12 +1206,7 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | PS2_SELF as u64;
     }
 
-    pair_u64!(
-        old_ps2_ctor,
-        new_ps2_ctor,
-        ssx3_ee::s09::f_002f0548__generated,
-        a_ps2_visual_effects_man_ctor
-    );
+    pair_u64!(new_ps2_ctor, a_ps2_visual_effects_man_ctor);
 
     /// One straight-line path: base `VisualEffectsMan_ctor`, PS2 v-table at `+0x44`, 17
     /// allocations with 16 v-table stores/field stores, `DetailSystem_ctor` into `+0x18` and
@@ -1254,7 +1215,6 @@ mod tests {
     #[test]
     fn ps2_visual_effects_man_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ps2_ctor,
             new_ps2_ctor,
             32,
             &|c, seed| {

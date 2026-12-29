@@ -651,7 +651,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `bedbreward_2`).
@@ -673,7 +672,7 @@ mod tests {
         ($name:ident, $generated:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -756,46 +755,41 @@ mod tests {
     #[test]
     fn be_static_init_destroy_boundary() {
         const ENTRY: u32 = 0x0015_b028;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015b028__generated,
-            a_be_static_init_destroy,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                for &op in INIT_OPS {
-                    if let InitOp::Pool(_, off) = op {
-                        let at = GAME_GP.wrapping_add(off as u32);
-                        c.bus.write32(at, r.next_u32());
-                    }
+        fakes::boundary(a_be_static_init_destroy, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            for &op in INIT_OPS {
+                if let InitOp::Pool(_, off) = op {
+                    let at = GAME_GP.wrapping_add(off as u32);
+                    c.bus.write32(at, r.next_u32());
                 }
-                fill_words(c, &mut r, INIT_TABLES_BASE, INIT_TABLES_LEN);
-                fill_words(c, &mut r, GAME_GP.wrapping_add(0x1bc0), 0x90);
-                fill_words(c, &mut r, EXTRA_BLOCK.wrapping_add(0x284), 0x84c);
-                let (init, priority) = match seed % 4 {
-                    3 => (
-                        full64(&mut r) | 1,
-                        if seed % 8 == 7 {
-                            0xdead_beef_0000_ffff
-                        } else {
-                            0xfffe
-                        },
-                    ),
-                    2 => (0, 0xffff),
-                    _ => (
-                        if seed % 8 == 1 {
-                            1u64 << 32
-                        } else {
-                            1 + (r.next_u32() as u64 & 0xff)
-                        },
-                        0xffff,
-                    ),
-                };
-                c.g[A0][0] = init;
-                c.g[A1][0] = priority;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            fill_words(c, &mut r, INIT_TABLES_BASE, INIT_TABLES_LEN);
+            fill_words(c, &mut r, GAME_GP.wrapping_add(0x1bc0), 0x90);
+            fill_words(c, &mut r, EXTRA_BLOCK.wrapping_add(0x284), 0x84c);
+            let (init, priority) = match seed % 4 {
+                3 => (
+                    full64(&mut r) | 1,
+                    if seed % 8 == 7 {
+                        0xdead_beef_0000_ffff
+                    } else {
+                        0xfffe
+                    },
+                ),
+                2 => (0, 0xffff),
+                _ => (
+                    if seed % 8 == 1 {
+                        1u64 << 32
+                    } else {
+                        1 + (r.next_u32() as u64 & 0xff)
+                    },
+                    0xffff,
+                ),
+            };
+            c.g[A0][0] = init;
+            c.g[A1][0] = priority;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Global-string wrappers. ----------------------------------------------------------------
@@ -805,24 +799,13 @@ mod tests {
     #[test]
     fn be_assign_global_string_1bc8_boundary() {
         const ENTRY: u32 = 0x0015_bc10;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015bc10__generated,
-            a_be_assign_global_string_1bc8,
-            40,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_full64(&mut r, seed);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
-    }
-
-    fn old_copy_global_string(c: &mut Cpu) {
-        ssx3_ee::s01::f_0015bc30__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
+        fakes::boundary(a_be_assign_global_string_1bc8, 40, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_full64(&mut r, seed);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     fn new_copy_global_string(c: &mut Cpu) {
@@ -836,18 +819,13 @@ mod tests {
     #[test]
     fn be_copy_global_string_1bc8_boundary() {
         const ENTRY: u32 = 0x0015_bc30;
-        fakes::boundary(
-            old_copy_global_string,
-            new_copy_global_string,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_full64(&mut r, seed);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_copy_global_string, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_full64(&mut r, seed);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // The index lane is used low-32 (`idx << 6`, wrapping), the name lane is forwarded whole
@@ -855,29 +833,24 @@ mod tests {
     #[test]
     fn be_set_name_entry_535617_boundary() {
         const ENTRY: u32 = 0x0015_c188;
-        fakes::boundary(
-            ssx3_ee::s01::f_0015c188__generated,
-            a_be_set_name_entry_535617,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0xdead_beef_0000_0000u64 | ((r.next_u32() as u64) & 0x3f),
-                    1 => full64(&mut r),
-                    _ => (r.next_u32() as u64) & 0x7f,
-                };
-                c.g[A2][0] = high_full64(&mut r, seed);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(a_be_set_name_entry_535617, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = match seed % 4 {
+                0 => 0xdead_beef_0000_0000u64 | ((r.next_u32() as u64) & 0x3f),
+                1 => full64(&mut r),
+                _ => (r.next_u32() as u64) & 0x7f,
+            };
+            c.g[A2][0] = high_full64(&mut r, seed);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     macro_rules! string_wrapper_test {
         ($name:ident, $old:expr, $new:expr, $entry:expr) => {
             #[test]
             fn $name() {
-                fakes::boundary($old, $new, 32, &|c, seed| {
+                fakes::boundary($new, 32, &|c, seed| {
                     let mut r = prepare(c, seed, $entry);
                     c.g[A0][0] = full64(&mut r);
                     c.g[A1][0] = high_full64(&mut r, seed);

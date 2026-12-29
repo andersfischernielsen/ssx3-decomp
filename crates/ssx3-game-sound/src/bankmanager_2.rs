@@ -847,7 +847,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $expr:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u32 = { $expr };
                 ret_v($c, v);
@@ -1148,15 +1148,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1201,7 +1194,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_char_select_music_boundary() {
         run(
-            ssx3_ee::s07::f_0028fc58__generated,
             a_ssx_audio_system_play_char_select_music,
             0x0028_fc58,
             64,
@@ -1223,9 +1215,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_group5_boundary() {
-        wrapped_v0!(old_group5, ssx3_ee::s08::f_002a3f90__generated);
         wrapped_v0!(new_group5, a_ssx_audio_system_is_track_group5);
-        run(old_group5, new_group5, 0x002a_3f90, 64, &|c, r, seed| {
+        run(new_group5, 0x002a_3f90, 64, &|c, r, seed| {
             c.pc = 0x002a_3f90;
             let id = match seed % 6 {
                 0 => 0x11,
@@ -1243,9 +1234,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_group4_boundary() {
-        wrapped_v0!(old_group4, ssx3_ee::s08::f_002a3fe8__generated);
         wrapped_v0!(new_group4, a_ssx_audio_system_is_track_group4);
-        run(old_group4, new_group4, 0x002a_3fe8, 64, &|c, r, seed| {
+        run(new_group4, 0x002a_3fe8, 64, &|c, r, seed| {
             c.pc = 0x002a_3fe8;
             let id = match seed % 6 {
                 0 => 0xe,
@@ -1267,10 +1257,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_id_group0_boundary() {
-        wrapped_v0!(old_group0, ssx3_ee::s08::f_002a40e0__generated);
         wrapped_v0!(new_group0, a_ssx_audio_system_is_track_id_group0);
         fakes::boundary_mapped(
-            old_group0,
             new_group0,
             64,
             &|c, seed| {
@@ -1296,10 +1284,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_id_group4_boundary() {
-        wrapped_v0!(old_group4_id, ssx3_ee::s08::f_002a4030__generated);
         wrapped_v0!(new_group4_id, a_ssx_audio_system_is_track_id_group4);
         fakes::boundary_mapped(
-            old_group4_id,
             new_group4_id,
             64,
             &|c, seed| {
@@ -1331,10 +1317,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_id_group1_boundary() {
-        wrapped_v0!(old_group1, ssx3_ee::s08::f_002a4158__generated);
         wrapped_v0!(new_group1, a_ssx_audio_system_is_track_id_group1);
         fakes::boundary_mapped(
-            old_group1,
             new_group1,
             64,
             &|c, seed| {
@@ -1366,10 +1350,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_id_group2_boundary() {
-        wrapped_v0!(old_group2, ssx3_ee::s08::f_002a41c8__generated);
         wrapped_v0!(new_group2, a_ssx_audio_system_is_track_id_group2);
         fakes::boundary_mapped(
-            old_group2,
             new_group2,
             64,
             &|c, seed| {
@@ -1401,10 +1383,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_track_id_group3_boundary() {
-        wrapped_v0!(old_group3, ssx3_ee::s08::f_002a4238__generated);
         wrapped_v0!(new_group3, a_ssx_audio_system_is_track_id_group3);
         fakes::boundary_mapped(
-            old_group3,
             new_group3,
             64,
             &|c, seed| {
@@ -1439,9 +1419,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_race_type6_to11_boundary() {
-        wrapped_v0!(old_race, ssx3_ee::s08::f_002a42c8__generated);
         wrapped_v0!(new_race, a_ssx_audio_system_is_race_type6_to11);
-        run(old_race, new_race, 0x002a_42c8, 64, &|c, _r, seed| {
+        run(new_race, 0x002a_42c8, 64, &|c, _r, seed| {
             c.pc = 0x002a_42c8;
             let v = [0u8, 5, 6, 7, 11, 12, 13, 0x7f, 0x80, 0xff];
             c.bus.write8(0x0053_5c12, v[(seed as usize) % v.len()]);
@@ -1454,7 +1433,6 @@ mod tests {
     #[test]
     fn music_player_clear_loops_active_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b4708__generated,
             a_music_player_clear_loops_active,
             64,
             &|c, seed| {
@@ -1508,7 +1486,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_peak_music_boundary() {
         run(
-            ssx3_ee::s07::f_0028e100__generated,
             a_ssx_audio_system_update_peak_music,
             0x0028_e100,
             416,
@@ -1726,21 +1703,18 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_music_intensity_boundary() {
         run(
-            ssx3_ee::s07::f_0028c8c8__generated,
             a_ssx_audio_system_update_music_intensity,
             0x0028_c8c8,
             84,
             &|c, r, seed| intensity_group1(c, r, seed),
         );
         run(
-            ssx3_ee::s07::f_0028c8c8__generated,
             a_ssx_audio_system_update_music_intensity,
             0x0028_c8c8,
             20,
             &|c, r, seed| intensity_group2(c, r, seed),
         );
         run(
-            ssx3_ee::s07::f_0028c8c8__generated,
             a_ssx_audio_system_update_music_intensity,
             0x0028_c8c8,
             64,

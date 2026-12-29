@@ -839,7 +839,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_13`).
@@ -910,7 +909,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(c, prev_cell(fake_bool), ssx3_ee::s01::f_001406c0__generated);
+        fall_back(c, prev_cell(fake_bool));
     }
 
     fn fake_ai_index(c: &mut Cpu) {
@@ -922,11 +921,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_ai_index),
-            ssx3_ee::s01::f_001406c8__generated,
-        );
+        fall_back(c, prev_cell(fake_ai_index));
     }
 
     fn fake_position(c: &mut Cpu) {
@@ -935,11 +930,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_position),
-            ssx3_ee::s01::f_001406d0__generated,
-        );
+        fall_back(c, prev_cell(fake_position));
     }
 
     fn fake_root_transform(c: &mut Cpu) {
@@ -948,11 +939,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_root_transform),
-            ssx3_ee::s01::f_001406e0__generated,
-        );
+        fall_back(c, prev_cell(fake_root_transform));
     }
 
     fn fake_camera_shake(c: &mut Cpu) {
@@ -961,11 +948,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_camera_shake),
-            ssx3_ee::s01::f_0015e360__generated,
-        );
+        fall_back(c, prev_cell(fake_camera_shake));
     }
 
     fn fake_do_flash(c: &mut Cpu) {
@@ -974,11 +957,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_do_flash),
-            ssx3_ee::s12::f_00390ec8__generated,
-        );
+        fall_back(c, prev_cell(fake_do_flash));
     }
 
     fn fake_add_node(c: &mut Cpu) {
@@ -998,11 +977,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_add_node),
-            ssx3_ee::s09::f_002d92d0__generated,
-        );
+        fall_back(c, prev_cell(fake_add_node));
     }
 
     fn fake_trigger(c: &mut Cpu) {
@@ -1011,11 +986,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_trigger),
-            ssx3_ee::s09::f_002d97a8__generated,
-        );
+        fall_back(c, prev_cell(fake_trigger));
     }
 
     fn fake_add_spline(c: &mut Cpu) {
@@ -1024,11 +995,7 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fall_back(
-            c,
-            prev_cell(fake_add_spline),
-            ssx3_ee::s11::f_00355a78__generated,
-        );
+        fall_back(c, prev_cell(fake_add_spline));
     }
 
     fn put_gate(c: &mut Cpu) -> bool {
@@ -1183,14 +1150,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1215,16 +1175,11 @@ mod tests {
     // read the words after `PlayerCamera`). Not reached: the out-of-record argument fatal path
     // (not fed). The old body's rider-walk event back-edges are dropped on purpose.
 
-    pair!(
-        old_camera_shake,
-        new_camera_shake,
-        ssx3_ee::s10::f_003050f0__generated,
-        a_wscript_fn_camera_shake
-    );
+    pair!(new_camera_shake, a_wscript_fn_camera_shake);
 
     #[test]
     fn wscript_fn_camera_shake_boundary() {
-        fakes::boundary(old_camera_shake, new_camera_shake, 320, &|c, seed| {
+        fakes::boundary(new_camera_shake, 320, &|c, seed| {
             let mut r = prepare(c, seed, 0x3050_f0, 0x0030_50f0);
             seed_chain(c, seed);
             seed_cache(c, seed);
@@ -1351,16 +1306,11 @@ mod tests {
     // with aligned/unaligned out and whole-64 returned out. Not reached: event back-edge (60 Hz
     // fixtures) and the out-of-record argument fatal path (not fed).
 
-    pair!(
-        old_screen_flash,
-        new_screen_flash,
-        ssx3_ee::s10::f_00305660__generated,
-        a_wscript_screen_flash
-    );
+    pair!(new_screen_flash, a_wscript_screen_flash);
 
     #[test]
     fn wscript_screen_flash_boundary() {
-        fakes::boundary(old_screen_flash, new_screen_flash, 160, &|c, seed| {
+        fakes::boundary(new_screen_flash, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x3056_60, 0x0030_5660);
             seed_chain(c, seed);
             seed_riders(c, seed, true);
@@ -1442,16 +1392,11 @@ mod tests {
     // sign-extended low word of a0. Not reached: event back-edge (60 Hz fixtures) and the
     // out-of-record argument fatal path (not fed).
 
-    pair!(
-        old_avalanche,
-        new_avalanche,
-        ssx3_ee::s10::f_003059a0__generated,
-        a_world_obj_factory_avalanche
-    );
+    pair!(new_avalanche, a_world_obj_factory_avalanche);
 
     #[test]
     fn world_obj_factory_avalanche_boundary() {
-        fakes::boundary(old_avalanche, new_avalanche, 160, &|c, seed| {
+        fakes::boundary(new_avalanche, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x3059_a0, 0x0030_59a0);
             seed_chain(c, seed);
             seed_cache(c, seed);
@@ -1534,16 +1479,11 @@ mod tests {
     // skipping it; nil copy with high-junk out returning the whole 64-bit out. Not reached:
     // event back-edge (60 Hz fixtures) and the out-of-record argument fatal path (not fed).
 
-    pair!(
-        old_start_avalanche,
-        new_start_avalanche,
-        ssx3_ee::s10::f_00305c88__generated,
-        a_wscript_start_avalanche
-    );
+    pair!(new_start_avalanche, a_wscript_start_avalanche);
 
     #[test]
     fn wscript_start_avalanche_boundary() {
-        fakes::boundary(old_start_avalanche, new_start_avalanche, 160, &|c, seed| {
+        fakes::boundary(new_start_avalanche, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x305c_88, 0x0030_5c88);
             seed_chain(c, seed);
             put32(c, GAME_GP.wrapping_add(START_INIT_FLAG), seed % 2);
@@ -1614,16 +1554,11 @@ mod tests {
     // high-junk out returning the whole 64-bit out. Not reached: event back-edge (60 Hz fixtures)
     // and the out-of-record argument fatal path (not fed).
 
-    pair!(
-        old_add_ava_spline,
-        new_add_ava_spline,
-        ssx3_ee::s10::f_00305d90__generated,
-        a_wscript_add_ava_spline_modifier
-    );
+    pair!(new_add_ava_spline, a_wscript_add_ava_spline_modifier);
 
     #[test]
     fn wscript_add_ava_spline_modifier_boundary() {
-        fakes::boundary(old_add_ava_spline, new_add_ava_spline, 160, &|c, seed| {
+        fakes::boundary(new_add_ava_spline, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x305d_90, 0x0030_5d90);
             seed_chain(c, seed);
             // Deterministic tag sections: 0 present (tag at 0 and 3), 1 missing,

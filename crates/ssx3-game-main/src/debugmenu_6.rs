@@ -530,7 +530,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu_6`).
@@ -557,7 +556,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -630,11 +629,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -649,30 +644,20 @@ mod tests {
     // 31 insert calls with index -1. The whole incoming self (high half zero, dead_beef, all ones
     // and random) is forwarded to the page ctor/insert calls and returned whole.
 
-    pair!(
-        old_light_glow_menu_ctor,
-        new_light_glow_menu_ctor,
-        ssx3_ee::s06::f_00249148__generated,
-        a_light_glow_menu_ctor
-    );
+    pair!(new_light_glow_menu_ctor, a_light_glow_menu_ctor);
 
     #[test]
     fn light_glow_menu_ctor_boundary() {
-        fakes::boundary(
-            old_light_glow_menu_ctor,
-            new_light_glow_menu_ctor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                fill(c, &mut r, SELF, 0x800 / 4);
-                let high = match seed % 4 {
-                    0 => 0,
-                    1 => 0xdead_beef_0000_0000,
-                    2 => 0xffff_ffff_0000_0000,
-                    _ => (r.next_u32() as u64) << 32,
-                };
-                c.g[A0][0] = (SELF as u64) | high;
-            },
-        );
+        fakes::boundary(new_light_glow_menu_ctor, 64, &|c, seed| {
+            let mut r = prepare(c, seed);
+            fill(c, &mut r, SELF, 0x800 / 4);
+            let high = match seed % 4 {
+                0 => 0,
+                1 => 0xdead_beef_0000_0000,
+                2 => 0xffff_ffff_0000_0000,
+                _ => (r.next_u32() as u64) << 32,
+            };
+            c.g[A0][0] = (SELF as u64) | high;
+        });
     }
 }

@@ -571,7 +571,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -613,15 +613,8 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -634,14 +627,8 @@ mod tests {
     }
 
     // The leaves call nothing: no fakes, only the scrambled machine.
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -697,15 +684,10 @@ mod tests {
         };
     }
 
-    wrapped!(old_nash, ssx3_ee::s11::f_003378c0__generated, rec_f0);
     wrapped!(new_nash, a_nash_find_closest_object_contact, rec_f0);
-    wrapped!(old_reset, ssx3_ee::s11::f_00330778__generated, rec_none);
     wrapped!(new_reset, a_coll_sphere_tree_reset_transform, rec_none);
-    wrapped!(old_self, ssx3_ee::s11::f_003388e0__generated, rec_v0);
     wrapped!(new_self, a_nash_return_self, rec_v0);
-    wrapped!(old_refine, ssx3_ee::s11::f_00340a08__generated, rec_regs);
     wrapped!(new_refine, a_coll_volume_refine_triangle_hit, rec_regs);
-    wrapped!(old_diameter, ssx3_ee::s11::f_00340a10__generated, rec_f0);
     wrapped!(new_diameter, a_coll_segment_get_diameter, rec_f0);
 
     // --- Nash_FindClosestObjectContact. ------------------------------------------------------
@@ -949,7 +931,7 @@ mod tests {
 
     #[test]
     fn nash_find_closest_object_contact_boundary() {
-        run(old_nash, new_nash, 0x0033_78c0, 2, &nash_world);
+        run(new_nash, 0x0033_78c0, 2, &nash_world);
         let all = SEEN_NONE
             | SEEN_NEGATIVE
             | SEEN_ONE
@@ -1001,7 +983,7 @@ mod tests {
     // tree a null pointer, all ones, a pointer or random, `a0` with a high word.
     #[test]
     fn coll_sphere_tree_reset_transform_boundary() {
-        run_leaf(old_reset, new_reset, 0x0033_0778, &|c, r, seed| {
+        run_leaf(new_reset, 0x0033_0778, &|c, r, seed| {
             fill(c, r, THIS, 0x40);
             let this = THIS + pick(r, &[0, 1, 2, 3, 4, 8, 0x10]);
             let original = match seed % 4 {
@@ -1019,7 +1001,7 @@ mod tests {
     // extended or not), all ones, a bit above the low word and random.
     #[test]
     fn nash_return_self_boundary() {
-        run_leaf(old_self, new_self, 0x0033_88e0, &|c, r, seed| {
+        run_leaf(new_self, 0x0033_88e0, &|c, r, seed| {
             let junk = word64(r);
             let this = match seed % 8 {
                 0 => 0,
@@ -1037,7 +1019,7 @@ mod tests {
     // Nothing is touched: the registers (all 128 bits) and the float registers stay.
     #[test]
     fn coll_volume_refine_triangle_hit_boundary() {
-        run_leaf(old_refine, new_refine, 0x0034_0a08, &|c, r, _| {
+        run_leaf(new_refine, 0x0034_0a08, &|c, r, _| {
             fill(c, r, THIS, 0x40);
             c.g[A0][0] = THIS as u64 | high(r);
         });
@@ -1047,7 +1029,7 @@ mod tests {
     // (zeros, denormals, the exponent 255), `a0` with a high word.
     #[test]
     fn coll_segment_get_diameter_boundary() {
-        run_leaf(old_diameter, new_diameter, 0x0034_0a10, &|c, r, seed| {
+        run_leaf(new_diameter, 0x0034_0a10, &|c, r, seed| {
             fill(c, r, THIS, 0x80);
             let this = THIS + pick(r, &[0, 1, 2, 3, 4, 8, 0x10]);
             let value = match seed % 3 {

@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn world_update_boundary() {
-        compare(old_world, new_world, 40, (1, 0), &[], &|c, seed| {
+        compare(new_world, 40, (1, 0), &[], &|c, seed| {
             arm();
             machine(c, GATE, seed, 0x003a_6928, 1);
             put(c, WORLD, CACHE);
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn world_cache_update_boundary() {
-        compare(old_cache, new_cache, 60, (3, 0), &[], &|c, seed| {
+        compare(new_cache, 60, (3, 0), &[], &|c, seed| {
             arm();
             machine(c, GATE, seed, UPDATE_CACHE, 3);
             c.g[A0][0] = CACHE as u64 | (seed as u64) << 32;

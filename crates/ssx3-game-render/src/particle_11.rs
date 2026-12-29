@@ -1002,7 +1002,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1067,11 +1066,7 @@ mod tests {
 
     fn fake_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_upload),
-                ssx3_ee::s12::f_0037c8a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_upload));
         }
         let n = c.bus.read32(CFG_UPLOAD_COUNT).wrapping_add(1);
         c.bus.write32(CFG_UPLOAD_COUNT, n);
@@ -1096,11 +1091,7 @@ mod tests {
 
     fn fake_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_new_named));
         }
         let n = c.bus.read32(CFG_NEW_COUNT).wrapping_add(1);
         c.bus.write32(CFG_NEW_COUNT, n);
@@ -1120,11 +1111,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let n = c.bus.read32(CFG_FREE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_FREE_COUNT, n);
@@ -1138,11 +1125,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let n = c.bus.read32(CFG_DELETE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_DELETE_COUNT, n);
@@ -1156,11 +1139,7 @@ mod tests {
 
     fn fake_stream_write(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stream_write),
-                ssx3_ee::s07::f_0026e9d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_stream_write));
         }
         let n = c.bus.read32(CFG_SAVE_COUNT).wrapping_add(1);
         c.bus.write32(CFG_SAVE_COUNT, n);
@@ -1179,11 +1158,7 @@ mod tests {
 
     fn fake_reset_method(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_method),
-                ssx3_ee::s12::f_0037cb90__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_method));
         }
         let n = c.bus.read32(CFG_RESET_COUNT).wrapping_add(1);
         c.bus.write32(CFG_RESET_COUNT, n);
@@ -1199,7 +1174,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CFG_TESS_COUNT).wrapping_add(1);
                 c.bus.write32(CFG_TESS_COUNT, n);
@@ -1275,15 +1250,11 @@ mod tests {
         const ENTRY: u32 = F + 0x4000;
         const TEX: u32 = F + 0x8000;
 
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037c8c0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_v46(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 224, &|c, seed| {
+        fakes::boundary(new_entry, 224, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_c8c0);
             elf_image(c);
             put32(c, GM + GM_RENDERER, VT);
@@ -1347,85 +1318,80 @@ mod tests {
         const SELF: u32 = F + 0x2000;
         const DEF: u32 = F + 0x3000;
         const VT: u32 = F + 0x4000;
-        fakes::boundary(
-            ssx3_ee::s12::f_00370dc8__generated,
-            a_dynamic_emitter_setup,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0dc8);
-                for i in 0..0x80u32 {
-                    let v = if i % 7 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(50.0)
-                    };
-                    put32(c, SELF + 4 * i, v);
-                }
-                for i in 0..0x40u32 {
-                    put32(c, DEF + 4 * i, r.f32(50.0));
-                }
-                for slot in VTABLE_RESET_SLOTS {
-                    let delta = ((r.next_u32() as i16) as i32 & !3) as u16;
-                    put16(c, VT + slot, delta);
-                    put32(c, VT + slot + 4, 0x0037_cb90);
-                }
-                put32(c, SELF + EMITTER_VTABLE, VT);
-                put32(c, DEF + DEF_PER_EMIT, 1 + r.next_u32() % 4);
-                put32(c, DEF + DEF_KIND, r.next_u32() % 4);
-                if seed % 5 != 0 {
-                    put32(c, DEF + DEF_LIFE, 1.5f32.to_bits());
-                }
-                put32(c, DEF + DEF_FADE_IN, r.f32(3.0));
-                put32(c, DEF + DEF_FADE, r.f32(2.0));
-                put32(c, DEF + DEF_BURST, seed % 4);
-                put32(c, DEF + DEF_BURST_SPACING, r.f32(2.0));
-                put32(c, DEF + DEF_RATE_A, r.next_u32());
-                put32(c, DEF + DEF_RATE_B, r.next_u32());
-                let start = match seed % 5 {
-                    0 => 1.0f32.to_bits(),
-                    1 => (-0.25 - (r.next_u32() % 400) as f32 / 100.0).to_bits(),
-                    2 => 0.5f32.to_bits(),
-                    3 => (0.25 + (r.next_u32() % 400) as f32 / 100.0).to_bits(),
-                    _ => 2.0f32.to_bits(),
-                };
-                put32(c, DEF + DEF_START, start);
-                let old = if seed % 5 == 0 {
-                    60
+        fakes::boundary(a_dynamic_emitter_setup, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0dc8);
+            for i in 0..0x80u32 {
+                let v = if i % 7 == 0 {
+                    r.edge_f32()
                 } else {
-                    r.next_u32() % 400
+                    r.f32(50.0)
                 };
-                put32(c, SELF + EMITTER_COUNT, old);
-                fill(c, &mut r, 0x004f_f018, 6);
-                let base = (GAME_GP as i32 - 0x2868) as u32;
-                for i in 0..24u32 {
-                    put32(c, base + 4 * i, r.f32(10.0));
-                }
-                fill(c, &mut r, ZERO_BOUNDS, 4);
-                for i in 0..0x10u32 {
-                    put32(c, DESCRIPTOR_TEMPLATE + 4 * i, r.f32(4.0));
-                }
-                fill(c, &mut r, GS_TEMPLATE, 5);
-                put32(c, CFG_RESET_COUNT, 0);
-                put32(
-                    c,
-                    CFG_RESET_UNWIND,
-                    match seed % 13 {
-                        0 => 1,
-                        1 => 2,
-                        2 => 3,
-                        _ => 0,
-                    },
-                );
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(DEF);
-                let time = r.f32(10.0) & 0x7fff_ffff;
-                c.f[12] = if seed % 2 == 0 {
-                    time | 0x8000_0000
-                } else {
-                    time
-                };
-            },
-        );
+                put32(c, SELF + 4 * i, v);
+            }
+            for i in 0..0x40u32 {
+                put32(c, DEF + 4 * i, r.f32(50.0));
+            }
+            for slot in VTABLE_RESET_SLOTS {
+                let delta = ((r.next_u32() as i16) as i32 & !3) as u16;
+                put16(c, VT + slot, delta);
+                put32(c, VT + slot + 4, 0x0037_cb90);
+            }
+            put32(c, SELF + EMITTER_VTABLE, VT);
+            put32(c, DEF + DEF_PER_EMIT, 1 + r.next_u32() % 4);
+            put32(c, DEF + DEF_KIND, r.next_u32() % 4);
+            if seed % 5 != 0 {
+                put32(c, DEF + DEF_LIFE, 1.5f32.to_bits());
+            }
+            put32(c, DEF + DEF_FADE_IN, r.f32(3.0));
+            put32(c, DEF + DEF_FADE, r.f32(2.0));
+            put32(c, DEF + DEF_BURST, seed % 4);
+            put32(c, DEF + DEF_BURST_SPACING, r.f32(2.0));
+            put32(c, DEF + DEF_RATE_A, r.next_u32());
+            put32(c, DEF + DEF_RATE_B, r.next_u32());
+            let start = match seed % 5 {
+                0 => 1.0f32.to_bits(),
+                1 => (-0.25 - (r.next_u32() % 400) as f32 / 100.0).to_bits(),
+                2 => 0.5f32.to_bits(),
+                3 => (0.25 + (r.next_u32() % 400) as f32 / 100.0).to_bits(),
+                _ => 2.0f32.to_bits(),
+            };
+            put32(c, DEF + DEF_START, start);
+            let old = if seed % 5 == 0 {
+                60
+            } else {
+                r.next_u32() % 400
+            };
+            put32(c, SELF + EMITTER_COUNT, old);
+            fill(c, &mut r, 0x004f_f018, 6);
+            let base = (GAME_GP as i32 - 0x2868) as u32;
+            for i in 0..24u32 {
+                put32(c, base + 4 * i, r.f32(10.0));
+            }
+            fill(c, &mut r, ZERO_BOUNDS, 4);
+            for i in 0..0x10u32 {
+                put32(c, DESCRIPTOR_TEMPLATE + 4 * i, r.f32(4.0));
+            }
+            fill(c, &mut r, GS_TEMPLATE, 5);
+            put32(c, CFG_RESET_COUNT, 0);
+            put32(
+                c,
+                CFG_RESET_UNWIND,
+                match seed % 13 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    _ => 0,
+                },
+            );
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(DEF);
+            let time = r.f32(10.0) & 0x7fff_ffff;
+            c.f[12] = if seed % 2 == 0 {
+                time | 0x8000_0000
+            } else {
+                time
+            };
+        });
     }
 
     // --- 0x003712b8 DynamicEmitter_Save. -----------------------------------------------------
@@ -1439,40 +1405,35 @@ mod tests {
         const SELF: u32 = F + 0x1000;
         const STREAM: u32 = F + 0x2000;
         const VT: u32 = F + 0x3000;
-        fakes::boundary(
-            ssx3_ee::s12::f_003712b8__generated,
-            a_dynamic_emitter_save,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_12b8);
-                for i in 0..0x60u32 {
-                    put32(c, SELF + 4 * i, r.edge_f32());
-                }
-                put32(c, SELF, r.edge_f32());
-                put32(c, SELF + EMITTER_SAVE_RATE, r.edge_f32());
-                put32(c, SELF + EMITTER_SAVE_COUNT_A, r.next_u32());
-                put32(c, SELF + EMITTER_SAVE_COUNT_B, r.next_u32());
-                put32(c, SELF + EMITTER_SAVE_STATE, r.next_u32());
-                put32(c, STREAM, VT);
-                let delta: u16 = match seed % 5 {
-                    0 => 0,
-                    1 => 8,
-                    2 => (-8i16) as u16,
-                    3 => 0x7ff0,
-                    _ => (r.next_u32() % 8 * 4) as u16,
-                };
-                put16(c, VT + STREAM_WRITE_SLOT, delta);
-                put32(c, VT + STREAM_WRITE_SLOT + 4, 0x0026_e9d0);
-                put32(c, CFG_SAVE_COUNT, 0);
-                put32(c, CFG_SAVE_UNWIND, if seed % 9 == 0 { 1 } else { 0 });
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(a_dynamic_emitter_save, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_12b8);
+            for i in 0..0x60u32 {
+                put32(c, SELF + 4 * i, r.edge_f32());
+            }
+            put32(c, SELF, r.edge_f32());
+            put32(c, SELF + EMITTER_SAVE_RATE, r.edge_f32());
+            put32(c, SELF + EMITTER_SAVE_COUNT_A, r.next_u32());
+            put32(c, SELF + EMITTER_SAVE_COUNT_B, r.next_u32());
+            put32(c, SELF + EMITTER_SAVE_STATE, r.next_u32());
+            put32(c, STREAM, VT);
+            let delta: u16 = match seed % 5 {
+                0 => 0,
+                1 => 8,
+                2 => (-8i16) as u16,
+                3 => 0x7ff0,
+                _ => (r.next_u32() % 8 * 4) as u16,
+            };
+            put16(c, VT + STREAM_WRITE_SLOT, delta);
+            put32(c, VT + STREAM_WRITE_SLOT + 4, 0x0026_e9d0);
+            put32(c, CFG_SAVE_COUNT, 0);
+            put32(c, CFG_SAVE_UNWIND, if seed % 9 == 0 { 1 } else { 0 });
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- 0x00370c60 DynamicEmitter_AllocData. -------------------------------------------------
@@ -1484,37 +1445,32 @@ mod tests {
     #[test]
     fn dynamic_emitter_alloc_data_boundary() {
         const SELF: u32 = F + 0x1000;
-        fakes::boundary(
-            ssx3_ee::s12::f_00370c60__generated,
-            a_dynamic_emitter_alloc_data,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0c60);
-                for i in 0..0x80u32 {
-                    put32(c, SELF + 4 * i, r.next_u32());
-                }
-                let count = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0x8000_0000,
-                    k => 1 + (k as u32 % 4),
-                };
-                put32(c, SELF + EMITTER_COUNT, count);
-                put32(c, CFG_NEW_COUNT, 0);
-                put32(
-                    c,
-                    CFG_NEW_UNWIND,
-                    match seed % 7 {
-                        0 => 1,
-                        1 => 2,
-                        _ => 0,
-                    },
-                );
-                put32(c, CFG_NEW_MUTATE, (seed % 3 == 0) as u32);
-                put32(c, CFG_NEW_SELF, SELF);
-                put32(c, CFG_NEW_MUTATED, r.next_u32() % 8);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-            },
-        );
+        fakes::boundary(a_dynamic_emitter_alloc_data, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0c60);
+            for i in 0..0x80u32 {
+                put32(c, SELF + 4 * i, r.next_u32());
+            }
+            let count = match seed % 5 {
+                0 => 0u32,
+                1 => 0x8000_0000,
+                k => 1 + (k as u32 % 4),
+            };
+            put32(c, SELF + EMITTER_COUNT, count);
+            put32(c, CFG_NEW_COUNT, 0);
+            put32(
+                c,
+                CFG_NEW_UNWIND,
+                match seed % 7 {
+                    0 => 1,
+                    1 => 2,
+                    _ => 0,
+                },
+            );
+            put32(c, CFG_NEW_MUTATE, (seed % 3 == 0) as u32);
+            put32(c, CFG_NEW_SELF, SELF);
+            put32(c, CFG_NEW_MUTATED, r.next_u32() % 8);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        });
     }
 
     // --- 0x00370cf8 DynamicEmitter_FreeData. --------------------------------------------------
@@ -1525,48 +1481,43 @@ mod tests {
     #[test]
     fn dynamic_emitter_free_data_boundary() {
         const SELF: u32 = F + 0x1000;
-        fakes::boundary(
-            ssx3_ee::s12::f_00370cf8__generated,
-            a_dynamic_emitter_free_data,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_0cf8);
-                for i in 0..0x80u32 {
-                    put32(c, SELF + 4 * i, r.next_u32());
-                }
-                let particles = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x8000_0000 | (F + 0x2000),
-                    _ => F + 0x2000 + 0x100 * (r.next_u32() % 8),
-                };
-                let states = match (seed / 4) % 4 {
-                    0 => 0u32,
-                    1 => 0x8000_0000 | (F + 0x3000),
-                    k => F + 0x3000 + 0x100 * (k.wrapping_add(r.next_u32()) % 8),
-                };
-                put32(c, SELF + EMITTER_PARTICLES, particles);
-                put32(c, SELF + EMITTER_STATES, states);
-                put32(c, CFG_FREE_COUNT, 0);
-                put32(
-                    c,
-                    CFG_FREE_UNWIND,
-                    match seed % 9 {
-                        0 => 1,
-                        1 => 2,
-                        _ => 0,
-                    },
-                );
-                c.g[A0][0] = sx(SELF);
-                let reset = match seed % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0xffff_ffff_0000_0000,
-                    3 => 0x1_0000_0000,
-                    _ => full64(&mut r),
-                };
-                c.g[A1][0] = reset;
-            },
-        );
+        fakes::boundary(a_dynamic_emitter_free_data, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0037_0cf8);
+            for i in 0..0x80u32 {
+                put32(c, SELF + 4 * i, r.next_u32());
+            }
+            let particles = match seed % 4 {
+                0 => 0u32,
+                1 => 0x8000_0000 | (F + 0x2000),
+                _ => F + 0x2000 + 0x100 * (r.next_u32() % 8),
+            };
+            let states = match (seed / 4) % 4 {
+                0 => 0u32,
+                1 => 0x8000_0000 | (F + 0x3000),
+                k => F + 0x3000 + 0x100 * (k.wrapping_add(r.next_u32()) % 8),
+            };
+            put32(c, SELF + EMITTER_PARTICLES, particles);
+            put32(c, SELF + EMITTER_STATES, states);
+            put32(c, CFG_FREE_COUNT, 0);
+            put32(
+                c,
+                CFG_FREE_UNWIND,
+                match seed % 9 {
+                    0 => 1,
+                    1 => 2,
+                    _ => 0,
+                },
+            );
+            c.g[A0][0] = sx(SELF);
+            let reset = match seed % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0xffff_ffff_0000_0000,
+                3 => 0x1_0000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A1][0] = reset;
+        });
     }
 
     // --- 0x00370d60 DynamicEmitter_ResetParticles. -------------------------------------------
@@ -1579,14 +1530,10 @@ mod tests {
         const SELF: u32 = F + 0x1000;
         const POS: u32 = F + 0x2000;
         const VEL: u32 = F + 0x4000;
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00370d60__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_dynamic_emitter_reset_particles(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             64,
             &|c, seed| {
@@ -1637,15 +1584,11 @@ mod tests {
         const MAN: u32 = F + 0x40;
         const TABLE: u32 = F + 0x200;
         const DESC: u32 = F + 0x1000;
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037d090__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_set_texture_filter(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 96, &|c, seed| {
+        fakes::boundary(new_entry, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_d090);
             fill(c, &mut r, TABLE, 0x40);
             fill(c, &mut r, DESC, 0x80);
@@ -1675,20 +1618,15 @@ mod tests {
     #[test]
     fn grid_mesh_base_dtor_boundary() {
         const OBJ: u32 = F + 0x1000;
-        fakes::boundary(
-            ssx3_ee::s12::f_00385260__generated,
-            a_grid_mesh_base_dtor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_5260);
-                fill(c, &mut r, OBJ, 0x20);
-                put32(c, CFG_DELETE_COUNT, 0);
-                put32(c, CFG_DELETE_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                let flags = full64(&mut r);
-                c.g[A1][0] = if seed % 3 == 0 { flags & !1 } else { flags | 1 };
-            },
-        );
+        fakes::boundary(a_grid_mesh_base_dtor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_5260);
+            fill(c, &mut r, OBJ, 0x20);
+            put32(c, CFG_DELETE_COUNT, 0);
+            put32(c, CFG_DELETE_UNWIND, if seed % 7 == 0 { 1 } else { 0 });
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            let flags = full64(&mut r);
+            c.g[A1][0] = if seed % 3 == 0 { flags & !1 } else { flags | 1 };
+        });
     }
 
     // --- 0x00385290 cPS2GridMesh_dtor. --------------------------------------------------------
@@ -1699,34 +1637,29 @@ mod tests {
     #[test]
     fn cps2_grid_mesh_dtor_boundary() {
         const MESH: u32 = F + 0x1000;
-        fakes::boundary(
-            ssx3_ee::s12::f_00385290__generated,
-            a_cps2_grid_mesh_dtor,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0038_5290);
-                fill(c, &mut r, MESH, 0x80);
-                let chain = if seed % 3 == 0 {
-                    0u32
-                } else if seed % 3 == 1 {
-                    0x8000_0000 | (F + 0x2000)
-                } else {
-                    F + 0x2000 + 0x40 * (r.next_u32() % 4)
-                };
-                put32(c, MESH + CPS2_GRID_MESH_CHAIN, chain);
-                put32(c, CFG_FREE_COUNT, 0);
-                put32(
-                    c,
-                    CFG_FREE_UNWIND,
-                    if seed % 11 == 0 && chain != 0 { 1 } else { 0 },
-                );
-                put32(c, CFG_DELETE_COUNT, 0);
-                put32(c, CFG_DELETE_UNWIND, if seed % 13 == 0 { 1 } else { 0 });
-                c.g[A0][0] = high_bits(&mut r, seed) | MESH as u64;
-                let flags = full64(&mut r);
-                c.g[A1][0] = if seed % 2 == 0 { flags & !1 } else { flags | 1 };
-            },
-        );
+        fakes::boundary(a_cps2_grid_mesh_dtor, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0038_5290);
+            fill(c, &mut r, MESH, 0x80);
+            let chain = if seed % 3 == 0 {
+                0u32
+            } else if seed % 3 == 1 {
+                0x8000_0000 | (F + 0x2000)
+            } else {
+                F + 0x2000 + 0x40 * (r.next_u32() % 4)
+            };
+            put32(c, MESH + CPS2_GRID_MESH_CHAIN, chain);
+            put32(c, CFG_FREE_COUNT, 0);
+            put32(
+                c,
+                CFG_FREE_UNWIND,
+                if seed % 11 == 0 && chain != 0 { 1 } else { 0 },
+            );
+            put32(c, CFG_DELETE_COUNT, 0);
+            put32(c, CFG_DELETE_UNWIND, if seed % 13 == 0 { 1 } else { 0 });
+            c.g[A0][0] = high_bits(&mut r, seed) | MESH as u64;
+            let flags = full64(&mut r);
+            c.g[A1][0] = if seed % 2 == 0 { flags & !1 } else { flags | 1 };
+        });
     }
 
     // --- 0x003747a0 BezierPatchCache_TessellatePatch. ----------------------------------------
@@ -1744,15 +1677,11 @@ mod tests {
         const PATCH: u32 = F + 0x2000;
         const STACKS: u32 = F + 0x3000;
         const ENTRIES: u32 = F + 0x5000;
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003747a0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_patch_cache_tessellate_patch(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 192, &|c, seed| {
+        fakes::boundary(new_entry, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x0037_47a0);
             fill(c, &mut r, CACHE, 0x80);
             fill(c, &mut r, PATCH, 0x80);
@@ -1838,16 +1767,11 @@ mod tests {
             0x00,
         ];
         const DEPTH: [u64; 8] = [0x30, 0x31, 0x32, 0x3a, 0x02, 0x33, u64::MAX, 0x1_0000_0032];
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037bc40__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_gs_calc_buffer_size_in_pages(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             512,
             &|c, seed| {

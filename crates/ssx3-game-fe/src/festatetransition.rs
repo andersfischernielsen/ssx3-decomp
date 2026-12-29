@@ -284,7 +284,7 @@ mod tests {
         ($fake:ident, $generated:path, $body:expr) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 ($body)(c);
             }
@@ -577,19 +577,13 @@ mod tests {
         ($test:ident, $old:path, $new:ident, $entry:literal, $seeds:literal, $setup:ident, $value:literal) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $value {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn native(c: &mut Cpu) {
                     $new(c);
                     if $value {
                         c.bus.write64(RESULT, c.g[V0][0]);
                     }
                 }
-                fakes::boundary(old, native, $seeds, &|c, seed| {
+                fakes::boundary(native, $seeds, &|c, seed| {
                     $setup(c, seed, $entry);
                 });
             }

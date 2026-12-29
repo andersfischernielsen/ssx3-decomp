@@ -613,15 +613,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 ];
 
 // ---------------------------------------------------------------------------------------
-// Tests: the boundary oracle against the generated twins, with this unit's own harness.
+// Tests: the typed bodies against their recorded outcomes, with this unit's own harness.
 //
-// `fakes::boundary_mapped` cannot be used here: the old bodies call kernel stubs, the guarded
-// interrupt wrappers and `memset` as real generated code, and the call trace
-// (`prof::trace`, which `boundary_mapped` appends to its log) records those entries, which the
-// typed side never makes. This harness keeps one log in call order instead: the callees are
-// gated fakes in their override slots, the vtable slots are fakes, the old body's kernel
-// syscalls go through `fakes::kernel_map` (thread and semaphore calls dropped, the kick
-// semaphore turned into the kick hook), and the typed side's hooks record the same entries.
+// One log in call order: the callees are gated fakes in their override slots, the vtable
+// slots are fakes, kernel syscalls go through `fakes::kernel_map` (thread and semaphore calls
+// dropped, the kick semaphore turned into the kick hook), and the typed side's hooks record
+// their entries in the same log.
 
 #[cfg(test)]
 mod tests {
@@ -689,7 +686,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     let Some(v0) = record_call(c, $addr) else {
-                        return fakes::fall_back(c, &$prev, $generated);
+                        return fakes::fall_back(c, &$prev);
                     };
                     let ra = c.g[RA][0] as u32;
                     c.g[V0][0] = v0;
@@ -891,12 +888,8 @@ mod tests {
     }
 
     /// Run `f` on a fresh machine after `setup`; the machine, the log and the fixture's `sp`.
-    /// An old body runs as generated code (`difftest::run_generated`): its libkernel stub calls
-    /// run their old bodies, whose syscalls reach [`my_syscall`], instead of the stubs' halting
-    /// ports (the kernel has no threads or semaphores).
     fn run(
         f: fn(&mut Cpu),
-        generated: bool,
         setup: &dyn Fn(&mut Cpu, u32),
         seed: u32,
     ) -> (Box<Cpu>, Vec<[u64; 7]>, u32) {
@@ -910,79 +903,38 @@ mod tests {
                 kick_sema,
             })
         });
-        if generated {
-            difftest::run_generated(&mut c, f);
-        } else {
-            f(&mut c);
-        }
+        f(&mut c);
         let log = LOG.with(|l| l.borrow_mut().take()).expect("log");
         (c, log.calls, sp)
     }
 
-    /// Compare the old body and the typed one over `seeds` fixtures: same calls (hook calls
-    /// included) with the same arguments in order, same RAM outside the stack window and the
-    /// words in `skip` (the kernel object ids the old body stored).
+    /// The typed body over `seeds` fixtures against the recorded outcome: its calls (hook calls
+    /// included) in order with their arguments and the RAM it leaves, outside the stack window
+    /// and the words in `skip` (the kernel object ids the old body stored).
     fn boundary(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
         min_calls: usize,
         skip: &[std::ops::Range<u32>],
         setup: &dyn Fn(&mut Cpu, u32),
     ) {
+        use difftest::vectors::{Digest, check_outcome, value_or_stack};
         let mut total = 0;
-        if difftest::vectors::replay() {
-            // The typed side alone (no oracle): its calls in order with their arguments and the
-            // RAM it leaves (outside the stack window and `skip`), against the recorded outcome.
-            use difftest::vectors::{Digest, check_outcome, value_or_stack};
-            for seed in 0..difftest::seed_count(seeds) {
-                let (b, log_b, sp) = run(typed, false, setup, seed);
-                let stack = sp.wrapping_sub(0x1000)..sp;
-                let mut skips = vec![stack.clone()];
-                skips.extend(skip.iter().cloned());
-                let mut digest = Digest::default();
-                digest.ram(&b, &skips);
-                digest.u64(log_b.len() as u64);
-                for call in &log_b {
-                    for &v in call {
-                        digest.u64(value_or_stack(v, &stack));
-                    }
-                }
-                check_outcome(seed, &digest);
-                total += log_b.len();
-            }
-            assert!(total >= min_calls, "calls compared: {total}");
-            return;
-        }
         for seed in 0..difftest::seed_count(seeds) {
-            let (a, log_a, sp) = run(old, true, setup, seed);
-            let (b, log_b, _) = run(typed, false, setup, seed);
-            total += log_a.len();
-            assert_eq!(
-                log_a.len(),
-                log_b.len(),
-                "seed {seed}: number of calls\nold:   {:x?}\ntyped: {:x?}",
-                log_a.iter().map(|k| k[0]).collect::<Vec<_>>(),
-                log_b.iter().map(|k| k[0]).collect::<Vec<_>>()
-            );
-            for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
-                assert!(
-                    difftest::same_call(x, y),
-                    "seed {seed}: call {i} (target, a0-a3, f12, f13): {x:x?} vs {y:x?}"
-                );
+            let (b, log_b, sp) = run(typed, setup, seed);
+            let stack = sp.wrapping_sub(0x1000)..sp;
+            let mut skips = vec![stack.clone()];
+            skips.extend(skip.iter().cloned());
+            let mut digest = Digest::default();
+            digest.ram(&b, &skips);
+            digest.u64(log_b.len() as u64);
+            for call in &log_b {
+                for &v in call {
+                    digest.u64(value_or_stack(v, &stack));
+                }
             }
-            let d: Vec<String> = difftest::ram_diff(&a, &b, sp.wrapping_sub(0x1000)..sp)
-                .into_iter()
-                .filter(|line| {
-                    let addr = line
-                        .split_whitespace()
-                        .nth(1)
-                        .and_then(|w| w.trim_end_matches(':').strip_prefix("0x"))
-                        .and_then(|h| u32::from_str_radix(h, 16).ok());
-                    !addr.is_some_and(|x| skip.iter().any(|r| r.contains(&x)))
-                })
-                .collect();
-            assert!(d.is_empty(), "seed {seed}: {d:#?}");
+            check_outcome(seed, &digest);
+            total += log_b.len();
         }
         assert!(total >= min_calls, "calls compared: {total}");
     }
@@ -1004,22 +956,15 @@ mod tests {
             let ops = fakes::take_hardware();
             assert!(ops.is_empty(), "Renderer_Init asked the hardware: {ops:x?}");
         }
-        boundary(
-            ssx3_ee::s12::f_00375a40__generated,
-            typed,
-            32,
-            32 * 20,
-            &[KERNEL_IDS],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0001);
-                fakes::record_hardware(c);
-                manager(c, &mut r);
-                sizes(c, &mut r, seed % 2 == 1, seed / 2 % 2 == 1);
-                c.bus
-                    .write32(GM + gm::STATE_BLOCK, BLOCK_DST + seed / 4 % 8);
-                c.pc = 0x0037_5a40;
-            },
-        );
+        boundary(typed, 32, 32 * 20, &[KERNEL_IDS], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0001);
+            fakes::record_hardware(c);
+            manager(c, &mut r);
+            sizes(c, &mut r, seed % 2 == 1, seed / 2 % 2 == 1);
+            c.bus
+                .write32(GM + gm::STATE_BLOCK, BLOCK_DST + seed / 4 % 8);
+            c.pc = 0x0037_5a40;
+        });
     }
 
     /// Branches: both buffer flips on both lists (`seed % 2`, `seed / 2 % 2`: the old index 0
@@ -1027,73 +972,51 @@ mod tests {
     /// (`seed / 4 % 2`, `seed / 8 % 2`).
     #[test]
     fn end_frame_matches() {
-        boundary(
-            ssx3_ee::s12::f_00377a10__generated,
-            end_frame_adapter,
-            32,
-            32 * 8,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0002);
-                manager(c, &mut r);
-                sizes(c, &mut r, seed / 4 % 2 == 1, seed / 8 % 2 == 1);
-                c.bus.write32(GM + gm::PKT_FLIP, seed % 2);
-                c.bus.write32(GM + gm::LIST_FLIP, seed / 2 % 2);
-                c.pc = 0x0037_7a10;
-            },
-        );
+        boundary(end_frame_adapter, 32, 32 * 8, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0002);
+            manager(c, &mut r);
+            sizes(c, &mut r, seed / 4 % 2 == 1, seed / 8 % 2 == 1);
+            c.bus.write32(GM + gm::PKT_FLIP, seed % 2);
+            c.bus.write32(GM + gm::LIST_FLIP, seed / 2 % 2);
+            c.pc = 0x0037_7a10;
+        });
     }
 
     /// Branches: the swap state 4 (the wait reached exactly, passed, still waiting) and another
     /// state.
     #[test]
     fn on_vblank_start_matches() {
-        boundary(
-            ssx3_ee::s12::f_003825f8__generated,
-            on_vblank_start_adapter,
-            64,
-            4,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0003);
-                manager(c, &mut r);
-                let state = if seed % 4 == 3 { r.next_u32() % 8 } else { 4 };
-                let count = r.next_u32() % 6;
-                let wait = match seed / 4 % 3 {
-                    0 => count + 1,
-                    1 => r.next_u32() % 4,
-                    _ => count + 3,
-                };
-                c.bus.write32(GM + gm::SWAP_STATE, state);
-                c.bus.write32(GM + gm::COUNTER, count);
-                c.bus.write32(GM + gm::WAIT_COUNT, wait);
-                c.pc = 0x0038_25f8;
-            },
-        );
+        boundary(on_vblank_start_adapter, 64, 4, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0003);
+            manager(c, &mut r);
+            let state = if seed % 4 == 3 { r.next_u32() % 8 } else { 4 };
+            let count = r.next_u32() % 6;
+            let wait = match seed / 4 % 3 {
+                0 => count + 1,
+                1 => r.next_u32() % 4,
+                _ => count + 3,
+            };
+            c.bus.write32(GM + gm::SWAP_STATE, state);
+            c.bus.write32(GM + gm::COUNTER, count);
+            c.bus.write32(GM + gm::WAIT_COUNT, wait);
+            c.pc = 0x0038_25f8;
+        });
     }
 
     /// Branches: swap state 1 (kick), 3, and the others (0, 2, 4, 5).
     #[test]
     fn on_vif1_dma_end_matches() {
-        boundary(
-            ssx3_ee::s12::f_00382688__generated,
-            on_vif1_dma_end_adapter,
-            24,
-            2,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0004);
-                manager(c, &mut r);
-                c.bus.write32(GM + gm::SWAP_STATE, seed % 6);
-                c.pc = 0x0038_2688;
-            },
-        );
+        boundary(on_vif1_dma_end_adapter, 24, 2, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0004);
+            manager(c, &mut r);
+            c.bus.write32(GM + gm::SWAP_STATE, seed % 6);
+            c.pc = 0x0038_2688;
+        });
     }
 
     #[test]
     fn remove_interrupt_handlers_matches() {
         boundary(
-            ssx3_ee::s12::f_00389118__generated,
             remove_interrupt_handlers_adapter,
             8,
             8 * 4,
@@ -1111,24 +1034,16 @@ mod tests {
     /// managers and shuts the interrupt table down.
     #[test]
     fn shutdown_matches() {
-        boundary(
-            ssx3_ee::s12::f_00376268__generated,
-            shutdown_adapter,
-            16,
-            16 * 8,
-            &[],
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x4731_0006);
-                manager(c, &mut r);
-                c.pc = 0x0037_6268;
-            },
-        );
+        boundary(shutdown_adapter, 16, 16 * 8, &[], &|c, seed| {
+            let mut r = machine(c, seed, 0x4731_0006);
+            manager(c, &mut r);
+            c.pc = 0x0037_6268;
+        });
     }
 
     #[test]
     fn graphics_man_remove_interrupt_handlers_matches() {
         boundary(
-            ssx3_ee::s13::f_003946e8__generated,
             graphics_man_remove_interrupt_handlers_adapter,
             4,
             0,
@@ -1151,7 +1066,6 @@ mod tests {
                 assert_eq!(w.events, [(70_000, 0x0037_5be8)]);
                 assert_eq!((w.halts.len(), w.end.0), (0, 70_000));
             },
-            false,
             &|c, seed| {
                 let mut r = machine(c, seed, 0x4731_0001);
                 manager(c, &mut r);

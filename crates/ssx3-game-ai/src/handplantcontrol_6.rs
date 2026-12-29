@@ -762,7 +762,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr, $c.g[A1][0] as u32);
                     if unwinds($c) {
@@ -884,7 +884,6 @@ mod tests {
     #[test]
     fn rider_ground_state_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013f410__generated,
             a_rider_ground_state_exit,
             SEEDS,
             &exit_setup,
@@ -1028,7 +1027,6 @@ mod tests {
     #[test]
     fn rider_ground_state_load_state_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013f880__generated,
             a_rider_ground_state_load_state,
             60,
             &|c, seed| {
@@ -1054,14 +1052,7 @@ mod tests {
     }
 
     macro_rules! leaf_pair {
-        ($old:ident, $typed:ident, $gen:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let ra = c.g[RA][0] as u32;
-                $gen(c);
-                if c.pc == ra {
-                    store_v0(c);
-                }
-            }
+        ($typed:ident, $adapter:ident) => {
             fn $typed(c: &mut Cpu) {
                 let ra = c.g[RA][0] as u32;
                 $adapter(c);
@@ -1072,41 +1063,13 @@ mod tests {
         };
     }
 
-    leaf_pair!(
-        old_init,
-        typed_init,
-        ssx3_ee::s01::f_00140738__generated,
-        a_rider_init_data
-    );
-    leaf_pair!(
-        old_computer,
-        typed_computer,
-        ssx3_ee::s01::f_00140bc8__generated,
-        a_rider_is_computer
-    );
-    leaf_pair!(
-        old_mode3,
-        typed_mode3,
-        ssx3_ee::s01::f_001448a8__generated,
-        a_rider_is_control_mode3
-    );
-    leaf_pair!(
-        old_ftest,
-        typed_ftest,
-        ssx3_ee::s01::f_001446a0__generated,
-        a_flags64_test
-    );
-    leaf_pair!(
-        old_ftest2,
-        typed_ftest2,
-        ssx3_ee::s01::f_001446b8__generated,
-        a_flags64_test_second
-    );
+    leaf_pair!(typed_init, a_rider_init_data);
+    leaf_pair!(typed_computer, a_rider_is_computer);
+    leaf_pair!(typed_mode3, a_rider_is_control_mode3);
+    leaf_pair!(typed_ftest, a_flags64_test);
+    leaf_pair!(typed_ftest2, a_flags64_test_second);
     // `MoveToSecond` is void: its `v0` is a register leftover (`mask & first`), not an output,
     // so nothing is stored; the oracle compares the two flag words in RAM.
-    fn old_fmove(c: &mut Cpu) {
-        ssx3_ee::s01::f_00144670__generated(c);
-    }
     fn typed_fmove(c: &mut Cpu) {
         a_flags64_move_to_second(c);
     }
@@ -1116,7 +1079,6 @@ mod tests {
     #[test]
     fn rider_init_data_boundary() {
         fakes::boundary_mapped(
-            old_init,
             typed_init,
             40,
             &|c, seed| {
@@ -1149,7 +1111,6 @@ mod tests {
     #[test]
     fn rider_is_computer_boundary() {
         fakes::boundary_mapped(
-            old_computer,
             typed_computer,
             40,
             &|c, seed| {
@@ -1171,7 +1132,6 @@ mod tests {
     #[test]
     fn rider_is_control_mode3_boundary() {
         fakes::boundary_mapped(
-            old_mode3,
             typed_mode3,
             40,
             &|c, seed| {
@@ -1223,7 +1183,6 @@ mod tests {
     #[test]
     fn flags64_test_boundary() {
         fakes::boundary_mapped(
-            old_ftest,
             typed_ftest,
             SEEDS,
             &|c, seed| flags_setup(c, seed, 0x0014_46a0),
@@ -1236,7 +1195,6 @@ mod tests {
     #[test]
     fn flags64_test_second_boundary() {
         fakes::boundary_mapped(
-            old_ftest2,
             typed_ftest2,
             SEEDS,
             &|c, seed| flags_setup(c, seed, 0x0014_46b8),
@@ -1250,7 +1208,6 @@ mod tests {
     #[test]
     fn flags64_move_to_second_boundary() {
         fakes::boundary_mapped(
-            old_fmove,
             typed_fmove,
             SEEDS,
             &|c, seed| flags_setup(c, seed, 0x0014_4670),
@@ -1260,14 +1217,6 @@ mod tests {
     }
 
     // --- ComputeBoostAccel. ---------------------------------------------------------------
-
-    fn old_boost(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013c948__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.f[0]);
-        }
-    }
 
     fn typed_boost(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1389,7 +1338,6 @@ mod tests {
         HITS.with(|h| h.borrow_mut().clear());
         // The seeds past `SEEDS` unwind at one of the five calls.
         fakes::boundary_mapped(
-            old_boost,
             typed_boost,
             SEEDS + 300,
             &|c, seed| {
@@ -1419,14 +1367,6 @@ mod tests {
     }
 
     // --- ComputeDrag. ---------------------------------------------------------------------
-
-    fn old_drag(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013ccf0__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.f[0]);
-        }
-    }
 
     fn typed_drag(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1528,14 +1468,7 @@ mod tests {
     #[test]
     fn rider_ground_state_compute_drag_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_drag,
-            typed_drag,
-            SEEDS,
-            &drag_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(typed_drag, SEEDS, &drag_setup, fakes::kernel_map, &[]);
         if !full_run() {
             return;
         }

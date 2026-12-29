@@ -216,7 +216,6 @@ mod tests {
     use crate::difftest::fakes::FAKE;
     use crate::difftest::fakes::{self, machine};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use ssx3_ee as ee;
 
     // OC428 fixture, retained for this test from the deleted
     // `ssxscriptengine` test module (its only remaining user).
@@ -285,7 +284,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -380,7 +379,7 @@ mod tests {
     fn player_ctor_released(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         let prev = fakes::prev_cell(player_ctor_released);
-        fakes::fall_back(c, prev, ee::s00::f_00125c70__generated);
+        fakes::fall_back(c, prev);
         if c.bus.read32(OC428_CTRL) != OC428_MAGIC || c.pc != ra {
             return;
         }
@@ -521,11 +520,6 @@ mod tests {
             player_ctor_released,
             fakes::prev_cell(player_ctor_released),
         );
-        fakes::boundary(
-            ee::s00::f_001298e0__generated,
-            ai_create_players_typed,
-            96,
-            &oc428_create_players_setup,
-        );
+        fakes::boundary(ai_create_players_typed, 96, &oc428_create_players_setup);
     }
 }

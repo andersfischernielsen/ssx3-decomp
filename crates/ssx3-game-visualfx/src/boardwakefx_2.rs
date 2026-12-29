@@ -981,11 +981,7 @@ mod tests {
 
     fn fake_spray_configure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spray_configure),
-                ssx3_ee::s09::f_002e26b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_spray_configure));
         }
         let mode = c.bus.read32(CFG + CFG_MODE);
         let n = c.bus.read32(CFG + CFG_CALLS);
@@ -1036,11 +1032,7 @@ mod tests {
 
     fn fake_spray_update(p: &mut Cpu) {
         if p.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                p,
-                prev_cell(fake_spray_update),
-                ssx3_ee::s09::f_002e2550__generated,
-            );
+            return fall_back(p, prev_cell(fake_spray_update));
         }
         put64(p, JOURNAL + 8, p.g[A0][0]);
         let ans = p.bus.read64(CFG + CFG_ANSWER_UPDATE);
@@ -1060,12 +1052,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1082,16 +1069,11 @@ mod tests {
     // threshold (draw_final < 2 both signs); positive and negative v-table deltas; aligned and
     // 4-mod-8 state-top addresses (unaligned doubleword copies); high words in `this`.
 
-    pair!(
-        old_render,
-        new_render,
-        ssx3_ee::s09::f_002ddab8__generated,
-        a_board_wake_fx_render
-    );
+    pair!(new_render, a_board_wake_fx_render);
 
     #[test]
     fn board_wake_fx_render_boundary() {
-        fakes::boundary(old_render, new_render, 128, &|c, seed| {
+        fakes::boundary(new_render, 128, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_dab8, 0);
             c.pc = 0x002d_dab8;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1180,17 +1162,11 @@ mod tests {
     // out aliasing the GP random-state block (the second state read sees the first out store).
     // High words in `this`/`out`; final whole 64-bit v0 written to RESULT.
 
-    pair!(
-        old_scatter,
-        new_scatter,
-        ssx3_ee::s09::f_002de398__generated,
-        a_dynamic_spray_fx_add_random_velocity
-    );
+    pair!(new_scatter, a_dynamic_spray_fx_add_random_velocity);
 
     #[test]
     fn scatter_emit_position_boundary() {
         fakes::boundary_mapped(
-            old_scatter,
             new_scatter,
             96,
             &|c, seed| {
@@ -1226,16 +1202,11 @@ mod tests {
     // called) for both signs; update-emitter-enables always called; whole 64-bit `a0` forwarded
     // to both calls; all field stores and the 16-byte aligned colour vector.
 
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s09::f_002df3b0__generated,
-        a_dynamic_spray_fx_reset
-    );
+    pair!(new_reset, a_dynamic_spray_fx_reset);
 
     #[test]
     fn dynamic_spray_fx_reset_boundary() {
-        fakes::boundary(old_reset, new_reset, 64, &|c, seed| {
+        fakes::boundary(new_reset, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_f3b0, 0);
             c.pc = 0x002d_f3b0;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1278,16 +1249,11 @@ mod tests {
     // the fake mutates `self+0x28`/`self+0x2c` at calls 0 and 4 so the caller must reload the
     // emitter/data bases; journaled whole 64-bit a0/a1 lanes; final v0 is the last call's answer.
 
-    pair!(
-        old_setup,
-        new_setup,
-        ssx3_ee::s09::f_002df448__generated,
-        a_c_dynamic_spray_fx_setup_emitters
-    );
+    pair!(new_setup, a_c_dynamic_spray_fx_setup_emitters);
 
     #[test]
     fn c_dynamic_spray_fx_setup_emitters_boundary() {
-        fakes::boundary(old_setup, new_setup, 32, &|c, seed| {
+        fakes::boundary(new_setup, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_f448, 0);
             c.pc = 0x002d_f448;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
@@ -1366,11 +1332,7 @@ mod tests {
 
     fn fake_spawn_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spawn_at),
-                ssx3_ee::s12::f_003717c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spawn_at));
         }
         c.bus.write64(SPAWN_LOG, c.g[A0][0]);
         c.bus.write64(SPAWN_LOG + 0x08, c.g[T0][0]);
@@ -1396,11 +1358,7 @@ mod tests {
 
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_velocity),
-                ssx3_ee::s01::f_00140910__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_velocity));
         }
         c.bus.write64(SPAWN_LOG + 0x60, c.g[A0][0]);
         if c.bus.read32(SPAWN_CTL + CTL_MUTATE) != 0 {
@@ -1421,11 +1379,7 @@ mod tests {
     /// The real scatter, folded: its calls and its subtree stay out of the old side's trace.
     fn fake_scatter_fold(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_scatter_fold),
-                ssx3_ee::s09::f_002de398__generated,
-            );
+            return fall_back(c, prev_cell(fake_scatter_fold));
         }
         fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
     }
@@ -1531,10 +1485,6 @@ mod tests {
         (r, seed % 12)
     }
 
-    fn old_emitter0(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e0ee8__generated(c);
-    }
-
     fn new_emitter0(c: &mut Cpu) {
         a_dynamic_spray_fx_update_emitter0(c);
     }
@@ -1546,7 +1496,7 @@ mod tests {
     // typed body must re-read them where the old one does); high words in `fx`.
     #[test]
     fn dynamic_spray_fx_update_emitter0_boundary() {
-        fakes::boundary(old_emitter0, new_emitter0, 192, &|c, seed| {
+        fakes::boundary(new_emitter0, 192, &|c, seed| {
             let (mut r, kind) = emitter_fixture(c, seed, 0x002e_0ee8);
             put32(c, FXE + FX_B0, (kind != 0) as u32 * (1 + r.next_u32() % 5));
             put32(c, CFGE + CFG_ENABLE_58, (kind != 2) as u32 * 7);
@@ -1558,10 +1508,6 @@ mod tests {
             );
             arm_emitters(c);
         });
-    }
-
-    fn old_emitter3(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dfe88__generated(c);
     }
 
     fn new_emitter3(c: &mut Cpu) {
@@ -1577,7 +1523,7 @@ mod tests {
     // mutation of curve table, rider and speed.
     #[test]
     fn dynamic_spray_update_emitter3_boundary() {
-        fakes::boundary(old_emitter3, new_emitter3, 256, &|c, seed| {
+        fakes::boundary(new_emitter3, 256, &|c, seed| {
             let (mut r, kind) = emitter_fixture(c, seed, 0x002d_fe88);
             put32(c, FXE + FX_B0, (kind != 0) as u32 * (1 + r.next_u32() % 5));
             put32(

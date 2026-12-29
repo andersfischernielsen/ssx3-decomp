@@ -547,7 +547,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -587,12 +587,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $typed:ident, $old_fn:expr, $typed_fn:expr) => {
-            fn $old(c: &mut Cpu) {
-                $old_fn(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($typed:ident, $typed_fn:expr) => {
             fn $typed(c: &mut Cpu) {
                 $typed_fn(c);
                 let v = c.g[V0][0];
@@ -601,95 +596,29 @@ mod tests {
         };
     }
 
+    pair_v0!(bound_obj_typed, a_camera_trigger_read_bound_obj);
+    pair_v0!(sphere_trigger_typed, a_camera_trigger_read_sphere_trigger);
     pair_v0!(
-        bound_obj_old,
-        bound_obj_typed,
-        ssx3_ee::s02::f_00171690__generated,
-        a_camera_trigger_read_bound_obj
-    );
-    pair_v0!(
-        sphere_trigger_old,
-        sphere_trigger_typed,
-        ssx3_ee::s02::f_00172e18__generated,
-        a_camera_trigger_read_sphere_trigger
-    );
-    pair_v0!(
-        sphere_trigger_data_old,
         sphere_trigger_data_typed,
-        ssx3_ee::s02::f_00172fe0__generated,
         a_camera_trigger_read_sphere_trigger_data
     );
+    pair_v0!(point_bound_obj_typed, a_camera_trigger_read_point_bound_obj);
     pair_v0!(
-        point_bound_obj_old,
-        point_bound_obj_typed,
-        ssx3_ee::s02::f_00171d10__generated,
-        a_camera_trigger_read_point_bound_obj
-    );
-    pair_v0!(
-        box_trigger_data_old,
         box_trigger_data_typed,
-        ssx3_ee::s02::f_001730d0__generated,
         a_camera_trigger_read_box_trigger_data_2
     );
-    pair_v0!(
-        get_position_old,
-        get_position_typed,
-        ssx3_ee::s02::f_00176440__generated,
-        a_camera_bound_obj_get_position
-    );
-    pair_v0!(
-        get_field14_old,
-        get_field14_typed,
-        ssx3_ee::s02::f_00176458__generated,
-        a_camera_bound_obj_get_field14
-    );
-    pair_v0!(
-        get_scale_old,
-        get_scale_typed,
-        ssx3_ee::s02::f_00176460__generated,
-        a_camera_bound_obj_get_scale
-    );
-    pair_v0!(
-        get_rot_x_old,
-        get_rot_x_typed,
-        ssx3_ee::s02::f_00176448__generated,
-        a_camera_bound_obj_get_rot_x
-    );
-    pair_v0!(
-        get_rot_y_old,
-        get_rot_y_typed,
-        ssx3_ee::s02::f_00176450__generated,
-        a_camera_bound_obj_get_rot_y
-    );
-    pair_v0!(
-        default3_dtor_old,
-        default3_dtor_typed,
-        ssx3_ee::s02::f_00176da8__generated,
-        a_default_3_chase_camera_algorithm_dtor
-    );
-    pair_v0!(
-        manual_dtor_old,
-        manual_dtor_typed,
-        ssx3_ee::s02::f_00176368__generated,
-        a_manual_script_camera_algo_dtor
-    );
-    pair_v0!(
-        target_dtor_old,
-        target_dtor_typed,
-        ssx3_ee::s02::f_00176398__generated,
-        a_target_script_camera_algo_dtor
-    );
+    pair_v0!(get_position_typed, a_camera_bound_obj_get_position);
+    pair_v0!(get_field14_typed, a_camera_bound_obj_get_field14);
+    pair_v0!(get_scale_typed, a_camera_bound_obj_get_scale);
+    pair_v0!(get_rot_x_typed, a_camera_bound_obj_get_rot_x);
+    pair_v0!(get_rot_y_typed, a_camera_bound_obj_get_rot_y);
+    pair_v0!(default3_dtor_typed, a_default_3_chase_camera_algorithm_dtor);
+    pair_v0!(manual_dtor_typed, a_manual_script_camera_algo_dtor);
+    pair_v0!(target_dtor_typed, a_target_script_camera_algo_dtor);
 
     /// Boundary run: a scrambled machine at `entry`, this module's fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -781,13 +710,7 @@ mod tests {
     /// call their reader; 4 and -1 leave `out` untouched and return the type word's count.
     #[test]
     fn camera_trigger_read_bound_obj_boundary() {
-        run(
-            bound_obj_old,
-            bound_obj_typed,
-            0x0017_1690,
-            SEEDS,
-            &fixture_bound_object,
-        );
+        run(bound_obj_typed, 0x0017_1690, SEEDS, &fixture_bound_object);
     }
 
     /// Type 0 (ellipse) and 1 (box) allocate, read and sum; 2 and -1 rewind the reader cursor by
@@ -795,7 +718,6 @@ mod tests {
     #[test]
     fn camera_trigger_read_sphere_trigger_boundary() {
         run(
-            sphere_trigger_old,
             sphere_trigger_typed,
             0x0017_2e18,
             SEEDS,
@@ -808,7 +730,6 @@ mod tests {
     #[test]
     fn camera_trigger_read_sphere_trigger_data_boundary() {
         run(
-            sphere_trigger_data_old,
             sphere_trigger_data_typed,
             0x0017_2fe0,
             SEEDS,
@@ -822,7 +743,6 @@ mod tests {
     #[test]
     fn camera_trigger_read_point_bound_obj_boundary() {
         run(
-            point_bound_obj_old,
             point_bound_obj_typed,
             0x0017_1d10,
             SEEDS,
@@ -835,7 +755,6 @@ mod tests {
     #[test]
     fn camera_trigger_read_box_trigger_data_boundary() {
         run(
-            box_trigger_data_old,
             box_trigger_data_typed,
             0x0017_30d0,
             SEEDS,
@@ -846,99 +765,51 @@ mod tests {
     /// Leaf: returns its argument, whole 64-bit register included.
     #[test]
     fn camera_bound_obj_get_position_boundary() {
-        run(
-            get_position_old,
-            get_position_typed,
-            0x0017_6440,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(get_position_typed, 0x0017_6440, SEEDS, &|_, _, _| {});
     }
 
     /// Leaf: returns `this + 0x14` (sign-extended low word).
     #[test]
     fn camera_bound_obj_get_field14_boundary() {
-        run(
-            get_field14_old,
-            get_field14_typed,
-            0x0017_6458,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(get_field14_typed, 0x0017_6458, SEEDS, &|_, _, _| {});
     }
 
     /// Leaf: returns `this + 0x18` (sign-extended low word).
     #[test]
     fn camera_bound_obj_get_scale_boundary() {
-        run(
-            get_scale_old,
-            get_scale_typed,
-            0x0017_6460,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(get_scale_typed, 0x0017_6460, SEEDS, &|_, _, _| {});
     }
 
     /// Leaf: returns `this + 0xc` (sign-extended low word).
     #[test]
     fn camera_bound_obj_get_rot_x_boundary() {
-        run(
-            get_rot_x_old,
-            get_rot_x_typed,
-            0x0017_6448,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(get_rot_x_typed, 0x0017_6448, SEEDS, &|_, _, _| {});
     }
 
     /// Leaf: returns `this + 0x10` (sign-extended low word).
     #[test]
     fn camera_bound_obj_get_rot_y_boundary() {
-        run(
-            get_rot_y_old,
-            get_rot_y_typed,
-            0x0017_6450,
-            SEEDS,
-            &|_, _, _| {},
-        );
+        run(get_rot_y_typed, 0x0017_6450, SEEDS, &|_, _, _| {});
     }
 
     /// No branches: installs vtable `0x45ca38` at `+0x10` and forwards `(this, flags)` to the
     /// chase-camera base destructor; even/odd flags and the 64-bit answer are kept.
     #[test]
     fn default_3_chase_camera_algorithm_dtor_boundary() {
-        run(
-            default3_dtor_old,
-            default3_dtor_typed,
-            0x0017_6da8,
-            SEEDS,
-            &fixture_dtor,
-        );
+        run(default3_dtor_typed, 0x0017_6da8, SEEDS, &fixture_dtor);
     }
 
     /// Both flag branches: even flags only store vtable `0x45bde0` (leaving it in `v0`); odd
     /// flags also call `operator delete(this)` with `a1 = 1`.
     #[test]
     fn manual_script_camera_algo_dtor_boundary() {
-        run(
-            manual_dtor_old,
-            manual_dtor_typed,
-            0x0017_6368,
-            SEEDS,
-            &fixture_dtor,
-        );
+        run(manual_dtor_typed, 0x0017_6368, SEEDS, &fixture_dtor);
     }
 
     /// Both flag branches, same shape as the manual script-algorithm destructor.
     #[test]
     fn target_script_camera_algo_dtor_boundary() {
-        run(
-            target_dtor_old,
-            target_dtor_typed,
-            0x0017_6398,
-            SEEDS,
-            &fixture_dtor,
-        );
+        run(target_dtor_typed, 0x0017_6398, SEEDS, &fixture_dtor);
     }
 
     fakes::child_callees! { no_callees: }
@@ -950,17 +821,12 @@ mod tests {
             module_path!(),
             "default_3_chase_camera_algorithm_dtor_unwinds",
             || {
-                fakes::boundary_unwinding(
-                    default3_dtor_old,
-                    default3_dtor_typed,
-                    100,
-                    &|c, seed| {
-                        c.pc = 0x0017_6da8;
-                        fakes::machine(c, seed, 0x17_6da8, 1);
-                        no_callees();
-                        c.g[A0][0] = (DATA + 0x4_0100) as u64;
-                    },
-                );
+                fakes::boundary_unwinding(default3_dtor_typed, 100, &|c, seed| {
+                    c.pc = 0x0017_6da8;
+                    fakes::machine(c, seed, 0x17_6da8, 1);
+                    no_callees();
+                    c.g[A0][0] = (DATA + 0x4_0100) as u64;
+                });
             },
         );
     }

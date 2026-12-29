@@ -942,7 +942,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row
@@ -1004,7 +1003,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1035,7 +1034,7 @@ mod tests {
 
     fn fake_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_hash), ssx3_ee::s10::f_00317670__generated);
+            return fall_back(c, prev_cell(fake_hash));
         }
         let ra = c.g[RA][0] as u32;
         let a0 = c.g[A0][0] as u32;
@@ -1058,11 +1057,7 @@ mod tests {
 
     fn fake_add_screen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_screen),
-                ssx3_ee::s13::f_00397cc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_screen));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UI_ENGINE_ADD_SCREEN, ra);
@@ -1073,11 +1068,7 @@ mod tests {
 
     fn fake_alloc_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_one),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_one));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC_ONE, ra);
@@ -1088,11 +1079,7 @@ mod tests {
 
     fn fake_alloc_many(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_many),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_many));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC_MANY, ra);
@@ -1151,12 +1138,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1166,10 +1148,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1180,18 +1159,12 @@ mod tests {
     // Leaf, no branches: flag halfwords with bit 0/1 in every combination and random upper bits;
     // whole incoming pointer with random upper half, returned whole.
 
-    pair_u64!(
-        old_ui_screen_flags_ctor,
-        new_ui_screen_flags_ctor,
-        ssx3_ee::s04::f_001dd580__generated,
-        a_ui_screen_flags_ctor
-    );
+    pair_u64!(new_ui_screen_flags_ctor, a_ui_screen_flags_ctor);
 
     #[test]
     fn ui_screen_flags_ctor_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_ui_screen_flags_ctor,
             new_ui_screen_flags_ctor,
             80,
             &|c, seed| {
@@ -1216,26 +1189,11 @@ mod tests {
     // Branches: bit 0 of the whole flags word clear (no delete call) vs set (delete call with
     // whole this and the masked flag); both with high bits in flags and this.
 
-    pair_void!(
-        old_module_base_dtor,
-        new_module_base_dtor,
-        ssx3_ee::s04::f_001dc900__generated,
-        a_module_base_dtor
-    );
+    pair_void!(new_module_base_dtor, a_module_base_dtor);
 
-    pair_void!(
-        old_lobby_menu_base_dtor,
-        new_lobby_menu_base_dtor,
-        ssx3_ee::s04::f_001dc940__generated,
-        a_lobby_menu_base_dtor
-    );
+    pair_void!(new_lobby_menu_base_dtor, a_lobby_menu_base_dtor);
 
-    pair_void!(
-        old_fe_module_camera_dtor,
-        new_fe_module_camera_dtor,
-        ssx3_ee::s04::f_001dcac0__generated,
-        a_fe_module_camera_dtor
-    );
+    pair_void!(new_fe_module_camera_dtor, a_fe_module_camera_dtor);
 
     fn dtor_fixture(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = prepare(c, seed, entry);
@@ -1256,34 +1214,25 @@ mod tests {
     #[test]
     fn module_base_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_module_base_dtor,
-            new_module_base_dtor,
-            80,
-            &|c, seed| dtor_fixture(c, seed, 0x001d_c900),
-        );
+        fakes::boundary(new_module_base_dtor, 80, &|c, seed| {
+            dtor_fixture(c, seed, 0x001d_c900)
+        });
     }
 
     #[test]
     fn lobby_menu_base_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_lobby_menu_base_dtor,
-            new_lobby_menu_base_dtor,
-            80,
-            &|c, seed| dtor_fixture(c, seed, 0x001d_c940),
-        );
+        fakes::boundary(new_lobby_menu_base_dtor, 80, &|c, seed| {
+            dtor_fixture(c, seed, 0x001d_c940)
+        });
     }
 
     #[test]
     fn fe_module_camera_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_fe_module_camera_dtor,
-            new_fe_module_camera_dtor,
-            80,
-            &|c, seed| dtor_fixture(c, seed, 0x001d_cac0),
-        );
+        fakes::boundary(new_fe_module_camera_dtor, 80, &|c, seed| {
+            dtor_fixture(c, seed, 0x001d_cac0)
+        });
     }
 
     // --- cPrivateMessage_dtor_2. --------------------------------------------------------------
@@ -1291,35 +1240,25 @@ mod tests {
     // delete); whole incoming this with high bits on the third/delete calls and sign-extended
     // offsets on the first two.
 
-    pair_void!(
-        old_c_private_message_dtor_2,
-        new_c_private_message_dtor_2,
-        ssx3_ee::s04::f_001dcaf0__generated,
-        a_c_private_message_dtor_2
-    );
+    pair_void!(new_c_private_message_dtor_2, a_c_private_message_dtor_2);
 
     #[test]
     fn c_private_message_dtor_2_boundary() {
         arm();
-        fakes::boundary(
-            old_c_private_message_dtor_2,
-            new_c_private_message_dtor_2,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_caf0);
-                let obj = FIX + 0x1000;
-                fill(c, &mut r, obj, 0x100);
-                let flags = match seed % 5 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 1,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32() as u64,
-                };
-                c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
-                c.g[A1][0] = flags;
-            },
-        );
+        fakes::boundary(new_c_private_message_dtor_2, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_caf0);
+            let obj = FIX + 0x1000;
+            fill(c, &mut r, obj, 0x100);
+            let flags = match seed % 5 {
+                0 => 0,
+                1 => 2,
+                2 => 1,
+                3 => 0xffff_ffff,
+                _ => r.next_u32() as u64,
+            };
+            c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- LobbyMenuMessagePage_dtor. -----------------------------------------------------------
@@ -1327,80 +1266,53 @@ mod tests {
     // incoming this and flags.
 
     pair_void!(
-        old_lobby_menu_message_page_dtor,
         new_lobby_menu_message_page_dtor,
-        ssx3_ee::s04::f_001dcd58__generated,
         a_lobby_menu_message_page_dtor
     );
 
     #[test]
     fn lobby_menu_message_page_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_lobby_menu_message_page_dtor,
-            new_lobby_menu_message_page_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_cd58);
-                let obj = FIX + 0x1000;
-                fill(c, &mut r, obj, 0x200);
-                c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_lobby_menu_message_page_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_cd58);
+            let obj = FIX + 0x1000;
+            fill(c, &mut r, obj, 0x200);
+            c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- UIScreenVt46d1a0 dtor. ---------------------------------------------------------------
     // Straight line, no branches: forward whole this and flags to the base screen dtor.
 
-    pair_void!(
-        old_ui_screen_vt46d1a0_dtor,
-        new_ui_screen_vt46d1a0_dtor,
-        ssx3_ee::s04::f_001dd598__generated,
-        a_ui_screen_vt46d1a0_dtor
-    );
+    pair_void!(new_ui_screen_vt46d1a0_dtor, a_ui_screen_vt46d1a0_dtor);
 
     #[test]
     fn ui_screen_vt46d1a0_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_ui_screen_vt46d1a0_dtor,
-            new_ui_screen_vt46d1a0_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_d598);
-                let obj = FIX + 0x1000;
-                fill(c, &mut r, obj, 0x100);
-                c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
-                c.g[A1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_screen_vt46d1a0_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_d598);
+            let obj = FIX + 0x1000;
+            fill(c, &mut r, obj, 0x100);
+            c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
+            c.g[A1][0] = full64(&mut r);
+        });
     }
 
     // --- UIScreenVt46d1a0 ctor. ---------------------------------------------------------------
     // Straight line, no branches: all stores, four calls, and the whole incoming self returned.
 
-    pair_u64!(
-        old_ui_screen_vt46d1a0_ctor,
-        new_ui_screen_vt46d1a0_ctor,
-        ssx3_ee::s04::f_001dd5b8__generated,
-        a_ui_screen_vt46d1a0_ctor
-    );
+    pair_u64!(new_ui_screen_vt46d1a0_ctor, a_ui_screen_vt46d1a0_ctor);
 
     #[test]
     fn ui_screen_vt46d1a0_ctor_boundary() {
         arm();
-        fakes::boundary(
-            old_ui_screen_vt46d1a0_ctor,
-            new_ui_screen_vt46d1a0_ctor,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_d5b8);
-                let obj = FIX + 0x1000;
-                fill(c, &mut r, obj, 0x100);
-                c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_ui_screen_vt46d1a0_ctor, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_d5b8);
+            let obj = FIX + 0x1000;
+            fill(c, &mut r, obj, 0x100);
+            c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
+        });
     }
 
     // --- UIInputMask_Rebuild. ----------------------------------------------------------------
@@ -1408,81 +1320,61 @@ mod tests {
     // including 1 where the event back edge is not reached); event due at the loop back edge
     // for multi-iteration counts. Stores the AND of the complemented pad masks at mask+0x15.
 
-    pair_void!(
-        old_ui_input_mask_rebuild,
-        new_ui_input_mask_rebuild,
-        ssx3_ee::s04::f_001dd778__generated,
-        a_ui_input_mask_rebuild
-    );
+    pair_void!(new_ui_input_mask_rebuild, a_ui_input_mask_rebuild);
 
     #[test]
     fn ui_input_mask_rebuild_boundary() {
         arm();
-        fakes::boundary(
-            old_ui_input_mask_rebuild,
-            new_ui_input_mask_rebuild,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_d778);
-                let mask = FIX + 0x1000;
-                let parent = FIX + 0x2000;
-                let engine = FIX + 0x3000;
-                fill(c, &mut r, mask, 0x40);
-                put32(c, mask + INPUT_MASK_ENGINE_PTR, parent);
-                put32(c, parent, engine);
-                let count = match seed % 8 {
-                    0 => 0u32,
-                    1 => 0xff,
-                    2 => 0x80,
-                    3 => 1,
-                    4 => 2,
-                    5 => 3,
-                    6 => 4,
-                    _ => 0x7f,
-                };
-                let high = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = ptr_hi(mask, high_bits(&mut r, seed));
-                c.g[A1][0] = high | count as u64;
-                c.next_event = 0;
-            },
-        );
+        fakes::boundary(new_ui_input_mask_rebuild, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_d778);
+            let mask = FIX + 0x1000;
+            let parent = FIX + 0x2000;
+            let engine = FIX + 0x3000;
+            fill(c, &mut r, mask, 0x40);
+            put32(c, mask + INPUT_MASK_ENGINE_PTR, parent);
+            put32(c, parent, engine);
+            let count = match seed % 8 {
+                0 => 0u32,
+                1 => 0xff,
+                2 => 0x80,
+                3 => 1,
+                4 => 2,
+                5 => 3,
+                6 => 4,
+                _ => 0x7f,
+            };
+            let high = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = ptr_hi(mask, high_bits(&mut r, seed));
+            c.g[A1][0] = high | count as u64;
+            c.next_event = 0;
+        });
     }
 
     // --- UIInputMask_SetBit. -----------------------------------------------------------------
     // Leaf with one call, no branches: signed-byte player and controller (including negative and
     // out-of-range controllers whose five-bit shift index wraps), engine through two loads.
 
-    pair_void!(
-        old_ui_input_mask_set_bit,
-        new_ui_input_mask_set_bit,
-        ssx3_ee::s04::f_001dd800__generated,
-        a_ui_input_mask_set_bit
-    );
+    pair_void!(new_ui_input_mask_set_bit, a_ui_input_mask_set_bit);
 
     #[test]
     fn ui_input_mask_set_bit_boundary() {
         arm();
-        fakes::boundary(
-            old_ui_input_mask_set_bit,
-            new_ui_input_mask_set_bit,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_d800);
-                let mask = FIX + 0x1000;
-                let parent = FIX + 0x2000;
-                let engine = FIX + 0x3000;
-                fill(c, &mut r, mask, 0x40);
-                put32(c, mask + INPUT_MASK_ENGINE_PTR, parent);
-                put32(c, parent, engine);
-                let player = [0u32, 1, 3, 0x7f, 0x80, 0xff][(seed % 6) as usize];
-                let controller =
-                    [0u32, 1, 7, 8, 15, 31, 32, 33, 0x80, 0xff][((seed / 6) % 10) as usize];
-                let high = (r.next_u32() as u64) << 32;
-                c.g[A0][0] = ptr_hi(mask, high_bits(&mut r, seed));
-                c.g[A1][0] = high | player as u64;
-                c.g[A2][0] = high | controller as u64;
-            },
-        );
+        fakes::boundary(new_ui_input_mask_set_bit, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_d800);
+            let mask = FIX + 0x1000;
+            let parent = FIX + 0x2000;
+            let engine = FIX + 0x3000;
+            fill(c, &mut r, mask, 0x40);
+            put32(c, mask + INPUT_MASK_ENGINE_PTR, parent);
+            put32(c, parent, engine);
+            let player = [0u32, 1, 3, 0x7f, 0x80, 0xff][(seed % 6) as usize];
+            let controller =
+                [0u32, 1, 7, 8, 15, 31, 32, 33, 0x80, 0xff][((seed / 6) % 10) as usize];
+            let high = (r.next_u32() as u64) << 32;
+            c.g[A0][0] = ptr_hi(mask, high_bits(&mut r, seed));
+            c.g[A1][0] = high | player as u64;
+            c.g[A2][0] = high | controller as u64;
+        });
     }
 
     // --- cFEPopupOptionReset dtor and video calibration dtor. --------------------------------
@@ -1490,16 +1382,12 @@ mod tests {
     // the base dtor.
 
     pair_void!(
-        old_c_fe_popup_option_reset_dtor,
         new_c_fe_popup_option_reset_dtor,
-        ssx3_ee::s04::f_001de9f8__generated,
         a_c_fe_popup_option_reset_dtor
     );
 
     pair_void!(
-        old_cfe_popup_video_calibration_dtor,
         new_cfe_popup_video_calibration_dtor,
-        ssx3_ee::s04::f_001deb58__generated,
         a_cfe_popup_video_calibration_dtor
     );
 
@@ -1514,23 +1402,17 @@ mod tests {
     #[test]
     fn c_fe_popup_option_reset_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_c_fe_popup_option_reset_dtor,
-            new_c_fe_popup_option_reset_dtor,
-            64,
-            &|c, seed| option_dtor_fixture(c, seed, 0x001d_e9f8),
-        );
+        fakes::boundary(new_c_fe_popup_option_reset_dtor, 64, &|c, seed| {
+            option_dtor_fixture(c, seed, 0x001d_e9f8)
+        });
     }
 
     #[test]
     fn cfe_popup_video_calibration_dtor_boundary() {
         arm();
-        fakes::boundary(
-            old_cfe_popup_video_calibration_dtor,
-            new_cfe_popup_video_calibration_dtor,
-            64,
-            &|c, seed| option_dtor_fixture(c, seed, 0x001d_eb58),
-        );
+        fakes::boundary(new_cfe_popup_video_calibration_dtor, 64, &|c, seed| {
+            option_dtor_fixture(c, seed, 0x001d_eb58)
+        });
     }
 
     // --- cFEPopupOptionReset_Init. -----------------------------------------------------------
@@ -1539,40 +1421,33 @@ mod tests {
     // owner field at +0x10 including a sign-extended word.
 
     pair_void!(
-        old_cfe_popup_option_reset_init,
         new_cfe_popup_option_reset_init,
-        ssx3_ee::s04::f_001dea20__generated,
         a_cfe_popup_option_reset_init
     );
 
     #[test]
     fn cfe_popup_option_reset_init_boundary() {
         arm();
-        fakes::boundary(
-            old_cfe_popup_option_reset_init,
-            new_cfe_popup_option_reset_init,
-            90,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x001d_ea20);
-                let obj = FIX + 0x1000;
-                fill(c, &mut r, obj, 0x100);
-                let owner = match seed % 4 {
-                    0 => 0x8000_0000u32,
-                    1 => FIX + 0x2000,
-                    _ => r.next_u32(),
-                };
-                put32(c, obj + OPTION_RESET_OWNER, owner);
-                let widget = match seed % 4 {
-                    0 => 0u64,
-                    1 => ptr_hi(FIX + 0x3000, 0),
-                    2 => 0x0000_0001_0000_0000,
-                    _ => 0xffff_ffff_0000_0000 | 0x40,
-                };
-                put64(c, WIDGET_ANSWER, widget);
-                put32(c, MUTATE_CELL, 0);
-                c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
-            },
-        );
+        fakes::boundary(new_cfe_popup_option_reset_init, 90, &|c, seed| {
+            let mut r = prepare(c, seed, 0x001d_ea20);
+            let obj = FIX + 0x1000;
+            fill(c, &mut r, obj, 0x100);
+            let owner = match seed % 4 {
+                0 => 0x8000_0000u32,
+                1 => FIX + 0x2000,
+                _ => r.next_u32(),
+            };
+            put32(c, obj + OPTION_RESET_OWNER, owner);
+            let widget = match seed % 4 {
+                0 => 0u64,
+                1 => ptr_hi(FIX + 0x3000, 0),
+                2 => 0x0000_0001_0000_0000,
+                _ => 0xffff_ffff_0000_0000 | 0x40,
+            };
+            put64(c, WIDGET_ANSWER, widget);
+            put32(c, MUTATE_CELL, 0);
+            c.g[A0][0] = ptr_hi(obj, high_bits(&mut r, seed));
+        });
     }
 
     // --- cFEPopupOptionReset_OnWidgetAction. -------------------------------------------------
@@ -1582,9 +1457,7 @@ mod tests {
     // compare; mismatch of both hashes.
 
     pair_void!(
-        old_cfe_popup_option_reset_on_widget_action,
         new_cfe_popup_option_reset_on_widget_action,
-        ssx3_ee::s04::f_001deaa8__generated,
         a_cfe_popup_option_reset_on_widget_action
     );
 
@@ -1592,7 +1465,6 @@ mod tests {
     fn cfe_popup_option_reset_on_widget_action_boundary() {
         arm();
         fakes::boundary(
-            old_cfe_popup_option_reset_on_widget_action,
             new_cfe_popup_option_reset_on_widget_action,
             160,
             &|c, seed| {
@@ -1647,17 +1519,12 @@ mod tests {
     // and a due event delivered at the loop back edge between deletes; final sentinel next/prev
     // set to itself.
 
-    pair_void!(
-        old_std_list_clear,
-        new_std_list_clear,
-        ssx3_ee::s04::f_001db718__generated,
-        a_std_list_clear
-    );
+    pair_void!(new_std_list_clear, a_std_list_clear);
 
     #[test]
     fn std_list_clear_boundary() {
         arm();
-        fakes::boundary(old_std_list_clear, new_std_list_clear, 120, &|c, seed| {
+        fakes::boundary(new_std_list_clear, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x001d_b718);
             let list = FIX + 0x1000;
             let head = FIX + 0x2000;
@@ -1685,19 +1552,9 @@ mod tests {
     // one and three elements (grown allocation with free-one and free-many); grown element
     // destination zero (skip *value store); whole 64-bit pos/value lanes with high bits.
 
-    pair_void!(
-        old_std_vector_insert_aux,
-        new_std_vector_insert_aux,
-        ssx3_ee::s04::f_001db778__generated,
-        a_std_vector_insert_aux
-    );
+    pair_void!(new_std_vector_insert_aux, a_std_vector_insert_aux);
 
-    pair_void!(
-        old_std_vector_insert_aux_2,
-        new_std_vector_insert_aux_2,
-        ssx3_ee::s04::f_001db918__generated,
-        a_std_vector_insert_aux_2
-    );
+    pair_void!(new_std_vector_insert_aux_2, a_std_vector_insert_aux_2);
 
     fn vector_setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = prepare(c, seed, entry);
@@ -1770,23 +1627,17 @@ mod tests {
     #[test]
     fn std_vector_insert_aux_boundary() {
         arm();
-        fakes::boundary(
-            old_std_vector_insert_aux,
-            new_std_vector_insert_aux,
-            160,
-            &|c, seed| vector_setup(c, seed, 0x001d_b778),
-        );
+        fakes::boundary(new_std_vector_insert_aux, 160, &|c, seed| {
+            vector_setup(c, seed, 0x001d_b778)
+        });
     }
 
     #[test]
     fn std_vector_insert_aux_2_boundary() {
         arm();
-        fakes::boundary(
-            old_std_vector_insert_aux_2,
-            new_std_vector_insert_aux_2,
-            160,
-            &|c, seed| vector_setup(c, seed, 0x001d_b918),
-        );
+        fakes::boundary(new_std_vector_insert_aux_2, 160, &|c, seed| {
+            vector_setup(c, seed, 0x001d_b918)
+        });
     }
 
     // --- cFEPopupOptionReset_onWidgetMenu. ---------------------------------------------------
@@ -1794,9 +1645,7 @@ mod tests {
     // high-word key whose low word is small.
 
     pair_u64!(
-        old_cfe_popup_option_reset_on_widget_menu,
         new_cfe_popup_option_reset_on_widget_menu,
-        ssx3_ee::s04::f_001dea80__generated,
         a_cfe_popup_option_reset_on_widget_menu
     );
 
@@ -1804,7 +1653,6 @@ mod tests {
     fn cfe_popup_option_reset_on_widget_menu_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_cfe_popup_option_reset_on_widget_menu,
             new_cfe_popup_option_reset_on_widget_menu,
             90,
             &|c, seed| {
@@ -1831,9 +1679,7 @@ mod tests {
     // with high bits on the incoming pointer; whole sign-extended result compared.
 
     pair_u64!(
-        old_c_fe_popup_option_reset_v23,
         new_c_fe_popup_option_reset_v23,
-        ssx3_ee::s04::f_001deb50__generated,
         a_c_fe_popup_option_reset_v23
     );
 
@@ -1841,7 +1687,6 @@ mod tests {
     fn c_fe_popup_option_reset_v23_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_c_fe_popup_option_reset_v23,
             new_c_fe_popup_option_reset_v23,
             80,
             &|c, seed| {

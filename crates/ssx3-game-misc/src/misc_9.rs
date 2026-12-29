@@ -479,7 +479,6 @@ mod tests {
     const RIDER_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, put_vec, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -544,7 +543,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -622,12 +621,6 @@ mod tests {
         };
     }
 
-    fn old_bounce(c: &mut Cpu) {
-        ssx3_ee::s00::f_001057b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_bounce(c: &mut Cpu) {
         a_rider_bounce_off_wall(c);
         let v = c.g[V0][0];
@@ -655,7 +648,7 @@ mod tests {
     /// 60 Hz boundary rate.
     #[test]
     fn rider_bounce_off_wall_boundary() {
-        fakes::boundary(old_bounce, new_bounce, 384, &|c, seed| {
+        fakes::boundary(new_bounce, 384, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
             c.pc = ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

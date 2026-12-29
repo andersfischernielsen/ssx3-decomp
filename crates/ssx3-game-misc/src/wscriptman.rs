@@ -177,7 +177,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `wscriptman`).
@@ -273,21 +272,21 @@ mod tests {
 
     fn fake_has(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_has), ssx3_ee::s10::f_0030a2e8__generated);
+            return fall_back(c, prev_cell(fake_has));
         }
         finish(c, ANS_HAS, 0);
     }
 
     fn fake_run(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_run), ssx3_ee::s10::f_0030a548__generated);
+            return fall_back(c, prev_cell(fake_run));
         }
         finish(c, ANS_RUN, 1);
     }
 
     fn fake_v20(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v20), ssx3_ee::s05::f_00224df0__generated);
+            return fall_back(c, prev_cell(fake_v20));
         }
         if c.bus.read32(V20_MUTATE) != 0 {
             let new_ctl = c.bus.read32(NEW_CTL);
@@ -298,14 +297,14 @@ mod tests {
 
     fn fake_v22(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v22), ssx3_ee::s13::f_003a6b78__generated);
+            return fall_back(c, prev_cell(fake_v22));
         }
         finish(c, ANS_V22, 3);
     }
 
     fn fake_v35(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_v35), ssx3_ee::s05::f_00225b90__generated);
+            return fall_back(c, prev_cell(fake_v35));
         }
         finish(c, ANS_V35, 4);
     }
@@ -327,11 +326,6 @@ mod tests {
         let pc = c.pc as u64;
         c.bus.write64(RESULT, v0);
         c.bus.write64(RESULT_PC, pc);
-    }
-
-    fn old_body(c: &mut Cpu) {
-        ssx3_ee::s10::f_0030a460__generated(c);
-        record(c);
     }
 
     fn new_body(c: &mut Cpu) {
@@ -452,7 +446,7 @@ mod tests {
     /// through `RESULT`/`RESULT_PC`. No branch is unreachable.
     #[test]
     fn wscript_man_focus_leave_boundary() {
-        fakes::boundary(old_body, new_body, 256, &|c, seed| {
+        fakes::boundary(new_body, 256, &|c, seed| {
             c.pc = 0x0030_a460;
             fixture(c, seed)
         });

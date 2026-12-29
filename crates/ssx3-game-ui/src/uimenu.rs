@@ -814,7 +814,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uimenu`).
@@ -908,22 +907,14 @@ mod tests {
 
     fn fake_scroll_set_range(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_scroll_set_range),
-                ssx3_ee::s13::f_0039da20__generated,
-            );
+            return fall_back(c, prev_cell(fake_scroll_set_range));
         }
         answer(c, 0);
     }
 
     fn fake_list_first(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_first),
-                ssx3_ee::s13::f_00397840__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_first));
         }
         let value = c.bus.read64(CFG_FIRST_RET);
         answer(c, value);
@@ -931,11 +922,7 @@ mod tests {
 
     fn fake_list_sentinel(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_sentinel),
-                ssx3_ee::s13::f_00397718__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_sentinel));
         }
         let node = c.g[A0][0] as u32;
         let sentinel = c.bus.read32(CFG_SENTINEL);
@@ -944,11 +931,7 @@ mod tests {
 
     fn fake_list_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_get_at),
-                ssx3_ee::s13::f_00397870__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_get_at));
         }
         let index = c.g[A1][0] as u32;
         let len = c.bus.read32(CFG_GETAT_LEN);
@@ -962,11 +945,7 @@ mod tests {
 
     fn fake_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_event_thread),
-                ssx3_ee::s13::f_0039ff78__generated,
-            );
+            return fall_back(c, prev_cell(fake_event_thread));
         }
         let flag = c.g[A1][0] & 1;
         let ev = if flag == 0 {
@@ -979,77 +958,49 @@ mod tests {
 
     fn fake_screen_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_start_thread),
-                ssx3_ee::s13::f_0039c870__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_start_thread));
         }
         answer(c, 0);
     }
 
     fn fake_object_update_anim(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_object_update_anim),
-                ssx3_ee::s13::f_003a0000__generated,
-            );
+            return fall_back(c, prev_cell(fake_object_update_anim));
         }
         answer(c, 0);
     }
 
     fn fake_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_object_dtor),
-                ssx3_ee::s13::f_0039fc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_object_dtor));
         }
         answer(c, 0);
     }
 
     fn fake_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_object_load),
-                ssx3_ee::s13::f_0039fe00__generated,
-            );
+            return fall_back(c, prev_cell(fake_object_load));
         }
         answer(c, 0);
     }
 
     fn fake_anim_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_apply),
-                ssx3_ee::s13::f_003975e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_apply));
         }
         answer(c, 0);
     }
 
     fn fake_anim_advance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_advance),
-                ssx3_ee::s13::f_003974b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_advance));
         }
         answer(c, 0);
     }
 
     fn fake_set_current_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_current_item),
-                ssx3_ee::s13::f_0039ad38__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_current_item));
         }
         answer(c, 0);
     }
@@ -1061,11 +1012,7 @@ mod tests {
 
     fn fake_get_size_vec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_size_vec),
-                ssx3_ee::s13::f_0039ff50__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_size_vec));
         }
         let out = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -1077,11 +1024,7 @@ mod tests {
 
     fn fake_set_size_vec(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_size_vec),
-                ssx3_ee::s13::f_0039c778__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_size_vec));
         }
         let src = c.g[A1][0] as u32;
         for i in 0..3u32 {
@@ -1169,17 +1112,13 @@ mod tests {
     const R_VT: u32 = F + 0x1400;
     const R_SCROLL: u32 = F + 0x1500;
 
-    fn old_ui_menu_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039b6a0__generated(c);
-    }
-
     fn new_ui_menu_render(c: &mut Cpu) {
         a_ui_menu_render(c);
     }
 
     #[test]
     fn ui_menu_render_boundary() {
-        fakes::boundary(old_ui_menu_render, new_ui_menu_render, 48, &|c, seed| {
+        fakes::boundary(new_ui_menu_render, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_b6a0, 0x39_b6a0);
             fill(c, &mut r, R_SELF, 0x100 / 4);
             fill(c, &mut r, R_NODE0, 0x40 / 4);
@@ -1250,12 +1189,6 @@ mod tests {
     const FF_ITEMS: u32 = F + 0x4400;
     const FF_LIST: u32 = F + 0x4f00;
 
-    fn old_ui_menu_find_first_selectable(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039b7b0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ui_menu_find_first_selectable(c: &mut Cpu) {
         a_ui_menu_find_first_selectable(c);
         let v = c.g[V0][0];
@@ -1265,7 +1198,6 @@ mod tests {
     #[test]
     fn ui_menu_find_first_selectable_boundary() {
         fakes::boundary_mapped(
-            old_ui_menu_find_first_selectable,
             new_ui_menu_find_first_selectable,
             32,
             &|c, seed| {
@@ -1337,17 +1269,13 @@ mod tests {
     const V04_VTA: u32 = F + 0x6300;
     const V04_VTB: u32 = F + 0x6400;
 
-    fn old_uipair_v04(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bad0__generated(c);
-    }
-
     fn new_uipair_v04(c: &mut Cpu) {
         a_uipair_v04(c);
     }
 
     #[test]
     fn uipair_v04_boundary() {
-        fakes::boundary(old_uipair_v04, new_uipair_v04, 48, &|c, seed| {
+        fakes::boundary(new_uipair_v04, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_bad0, 0x39_bad0);
             fill(c, &mut r, V04_PAIR, 0x100 / 4);
             fill(c, &mut r, V04_A, 0x20 / 4);
@@ -1399,66 +1327,57 @@ mod tests {
     const VIS_VTA: u32 = F + 0x8300;
     const VIS_VTB: u32 = F + 0x8400;
 
-    fn old_ui_pair_set_visible(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bb50__generated(c);
-    }
-
     fn new_ui_pair_set_visible(c: &mut Cpu) {
         a_ui_pair_set_visible(c);
     }
 
     #[test]
     fn ui_pair_set_visible_boundary() {
-        fakes::boundary(
-            old_ui_pair_set_visible,
-            new_ui_pair_set_visible,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_bb50, 0x39_bb50);
-                fill(c, &mut r, VIS_PAIR, 0x100 / 4);
-                fill(c, &mut r, VIS_A, 0x20 / 4);
-                fill(c, &mut r, VIS_B, 0x20 / 4);
-                slot(
-                    c,
-                    VIS_VTA,
-                    SLOT_SET_VISIBLE,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    VIS_VTB,
-                    SLOT_SET_VISIBLE,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, VIS_A + VTABLE_PTR, VIS_VTA);
-                put32(c, VIS_B + VTABLE_PTR, VIS_VTB);
-                let combo = seed % 4;
-                put32(
-                    c,
-                    VIS_PAIR + PAIR_CHILD_A,
-                    if combo == 1 || combo == 3 { 0 } else { VIS_A },
-                );
-                put32(
-                    c,
-                    VIS_PAIR + PAIR_CHILD_B,
-                    if combo == 2 || combo == 3 { 0 } else { VIS_B },
-                );
-                let on = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_0000_0000,
-                    _ => full64(&mut r),
-                };
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | VIS_PAIR as u64;
-                c.g[A1][0] = on;
-            },
-        );
+        fakes::boundary(new_ui_pair_set_visible, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_bb50, 0x39_bb50);
+            fill(c, &mut r, VIS_PAIR, 0x100 / 4);
+            fill(c, &mut r, VIS_A, 0x20 / 4);
+            fill(c, &mut r, VIS_B, 0x20 / 4);
+            slot(
+                c,
+                VIS_VTA,
+                SLOT_SET_VISIBLE,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                VIS_VTB,
+                SLOT_SET_VISIBLE,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, VIS_A + VTABLE_PTR, VIS_VTA);
+            put32(c, VIS_B + VTABLE_PTR, VIS_VTB);
+            let combo = seed % 4;
+            put32(
+                c,
+                VIS_PAIR + PAIR_CHILD_A,
+                if combo == 1 || combo == 3 { 0 } else { VIS_A },
+            );
+            put32(
+                c,
+                VIS_PAIR + PAIR_CHILD_B,
+                if combo == 2 || combo == 3 { 0 } else { VIS_B },
+            );
+            let on = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_0000_0000,
+                _ => full64(&mut r),
+            };
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | VIS_PAIR as u64;
+            c.g[A1][0] = on;
+        });
     }
 
     // --- UIPair_SetFocus. ---------------------------------------------------------------------
@@ -1475,92 +1394,83 @@ mod tests {
     const FOC_VTB: u32 = F + 0xa600;
     const FOC_VTO: u32 = F + 0xa700;
 
-    fn old_ui_pair_set_focus(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bbd8__generated(c);
-    }
-
     fn new_ui_pair_set_focus(c: &mut Cpu) {
         a_ui_pair_set_focus(c);
     }
 
     #[test]
     fn ui_pair_set_focus_boundary() {
-        fakes::boundary(
-            old_ui_pair_set_focus,
-            new_ui_pair_set_focus,
-            70,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_bbd8, 0x39_bbd8);
-                fill(c, &mut r, FOC_PAIR, 0x100 / 4);
-                fill(c, &mut r, FOC_A, 0x20 / 4);
-                fill(c, &mut r, FOC_B, 0x20 / 4);
-                fill(c, &mut r, FOC_SCREEN, 0x20 / 4);
-                fill(c, &mut r, FOC_OWNER, 0x20 / 4);
-                slot(
-                    c,
-                    FOC_VTA,
-                    SLOT_SET_FOCUS,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    FOC_VTB,
-                    SLOT_SET_FOCUS,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                slot(
-                    c,
-                    FOC_VTO,
-                    SLOT_UPDATE,
-                    delta_for(seed, &mut r),
-                    fake_target(2),
-                );
-                put32(c, FOC_A + VTABLE_PTR, FOC_VTA);
-                put32(c, FOC_B + VTABLE_PTR, FOC_VTB);
-                put32(
-                    c,
-                    FOC_B + OBJECT_SCREEN,
-                    if seed % 3 == 0 { 0 } else { FOC_SCREEN },
-                );
-                put32(c, FOC_SCREEN + SCREEN_OWNER, FOC_OWNER);
-                put32(c, FOC_OWNER + VTABLE_PTR, FOC_VTO);
-                put32(
-                    c,
-                    FOC_PAIR + PAIR_CHILD_A,
-                    if seed % 5 == 0 { 0 } else { FOC_A },
-                );
-                put32(
-                    c,
-                    FOC_PAIR + PAIR_CHILD_B,
-                    if seed % 6 == 0 { 0 } else { FOC_B },
-                );
-                put32(c, FOC_PAIR + OBJECT_SCREEN, FOC_SCREEN);
-                let ev_vals = [
-                    0xffffu64,
-                    0x1234,
-                    0x0000_0001_0000_ffff,
-                    0,
-                    0x8000_0000_0000_0001,
-                ];
-                put64(c, CFG_EVENT_OFF, ev_vals[(seed % 5) as usize]);
-                put64(c, CFG_EVENT_ON, ev_vals[((seed / 5 + 1) % 5) as usize]);
-                let on = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0000,
-                    4 => 0xffff_ffff_0000_0000,
-                    5 => high64(&mut r),
-                    _ => full64(&mut r),
-                };
-                let high = if seed % 4 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | FOC_PAIR as u64;
-                c.g[A1][0] = on;
-            },
-        );
+        fakes::boundary(new_ui_pair_set_focus, 70, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_bbd8, 0x39_bbd8);
+            fill(c, &mut r, FOC_PAIR, 0x100 / 4);
+            fill(c, &mut r, FOC_A, 0x20 / 4);
+            fill(c, &mut r, FOC_B, 0x20 / 4);
+            fill(c, &mut r, FOC_SCREEN, 0x20 / 4);
+            fill(c, &mut r, FOC_OWNER, 0x20 / 4);
+            slot(
+                c,
+                FOC_VTA,
+                SLOT_SET_FOCUS,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                FOC_VTB,
+                SLOT_SET_FOCUS,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            slot(
+                c,
+                FOC_VTO,
+                SLOT_UPDATE,
+                delta_for(seed, &mut r),
+                fake_target(2),
+            );
+            put32(c, FOC_A + VTABLE_PTR, FOC_VTA);
+            put32(c, FOC_B + VTABLE_PTR, FOC_VTB);
+            put32(
+                c,
+                FOC_B + OBJECT_SCREEN,
+                if seed % 3 == 0 { 0 } else { FOC_SCREEN },
+            );
+            put32(c, FOC_SCREEN + SCREEN_OWNER, FOC_OWNER);
+            put32(c, FOC_OWNER + VTABLE_PTR, FOC_VTO);
+            put32(
+                c,
+                FOC_PAIR + PAIR_CHILD_A,
+                if seed % 5 == 0 { 0 } else { FOC_A },
+            );
+            put32(
+                c,
+                FOC_PAIR + PAIR_CHILD_B,
+                if seed % 6 == 0 { 0 } else { FOC_B },
+            );
+            put32(c, FOC_PAIR + OBJECT_SCREEN, FOC_SCREEN);
+            let ev_vals = [
+                0xffffu64,
+                0x1234,
+                0x0000_0001_0000_ffff,
+                0,
+                0x8000_0000_0000_0001,
+            ];
+            put64(c, CFG_EVENT_OFF, ev_vals[(seed % 5) as usize]);
+            put64(c, CFG_EVENT_ON, ev_vals[((seed / 5 + 1) % 5) as usize]);
+            let on = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0000,
+                4 => 0xffff_ffff_0000_0000,
+                5 => high64(&mut r),
+                _ => full64(&mut r),
+            };
+            let high = if seed % 4 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | FOC_PAIR as u64;
+            c.g[A1][0] = on;
+        });
     }
 
     // --- UIPair_v03. --------------------------------------------------------------------------
@@ -1578,12 +1488,6 @@ mod tests {
     const V03_VTN: u32 = F + 0xe600;
     const V03_PREDVT2: u32 = F + 0xe700;
 
-    fn old_ui_pair_v03(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bd68__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ui_pair_v03(c: &mut Cpu) {
         a_ui_pair_v03(c);
         let v = c.g[V0][0];
@@ -1593,7 +1497,6 @@ mod tests {
     #[test]
     fn ui_pair_v03_boundary() {
         fakes::boundary_mapped(
-            old_ui_pair_v03,
             new_ui_pair_v03,
             16,
             &|c, seed| {
@@ -1671,57 +1574,48 @@ mod tests {
     const REF_VTA: u32 = F + 0x11300;
     const REF_VTB: u32 = F + 0x11400;
 
-    fn old_ui_pair_refresh_text(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039be10__generated(c);
-    }
-
     fn new_ui_pair_refresh_text(c: &mut Cpu) {
         a_ui_pair_refresh_text(c);
     }
 
     #[test]
     fn ui_pair_refresh_text_boundary() {
-        fakes::boundary(
-            old_ui_pair_refresh_text,
-            new_ui_pair_refresh_text,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_be10, 0x39_be10);
-                fill(c, &mut r, REF_SELF, 0x100 / 4);
-                fill(c, &mut r, REF_A, 0x20 / 4);
-                fill(c, &mut r, REF_B, 0x20 / 4);
-                slot(
-                    c,
-                    REF_VTA,
-                    SLOT_REFRESH_TEXT,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    REF_VTB,
-                    SLOT_REFRESH_TEXT,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, REF_A + VTABLE_PTR, REF_VTA);
-                put32(c, REF_B + VTABLE_PTR, REF_VTB);
-                let combo = seed % 4;
-                put32(
-                    c,
-                    REF_SELF + PAIR_CHILD_A,
-                    if combo == 1 || combo == 3 { 0 } else { REF_A },
-                );
-                put32(
-                    c,
-                    REF_SELF + PAIR_CHILD_B,
-                    if combo == 2 || combo == 3 { 0 } else { REF_B },
-                );
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | REF_SELF as u64;
-            },
-        );
+        fakes::boundary(new_ui_pair_refresh_text, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_be10, 0x39_be10);
+            fill(c, &mut r, REF_SELF, 0x100 / 4);
+            fill(c, &mut r, REF_A, 0x20 / 4);
+            fill(c, &mut r, REF_B, 0x20 / 4);
+            slot(
+                c,
+                REF_VTA,
+                SLOT_REFRESH_TEXT,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                REF_VTB,
+                SLOT_REFRESH_TEXT,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, REF_A + VTABLE_PTR, REF_VTA);
+            put32(c, REF_B + VTABLE_PTR, REF_VTB);
+            let combo = seed % 4;
+            put32(
+                c,
+                REF_SELF + PAIR_CHILD_A,
+                if combo == 1 || combo == 3 { 0 } else { REF_A },
+            );
+            put32(
+                c,
+                REF_SELF + PAIR_CHILD_B,
+                if combo == 2 || combo == 3 { 0 } else { REF_B },
+            );
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | REF_SELF as u64;
+        });
     }
 
     // --- UIPair_FreeChildren. -----------------------------------------------------------------
@@ -1734,57 +1628,48 @@ mod tests {
     const FREE_VTA: u32 = F + 0x13300;
     const FREE_VTB: u32 = F + 0x13400;
 
-    fn old_ui_pair_free_children(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039be70__generated(c);
-    }
-
     fn new_ui_pair_free_children(c: &mut Cpu) {
         a_ui_pair_free_children(c);
     }
 
     #[test]
     fn ui_pair_free_children_boundary() {
-        fakes::boundary(
-            old_ui_pair_free_children,
-            new_ui_pair_free_children,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_be70, 0x39_be70);
-                fill(c, &mut r, FREE_SELF, 0x100 / 4);
-                fill(c, &mut r, FREE_A, 0x20 / 4);
-                fill(c, &mut r, FREE_B, 0x20 / 4);
-                slot(
-                    c,
-                    FREE_VTA,
-                    SLOT_DTOR,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    FREE_VTB,
-                    SLOT_DTOR,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, FREE_A + VTABLE_PTR, FREE_VTA);
-                put32(c, FREE_B + VTABLE_PTR, FREE_VTB);
-                let combo = seed % 4;
-                put32(
-                    c,
-                    FREE_SELF + PAIR_CHILD_A,
-                    if combo == 1 || combo == 3 { 0 } else { FREE_A },
-                );
-                put32(
-                    c,
-                    FREE_SELF + PAIR_CHILD_B,
-                    if combo == 2 || combo == 3 { 0 } else { FREE_B },
-                );
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | FREE_SELF as u64;
-            },
-        );
+        fakes::boundary(new_ui_pair_free_children, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_be70, 0x39_be70);
+            fill(c, &mut r, FREE_SELF, 0x100 / 4);
+            fill(c, &mut r, FREE_A, 0x20 / 4);
+            fill(c, &mut r, FREE_B, 0x20 / 4);
+            slot(
+                c,
+                FREE_VTA,
+                SLOT_DTOR,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                FREE_VTB,
+                SLOT_DTOR,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, FREE_A + VTABLE_PTR, FREE_VTA);
+            put32(c, FREE_B + VTABLE_PTR, FREE_VTB);
+            let combo = seed % 4;
+            put32(
+                c,
+                FREE_SELF + PAIR_CHILD_A,
+                if combo == 1 || combo == 3 { 0 } else { FREE_A },
+            );
+            put32(
+                c,
+                FREE_SELF + PAIR_CHILD_B,
+                if combo == 2 || combo == 3 { 0 } else { FREE_B },
+            );
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | FREE_SELF as u64;
+        });
     }
 
     // --- UIPair_Render. -----------------------------------------------------------------------
@@ -1797,17 +1682,13 @@ mod tests {
     const PR_VTA: u32 = F + 0x15300;
     const PR_VTB: u32 = F + 0x15400;
 
-    fn old_ui_pair_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c130__generated(c);
-    }
-
     fn new_ui_pair_render(c: &mut Cpu) {
         a_ui_pair_render(c);
     }
 
     #[test]
     fn ui_pair_render_boundary() {
-        fakes::boundary(old_ui_pair_render, new_ui_pair_render, 64, &|c, seed| {
+        fakes::boundary(new_ui_pair_render, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_c130, 0x39_c130);
             fill(c, &mut r, PR_SELF, 0x100 / 4);
             fill(c, &mut r, PR_A, 0x20 / 4);
@@ -1859,59 +1740,50 @@ mod tests {
     const UA_VTA: u32 = F + 0x18300;
     const UA_VTB: u32 = F + 0x18400;
 
-    fn old_ui_pair_update_anim(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c1c8__generated(c);
-    }
-
     fn new_ui_pair_update_anim(c: &mut Cpu) {
         a_ui_pair_update_anim(c);
     }
 
     #[test]
     fn ui_pair_update_anim_boundary() {
-        fakes::boundary(
-            old_ui_pair_update_anim,
-            new_ui_pair_update_anim,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c1c8, 0x39_c1c8);
-                fill(c, &mut r, UA_SELF, 0x100 / 4);
-                fill(c, &mut r, UA_A, 0x20 / 4);
-                fill(c, &mut r, UA_B, 0x20 / 4);
-                slot(
-                    c,
-                    UA_VTA,
-                    SLOT_UPDATE,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    UA_VTB,
-                    SLOT_UPDATE,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, UA_A + VTABLE_PTR, UA_VTA);
-                put32(c, UA_B + VTABLE_PTR, UA_VTB);
-                let combo = seed % 4;
-                put32(
-                    c,
-                    UA_SELF + PAIR_CHILD_A,
-                    if combo == 1 || combo == 3 { 0 } else { UA_A },
-                );
-                put32(
-                    c,
-                    UA_SELF + PAIR_CHILD_B,
-                    if combo == 2 || combo == 3 { 0 } else { UA_B },
-                );
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                let ev = (r.next_u32() & 0xffff) as u64;
-                zero_inputs(c);
-                c.g[A0][0] = high | UA_SELF as u64;
-                c.g[A1][0] = high64(&mut r) | ev;
-            },
-        );
+        fakes::boundary(new_ui_pair_update_anim, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c1c8, 0x39_c1c8);
+            fill(c, &mut r, UA_SELF, 0x100 / 4);
+            fill(c, &mut r, UA_A, 0x20 / 4);
+            fill(c, &mut r, UA_B, 0x20 / 4);
+            slot(
+                c,
+                UA_VTA,
+                SLOT_UPDATE,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                UA_VTB,
+                SLOT_UPDATE,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, UA_A + VTABLE_PTR, UA_VTA);
+            put32(c, UA_B + VTABLE_PTR, UA_VTB);
+            let combo = seed % 4;
+            put32(
+                c,
+                UA_SELF + PAIR_CHILD_A,
+                if combo == 1 || combo == 3 { 0 } else { UA_A },
+            );
+            put32(
+                c,
+                UA_SELF + PAIR_CHILD_B,
+                if combo == 2 || combo == 3 { 0 } else { UA_B },
+            );
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            let ev = (r.next_u32() & 0xffff) as u64;
+            zero_inputs(c);
+            c.g[A0][0] = high | UA_SELF as u64;
+            c.g[A1][0] = high64(&mut r) | ev;
+        });
     }
 
     // --- cUIProgress_dtor. --------------------------------------------------------------------
@@ -1924,71 +1796,62 @@ mod tests {
     const DT_VTA: u32 = F + 0x1a300;
     const DT_VTB: u32 = F + 0x1a400;
 
-    fn old_c_ui_progress_dtor(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c240__generated(c);
-    }
-
     fn new_c_ui_progress_dtor(c: &mut Cpu) {
         a_c_ui_progress_dtor(c);
     }
 
     #[test]
     fn c_ui_progress_dtor_boundary() {
-        fakes::boundary(
-            old_c_ui_progress_dtor,
-            new_c_ui_progress_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c240, 0x39_c240);
-                fill(c, &mut r, DT_SELF, 0x100 / 4);
-                fill(c, &mut r, DT_A, 0x20 / 4);
-                fill(c, &mut r, DT_B, 0x20 / 4);
-                slot(
-                    c,
-                    DT_VTA,
-                    SLOT_DTOR,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    DT_VTB,
-                    SLOT_DTOR,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, DT_A + VTABLE_PTR, DT_VTA);
-                put32(c, DT_B + VTABLE_PTR, DT_VTB);
-                put32(
-                    c,
-                    DT_SELF + PROGRESS_BACKGROUND,
-                    if seed % 4 == 1 || seed % 4 == 3 {
-                        0
-                    } else {
-                        DT_A
-                    },
-                );
-                put32(
-                    c,
-                    DT_SELF + PROGRESS_KNOB,
-                    if seed % 4 == 2 || seed % 4 == 3 {
-                        0
-                    } else {
-                        DT_B
-                    },
-                );
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                let flags = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                zero_inputs(c);
-                c.g[A0][0] = high | DT_SELF as u64;
-                c.g[A1][0] = flags;
-            },
-        );
+        fakes::boundary(new_c_ui_progress_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c240, 0x39_c240);
+            fill(c, &mut r, DT_SELF, 0x100 / 4);
+            fill(c, &mut r, DT_A, 0x20 / 4);
+            fill(c, &mut r, DT_B, 0x20 / 4);
+            slot(
+                c,
+                DT_VTA,
+                SLOT_DTOR,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                DT_VTB,
+                SLOT_DTOR,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, DT_A + VTABLE_PTR, DT_VTA);
+            put32(c, DT_B + VTABLE_PTR, DT_VTB);
+            put32(
+                c,
+                DT_SELF + PROGRESS_BACKGROUND,
+                if seed % 4 == 1 || seed % 4 == 3 {
+                    0
+                } else {
+                    DT_A
+                },
+            );
+            put32(
+                c,
+                DT_SELF + PROGRESS_KNOB,
+                if seed % 4 == 2 || seed % 4 == 3 {
+                    0
+                } else {
+                    DT_B
+                },
+            );
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            let flags = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            zero_inputs(c);
+            c.g[A0][0] = high | DT_SELF as u64;
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- cUIProgress_Load. --------------------------------------------------------------------
@@ -1997,35 +1860,26 @@ mod tests {
 
     const LO_SELF: u32 = F + 0x1c000;
 
-    fn old_cui_progress_load(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c2c8__generated(c);
-    }
-
     fn new_cui_progress_load(c: &mut Cpu) {
         a_cui_progress_load(c);
     }
 
     #[test]
     fn cui_progress_load_boundary() {
-        fakes::boundary(
-            old_cui_progress_load,
-            new_cui_progress_load,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c2c8, 0x39_c2c8);
-                fill(c, &mut r, LO_SELF, 0x100 / 4);
-                let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
-                let data = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0001_0000_0000,
-                    2 => 0xdead_beef_1234_5678,
-                    _ => full64(&mut r),
-                };
-                zero_inputs(c);
-                c.g[A0][0] = high | LO_SELF as u64;
-                c.g[A1][0] = data;
-            },
-        );
+        fakes::boundary(new_cui_progress_load, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c2c8, 0x39_c2c8);
+            fill(c, &mut r, LO_SELF, 0x100 / 4);
+            let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
+            let data = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_0000,
+                2 => 0xdead_beef_1234_5678,
+                _ => full64(&mut r),
+            };
+            zero_inputs(c);
+            c.g[A0][0] = high | LO_SELF as u64;
+            c.g[A1][0] = data;
+        });
     }
 
     // --- cUIProgress_SetValue. ----------------------------------------------------------------
@@ -2040,81 +1894,72 @@ mod tests {
     const SV_VT_BG: u32 = F + 0x28300;
     const SV_VT_KNOB: u32 = F + 0x28400;
 
-    fn old_cui_progress_set_value(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c428__generated(c);
-    }
-
     fn new_cui_progress_set_value(c: &mut Cpu) {
         a_cui_progress_set_value(c);
     }
 
     #[test]
     fn cui_progress_set_value_boundary() {
-        fakes::boundary(
-            old_cui_progress_set_value,
-            new_cui_progress_set_value,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c428, 0x39_c428);
-                fill(c, &mut r, SV_SELF, 0x100 / 4);
-                fill(c, &mut r, SV_BG, 0x20 / 4);
-                fill(c, &mut r, SV_KNOB, 0x20 / 4);
-                for i in 0..4u32 {
-                    put32(c, SV_OUT + 4 * i, 0);
-                }
-                for i in 0..3u32 {
-                    put32(c, PROGRESS_INITIAL_SIZE + 4 * i, r.f32(50.0));
-                    put32(c, SV_GET + 4 * i, r.f32(50.0));
-                }
-                slot(
-                    c,
-                    SV_VT_BG,
-                    SLOT_GET_SIZE,
-                    delta_for(seed, &mut r),
-                    0x0039_ff50,
-                );
-                slot(
-                    c,
-                    SV_VT_KNOB,
-                    SLOT_SET_SIZE,
-                    delta_for(seed + 1, &mut r),
-                    0x0039_c778,
-                );
-                put32(c, SV_BG + VTABLE_PTR, SV_VT_BG);
-                put32(c, SV_KNOB + VTABLE_PTR, SV_VT_KNOB);
-                put32(
-                    c,
-                    SV_SELF + PROGRESS_BACKGROUND,
-                    if seed % 5 == 0 { 0 } else { SV_BG },
-                );
-                put32(
-                    c,
-                    SV_SELF + PROGRESS_KNOB,
-                    if seed % 7 == 1 { 0 } else { SV_KNOB },
-                );
-                put32(
-                    c,
-                    SV_SELF + PROGRESS_NUM_VALUES,
-                    if seed % 6 == 2 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 20
-                    },
-                );
-                let attr = (r.next_u32() & !1) | (seed / 2 % 2);
-                put32(c, SV_SELF + OBJECT_FLAGS, attr);
-                let value = match seed % 4 {
-                    0 => (r.next_u32() % 200) as i32,
-                    1 => -((r.next_u32() % 200) as i32),
-                    2 => r.next_u32() as i32,
-                    _ => 0,
-                };
-                let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | SV_SELF as u64;
-                c.g[A1][0] = high64(&mut r) | value as u32 as u64;
-            },
-        );
+        fakes::boundary(new_cui_progress_set_value, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c428, 0x39_c428);
+            fill(c, &mut r, SV_SELF, 0x100 / 4);
+            fill(c, &mut r, SV_BG, 0x20 / 4);
+            fill(c, &mut r, SV_KNOB, 0x20 / 4);
+            for i in 0..4u32 {
+                put32(c, SV_OUT + 4 * i, 0);
+            }
+            for i in 0..3u32 {
+                put32(c, PROGRESS_INITIAL_SIZE + 4 * i, r.f32(50.0));
+                put32(c, SV_GET + 4 * i, r.f32(50.0));
+            }
+            slot(
+                c,
+                SV_VT_BG,
+                SLOT_GET_SIZE,
+                delta_for(seed, &mut r),
+                0x0039_ff50,
+            );
+            slot(
+                c,
+                SV_VT_KNOB,
+                SLOT_SET_SIZE,
+                delta_for(seed + 1, &mut r),
+                0x0039_c778,
+            );
+            put32(c, SV_BG + VTABLE_PTR, SV_VT_BG);
+            put32(c, SV_KNOB + VTABLE_PTR, SV_VT_KNOB);
+            put32(
+                c,
+                SV_SELF + PROGRESS_BACKGROUND,
+                if seed % 5 == 0 { 0 } else { SV_BG },
+            );
+            put32(
+                c,
+                SV_SELF + PROGRESS_KNOB,
+                if seed % 7 == 1 { 0 } else { SV_KNOB },
+            );
+            put32(
+                c,
+                SV_SELF + PROGRESS_NUM_VALUES,
+                if seed % 6 == 2 {
+                    0
+                } else {
+                    1 + r.next_u32() % 20
+                },
+            );
+            let attr = (r.next_u32() & !1) | (seed / 2 % 2);
+            put32(c, SV_SELF + OBJECT_FLAGS, attr);
+            let value = match seed % 4 {
+                0 => (r.next_u32() % 200) as i32,
+                1 => -((r.next_u32() % 200) as i32),
+                2 => r.next_u32() as i32,
+                _ => 0,
+            };
+            let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | SV_SELF as u64;
+            c.g[A1][0] = high64(&mut r) | value as u32 as u64;
+        });
     }
 
     // --- cUIProgress_Render. ------------------------------------------------------------------
@@ -2127,61 +1972,52 @@ mod tests {
     const CR_VTA: u32 = F + 0x1e300;
     const CR_VTB: u32 = F + 0x1e400;
 
-    fn old_cui_progress_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c300__generated(c);
-    }
-
     fn new_cui_progress_render(c: &mut Cpu) {
         a_cui_progress_render(c);
     }
 
     #[test]
     fn cui_progress_render_boundary() {
-        fakes::boundary(
-            old_cui_progress_render,
-            new_cui_progress_render,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c300, 0x39_c300);
-                fill(c, &mut r, CR_SELF, 0x100 / 4);
-                fill(c, &mut r, CR_A, 0x20 / 4);
-                fill(c, &mut r, CR_B, 0x20 / 4);
-                put32(c, CR_SELF + UI_X, r.edge_f32());
-                put32(c, CR_SELF + UI_Y, r.edge_f32());
-                slot(
-                    c,
-                    CR_VTA,
-                    SLOT_RENDER,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    CR_VTB,
-                    SLOT_RENDER,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, CR_A + VTABLE_PTR, CR_VTA);
-                put32(c, CR_B + VTABLE_PTR, CR_VTB);
-                let combo = seed % 4;
-                put32(
-                    c,
-                    CR_SELF + PROGRESS_BACKGROUND,
-                    if combo == 0 || combo == 2 { 0 } else { CR_A },
-                );
-                put32(
-                    c,
-                    CR_SELF + PROGRESS_KNOB,
-                    if combo == 1 || combo == 2 { 0 } else { CR_B },
-                );
-                let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | CR_SELF as u64;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+        fakes::boundary(new_cui_progress_render, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c300, 0x39_c300);
+            fill(c, &mut r, CR_SELF, 0x100 / 4);
+            fill(c, &mut r, CR_A, 0x20 / 4);
+            fill(c, &mut r, CR_B, 0x20 / 4);
+            put32(c, CR_SELF + UI_X, r.edge_f32());
+            put32(c, CR_SELF + UI_Y, r.edge_f32());
+            slot(
+                c,
+                CR_VTA,
+                SLOT_RENDER,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                CR_VTB,
+                SLOT_RENDER,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, CR_A + VTABLE_PTR, CR_VTA);
+            put32(c, CR_B + VTABLE_PTR, CR_VTB);
+            let combo = seed % 4;
+            put32(
+                c,
+                CR_SELF + PROGRESS_BACKGROUND,
+                if combo == 0 || combo == 2 { 0 } else { CR_A },
+            );
+            put32(
+                c,
+                CR_SELF + PROGRESS_KNOB,
+                if combo == 1 || combo == 2 { 0 } else { CR_B },
+            );
+            let high = if seed % 5 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | CR_SELF as u64;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     // --- cUIProgress_UpdateAnim. --------------------------------------------------------------
@@ -2196,64 +2032,55 @@ mod tests {
     const CU_VTA: u32 = F + 0x21400;
     const CU_VTB: u32 = F + 0x21500;
 
-    fn old_c_ui_progress_update_anim(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039c398__generated(c);
-    }
-
     fn new_c_ui_progress_update_anim(c: &mut Cpu) {
         a_c_ui_progress_update_anim(c);
     }
 
     #[test]
     fn c_ui_progress_update_anim_boundary() {
-        fakes::boundary(
-            old_c_ui_progress_update_anim,
-            new_c_ui_progress_update_anim,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_c398, 0x39_c398);
-                fill(c, &mut r, CU_SELF, 0x100 / 4);
-                fill(c, &mut r, CU_A, 0x20 / 4);
-                fill(c, &mut r, CU_B, 0x20 / 4);
-                slot(
-                    c,
-                    CU_VTA,
-                    SLOT_UPDATE,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                slot(
-                    c,
-                    CU_VTB,
-                    SLOT_UPDATE,
-                    delta_for(seed, &mut r),
-                    fake_target(1),
-                );
-                put32(c, CU_A + VTABLE_PTR, CU_VTA);
-                put32(c, CU_B + VTABLE_PTR, CU_VTB);
-                put32(
-                    c,
-                    CU_SELF + PROGRESS_ANIM,
-                    if seed % 2 == 0 { 0 } else { CU_ANIM },
-                );
-                put8(c, CU_SELF + PROGRESS_ANIM_MODE, r.next_u32() as u8);
-                put32(
-                    c,
-                    CU_SELF + PROGRESS_KNOB,
-                    if seed % 3 == 0 { 0 } else { CU_A },
-                );
-                put32(
-                    c,
-                    CU_SELF + PROGRESS_BACKGROUND,
-                    if seed % 5 == 0 { 0 } else { CU_B },
-                );
-                let high = if seed % 4 == 0 { high64(&mut r) } else { 0 };
-                let ev = (r.next_u32() & 0xffff) as u64;
-                zero_inputs(c);
-                c.g[A0][0] = high | CU_SELF as u64;
-                c.g[A1][0] = high64(&mut r) | ev;
-            },
-        );
+        fakes::boundary(new_c_ui_progress_update_anim, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_c398, 0x39_c398);
+            fill(c, &mut r, CU_SELF, 0x100 / 4);
+            fill(c, &mut r, CU_A, 0x20 / 4);
+            fill(c, &mut r, CU_B, 0x20 / 4);
+            slot(
+                c,
+                CU_VTA,
+                SLOT_UPDATE,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            slot(
+                c,
+                CU_VTB,
+                SLOT_UPDATE,
+                delta_for(seed, &mut r),
+                fake_target(1),
+            );
+            put32(c, CU_A + VTABLE_PTR, CU_VTA);
+            put32(c, CU_B + VTABLE_PTR, CU_VTB);
+            put32(
+                c,
+                CU_SELF + PROGRESS_ANIM,
+                if seed % 2 == 0 { 0 } else { CU_ANIM },
+            );
+            put8(c, CU_SELF + PROGRESS_ANIM_MODE, r.next_u32() as u8);
+            put32(
+                c,
+                CU_SELF + PROGRESS_KNOB,
+                if seed % 3 == 0 { 0 } else { CU_A },
+            );
+            put32(
+                c,
+                CU_SELF + PROGRESS_BACKGROUND,
+                if seed % 5 == 0 { 0 } else { CU_B },
+            );
+            let high = if seed % 4 == 0 { high64(&mut r) } else { 0 };
+            let ev = (r.next_u32() & 0xffff) as u64;
+            zero_inputs(c);
+            c.g[A0][0] = high | CU_SELF as u64;
+            c.g[A1][0] = high64(&mut r) | ev;
+        });
     }
 
     // --- UIMenu_SetSelection. -----------------------------------------------------------------
@@ -2269,63 +2096,54 @@ mod tests {
     const SEL_ITEMS: u32 = F + 0x24500;
     const SEL_LIST: u32 = F + 0x24700;
 
-    fn old_ui_menu_set_selection(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039b960__generated(c);
-    }
-
     fn new_ui_menu_set_selection(c: &mut Cpu) {
         a_ui_menu_set_selection(c);
     }
 
     #[test]
     fn ui_menu_set_selection_boundary() {
-        fakes::boundary(
-            old_ui_menu_set_selection,
-            new_ui_menu_set_selection,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_b960, 0x39_b960);
-                fill(c, &mut r, SEL_MENU, 0x100 / 4);
-                let (attr, mgr, top, visible, idx) = match seed % 8 {
-                    0 => (0u32, 0x20u32, 2u32, 3u32, 1u32),
-                    1 => (0x10, 0x00, 2, 3, 1),
-                    2 => (0x10, 0x20, 1, 3, 2),
-                    3 => (0x10, 0x20, 0, 2, 3),
-                    4 => (0x10, 0x20, 2, 4, 1),
-                    5 => (0x10, 0x20, 0, 5, 0),
-                    6 => (0x10, 0x20, 1, 2, 3),
-                    _ => (0x10, 0x20, 3, 3, 0),
-                };
-                put32(c, SEL_MENU + MENU_ATTR, (r.next_u32() & !0x10) | attr);
-                put32(c, SEL_MENU + OBJECT_SCREEN, SEL_SCREEN);
-                put32(c, SEL_MENU + MENU_LIST, SEL_LIST);
-                put8(c, SEL_MENU + MENU_CURRENT, r.next_u32() as u8);
-                put8(c, SEL_MENU + MENU_VISIBLE, visible as u8);
-                put8(c, SEL_MENU + MENU_TOP, top as u8);
-                put8(c, SEL_MENU + MENU_PENDING, r.next_u32() as u8);
-                put32(c, SEL_SCREEN + SCREEN_OWNER, SEL_OWNER);
-                put32(c, SEL_OWNER + VTABLE_PTR, SEL_VT);
-                put32(
-                    c,
-                    SEL_OWNER + OWNER_STATE_FLAGS,
-                    (r.next_u32() & !0x20) | mgr,
-                );
-                slot(
-                    c,
-                    SEL_VT,
-                    SLOT_NOTIFY,
-                    delta_for(seed, &mut r),
-                    fake_target(0),
-                );
-                put32(c, CFG_GETAT_LEN, 16);
-                for i in 0..16u32 {
-                    put32(c, CFG_GETAT_TABLE + 4 * i, SEL_ITEMS + 0x20 * i);
-                }
-                let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
-                zero_inputs(c);
-                c.g[A0][0] = high | SEL_MENU as u64;
-                c.g[A1][0] = (high64(&mut r) & !0xff) | idx as u64;
-            },
-        );
+        fakes::boundary(new_ui_menu_set_selection, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_b960, 0x39_b960);
+            fill(c, &mut r, SEL_MENU, 0x100 / 4);
+            let (attr, mgr, top, visible, idx) = match seed % 8 {
+                0 => (0u32, 0x20u32, 2u32, 3u32, 1u32),
+                1 => (0x10, 0x00, 2, 3, 1),
+                2 => (0x10, 0x20, 1, 3, 2),
+                3 => (0x10, 0x20, 0, 2, 3),
+                4 => (0x10, 0x20, 2, 4, 1),
+                5 => (0x10, 0x20, 0, 5, 0),
+                6 => (0x10, 0x20, 1, 2, 3),
+                _ => (0x10, 0x20, 3, 3, 0),
+            };
+            put32(c, SEL_MENU + MENU_ATTR, (r.next_u32() & !0x10) | attr);
+            put32(c, SEL_MENU + OBJECT_SCREEN, SEL_SCREEN);
+            put32(c, SEL_MENU + MENU_LIST, SEL_LIST);
+            put8(c, SEL_MENU + MENU_CURRENT, r.next_u32() as u8);
+            put8(c, SEL_MENU + MENU_VISIBLE, visible as u8);
+            put8(c, SEL_MENU + MENU_TOP, top as u8);
+            put8(c, SEL_MENU + MENU_PENDING, r.next_u32() as u8);
+            put32(c, SEL_SCREEN + SCREEN_OWNER, SEL_OWNER);
+            put32(c, SEL_OWNER + VTABLE_PTR, SEL_VT);
+            put32(
+                c,
+                SEL_OWNER + OWNER_STATE_FLAGS,
+                (r.next_u32() & !0x20) | mgr,
+            );
+            slot(
+                c,
+                SEL_VT,
+                SLOT_NOTIFY,
+                delta_for(seed, &mut r),
+                fake_target(0),
+            );
+            put32(c, CFG_GETAT_LEN, 16);
+            for i in 0..16u32 {
+                put32(c, CFG_GETAT_TABLE + 4 * i, SEL_ITEMS + 0x20 * i);
+            }
+            let high = if seed % 3 == 0 { high64(&mut r) } else { 0 };
+            zero_inputs(c);
+            c.g[A0][0] = high | SEL_MENU as u64;
+            c.g[A1][0] = (high64(&mut r) & !0xff) | idx as u64;
+        });
     }
 }

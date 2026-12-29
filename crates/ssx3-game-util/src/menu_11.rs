@@ -180,14 +180,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -213,7 +207,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$m::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CNT);
                 c.bus.write32(CNT, n + 1);
@@ -246,19 +240,13 @@ mod tests {
 
     fn dtor_case(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
         CASE.with(|k| k.set((old, typed)));
-        fn o(c: &mut Cpu) {
-            let f = CASE.with(|k| k.get().0);
-            f(c);
-            let v = c.g[V0][0] as u32;
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             let f = CASE.with(|k| k.get().1);
             f(c);
             let v = c.g[V0][0] as u32;
             c.bus.write32(RES, v);
         }
-        run(o, t, entry, &|c, r, _| {
+        run(t, entry, &|c, r, _| {
             arm(c);
             let this = OBJ + 0x40 * (r.next_u32() % 4);
             let f = flags(r);
@@ -306,9 +294,8 @@ mod tests {
     /// The comparator is a logged fake target; the two cells hold the items.
     #[test]
     fn page_sort_compare_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d4008__generated);
         store_v0!(t, a_page_sort_compare);
-        run(o, t, 0x002d_4008, &|c, r, _| {
+        run(t, 0x002d_4008, &|c, r, _| {
             c.bus.write32(
                 GAME_GP + GP_COMPARATOR,
                 FAKE + 0x20 * (1 + r.next_u32() % 3),
@@ -323,9 +310,8 @@ mod tests {
     /// Answers its first argument; the spill goes to the dead frame.
     #[test]
     fn debug_printf_4080_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d4080__generated);
         store_v0!(t, a_debug_printf_4080);
-        run(o, t, 0x002d_4080, &|c, r, _| {
+        run(t, 0x002d_4080, &|c, r, _| {
             let d = [r.next_u32(), DATA + 0x4100, 0, 0xffff_ff00][(r.next_u32() % 4) as usize];
             args(c, &[d, r.next_u32(), r.next_u32(), r.next_u32()]);
         });

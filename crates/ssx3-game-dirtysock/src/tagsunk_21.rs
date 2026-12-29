@@ -755,7 +755,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -841,7 +840,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -897,12 +896,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -916,16 +910,11 @@ mod tests {
     // present list (whole 64-bit LobbyList_Count return). High bits of `self` are ignored in the
     // address computation.
 
-    pair!(
-        old_rank_count,
-        new_rank_count,
-        ssx3_ee::s06::f_0025f338__generated,
-        a_lobby_man_get_rank_list_count
-    );
+    pair!(new_rank_count, a_lobby_man_get_rank_list_count);
 
     #[test]
     fn lobby_man_get_rank_list_count_boundary() {
-        fakes::boundary(old_rank_count, new_rank_count, 36, &|c, seed| {
+        fakes::boundary(new_rank_count, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_f338);
             fill(c, &mut r, SELF, 0x300 / 4);
             put32(c, SELF + L_STATE, if seed % 3 == 0 { 0 } else { 1 });
@@ -954,16 +943,11 @@ mod tests {
     // Branches: both calls always; whole 64-bit `self`, `index`, the returned name pointer and
     // `flag` are forwarded; the first call's out-flag lane is zero.
 
-    pair!(
-        old_challenge_user,
-        new_challenge_user,
-        ssx3_ee::s06::f_0025f478__generated,
-        a_lobby_man_challenge_room_user
-    );
+    pair!(new_challenge_user, a_lobby_man_challenge_room_user);
 
     #[test]
     fn lobby_man_challenge_room_user_boundary() {
-        fakes::boundary(old_challenge_user, new_challenge_user, 24, &|c, seed| {
+        fakes::boundary(new_challenge_user, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_f478);
             fill(c, &mut r, SELF, 0x100 / 4);
             c.bus.write64(CFG + CFG_NAME_RET, pick_full(&mut r, seed));
@@ -994,16 +978,11 @@ mod tests {
     // (clear lock), other live states (0x17/1/2); notify 0/1 selects the notice path; message
     // list head spliced with and without high bits in the allocation result.
 
-    pair!(
-        old_cancel_chal,
-        new_cancel_chal,
-        ssx3_ee::s06::f_0025f628__generated,
-        a_lobby_man_cancel_challenge
-    );
+    pair!(new_cancel_chal, a_lobby_man_cancel_challenge);
 
     #[test]
     fn lobby_man_cancel_challenge_boundary() {
-        fakes::boundary(old_cancel_chal, new_cancel_chal, 64, &|c, seed| {
+        fakes::boundary(new_cancel_chal, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0025_f628);
             fill(c, &mut r, SELF, 0x300 / 4);
             fill(c, &mut r, HEAD, 0x40 / 4);
@@ -1436,7 +1415,6 @@ mod name_tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's own gate word and magic.
@@ -1450,22 +1428,13 @@ mod name_tests {
 
     fn fake_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_at),
-                ssx3_ee::s14::f_003ee560__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_at));
         }
         let n = c.bus.read32(ENTRY + 0x40);
         let answer = c.bus.read32(ENTRY + 0x44);
         c.bus.write32(ENTRY + 0x40, n + 1);
         fakes::fake_call(c, GET_AT);
         c.g[V0][0] = answer as u64;
-    }
-
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s06::f_0025f1e0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn typed(c: &mut Cpu) {
@@ -1489,7 +1458,6 @@ mod name_tests {
     #[test]
     fn lobby_man_get_room_user_name_value_boundary() {
         fakes::boundary_mapped(
-            old,
             typed,
             40,
             &|c, seed| {

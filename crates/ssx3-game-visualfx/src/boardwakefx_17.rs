@@ -580,7 +580,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::{
@@ -671,11 +670,7 @@ mod tests {
 
     fn fake_rider_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_dtor),
-                ssx3_ee::s00::f_0011b978__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -684,11 +679,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -697,7 +688,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -706,11 +697,7 @@ mod tests {
 
     fn fake_brightness(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_brightness),
-                ssx3_ee::s12::f_0037c720__generated,
-            );
+            return fall_back(c, prev_cell(fake_brightness));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -719,11 +706,7 @@ mod tests {
 
     fn fake_transition_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_transition_start),
-                ssx3_ee::s09::f_002e4370__generated,
-            );
+            return fall_back(c, prev_cell(fake_transition_start));
         }
         c.bus.write64(CFG_JOURNAL, c.g[T0][0]);
         c.bus.write64(CFG_JOURNAL + 8, c.g[T1][0]);
@@ -735,11 +718,7 @@ mod tests {
 
     fn fake_flare_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flare_ctor),
-                ssx3_ee::s09::f_002e2860__generated,
-            );
+            return fall_back(c, prev_cell(fake_flare_ctor));
         }
         if c.bus.read32(CFG_DYN_MUTATE) != 0 {
             let owner = c.bus.read32(CFG_DYN_THIS);
@@ -753,11 +732,7 @@ mod tests {
 
     fn fake_default_flares(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_default_flares),
-                ssx3_ee::s09::f_002f43e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_default_flares));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -797,16 +772,13 @@ mod tests {
     // flag bit 0 delete. Noncanonical whole `self` is forwarded to the delete call. Not reached:
     // event delivery at the copy-loop back edges (60 Hz fixtures have no due event).
 
-    fn old_pulse_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e37d0__generated(c);
-    }
     fn new_pulse_dtor(c: &mut Cpu) {
         a_c_player_pulse_fx_dtor(c);
     }
 
     #[test]
     fn c_player_pulse_fx_dtor_boundary() {
-        fakes::boundary(old_pulse_dtor, new_pulse_dtor, 32, &|c, seed| {
+        fakes::boundary(new_pulse_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e37d0);
             fill(c, &mut r, THIS, 0x40 / 4);
             fill(c, &mut r, RIDER, 0x700 / 4);
@@ -823,11 +795,6 @@ mod tests {
     // Branches: none; forwards whole a0/a1/a2, zeroes a3/t0/t1/f14 (journaled by the fake), keeps
     // f12/f13 and returns the callee's whole v0.
 
-    fn old_start_2(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e44c8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_start_2(c: &mut Cpu) {
         a_c_transition_man_start_2(c);
         let v = c.g[V0][0];
@@ -836,7 +803,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_start_2_boundary() {
-        fakes::boundary(old_start_2, new_start_2, 32, &|c, seed| {
+        fakes::boundary(new_start_2, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002e44c8);
             put32(c, CFG_RET, r.next_u32());
             put32(c, CFG_RET + 4, r.next_u32());
@@ -860,9 +827,6 @@ mod tests {
     // zero/nonzero; brightness setter with f12 = 0; rider destructor bit 1; delete bit 0.
     // Not reached: event delivery at the copy-loop back edges (60 Hz fixtures have none).
 
-    fn old_speed_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e64c0__generated(c);
-    }
     fn new_speed_dtor(c: &mut Cpu) {
         a_c_speed_boost_streamer_fx_dtor(c);
     }
@@ -890,10 +854,9 @@ mod tests {
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
         };
-        fakes::boundary(old_speed_dtor, new_speed_dtor, 48, &setup);
+        fakes::boundary(new_speed_dtor, 48, &setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_speed_dtor,
             new_speed_dtor,
             96,
             4,
@@ -909,16 +872,13 @@ mod tests {
     // The typed side drops the copy loops' event back edges (60 Hz fixtures have no due event). The
     // part's `_vb$6cRider` word is read through `vbase` (not adopted here: the part is held live).
 
-    fn old_board_wake_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002dcda0__generated(c);
-    }
     fn new_board_wake_dtor(c: &mut Cpu) {
         a_board_wake_fx_dtor(c);
     }
 
     #[test]
     fn board_wake_fx_dtor_boundary() {
-        fakes::boundary(old_board_wake_dtor, new_board_wake_dtor, 32, &|c, seed| {
+        fakes::boundary(new_board_wake_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x002dcda0);
             fill(c, &mut r, THIS, 0x40 / 4);
             fill(c, &mut r, RIDER, 0x700 / 4);
@@ -949,16 +909,13 @@ mod tests {
     // header after reloading `+0x28`; +0x2c and +0x7c zero/nonzero; rider bit 1; delete bit 0.
     // Not reached: event delivery at the copy-fill and array-loop back edges (60 Hz fixtures).
 
-    fn old_spray_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002df1c8__generated(c);
-    }
     fn new_spray_dtor(c: &mut Cpu) {
         a_cdynamic_spray_fx_dtor(c);
     }
 
     #[test]
     fn cdynamic_spray_fx_dtor_boundary() {
-        fakes::boundary(old_spray_dtor, new_spray_dtor, 64, &|c, seed| {
+        fakes::boundary(new_spray_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002df1c8);
             fill(c, &mut r, THIS, 0x80 / 4);
             fill(c, &mut r, RIDER, 0x700 / 4);
@@ -1028,11 +985,6 @@ mod tests {
     // --- cTransitionMan_ScriptGetBindingCount. -------------------------------------------------
     // Leaf, no branches: returns zero, ignores all arguments.
 
-    fn old_binding_count(c: &mut Cpu) {
-        ssx3_ee::s07::f_00284ad8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_binding_count(c: &mut Cpu) {
         a_c_transition_man_script_get_binding_count_00284ad8(c);
         let v = c.g[V0][0];
@@ -1042,7 +994,6 @@ mod tests {
     #[test]
     fn c_transition_man_script_get_binding_count_00284ad8_boundary() {
         fakes::boundary_mapped(
-            old_binding_count,
             new_binding_count,
             16,
             &|c, seed| {
@@ -1060,11 +1011,6 @@ mod tests {
     // --- cTransitionMan_ScriptGetBinding. ------------------------------------------------------
     // Leaf, no branches: returns zero (null script entity), ignores all arguments.
 
-    fn old_binding(c: &mut Cpu) {
-        ssx3_ee::s07::f_00284ae0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_binding(c: &mut Cpu) {
         a_c_transition_man_script_get_binding_00284ae0(c);
         let v = c.g[V0][0];
@@ -1074,7 +1020,6 @@ mod tests {
     #[test]
     fn c_transition_man_script_get_binding_00284ae0_boundary() {
         fakes::boundary_mapped(
-            old_binding,
             new_binding,
             16,
             &|c, seed| {
@@ -1094,11 +1039,6 @@ mod tests {
     // cycle charges/events); constructor stub call, the +0x204/+0x2e/+0x2c clears in old order,
     // default-flares call, and the whole incoming self returned (including high bits).
 
-    fn old_init_flares(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f4380__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_init_flares(c: &mut Cpu) {
         a_lensfx_init_flare_set(c);
         let v = c.g[V0][0];
@@ -1107,7 +1047,7 @@ mod tests {
 
     #[test]
     fn lensfx_init_flare_set_boundary() {
-        fakes::boundary(old_init_flares, new_init_flares, 16, &|c, seed| {
+        fakes::boundary(new_init_flares, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f4380);
             fill(c, &mut r, THIS, 0x210 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
@@ -1124,11 +1064,6 @@ mod tests {
     // table into possibly 4-mod-8 destination offsets), count left at 9, final v0 = 9;
     // gp-relative literals and colour table fully random.
 
-    fn old_default_flares(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f43e0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_default_flares(c: &mut Cpu) {
         a_lensfx_set_default_flares(c);
         let v = c.g[V0][0];
@@ -1151,7 +1086,6 @@ mod tests {
 
     fn default_flares_boundary(typed: fn(&mut Cpu)) {
         fakes::boundary_mapped(
-            old_default_flares,
             typed,
             16,
             &|c, seed| {

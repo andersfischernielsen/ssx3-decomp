@@ -83,7 +83,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world_painter::{WorldPainterQuery, WpMix};
@@ -124,15 +123,6 @@ mod tests {
         r
     }
 
-    fn old_world_painter_query_reset_list(c: &mut Cpu) {
-        for i in 0..8 {
-            c.release_object(DATA_OBJS + i * DATA_STRIDE);
-        }
-        ssx3_ee::s08::f_002c03a8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_world_painter_query_reset_list(c: &mut Cpu) {
         a_world_painter_query_reset_list(c);
         let v = c.g[V0][0];
@@ -150,7 +140,6 @@ mod tests {
     #[test]
     fn world_painter_query_reset_list_boundary() {
         fakes::boundary_mapped(
-            old_world_painter_query_reset_list,
             new_world_painter_query_reset_list,
             64,
             &|c, seed| {

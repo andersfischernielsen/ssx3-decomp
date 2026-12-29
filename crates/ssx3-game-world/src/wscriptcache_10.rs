@@ -675,7 +675,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -749,11 +748,7 @@ mod tests {
 
     fn fake_allocator(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_allocator),
-                ssx3_ee::s13::f_003b0720__generated,
-            );
+            return fall_back(c, prev_cell(fake_allocator));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         for (i, v) in vals.iter().enumerate() {
@@ -769,11 +764,7 @@ mod tests {
 
     fn fake_str_icmp(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_str_icmp),
-                ssx3_ee::s13::f_003af378__generated,
-            );
+            return fall_back(c, prev_cell(fake_str_icmp));
         }
         let n = c.bus.read32(J_STRICMP);
         let at = J_STRICMP + 0x10 + n * 0x10;
@@ -798,11 +789,7 @@ mod tests {
 
     fn fake_strtol(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_strtol),
-                ssx3_ee::s15::f_0041e9e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_strtol));
         }
         let n = c.bus.read32(J_STRTOL);
         let at = J_STRTOL + 0x10 + n * 0x20;
@@ -824,11 +811,7 @@ mod tests {
 
     fn fake_skip_whitespace(c: &mut Cpu) {
         if !gate_on(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_skip_whitespace),
-                ssx3_ee::s13::f_003af300__generated,
-            );
+            return fall_back(c, prev_cell(fake_skip_whitespace));
         }
         let n = c.bus.read32(J_SKIP);
         let at = J_SKIP + 0x10 + n * 0x20;
@@ -873,18 +856,8 @@ mod tests {
         r
     }
 
-    fn old_create_subtitles(c: &mut Cpu) {
-        ssx3_ee::s13::f_003af0c8__generated(c);
-    }
-
     fn new_create_subtitles(c: &mut Cpu) {
         a_av_create_subtitles(c);
-    }
-
-    fn old_parse_justify(c: &mut Cpu) {
-        ssx3_ee::s13::f_003af428__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
     }
 
     fn new_parse_justify(c: &mut Cpu) {
@@ -893,20 +866,10 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_parse_int_field(c: &mut Cpu) {
-        ssx3_ee::s13::f_003af560__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_parse_int_field(c: &mut Cpu) {
         a_av_parse_int_field(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-    }
-
-    fn old_find_token(c: &mut Cpu) {
-        ssx3_ee::s13::f_003af670__generated(c);
     }
 
     fn new_find_token(c: &mut Cpu) {
@@ -921,33 +884,28 @@ mod tests {
 
     #[test]
     fn av_create_subtitles_boundary() {
-        fakes::boundary(
-            old_create_subtitles,
-            new_create_subtitles,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_f0c8);
-                let count = (seed % 4) as u64;
-                fill(c, &mut r, LIST, 0x20 / 4);
-                fill(c, &mut r, ALLOC_BUF, 0x200 / 4);
-                let hi = high_bits(&mut r, seed);
-                put64(c, CFG_ALLOC_HIGH, hi);
-                put32(c, ALLOCATOR_FN, 0x003b_0720);
-                let flags = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x2000_0000,
-                    2 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, ALLOCATOR_FLAGS, flags);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | LIST as u64;
-                c.g[A1][0] = count;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.g[T0][0] = full64(&mut r);
-                c.g[T1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_create_subtitles, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_f0c8);
+            let count = (seed % 4) as u64;
+            fill(c, &mut r, LIST, 0x20 / 4);
+            fill(c, &mut r, ALLOC_BUF, 0x200 / 4);
+            let hi = high_bits(&mut r, seed);
+            put64(c, CFG_ALLOC_HIGH, hi);
+            put32(c, ALLOCATOR_FN, 0x003b_0720);
+            let flags = match seed % 4 {
+                0 => 0u32,
+                1 => 0x2000_0000,
+                2 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, ALLOCATOR_FLAGS, flags);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | LIST as u64;
+            c.g[A1][0] = count;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.g[T0][0] = full64(&mut r);
+            c.g[T1][0] = full64(&mut r);
+        });
     }
 
     // --- AV_ParseJustify (0x003af428). ---------------------------------------------------------
@@ -959,7 +917,7 @@ mod tests {
 
     #[test]
     fn av_parse_justify_boundary() {
-        fakes::boundary(old_parse_justify, new_parse_justify, 40, &|c, seed| {
+        fakes::boundary(new_parse_justify, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_f428);
             fill(c, &mut r, SUBTEXT, 0x40 / 4);
             let names: [u32; 5] = [
@@ -1017,7 +975,7 @@ mod tests {
 
     #[test]
     fn av_parse_int_field_boundary() {
-        fakes::boundary(old_parse_int_field, new_parse_int_field, 56, &|c, seed| {
+        fakes::boundary(new_parse_int_field, 56, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_f560);
             fill(c, &mut r, INT_TEXT, 0x40 / 4);
             let (text, len, consumed, value, alias): (&[u8], u32, u32, u64, u8) = match seed % 14 {
@@ -1066,7 +1024,7 @@ mod tests {
 
     #[test]
     fn av_find_token_boundary() {
-        fakes::boundary(old_find_token, new_find_token, 36, &|c, seed| {
+        fakes::boundary(new_find_token, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_f670);
             fill(c, &mut r, TOKEN_TEXT, 0x80 / 4);
             fill(c, &mut r, TOKEN_DICT, 0x100 / 4);

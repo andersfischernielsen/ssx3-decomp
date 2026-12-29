@@ -1151,7 +1151,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1302,11 +1301,7 @@ mod tests {
     /// channel and lane.
     fn fake_sample(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sample),
-                ssx3_ee::s10::f_00311318__generated,
-            );
+            return fall_back(c, prev_cell(fake_sample));
         }
         let out = c.g[A1][0] as u32;
         let layer = c.g[A2][0] as u32;
@@ -1346,10 +1341,6 @@ mod tests {
             MEM_FILL | MEM_COPY => Map::Drop(0),
             _ => fakes::kernel_map(c, r),
         }
-    }
-
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s10::f_0030f2b0__generated(c);
     }
 
     fn typed(c: &mut Cpu) {
@@ -1656,7 +1647,6 @@ mod tests {
     #[test]
     fn rider_model_blend_anim_pose_boundary() {
         fakes::boundary_mapped(
-            old,
             typed,
             120,
             &setup,

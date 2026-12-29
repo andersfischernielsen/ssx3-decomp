@@ -74,7 +74,6 @@ mod tests {
     #[test]
     fn coll_hull_reset_transform_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_0032f8b0__generated,
             a_coll_hull_reset_transform,
             SEEDS,
             &|c, seed| {

@@ -322,7 +322,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -368,7 +367,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -458,21 +457,16 @@ mod tests {
 
     #[test]
     fn audio_push_params_bank_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002ba448__generated,
-            a_audio_push_params_bank_sound,
-            32,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_a448, 0x002b_a448);
-                let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
-                setup_monitor(c, &mut r, count);
-                adopt_vbase(c, seed);
-                c.g[A0][0] = sx(HANDLE);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-            },
-        );
+        fakes::boundary(a_audio_push_params_bank_sound, 32, &|c, seed| {
+            let mut r = base(c, seed, 0x002b_a448, 0x002b_a448);
+            let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
+            setup_monitor(c, &mut r, count);
+            adopt_vbase(c, seed);
+            c.g[A0][0] = sx(HANDLE);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+        });
     }
 
     // --- Audio_PlaySound. ----------------------------------------------------------------------
@@ -481,21 +475,16 @@ mod tests {
 
     #[test]
     fn audio_play_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002ba6b0__generated,
-            a_audio_play_sound,
-            32,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_a6b0, 0x002b_a6b0);
-                let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
-                setup_monitor(c, &mut r, count);
-                adopt_vbase(c, seed);
-                c.g[A0][0] = sx(HANDLE);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-            },
-        );
+        fakes::boundary(a_audio_play_sound, 32, &|c, seed| {
+            let mut r = base(c, seed, 0x002b_a6b0, 0x002b_a6b0);
+            let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
+            setup_monitor(c, &mut r, count);
+            adopt_vbase(c, seed);
+            c.g[A0][0] = sx(HANDLE);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+        });
     }
 
     // --- Audio_PlaySoundVolume. ----------------------------------------------------------------
@@ -508,39 +497,34 @@ mod tests {
 
     #[test]
     fn audio_play_sound_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002ba920__generated,
-            a_audio_play_sound_volume,
-            96,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_a920, 0x002b_a920);
-                let m = seed % 32;
-                let count = [0xffff_ffffu32, 0, 1, 2][(m % 4) as usize];
-                let volumes = [-5i32, 0, 50, 126, 127, 200, -1, 1000];
-                let volume = volumes[((m / 4) % 8) as usize] as u32;
-                let variant = seed / 32;
+        fakes::boundary(a_audio_play_sound_volume, 96, &|c, seed| {
+            let mut r = base(c, seed, 0x002b_a920, 0x002b_a920);
+            let m = seed % 32;
+            let count = [0xffff_ffffu32, 0, 1, 2][(m % 4) as usize];
+            let volumes = [-5i32, 0, 50, 126, 127, 200, -1, 1000];
+            let volume = volumes[((m / 4) % 8) as usize] as u32;
+            let variant = seed / 32;
 
-                setup_monitor(c, &mut r, count);
-                let mut bank = r.next_u32();
-                let mut sound = r.next_u32();
-                let slot = count.wrapping_add(1);
-                let count_addr = OBJ + MON_PUSH_COUNT;
-                if variant == 1 {
-                    bank = m % 4;
-                    c.bus
-                        .write32(HANDLE + HANDLE_BANKS, count_addr.wrapping_sub(slot << 2));
-                } else if variant == 2 {
-                    sound = (m / 4) % 4;
-                    c.bus
-                        .write32(HANDLE + HANDLE_SOUNDS, count_addr.wrapping_sub(slot << 2));
-                }
-                adopt_vbase(c, seed);
+            setup_monitor(c, &mut r, count);
+            let mut bank = r.next_u32();
+            let mut sound = r.next_u32();
+            let slot = count.wrapping_add(1);
+            let count_addr = OBJ + MON_PUSH_COUNT;
+            if variant == 1 {
+                bank = m % 4;
+                c.bus
+                    .write32(HANDLE + HANDLE_BANKS, count_addr.wrapping_sub(slot << 2));
+            } else if variant == 2 {
+                sound = (m / 4) % 4;
+                c.bus
+                    .write32(HANDLE + HANDLE_SOUNDS, count_addr.wrapping_sub(slot << 2));
+            }
+            adopt_vbase(c, seed);
 
-                c.g[A0][0] = sx(HANDLE);
-                c.g[A1][0] = sx(bank);
-                c.g[A2][0] = sx(sound);
-                c.g[A3][0] = sx(volume);
-            },
-        );
+            c.g[A0][0] = sx(HANDLE);
+            c.g[A1][0] = sx(bank);
+            c.g[A2][0] = sx(sound);
+            c.g[A3][0] = sx(volume);
+        });
     }
 }

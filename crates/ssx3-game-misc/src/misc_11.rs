@@ -877,7 +877,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -985,11 +984,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -997,11 +992,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1009,11 +1000,7 @@ mod tests {
 
     fn fake_add_modifier(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_modifier),
-                ssx3_ee::s11::f_00355d10__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_modifier));
         }
         let vec = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -1026,11 +1013,7 @@ mod tests {
 
     fn fake_audio_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_instance),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1038,11 +1021,7 @@ mod tests {
 
     fn fake_audio_play(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_play),
-                ssx3_ee::s08::f_002974a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_play));
         }
         c.bus.write64(JOURNAL_AUDIO, c.g[A0][0]);
         c.bus.write64(JOURNAL_AUDIO + 8, c.g[A1][0]);
@@ -1053,11 +1032,7 @@ mod tests {
 
     fn fake_rand_next_game(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rand_next_game),
-                ssx3_ee::s10::f_00317810__generated,
-            );
+            return fall_back(c, prev_cell(fake_rand_next_game));
         }
         c.g[V0][0] = c.bus.read64(CFG_RAND_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1065,11 +1040,7 @@ mod tests {
 
     fn fake_cbe_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cbe_get_be),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_cbe_get_be));
         }
         c.g[V0][0] = c.bus.read64(CFG_BE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1077,11 +1048,7 @@ mod tests {
 
     fn fake_cbe_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cbe_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_cbe_get_interface));
         }
         c.g[V0][0] = c.bus.read64(CFG_IFACE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1089,11 +1056,7 @@ mod tests {
 
     fn fake_get_track(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_track),
-                ssx3_ee::s01::f_00144be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_track));
         }
         c.g[V0][0] = c.bus.read64(CFG_TRACK_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1127,12 +1090,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1151,12 +1109,7 @@ mod tests {
     // delete path, nil copy and whole-64-bit out return. Not reached: event delivery at the fill
     // back edge and unwind paths (fakes return normally).
 
-    pair!(
-        old_dpd,
-        new_dpd,
-        ssx3_ee::s10::f_002fee98__generated,
-        a_world_obj_factory_add_dynamic_particle_data
-    );
+    pair!(new_dpd, a_world_obj_factory_add_dynamic_particle_data);
 
     #[test]
     fn world_obj_factory_add_dynamic_particle_data_boundary() {
@@ -1173,7 +1126,7 @@ mod tests {
         const DP_VT: u32 = FX + 0x7200;
         const DP_RECORD: u32 = FX + 0x8000;
 
-        fakes::boundary(old_dpd, new_dpd, 192, &|c, seed| {
+        fakes::boundary(new_dpd, 192, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DPD);
             c.bus.write32(0x0c, 0);
             let ready = seed % 2 == 1;
@@ -1315,12 +1268,7 @@ mod tests {
     // object found -> GetInstance + PlayObjectSound (whole audio pointer forwarded, sound
     // sign-extended) vs absent -> no call; nil copy and whole out return.
 
-    pair!(
-        old_pos,
-        new_pos,
-        ssx3_ee::s10::f_002fff00__generated,
-        a_wscript_fn_play_object_sound
-    );
+    pair!(new_pos, a_wscript_fn_play_object_sound);
 
     #[test]
     fn wscript_fn_play_object_sound_boundary() {
@@ -1335,7 +1283,6 @@ mod tests {
         const PO_OBJ: u32 = FX + 0x7000;
 
         fakes::boundary_mapped(
-            old_pos,
             new_pos,
             192,
             &|c, seed| {
@@ -1442,12 +1389,7 @@ mod tests {
     // nil copy and whole out return. Not reached: event delivery at the fill back edge and
     // argument slots outside the two-word block (halts).
 
-    pair!(
-        old_self,
-        new_self,
-        ssx3_ee::s10::f_00302968__generated,
-        a_wscript_fn_set_self_object
-    );
+    pair!(new_self, a_wscript_fn_set_self_object);
 
     #[test]
     fn wscript_fn_set_self_object_boundary() {
@@ -1461,7 +1403,6 @@ mod tests {
         const SO_HANDLERS: u32 = FX + 0x6800;
 
         fakes::boundary_mapped(
-            old_self,
             new_self,
             192,
             &|c, seed| {
@@ -1614,12 +1555,7 @@ mod tests {
         s
     }
 
-    pair!(
-        old_refpack,
-        new_refpack,
-        ssx3_ee::s13::f_003b4740__generated,
-        a_refpack_unpack
-    );
+    pair!(new_refpack, a_refpack_unpack);
 
     #[test]
     fn refpack_unpack_boundary() {
@@ -1627,7 +1563,6 @@ mod tests {
         const RP_DST: u32 = FX + 0x1_0000;
 
         fakes::boundary_mapped(
-            old_refpack,
             new_refpack,
             132,
             &|c, seed| {
@@ -1662,12 +1597,7 @@ mod tests {
     // 64-bit node matches (high-word mismatches, -1/-2). Not reached: the loop back-edge event
     // (60 Hz fixtures) and huge non-sign-extended counts.
 
-    pair!(
-        old_path,
-        new_path,
-        ssx3_ee::s14::f_003d3c90__generated,
-        a_path_remap_node
-    );
+    pair!(new_path, a_path_remap_node);
 
     #[test]
     fn path_remap_node_boundary() {
@@ -1677,7 +1607,6 @@ mod tests {
         const PR_RANGES: u32 = FX + 0x5000;
 
         fakes::boundary_mapped(
-            old_path,
             new_path,
             160,
             &|c, seed| {
@@ -1745,17 +1674,11 @@ mod tests {
     // SVID `-HUGE` vs `0 - HUGE_VAL`, SING vs DOMAIN exception types, POSIX direct errno vs
     // `matherr` decline -> EDOM, real soft-float helpers and errno pointer from the ELF image.
 
-    pair!(
-        old_log,
-        new_log,
-        ssx3_ee::s15::f_0040d610__generated,
-        a_libm_log
-    );
+    pair!(new_log, a_libm_log);
 
     #[test]
     fn libm_log_boundary() {
         fakes::boundary_mapped(
-            old_log,
             new_log,
             128,
             &|c, seed| {
@@ -1812,31 +1735,21 @@ mod tests {
         c.g[A0][0] = high_bits(r, seed) | me as u64;
     }
 
-    pair!(
-        old_skip,
-        new_skip,
-        ssx3_ee::s00::f_0010c1d0__generated,
-        a_computer_actor_rider_roll_skip_tricks
-    );
+    pair!(new_skip, a_computer_actor_rider_roll_skip_tricks);
 
     #[test]
     fn computer_actor_rider_roll_skip_tricks_boundary() {
-        fakes::boundary(old_skip, new_skip, 160, &|c, seed| {
+        fakes::boundary(new_skip, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SKIP);
             seed_roll(c, &mut r, seed);
         });
     }
 
-    pair!(
-        old_uber,
-        new_uber,
-        ssx3_ee::s00::f_0010c258__generated,
-        a_computer_actor_rider_roll_uber_trick
-    );
+    pair!(new_uber, a_computer_actor_rider_roll_uber_trick);
 
     #[test]
     fn computer_actor_rider_roll_uber_trick_boundary() {
-        fakes::boundary(old_uber, new_uber, 128, &|c, seed| {
+        fakes::boundary(new_uber, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UBER);
             seed_roll(c, &mut r, seed);
             let me = FX + 0x2000;
@@ -1870,16 +1783,11 @@ mod tests {
         });
     }
 
-    pair!(
-        old_fitted,
-        new_fitted,
-        ssx3_ee::s00::f_0010c320__generated,
-        a_computer_actor_rider_roll_fitted_trick
-    );
+    pair!(new_fitted, a_computer_actor_rider_roll_fitted_trick);
 
     #[test]
     fn computer_actor_rider_roll_fitted_trick_boundary() {
-        fakes::boundary(old_fitted, new_fitted, 160, &|c, seed| {
+        fakes::boundary(new_fitted, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FITTED);
             seed_roll(c, &mut r, seed);
         });
@@ -1919,7 +1827,7 @@ mod queue_range_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -2009,12 +1917,6 @@ mod queue_range_tests {
         c.g[A3][0] = sx(r.next_u32());
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s14::f_003e0c88__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new(c: &mut Cpu) {
         a_stream_file_queue_range(c);
         let v = c.g[V0][0];
@@ -2038,6 +1940,6 @@ mod queue_range_tests {
 
     #[test]
     fn stream_file_queue_range_boundary() {
-        fakes::boundary_mapped(old, new, 260, &setup, map, &[]);
+        fakes::boundary_mapped(new, 260, &setup, map, &[]);
     }
 }

@@ -312,7 +312,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -438,11 +437,7 @@ mod tests {
 
     fn fake_push_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_push_view),
-                ssx3_ee::s12::f_003765b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_push_view));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -454,11 +449,7 @@ mod tests {
 
     fn fake_pop_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_view),
-                ssx3_ee::s12::f_00376768__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_view));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -470,11 +461,7 @@ mod tests {
 
     fn fake_push_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_push_matrix),
-                ssx3_ee::s13::f_003956e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_push_matrix));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -486,11 +473,7 @@ mod tests {
 
     fn fake_pop_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_matrix),
-                ssx3_ee::s13::f_00395730__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_matrix));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -502,11 +485,7 @@ mod tests {
 
     fn fake_load_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_matrix),
-                ssx3_ee::s13::f_00395c38__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_matrix));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -519,11 +498,7 @@ mod tests {
 
     fn fake_screen_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_width),
-                ssx3_ee::s13::f_00395330__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_width));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -536,11 +511,7 @@ mod tests {
 
     fn fake_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_height),
-                ssx3_ee::s13::f_00395350__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_height));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -553,11 +524,7 @@ mod tests {
 
     fn fake_set_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_viewport),
-                ssx3_ee::s12::f_00376a70__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_viewport));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -573,11 +540,7 @@ mod tests {
 
     fn fake_set_ortho(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_ortho),
-                ssx3_ee::s12::f_00377458__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_ortho));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -596,11 +559,7 @@ mod tests {
 
     fn fake_math_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_math_cos),
-                ssx3_ee::s10::f_0031c040__generated,
-            );
+            return fall_back(c, prev_cell(fake_math_cos));
         }
         let n = next_call(c);
         record(c, n, REC_F12, c.f[12]);
@@ -615,11 +574,7 @@ mod tests {
 
     fn fake_draw_sprite(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_sprite),
-                ssx3_ee::s12::f_00377cf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_sprite));
         }
         let n = next_call(c);
         record(c, n, REC_A0, c.g[A0][0] as u32);
@@ -785,12 +740,6 @@ mod tests {
         r
     }
 
-    fn old_load_indicator_render(c: &mut Cpu) {
-        ssx3_ee::s06::f_00231fc0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_load_indicator_render(c: &mut Cpu) {
         a_load_indicator_render(c);
         let v = c.g[V0][0];
@@ -805,13 +754,8 @@ mod tests {
     /// at call 0..7 (seeds 7 mod 8) as well as none. No branch or loop is unreachable.
     #[test]
     fn load_indicator_render_boundary() {
-        fakes::boundary(
-            old_load_indicator_render,
-            new_load_indicator_render,
-            64,
-            &|c, seed| {
-                let _ = prepare(c, seed);
-            },
-        );
+        fakes::boundary(new_load_indicator_render, 64, &|c, seed| {
+            let _ = prepare(c, seed);
+        });
     }
 }

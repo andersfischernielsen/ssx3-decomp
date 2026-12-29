@@ -2019,7 +2019,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -2133,15 +2133,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`) with the fakes
     /// armed, the pool, the constants and a zeroed stack below `sp`, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2176,19 +2169,13 @@ mod tests {
     /// pointer cleared.
     #[test]
     fn script_db_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00281ed8__generated,
-            a_script_db_dtor,
-            0x0028_1ed8,
-            SEEDS,
-            &|c, r, _| {
-                let live = r.next_u32();
-                put32(c, GAME_GP + GP_DATABASE_LIVE, live);
-                noise(c, r, F + 0x2a0, 4);
-                let flags = pick(r, &[0, 1, 3, 0xffff_ffff]);
-                args(c, &[F, flags]);
-            },
-        );
+        run(a_script_db_dtor, 0x0028_1ed8, SEEDS, &|c, r, _| {
+            let live = r.next_u32();
+            put32(c, GAME_GP + GP_DATABASE_LIVE, live);
+            noise(c, r, F + 0x2a0, 4);
+            let flags = pick(r, &[0, 1, 3, 0xffff_ffff]);
+            args(c, &[F, flags]);
+        });
     }
 
     /// Four triggers with ids (-1, 0, 1, 7, 0x80000000) and stop requests (0, 1, 2): none (id < 0),
@@ -2199,93 +2186,74 @@ mod tests {
         const ROOT: u32 = F + 0x200;
         const SND: u32 = F + 0x220;
         const ENG: u32 = F + 0x400;
-        run(
-            ssx3_ee::s07::f_00280640__generated,
-            a_update_sounds,
-            0x0028_0640,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, F, 0x40);
-                for k in 0..4u32 {
-                    let t = F + A_TRIGGERS + TRIGGER_SIZE * k;
-                    let id = pick(r, &[0xffff_ffff, 0, 1, 7, 0x8000_0000]);
-                    let stop = pick(r, &[0, 1, 2]);
-                    put32(c, t + TRIGGER_ID, id);
-                    put32(c, t + TRIGGER_STOP, stop);
-                }
-                let pending = pick(r, &[0, 0, 1, 5]);
-                put32(c, F + A_SPEECH_PENDING, pending);
-                put32(c, AUDIO + AUDIO_ROOT, ROOT);
-                put32(c, ROOT, SND);
-                put32(c, GAME_GP - GP_ENGINE, ENG);
-                let list = pick(r, &[0, 1, 2, 5]);
-                put32(c, ENG + E_LIST, list);
-                args(c, &[F]);
-                if half(r) {
-                    adopt_stale::<ScriptObjEvent>(c, F);
-                    adopt_stale::<ScriptEngine>(c, ENG);
-                }
-                if half(r) {
-                    // The audio system's two virtual-base words on the way to the bank monitor.
-                    adopt_stale::<VbPtr>(c, AUDIO + AUDIO_ROOT);
-                    adopt_stale::<VbPtr>(c, ROOT);
-                }
-            },
-        );
+        run(a_update_sounds, 0x0028_0640, SEEDS, &|c, r, _| {
+            noise(c, r, F, 0x40);
+            for k in 0..4u32 {
+                let t = F + A_TRIGGERS + TRIGGER_SIZE * k;
+                let id = pick(r, &[0xffff_ffff, 0, 1, 7, 0x8000_0000]);
+                let stop = pick(r, &[0, 1, 2]);
+                put32(c, t + TRIGGER_ID, id);
+                put32(c, t + TRIGGER_STOP, stop);
+            }
+            let pending = pick(r, &[0, 0, 1, 5]);
+            put32(c, F + A_SPEECH_PENDING, pending);
+            put32(c, AUDIO + AUDIO_ROOT, ROOT);
+            put32(c, ROOT, SND);
+            put32(c, GAME_GP - GP_ENGINE, ENG);
+            let list = pick(r, &[0, 1, 2, 5]);
+            put32(c, ENG + E_LIST, list);
+            args(c, &[F]);
+            if half(r) {
+                adopt_stale::<ScriptObjEvent>(c, F);
+                adopt_stale::<ScriptEngine>(c, ENG);
+            }
+            if half(r) {
+                // The audio system's two virtual-base words on the way to the bank monitor.
+                adopt_stale::<VbPtr>(c, AUDIO + AUDIO_ROOT);
+                adopt_stale::<VbPtr>(c, ROOT);
+            }
+        });
     }
 
     /// Nothing pending (0) or three loads; the filter handle none or set and finished or not; ten
     /// bank slots with no handle or one, finished or not.
     #[test]
     fn poll_async_loads_boundary() {
-        run(
-            ssx3_ee::s07::f_00278918__generated,
-            a_poll_async_loads,
-            0x0027_8918,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, F + 0x530, 0x80);
-                let pending = pick(r, &[0, 0, 3]);
-                put32(c, F + E_PENDING, pending);
-                let filter = pick(r, &[0, 0x1234, 0x5678]);
-                put32(c, F + E_FILTER, filter);
+        run(a_poll_async_loads, 0x0027_8918, SEEDS, &|c, r, _| {
+            noise(c, r, F + 0x530, 0x80);
+            let pending = pick(r, &[0, 0, 3]);
+            put32(c, F + E_PENDING, pending);
+            let filter = pick(r, &[0, 0x1234, 0x5678]);
+            put32(c, F + E_FILTER, filter);
+            for i in 0..BANK_SLOTS {
+                let h = pick(r, &[0, 0, 0x100 + i]);
+                put32(c, F + E_BANKS + BANK_SLOT_SIZE * i, h);
+            }
+            args(c, &[F]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
                 for i in 0..BANK_SLOTS {
-                    let h = pick(r, &[0, 0, 0x100 + i]);
-                    put32(c, F + E_BANKS + BANK_SLOT_SIZE * i, h);
+                    adopt_stale::<ScriptBankInfo>(c, bank_slot_at(F, i));
                 }
-                args(c, &[F]);
-                if half(r) {
-                    adopt_stale::<ScriptEngine>(c, F);
-                    for i in 0..BANK_SLOTS {
-                        adopt_stale::<ScriptBankInfo>(c, bank_slot_at(F, i));
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// The movie at `+0x500` handed on.
     #[test]
     fn toggle_movie_pause_boundary() {
-        run(
-            ssx3_ee::s07::f_002789c0__generated,
-            a_toggle_movie_pause,
-            0x0027_89c0,
-            SEEDS,
-            &|c, r, _| {
-                let engine = pick(r, &[F, 0x0010_0000, 0x0020_0010]);
-                args(c, &[engine]);
-            },
-        );
+        run(a_toggle_movie_pause, 0x0027_89c0, SEEDS, &|c, r, _| {
+            let engine = pick(r, &[F, 0x0010_0000, 0x0020_0010]);
+            args(c, &[engine]);
+        });
     }
 
     /// The list index 2 (1 returned), the skip delay set (0), the list that cannot be skipped (0), the
     /// list in play state 3 (0) and another (1); the array base random.
     #[test]
     fn is_hud_allowed_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002792e0__generated);
         store_v0!(t, a_is_hud_allowed);
-        run(o, t, 0x0027_92e0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_92e0, SEEDS, &|c, r, _| {
             noise(c, r, F + 0x540, 0x10);
             let list = pick(r, &[2, 0, 1, 3, 4]);
             put32(c, F + E_LIST, list);
@@ -2339,30 +2307,24 @@ mod tests {
         const YAW: u32 = F + 0x218;
         const APP: u32 = F + 0x300;
         const GAME: u32 = F + 0x400;
-        run(
-            ssx3_ee::s07::f_0027a0d8__generated,
-            a_get_target_pose,
-            0x0027_a0d8,
-            SEEDS,
-            &|c, r, _| {
-                pose_table(c);
-                noise(c, r, POS, 8);
-                put32(c, GAME_GP - GP_APP, APP);
-                put32(c, APP + 0x84, GAME);
-                let nash = r.next_u32();
-                put32(c, GAME + 0x20, nash);
-                let init = pick(r, &[0, 1]);
-                put32(c, GAME_GP + GP_POSE_INIT, init);
-                edges(c, r, POSE_OFFSETS + 0xf0, 9);
-                let l1 = nf(r.next_u32() as u64);
-                put32(c, GAME_GP - GP_LIT_NEG_275, l1);
-                let l2 = nf(r.next_u32() as u64);
-                put32(c, GAME_GP - GP_LIT_POS_275, l2);
-                c.bus.write8(POOL, (r.next_u32() & 1) as u8);
-                let id = r.next_u32() % 64;
-                args(c, &[F, id, OBJ, POS, FLAG, PITCH, YAW]);
-            },
-        );
+        run(a_get_target_pose, 0x0027_a0d8, SEEDS, &|c, r, _| {
+            pose_table(c);
+            noise(c, r, POS, 8);
+            put32(c, GAME_GP - GP_APP, APP);
+            put32(c, APP + 0x84, GAME);
+            let nash = r.next_u32();
+            put32(c, GAME + 0x20, nash);
+            let init = pick(r, &[0, 1]);
+            put32(c, GAME_GP + GP_POSE_INIT, init);
+            edges(c, r, POSE_OFFSETS + 0xf0, 9);
+            let l1 = nf(r.next_u32() as u64);
+            put32(c, GAME_GP - GP_LIT_NEG_275, l1);
+            let l2 = nf(r.next_u32() as u64);
+            put32(c, GAME_GP - GP_LIT_POS_275, l2);
+            c.bus.write8(POOL, (r.next_u32() & 1) as u8);
+            let id = r.next_u32() % 64;
+            args(c, &[F, id, OBJ, POS, FLAG, PITCH, YAW]);
+        });
     }
 
     /// Twelve reads of nine tracks: the value pointer's word (also one inside the typed track),
@@ -2373,30 +2335,24 @@ mod tests {
         const TRACK: u32 = F + 0x40;
         const TRACK_VT: u32 = F + 0x80;
         const OUT: u32 = F + 0x200;
-        run(
-            ssx3_ee::s07::f_0027c9b0__generated,
-            a_rider_read_fields,
-            0x0027_c9b0,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, ANS_TRACK, TRACK);
-                noise(c, r, TRACK, 4);
-                put32(c, TRACK + T_VTABLE, TRACK_VT);
-                vslot(c, r, TRACK_VT, T_SLOT_VALUE, fakes::FAKE);
-                vslot(c, r, TRACK_VT, T_SLOT_END, fakes::FAKE);
-                // The value pointer: somewhere else, or the track's own current key value.
-                let val = pick(r, &[F + 0x100, TRACK + 0x1c]);
-                noise(c, r, val, 4);
-                put32(c, ANS_VCALL, val);
-                noise(c, r, OUT, 12);
-                noise(c, r, CHANNEL, 8);
-                args(c, &[CHANNEL, OUT]);
-                if half(r) {
-                    adopt_stale::<ScriptPlayerEntity>(c, CHANNEL);
-                    adopt_stale::<ScriptChannelSpline>(c, TRACK);
-                }
-            },
-        );
+        run(a_rider_read_fields, 0x0027_c9b0, SEEDS, &|c, r, _| {
+            put32(c, ANS_TRACK, TRACK);
+            noise(c, r, TRACK, 4);
+            put32(c, TRACK + T_VTABLE, TRACK_VT);
+            vslot(c, r, TRACK_VT, T_SLOT_VALUE, fakes::FAKE);
+            vslot(c, r, TRACK_VT, T_SLOT_END, fakes::FAKE);
+            // The value pointer: somewhere else, or the track's own current key value.
+            let val = pick(r, &[F + 0x100, TRACK + 0x1c]);
+            noise(c, r, val, 4);
+            put32(c, ANS_VCALL, val);
+            noise(c, r, OUT, 12);
+            noise(c, r, CHANNEL, 8);
+            args(c, &[CHANNEL, OUT]);
+            if half(r) {
+                adopt_stale::<ScriptPlayerEntity>(c, CHANNEL);
+                adopt_stale::<ScriptChannelSpline>(c, TRACK);
+            }
+        });
     }
 
     /// The channel ids 0 (manual), 1 (target), 2 (subject), 3 (algorithmic), 4 and -1 (nothing): the
@@ -2407,26 +2363,20 @@ mod tests {
         const CAM: u32 = F;
         const ARG: u32 = F + 0x100;
         const OWNER: u32 = F + 0x140;
-        run(
-            ssx3_ee::s07::f_0027d970__generated,
-            a_build_matrix,
-            0x0027_d970,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, CAM, 0x20);
-                put32(c, ARG + 8, OWNER);
-                noise(c, r, OWNER, 4);
-                put32(c, GAME_GP - GP_ENGINE, F + 0x500);
-                for (k, id) in [0u32, 1, 2, 3, 4, 0xffff_ffff].into_iter().enumerate() {
-                    put32(c, ID_TABLE + 4 * k as u32, id);
-                }
-                args(c, &[CAM, ARG]);
-                if half(r) {
-                    adopt_stale::<ScriptObjCamera>(c, CAM);
-                    adopt_stale::<ScriptPlayerEntity>(c, OWNER);
-                }
-            },
-        );
+        run(a_build_matrix, 0x0027_d970, SEEDS, &|c, r, _| {
+            noise(c, r, CAM, 0x20);
+            put32(c, ARG + 8, OWNER);
+            noise(c, r, OWNER, 4);
+            put32(c, GAME_GP - GP_ENGINE, F + 0x500);
+            for (k, id) in [0u32, 1, 2, 3, 4, 0xffff_ffff].into_iter().enumerate() {
+                put32(c, ID_TABLE + 4 * k as u32, id);
+            }
+            args(c, &[CAM, ARG]);
+            if half(r) {
+                adopt_stale::<ScriptObjCamera>(c, CAM);
+                adopt_stale::<ScriptPlayerEntity>(c, OWNER);
+            }
+        });
     }
 
     /// The base object activated, the header's offset and angles, the anchor pose and the two
@@ -2435,22 +2385,16 @@ mod tests {
     fn rider_activate_boundary() {
         const RIDER: u32 = F;
         const OBJ: u32 = F + 0x100;
-        run(
-            ssx3_ee::s07::f_0027f9f8__generated,
-            a_rider_activate,
-            0x0027_f9f8,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, RIDER, 0x20);
-                put32(c, RIDER + O_ENTITY, OBJ);
-                noise(c, r, OBJ, 8);
-                put32(c, GAME_GP - GP_ENGINE, F + 0x500);
-                args(c, &[RIDER]);
-                if half(r) {
-                    adopt_stale::<ScriptPlayerEntity>(c, OBJ);
-                }
-            },
-        );
+        run(a_rider_activate, 0x0027_f9f8, SEEDS, &|c, r, _| {
+            noise(c, r, RIDER, 0x20);
+            put32(c, RIDER + O_ENTITY, OBJ);
+            noise(c, r, OBJ, 8);
+            put32(c, GAME_GP - GP_ENGINE, F + 0x500);
+            args(c, &[RIDER]);
+            if half(r) {
+                adopt_stale::<ScriptPlayerEntity>(c, OBJ);
+            }
+        });
     }
 
     /// The extension "scr" (the bank list updated, the script registered), "anm", "snd" (the banks
@@ -2461,21 +2405,15 @@ mod tests {
         const EXT: u32 = F + 0x310;
         const KIND: u32 = F + 0x320;
         const BANK: u32 = F + 0x324;
-        run(
-            ssx3_ee::s07::f_002798c0__generated,
-            a_on_data_added,
-            0x0027_98c0,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, F + 0xa40, 8);
-                noise(c, r, KIND, 2);
-                let size = r.next_u32();
-                args(c, &[F, EXT, DATA_PTR, size, KIND, BANK]);
-                if half(r) {
-                    adopt_stale::<ScriptEngine>(c, F);
-                }
-            },
-        );
+        run(a_on_data_added, 0x0027_98c0, SEEDS, &|c, r, _| {
+            noise(c, r, F + 0xa40, 8);
+            noise(c, r, KIND, 2);
+            let size = r.next_u32();
+            args(c, &[F, EXT, DATA_PTR, size, KIND, BANK]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+            }
+        });
     }
 
     /// 0..5 events; type-5 events (the id table) with 0..4 options of random slots (the map has
@@ -2487,27 +2425,21 @@ mod tests {
         const SCRIPT: u32 = F + 0x700;
         const HDR: u32 = F + 0x780;
         const PLAYERS: u32 = F + 0x7c0;
-        run(
-            ssx3_ee::s07::f_00279a70__generated,
-            a_v10,
-            0x0027_9a70,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, F + E_COUNTS, TABLE);
-                noise(c, r, TABLE, 9);
-                noise(c, r, PLAYERS, 3);
-                put32(c, SCRIPT + 0x10, HDR);
-                noise(c, r, HDR, 2);
-                c.bus.write8(HDR + 1, (r.next_u32() % 6) as u8);
-                put_words(c, SLOT_MAP, &[0xffff_ffff, 0, 7, 20, 0xffff_ffff, 3, 5, 9]);
-                let idx = pick(r, &[0, 1, 2]);
-                args(c, &[F, SCRIPT, idx, PLAYERS]);
-                if half(r) {
-                    adopt_stale::<ScriptEngine>(c, F);
-                    adopt_stale::<ScriptMainNode>(c, SCRIPT - NODE_PLAYER);
-                }
-            },
-        );
+        run(a_v10, 0x0027_9a70, SEEDS, &|c, r, _| {
+            put32(c, F + E_COUNTS, TABLE);
+            noise(c, r, TABLE, 9);
+            noise(c, r, PLAYERS, 3);
+            put32(c, SCRIPT + 0x10, HDR);
+            noise(c, r, HDR, 2);
+            c.bus.write8(HDR + 1, (r.next_u32() % 6) as u8);
+            put_words(c, SLOT_MAP, &[0xffff_ffff, 0, 7, 20, 0xffff_ffff, 3, 5, 9]);
+            let idx = pick(r, &[0, 1, 2]);
+            args(c, &[F, SCRIPT, idx, PLAYERS]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+                adopt_stale::<ScriptMainNode>(c, SCRIPT - NODE_PLAYER);
+            }
+        });
     }
 
     /// Object types 0 (nothing more), 1 (a camera: added to its view), 2 (the owner's view asked for
@@ -2516,9 +2448,8 @@ mod tests {
     fn v02_boundary() {
         const OBJ: u32 = F + 0x200;
         const VT: u32 = F + 0x300;
-        store_v0!(o, ssx3_ee::s07::f_00279d00__generated);
         store_v0!(t, a_v02);
-        run(o, t, 0x0027_9d00, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9d00, SEEDS, &|c, r, _| {
             noise(c, r, OBJ, 0x40);
             let kind = pick(r, &[0, 1, 2, 3]);
             put32(c, OBJ, kind);
@@ -2539,9 +2470,8 @@ mod tests {
     #[test]
     fn v04_boundary() {
         const OBJ: u32 = F + 0x200;
-        store_v0!(o, ssx3_ee::s07::f_00279e50__generated);
         store_v0!(t, a_v04);
-        run(o, t, 0x0027_9e50, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9e50, SEEDS, &|c, r, _| {
             noise(c, r, OBJ, 4);
             let kind = pick(r, &[1, 2, 0, 3]);
             put32(c, OBJ, kind);
@@ -2571,9 +2501,8 @@ mod tests {
         const GAME: u32 = F + 0x40;
         const AI: u32 = F + 0x80;
         const OBJS: u32 = F + 0x200;
-        store_v0!(o, ssx3_ee::s07::f_00279f18__generated);
         store_v0!(t, a_get_target_object);
-        run(o, t, 0x0027_9f18, SEEDS, &|c, r, _| {
+        run(t, 0x0027_9f18, SEEDS, &|c, r, _| {
             object_table(c);
             put32(c, GAME_GP - GP_APP, APP);
             put32(c, APP + 0x84, GAME);
@@ -2620,28 +2549,22 @@ mod tests {
         const ROLL: u32 = F + 0x910;
         const PITCH: u32 = F + 0x914;
         const YAW: u32 = F + 0x918;
-        run(
-            ssx3_ee::s07::f_0027b750__generated,
-            a_get_rider_path_pose,
-            0x0027_b750,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, RIDER + 0x6c0, VT);
-                vslot(c, r, VT, 0x38, fakes::FAKE);
-                let path = r.next_u32() % 4;
-                put32(c, ANS_VCALL, path);
-                for k in 2..8u32 {
-                    let v = match r.next_u32() % 4 {
-                        0 => 0,
-                        1 => pick(r, &[0x3f80_0000, 0xbf80_0000, 0x4020_0000]),
-                        _ => r.edge_f32(),
-                    };
-                    put32(c, MARKER + 4 * k, v);
-                }
-                noise(c, r, POS, 8);
-                args(c, &[F + 0x40, RIDER, POS, ROLL, PITCH, YAW]);
-            },
-        );
+        run(a_get_rider_path_pose, 0x0027_b750, SEEDS, &|c, r, _| {
+            put32(c, RIDER + 0x6c0, VT);
+            vslot(c, r, VT, 0x38, fakes::FAKE);
+            let path = r.next_u32() % 4;
+            put32(c, ANS_VCALL, path);
+            for k in 2..8u32 {
+                let v = match r.next_u32() % 4 {
+                    0 => 0,
+                    1 => pick(r, &[0x3f80_0000, 0xbf80_0000, 0x4020_0000]),
+                    _ => r.edge_f32(),
+                };
+                put32(c, MARKER + 4 * k, v);
+            }
+            noise(c, r, POS, 8);
+            args(c, &[F + 0x40, RIDER, POS, ROLL, PITCH, YAW]);
+        });
     }
 
     /// Category 50 (through the location) or a given one, tables present or null, codes empty (-1) or
@@ -2662,76 +2585,69 @@ mod tests {
         const FLAG: u32 = F + 0xa10;
         const PITCH: u32 = F + 0xa14;
         const YAW: u32 = F + 0xa18;
-        run(
-            ssx3_ee::s07::f_0027bb08__generated,
-            a_get_locator_pose,
-            0x0027_bb08,
-            SEEDS,
-            &|c, r, _| {
-                for k in 0..16u32 {
-                    let t = pick(r, &[TBL, TBL, 0]);
-                    put32(c, F + E_ANCHOR_TABLES + 4 * k, t);
-                    let code = if r.next_u32() % 4 == 0 {
-                        0xffff_ffff
-                    } else {
-                        ((r.next_u32() % 8) << 8) | (r.next_u32() % 4)
-                    };
-                    put32(c, TBL + 4 * k, code);
-                }
-                put32(c, GAME_GP + GP_WORLD, WORLDP);
-                put32(c, WORLDP, WORLD);
-                hold_live::<World>(c, WORLDP);
-                put32(c, WORLD + 8, CACHE);
-                for k in 0..4u32 {
-                    let m = pick(r, &[MODEL, MODEL, 0]);
-                    put32(c, CACHE + 4 * k, m);
-                }
-                put32(c, MODEL + 0x1c, REFS);
-                for k in 0..8u32 {
-                    let junk = r.next_u32() & 0xff;
-                    let w = pick(
-                        r,
-                        &[
-                            ((BONE >> 2) << 8) | junk,
-                            ((BONE >> 2) << 8) | junk,
-                            0,
-                            0x80,
-                        ],
-                    );
-                    put32(c, REFS + 4 * k, w);
-                }
-                for k in 0..24u32 {
-                    let v = match (k, r.next_u32() % 3) {
-                        (4 | 5, 0) => 0,
-                        _ => r.edge_f32(),
-                    };
-                    put32(c, BONE + 4 * k, v);
-                }
-                edges(c, r, OFFV, 4);
-                let id = pick(r, &[0, 1, 2, 3]);
-                put32(c, LOCATION, id);
-                for k in 0..4u32 {
-                    let s = pick(r, &[0, 1, 2, 3, 7, 15]);
-                    put32(c, LOCATION_SECTIONS + 4 * k, s);
-                }
-                noise(c, r, POS, 8);
-                let cat = pick(r, &[0x32, 0x32, 1, 7]);
-                let slot = r.next_u32() % 8;
-                let off = pick(r, &[0, OFFV]);
-                args(c, &[F, slot, POS, FLAG, PITCH, YAW, cat, off]);
-                if half(r) {
-                    adopt_stale::<ScriptEngine>(c, F);
-                }
-            },
-        );
+        run(a_get_locator_pose, 0x0027_bb08, SEEDS, &|c, r, _| {
+            for k in 0..16u32 {
+                let t = pick(r, &[TBL, TBL, 0]);
+                put32(c, F + E_ANCHOR_TABLES + 4 * k, t);
+                let code = if r.next_u32() % 4 == 0 {
+                    0xffff_ffff
+                } else {
+                    ((r.next_u32() % 8) << 8) | (r.next_u32() % 4)
+                };
+                put32(c, TBL + 4 * k, code);
+            }
+            put32(c, GAME_GP + GP_WORLD, WORLDP);
+            put32(c, WORLDP, WORLD);
+            hold_live::<World>(c, WORLDP);
+            put32(c, WORLD + 8, CACHE);
+            for k in 0..4u32 {
+                let m = pick(r, &[MODEL, MODEL, 0]);
+                put32(c, CACHE + 4 * k, m);
+            }
+            put32(c, MODEL + 0x1c, REFS);
+            for k in 0..8u32 {
+                let junk = r.next_u32() & 0xff;
+                let w = pick(
+                    r,
+                    &[
+                        ((BONE >> 2) << 8) | junk,
+                        ((BONE >> 2) << 8) | junk,
+                        0,
+                        0x80,
+                    ],
+                );
+                put32(c, REFS + 4 * k, w);
+            }
+            for k in 0..24u32 {
+                let v = match (k, r.next_u32() % 3) {
+                    (4 | 5, 0) => 0,
+                    _ => r.edge_f32(),
+                };
+                put32(c, BONE + 4 * k, v);
+            }
+            edges(c, r, OFFV, 4);
+            let id = pick(r, &[0, 1, 2, 3]);
+            put32(c, LOCATION, id);
+            for k in 0..4u32 {
+                let s = pick(r, &[0, 1, 2, 3, 7, 15]);
+                put32(c, LOCATION_SECTIONS + 4 * k, s);
+            }
+            noise(c, r, POS, 8);
+            let cat = pick(r, &[0x32, 0x32, 1, 7]);
+            let slot = r.next_u32() % 8;
+            let off = pick(r, &[0, OFFV]);
+            args(c, &[F, slot, POS, FLAG, PITCH, YAW, cat, off]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+            }
+        });
     }
 
     /// The word at `+0x20`.
     #[test]
     fn cam_get_target_params_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027c2a8__generated);
         store_v0!(t, a_cam_get_target_params);
-        run(o, t, 0x0027_c2a8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_c2a8, SEEDS, &|c, r, _| {
             noise(c, r, F, 16);
             args(c, &[F]);
             if half(r) {
@@ -2747,9 +2663,8 @@ mod tests {
         const OBJ: u32 = F + 0x700;
         const VT: u32 = F + 0x300;
         const BINDING: u32 = F + 0x400;
-        store_v0!(o, ssx3_ee::s07::f_0027d210__generated);
         store_v0!(t, a_is_obj_bound_to_process);
-        run(o, t, 0x0027_d210, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d210, SEEDS, &|c, r, _| {
             for k in 0..8u32 {
                 put32(c, F + 4 * k, OBJ);
             }
@@ -2774,9 +2689,8 @@ mod tests {
     #[test]
     fn add_binding_boundary() {
         const BIND: u32 = F + 0x400;
-        store_v0!(o, ssx3_ee::s07::f_0027d330__generated);
         store_v0!(t, a_add_binding);
-        run(o, t, 0x0027_d330, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d330, SEEDS, &|c, r, _| {
             noise(c, r, F, 0xb2);
             let first_free = pick(r, &[0, 1, 7, 29, 30]);
             for i in 0..BINDING_COUNT {
@@ -2807,41 +2721,35 @@ mod tests {
         const RIG0: u32 = F + 0x200;
         const RIG1: u32 = F + 0x280;
         const BOUND: u32 = F + 0x300;
-        run(
-            ssx3_ee::s07::f_00281ac8__generated,
-            a_bind_cam_slot,
-            0x0028_1ac8,
-            SEEDS,
-            &|c, r, _| {
-                noise(c, r, F, 0x40);
-                for i in 0..V_ENTRY_COUNT {
-                    let id = pick(r, &[3, 4, 5, 6]);
-                    put32(c, F + V_ENTRIES + V_ENTRY_SIZE * i + V_ENTRY_ID, id);
-                }
-                let rig0 = pick(r, &[RIG0, RIG0, 0]);
-                put32(c, F + V_RIGS, rig0);
-                let rig1 = pick(r, &[RIG1, RIG1, 0]);
-                put32(c, F + V_RIGS + 4, rig1);
-                for rig in [RIG0, RIG1] {
-                    noise(c, r, rig, 8);
-                    let busy = pick(r, &[0, 1, 0xffff_ffff]);
-                    put32(c, rig + RIG_BUSY, busy);
-                    let bound = pick(r, &[0, BOUND]);
-                    put32(c, rig + RIG_ENTRY, bound);
-                }
+        run(a_bind_cam_slot, 0x0028_1ac8, SEEDS, &|c, r, _| {
+            noise(c, r, F, 0x40);
+            for i in 0..V_ENTRY_COUNT {
                 let id = pick(r, &[3, 4, 5, 6]);
-                put32(c, BOUND + V_ENTRY_ID, id);
-                let ch = pick(r, &[0, 1, 2, 3]);
-                let chan = pick(r, &[0xffff_ffff, 0xffff_ffff, 0, 1]);
-                put32(c, F + V_CHANNELS + 4 * ch, chan);
-                let anim = pick(r, &[9, 3, 4, 5, 6, 7]);
-                args(c, &[F, ch, anim]);
-                if half(r) {
-                    adopt_stale::<ScriptObjCamMgr>(c, F);
-                    adopt_stale::<ScriptObjCamera>(c, RIG0);
-                    adopt_stale::<ScriptObjCamera>(c, RIG1);
-                }
-            },
-        );
+                put32(c, F + V_ENTRIES + V_ENTRY_SIZE * i + V_ENTRY_ID, id);
+            }
+            let rig0 = pick(r, &[RIG0, RIG0, 0]);
+            put32(c, F + V_RIGS, rig0);
+            let rig1 = pick(r, &[RIG1, RIG1, 0]);
+            put32(c, F + V_RIGS + 4, rig1);
+            for rig in [RIG0, RIG1] {
+                noise(c, r, rig, 8);
+                let busy = pick(r, &[0, 1, 0xffff_ffff]);
+                put32(c, rig + RIG_BUSY, busy);
+                let bound = pick(r, &[0, BOUND]);
+                put32(c, rig + RIG_ENTRY, bound);
+            }
+            let id = pick(r, &[3, 4, 5, 6]);
+            put32(c, BOUND + V_ENTRY_ID, id);
+            let ch = pick(r, &[0, 1, 2, 3]);
+            let chan = pick(r, &[0xffff_ffff, 0xffff_ffff, 0, 1]);
+            put32(c, F + V_CHANNELS + 4 * ch, chan);
+            let anim = pick(r, &[9, 3, 4, 5, 6, 7]);
+            args(c, &[F, ch, anim]);
+            if half(r) {
+                adopt_stale::<ScriptObjCamMgr>(c, F);
+                adopt_stale::<ScriptObjCamera>(c, RIG0);
+                adopt_stale::<ScriptObjCamera>(c, RIG1);
+            }
+        });
     }
 }

@@ -269,7 +269,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -329,11 +329,7 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        ssx3_ee::$shard::$gen(c);
-                    }
                     fakes::boundary_mapped(
-                        old,
                         $adapter,
                         SEEDS,
                         &|c, seed| setup(c, seed, $pc, &$layout),

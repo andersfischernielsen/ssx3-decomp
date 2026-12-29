@@ -717,11 +717,7 @@ mod tests {
     /// script's `v0` (low and high word).
     fn fake_triangle_intersect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_triangle_intersect),
-                ssx3_ee::s10::f_0032b6a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_triangle_intersect));
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -762,11 +758,6 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_collide(c: &mut Cpu) {
-        ssx3_ee::s10::f_0032a1c0__generated(c);
-        store_result(c);
-    }
-
     fn typed_collide(c: &mut Cpu) {
         a_rider_sphere_tree_collide_triangle(c);
         store_result(c);
@@ -775,7 +766,6 @@ mod tests {
     /// A scrambled machine at the entry with the fake armed, the call counter reset, then `fix`.
     fn run(fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old_collide,
             typed_collide,
             SEEDS,
             &|c, seed| {
@@ -814,7 +804,6 @@ mod tests {
     #[test]
     fn rider_sphere_tree_collide_triangle_value_boundary() {
         fakes::boundary_mapped(
-            old_collide,
             typed_collide_value,
             SEEDS,
             &|c, seed| {

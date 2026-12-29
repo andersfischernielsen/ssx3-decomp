@@ -345,7 +345,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -458,7 +457,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (arguments, index) = record(c, $target);
                 ($body)(c, arguments, index);
@@ -695,12 +694,6 @@ mod tests {
         }
     }
 
-    fn old_post_event(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s14::f_003d16f0__generated(c);
-        finish(c, return_address, true);
-    }
-
     fn new_post_event(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         post_event_adapter(c);
@@ -762,7 +755,6 @@ mod tests {
         // four-by-four distribution, callback mutations, event aliases with
         // flags/count, consumed/opaque wide integer and f12-f15 forwarding.
         fakes::boundary_mapped(
-            old_post_event,
             new_post_event,
             64,
             &|c, seed| {
@@ -774,7 +766,6 @@ mod tests {
         // The maximal four-source/four-destination trace has 25 calls.
         // Every call index unwinds once, without executing later stores.
         fakes::boundary_mapped(
-            old_post_event,
             new_post_event,
             26,
             &|c, seed| {
@@ -785,12 +776,6 @@ mod tests {
             map_inputs,
             &[],
         );
-    }
-
-    fn old_add_map(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s14::f_003d2350__generated(c);
-        finish(c, return_address, true);
     }
 
     fn new_add_map(c: &mut Cpu) {
@@ -891,22 +876,16 @@ mod tests {
         // redirected selected map/data, callbacks, input/header aliases,
         // clearing CURRENT_MAP itself, every call unwind, and wide opaque
         // integer/f12-f15 journals at the actual external boundaries.
-        fakes::boundary(old_add_map, new_add_map, 64, &|c, seed| {
+        fakes::boundary(new_add_map, 64, &|c, seed| {
             map_fixture(c, seed, seed % 16);
             if seed >= 32 {
                 c.bus.write32(UNWIND_AT, (seed / 16) - 2);
             }
         });
-        fakes::boundary(old_add_map, new_add_map, 4, &|c, seed| {
+        fakes::boundary(new_add_map, 4, &|c, seed| {
             map_fixture(c, 7, 7);
             c.bus.write32(UNWIND_AT, seed);
         });
-    }
-
-    fn old_set_low_pass(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002b2160__generated(c);
-        finish(c, return_address, false);
     }
 
     fn new_set_low_pass(c: &mut Cpu) {
@@ -960,10 +939,10 @@ mod tests {
         // different, both signs of full-width handles, stores visible before
         // setter, callback mutation, all eight wide integer/f12-f15 lanes,
         // and every call unwind (also the shorter invalid-handle trace).
-        fakes::boundary(old_set_low_pass, new_set_low_pass, 72, &|c, seed| {
+        fakes::boundary(new_set_low_pass, 72, &|c, seed| {
             low_pass_fixture(c, seed, seed % 12);
         });
-        fakes::boundary(old_set_low_pass, new_set_low_pass, 8, &|c, seed| {
+        fakes::boundary(new_set_low_pass, 8, &|c, seed| {
             low_pass_fixture(c, if seed < 4 { 25 } else { 13 }, 1);
             c.bus.write32(UNWIND_AT, seed % 4);
         });

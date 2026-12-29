@@ -768,7 +768,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -796,11 +796,7 @@ mod tests {
     /// `cBENewRaceInterface_getLocationFile`: the fixture's location file name.
     fn fake_00144c48(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00144c48),
-                ssx3_ee::s01::f_00144c48__generated,
-            );
+            return fall_back(c, prev_cell(fake_00144c48));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, LOCATION_GET_FILE, ra);
@@ -810,11 +806,7 @@ mod tests {
     /// `Avalanche_WriteData`: answers `stride * rows`, the byte count it covers.
     fn fake_002d82a0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002d82a0),
-                ssx3_ee::s09::f_002d82a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002d82a0));
         }
         let ra = c.g[RA][0] as u32;
         let size = (c.g[T0][0] as u32).wrapping_mul(c.g[T1][0] as u32);
@@ -825,11 +817,7 @@ mod tests {
     /// `FILESYS_getstatus`: 1 (the open succeeded) when the fixture says so.
     fn fake_003dce90(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003dce90),
-                ssx3_ee::s14::f_003dce90__generated,
-            );
+            return fall_back(c, prev_cell(fake_003dce90));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_REQUEST_STATUS, ra);
@@ -840,11 +828,7 @@ mod tests {
     /// buffer (`a2`), at most `a3` bytes (and 0x100).
     fn fake_003deb50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_003deb50),
-                ssx3_ee::s14::f_003deb50__generated,
-            );
+            return fall_back(c, prev_cell(fake_003deb50));
         }
         let ra = c.g[RA][0] as u32;
         let (buffer, bytes) = (c.g[A2][0] as u32, (c.g[A3][0] as u32).min(0x100));
@@ -858,11 +842,7 @@ mod tests {
     /// `operator_new_tag`: the next 0x400-byte block of the fixture heap.
     fn fake_00317e30(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00317e30),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_00317e30));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_TAG, ra);
@@ -874,11 +854,7 @@ mod tests {
     /// `sprintf`: the real producer, folded (the typed side formats the path in Rust).
     fn fake_00417828(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00417828),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_00417828));
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
@@ -894,11 +870,7 @@ mod tests {
 
     fn fake_0028b180(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_0028b180),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_0028b180));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, AUDIO_GET_INSTANCE, ra);
@@ -932,11 +904,6 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_stop(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d81b0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_stop(c: &mut Cpu) {
         a_avalanche_stop(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -951,7 +918,6 @@ mod tests {
     #[test]
     fn avalanche_stop_boundary() {
         fakes::boundary_mapped(
-            old_stop,
             new_stop,
             128,
             &|c, seed| {
@@ -1021,10 +987,6 @@ mod tests {
         );
     }
 
-    fn old_export(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d8258__generated(c);
-    }
-
     fn new_export(c: &mut Cpu) {
         a_avalanche_export_history_files(c);
     }
@@ -1036,7 +998,6 @@ mod tests {
     #[test]
     fn avalanche_export_history_files_boundary() {
         fakes::boundary_mapped(
-            old_export,
             new_export,
             16,
             &|c, seed| {
@@ -1055,11 +1016,6 @@ mod tests {
         }
     }
 
-    fn old_debug_draw(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d8a00__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_debug_draw(c: &mut Cpu) {
         a_avalanche_debug_draw_instance(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1076,7 +1032,6 @@ mod tests {
     #[test]
     fn avalanche_debug_draw_instance_boundary() {
         fakes::boundary_mapped(
-            old_debug_draw,
             new_debug_draw,
             192,
             &|c, seed| {
@@ -1245,10 +1200,6 @@ mod tests {
         head
     }
 
-    fn old_write_history(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d83b8__generated(c);
-    }
-
     fn new_write_history(c: &mut Cpu) {
         a_avalanche_write_history_file(c);
     }
@@ -1266,7 +1217,6 @@ mod tests {
     #[test]
     fn avalanche_write_history_file_boundary() {
         fakes::boundary_mapped(
-            old_write_history,
             new_write_history,
             160,
             &|c, seed| {
@@ -1292,10 +1242,6 @@ mod tests {
         );
     }
 
-    fn old_load_history(c: &mut Cpu) {
-        ssx3_ee::s09::f_002d87d0__generated(c);
-    }
-
     fn new_load_history(c: &mut Cpu) {
         a_avalanche_load_history_file(c);
     }
@@ -1310,7 +1256,6 @@ mod tests {
     #[test]
     fn avalanche_load_history_file_boundary() {
         fakes::boundary_mapped(
-            old_load_history,
             new_load_history,
             160,
             &|c, seed| {

@@ -939,7 +939,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
@@ -1017,7 +1016,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     { $body }
                     $c.pc = $c.g[RA][0] as u32;
@@ -1172,7 +1171,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $target, ra);
@@ -1229,10 +1228,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1245,16 +1241,11 @@ mod tests {
     // effect -> write vtable/white colour -> start transition with f12/f13=0, f14=1. The fixture
     // varies the chain pointers and high bits where the lane is not dereferenced.
 
-    pair_void!(
-        old_warp,
-        new_warp,
-        ssx3_ee::s06::f_00236058__generated,
-        a_game_state_warp_to_event_enter
-    );
+    pair_void!(new_warp, a_game_state_warp_to_event_enter);
 
     #[test]
     fn game_state_warp_to_event_enter_boundary() {
-        fakes::boundary(old_warp, new_warp, 40, &|c, seed| {
+        fakes::boundary(new_warp, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_6058);
             put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
             put32(c, APP + APP_GAME_MODE_MAN, GM_MAN);
@@ -1280,16 +1271,11 @@ mod tests {
     // choice/start(1); mode 3 choice/start(0); mode == 1 default location and second GetInterface.
     // The track id and location pairs cover both the equal and unequal reset branch.
 
-    pair_void!(
-        old_select_enter,
-        new_select_enter,
-        ssx3_ee::s06::f_00236250__generated,
-        a_game_state_event_select_enter
-    );
+    pair_void!(new_select_enter, a_game_state_event_select_enter);
 
     #[test]
     fn game_state_event_select_enter_boundary() {
-        fakes::boundary(old_select_enter, new_select_enter, 120, &|c, seed| {
+        fakes::boundary(new_select_enter, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_6250);
             put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
             put32(c, APP + APP_GAME_MODULE, GAME_MODULE);
@@ -1348,16 +1334,11 @@ mod tests {
     // (SetBusy), other including noncanonical high bits (return), state 3 and -1 (return).
     // The loops' event back edges are not reached at 60 Hz.
 
-    pair_void!(
-        old_select_update,
-        new_select_update,
-        ssx3_ee::s06::f_00236418__generated,
-        a_game_state_event_select_update
-    );
+    pair_void!(new_select_update, a_game_state_event_select_update);
 
     #[test]
     fn game_state_event_select_update_boundary() {
-        fakes::boundary(old_select_update, new_select_update, 256, &|c, seed| {
+        fakes::boundary(new_select_update, 256, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_6418);
             put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
             put32(c, APP + APP_GAME_MODULE, GAME_MODULE);
@@ -1602,16 +1583,11 @@ mod tests {
     // of the whole incoming self lane). Every pointer is sign-extended via lw; high bits of self
     // and flags exercise whole-lane forwarding.
 
-    pair_void!(
-        old_input_sync_dtor,
-        new_input_sync_dtor,
-        ssx3_ee::s06::f_002370a0__generated,
-        a_input_sync_dtor
-    );
+    pair_void!(new_input_sync_dtor, a_input_sync_dtor);
 
     #[test]
     fn input_sync_dtor_boundary() {
-        fakes::boundary(old_input_sync_dtor, new_input_sync_dtor, 72, &|c, seed| {
+        fakes::boundary(new_input_sync_dtor, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_70a0);
             for off in 0..0x44u32 {
                 c.bus.write8(SELF + off, 0);
@@ -1654,16 +1630,11 @@ mod tests {
     // positive (loop over 1..3 entries, both back-edge taken and exit); high bits of interface
     // and self lanes are varied. The loop event back edge is not reached at 60 Hz.
 
-    pair_void!(
-        old_switch_enter,
-        new_switch_enter,
-        ssx3_ee::s06::f_002368a0__generated,
-        a_game_state_event_switch_load_enter
-    );
+    pair_void!(new_switch_enter, a_game_state_event_switch_load_enter);
 
     #[test]
     fn game_state_event_switch_load_enter_boundary() {
-        fakes::boundary(old_switch_enter, new_switch_enter, 80, &|c, seed| {
+        fakes::boundary(new_switch_enter, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0023_68a0);
             put32(c, GAME_GP.wrapping_sub(GP_GAME_MODULE), GAME_MODULE);
             put32(c, GAME_MODULE + GAME_MODULE_REPLAY, REPLAY);
@@ -1725,7 +1696,6 @@ mod tests {
     #[test]
     fn input_sync_send_sample_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00237a98__generated,
             a_input_sync_send_sample,
             48,
             &|c, seed| {
@@ -1775,11 +1745,6 @@ mod tests {
         }
     }
 
-    fn old_switch_load_update(c: &mut Cpu) {
-        fill_stack(c, 0.0);
-        ssx3_ee::s06::f_00236960__generated(c);
-    }
-
     fn new_switch_load_update(c: &mut Cpu) {
         fill_stack(c, 30000.0);
         a_game_state_event_switch_load_update(c);
@@ -1788,7 +1753,6 @@ mod tests {
     #[test]
     fn game_state_event_switch_load_update_boundary() {
         fakes::boundary_mapped(
-            old_switch_load_update,
             new_switch_load_update,
             192,
             &|c, seed| {
@@ -1870,14 +1834,10 @@ mod tests {
 
     #[test]
     fn game_state_event_switch_load_exit_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s06::f_00236af0__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_game_state_event_switch_load_exit(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {
@@ -1894,14 +1854,10 @@ mod tests {
 
     #[test]
     fn game_state_replay_playback_update_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s06::f_00237030__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_game_state_replay_playback_update(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {

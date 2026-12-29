@@ -928,7 +928,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1002,7 +1001,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1229,15 +1228,8 @@ mod tests {
         fix(c, &mut r, seed);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| prepare(c, seed, entry, fix),
@@ -1247,22 +1239,16 @@ mod tests {
     }
 
     fn run_plain(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
+        fakes::boundary(typed, seeds, &|c, seed| prepare(c, seed, entry, fix));
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1275,30 +1261,19 @@ mod tests {
     // Branches: 32-bit sum wrap/sign extension in a1, full 64-bit a0 forwarded, and the
     // callee's full 64-bit v0 left in place by the void body.
 
-    pair!(
-        old_sync_dcache,
-        new_sync_dcache,
-        ssx3_ee::s14::f_003f4e80__generated,
-        a_dirty_rpc_sync_dcache
-    );
+    pair!(new_sync_dcache, a_dirty_rpc_sync_dcache);
 
     #[test]
     fn dirty_rpc_sync_dcache_boundary() {
-        run_plain(
-            old_sync_dcache,
-            new_sync_dcache,
-            0x003f_4e80,
-            48,
-            &|c, r, _seed| {
-                let start = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                let size = r.next_u32();
-                let a1_full = ((r.next_u32() as u64) << 32) | size as u64;
-                let ret = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.bus.write64(CFG + CFG_SYNC_LO, ret);
-                c.g[A0][0] = start;
-                c.g[A1][0] = a1_full;
-            },
-        );
+        run_plain(new_sync_dcache, 0x003f_4e80, 48, &|c, r, _seed| {
+            let start = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            let size = r.next_u32();
+            let a1_full = ((r.next_u32() as u64) << 32) | size as u64;
+            let ret = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.bus.write64(CFG + CFG_SYNC_LO, ret);
+            c.g[A0][0] = start;
+            c.g[A1][0] = a1_full;
+        });
     }
 
     // --- DirtyRpc_InitIop. --------------------------------------------------------------------
@@ -1306,40 +1281,29 @@ mod tests {
     // (head != tail, one ProcessReplies poll that advances the tail to the head); client table
     // addresses including a sign-extended high-bit one; the stack request word at frame+0x1c.
 
-    pair!(
-        old_init_iop,
-        new_init_iop,
-        ssx3_ee::s14::f_003f4d68__generated,
-        a_dirty_rpc_init_iop
-    );
+    pair!(new_init_iop, a_dirty_rpc_init_iop);
 
     #[test]
     fn dirty_rpc_init_iop_boundary() {
-        run(
-            old_init_iop,
-            new_init_iop,
-            0x003f_4d68,
-            120,
-            &|c, r, seed| {
-                let head = (r.next_u32() % 8) as u32;
-                let pending = seed % 2 == 1;
-                let tail = if pending {
-                    head.wrapping_sub(1) % 8
-                } else {
-                    head
-                };
-                let clients = if seed % 5 == 0 {
-                    0x8051_0000
-                } else {
-                    r.next_u32() & !0xf
-                };
-                let end = clients.wrapping_add(4 + (seed % 5) * 16);
-                c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, head);
-                c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, tail);
-                c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_CLIENTS, clients);
-                c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_CLIENTS_END, end);
-            },
-        );
+        run(new_init_iop, 0x003f_4d68, 120, &|c, r, seed| {
+            let head = (r.next_u32() % 8) as u32;
+            let pending = seed % 2 == 1;
+            let tail = if pending {
+                head.wrapping_sub(1) % 8
+            } else {
+                head
+            };
+            let clients = if seed % 5 == 0 {
+                0x8051_0000
+            } else {
+                r.next_u32() & !0xf
+            };
+            let end = clients.wrapping_add(4 + (seed % 5) * 16);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, head);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, tail);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_CLIENTS, clients);
+            c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_CLIENTS_END, end);
+        });
     }
 
     // --- NetGameLink_CheckRecvBuf. ------------------------------------------------------------
@@ -1348,68 +1312,57 @@ mod tests {
     // (including a nonzero upper word on the output pointer) and length values 0, 1, 0x7ff1,
     // 0x8000 with cached/uncached/mixed alias segments.
 
-    pair!(
-        old_check_recv_buf,
-        new_check_recv_buf,
-        ssx3_ee::s14::f_003f4ea0__generated,
-        a_net_game_link_check_recv_buf
-    );
+    pair!(new_check_recv_buf, a_net_game_link_check_recv_buf);
 
     #[test]
     fn net_game_link_check_recv_buf_boundary() {
-        run(
-            old_check_recv_buf,
-            new_check_recv_buf,
-            0x003f_4ea0,
-            96,
-            &|c, r, seed| {
-                let arm = seed % 8;
-                let digit = (seed / 32 % 3) as usize;
-                let segment = [0u32, 0x2000_0000, 0x3000_0000][digit];
-                let link = |p: u32| p | [0x2000_0000u32, 0, 0x3000_0000][digit];
-                let buf = NET_BUF;
-                let out = NET_OUT;
-                fill(c, r, out, 1);
-                let len: u32 = match arm {
-                    1 => 0x8000_0000 | seed,
-                    2 => 0x8001 + seed,
-                    _ => [0, 1, 0x7ff1, 0x8000][(seed / 8 % 4) as usize],
-                };
-                let seq = r.next_u32();
-                match arm {
-                    0 => {
-                        let w = r.next_u32();
-                        put_words(c, buf, &[0, w, seq, len]);
-                    }
-                    1 | 2 => {
-                        let w = r.next_u32();
-                        put_words(c, buf, &[link(buf + 0x40), w, seq, len]);
-                    }
-                    _ => {
-                        let rounded = len.wrapping_add(0xf) & 0x7fff_fff0;
-                        let next = buf + 0x10 + rounded;
-                        let at = if arm == 3 { next + 0x10 } else { next };
-                        let w = r.next_u32();
-                        put_words(c, buf, &[link(at), w, seq, len]);
-                        fill(c, r, next, 4);
-                        let back = if arm == 4 { buf + 0x20 } else { buf };
-                        let next_seq = if arm == 5 { seq ^ 1 } else { seq };
-                        let w2 = r.next_u32();
-                        put_words(c, next, &[link(back), w2, next_seq]);
-                    }
+        run(new_check_recv_buf, 0x003f_4ea0, 96, &|c, r, seed| {
+            let arm = seed % 8;
+            let digit = (seed / 32 % 3) as usize;
+            let segment = [0u32, 0x2000_0000, 0x3000_0000][digit];
+            let link = |p: u32| p | [0x2000_0000u32, 0, 0x3000_0000][digit];
+            let buf = NET_BUF;
+            let out = NET_OUT;
+            fill(c, r, out, 1);
+            let len: u32 = match arm {
+                1 => 0x8000_0000 | seed,
+                2 => 0x8001 + seed,
+                _ => [0, 1, 0x7ff1, 0x8000][(seed / 8 % 4) as usize],
+            };
+            let seq = r.next_u32();
+            match arm {
+                0 => {
+                    let w = r.next_u32();
+                    put_words(c, buf, &[0, w, seq, len]);
                 }
-                let high = (r.next_u32() as u64) << 32;
-                let len_ptr = if arm == 6 {
-                    0
-                } else if seed / 16 % 2 == 0 {
-                    sx(out)
-                } else {
-                    high | out as u64
-                };
-                c.g[A0][0] = high | segment as u64 | buf as u64;
-                c.g[A1][0] = len_ptr;
-            },
-        );
+                1 | 2 => {
+                    let w = r.next_u32();
+                    put_words(c, buf, &[link(buf + 0x40), w, seq, len]);
+                }
+                _ => {
+                    let rounded = len.wrapping_add(0xf) & 0x7fff_fff0;
+                    let next = buf + 0x10 + rounded;
+                    let at = if arm == 3 { next + 0x10 } else { next };
+                    let w = r.next_u32();
+                    put_words(c, buf, &[link(at), w, seq, len]);
+                    fill(c, r, next, 4);
+                    let back = if arm == 4 { buf + 0x20 } else { buf };
+                    let next_seq = if arm == 5 { seq ^ 1 } else { seq };
+                    let w2 = r.next_u32();
+                    put_words(c, next, &[link(back), w2, next_seq]);
+                }
+            }
+            let high = (r.next_u32() as u64) << 32;
+            let len_ptr = if arm == 6 {
+                0
+            } else if seed / 16 % 2 == 0 {
+                sx(out)
+            } else {
+                high | out as u64
+            };
+            c.g[A0][0] = high | segment as u64 | buf as u64;
+            c.g[A1][0] = len_ptr;
+        });
     }
 
     // --- DirtyRpc_WaitIop. --------------------------------------------------------------------
@@ -1418,46 +1371,29 @@ mod tests {
     // (mode 2); packet size byte, stack pointer word and the full boot packet reply store;
     // sceSifSendCmd's a0-a3/t0-t1 lanes.
 
-    pair!(
-        old_wait_iop,
-        new_wait_iop,
-        ssx3_ee::s14::f_003f4f40__generated,
-        a_dirty_rpc_wait_iop
-    );
+    pair!(new_wait_iop, a_dirty_rpc_wait_iop);
 
     #[test]
     fn dirty_rpc_wait_iop_boundary() {
-        run(
-            old_wait_iop,
-            new_wait_iop,
-            0x003f_4f40,
-            120,
-            &|c, r, seed| {
-                let mode = seed % 3;
-                c.bus.write32(CFG + CFG_FLUSH_MODE, mode);
-                c.bus.write32(CFG + CFG_FLUSH_COUNT, 0);
-                fill(c, r, DIRTY_RPC_STATE, 0x20 / 4);
-                fill(c, r, DIRTY_RPC_BOOT_CMD, 0x40 / 4);
-                let size = (seed / 3 % 0x70) as u8;
-                c.bus.write8(DIRTY_RPC_BOOT_CMD, size);
-            },
-        );
+        run(new_wait_iop, 0x003f_4f40, 120, &|c, r, seed| {
+            let mode = seed % 3;
+            c.bus.write32(CFG + CFG_FLUSH_MODE, mode);
+            c.bus.write32(CFG + CFG_FLUSH_COUNT, 0);
+            fill(c, r, DIRTY_RPC_STATE, 0x20 / 4);
+            fill(c, r, DIRTY_RPC_BOOT_CMD, 0x40 / 4);
+            let size = (seed / 3 % 0x70) as u8;
+            c.bus.write8(DIRTY_RPC_BOOT_CMD, size);
+        });
     }
 
     // --- DirtyRpc_IsStarted. ------------------------------------------------------------------
     // Leaf: zero, positive and sign-extended flag words at gp+0x1ac0 (full 64-bit v0 compared).
 
-    pair!(
-        old_is_started,
-        new_is_started,
-        ssx3_ee::s14::f_003f5470__generated,
-        a_dirty_rpc_is_started
-    );
+    pair!(new_is_started, a_dirty_rpc_is_started);
 
     #[test]
     fn dirty_rpc_is_started_boundary() {
         fakes::boundary_mapped(
-            old_is_started,
             new_is_started,
             32,
             &|c, seed| {
@@ -1495,16 +1431,11 @@ mod tests {
         (0x1001, 0x1001),
     ];
 
-    pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s14::f_003f5478__generated,
-        a_proto_aries_create
-    );
+    pair!(new_create, a_proto_aries_create);
 
     #[test]
     fn proto_aries_create_boundary() {
-        run(old_create, new_create, 0x003f_5478, 64, &|c, r, seed| {
+        run(new_create, 0x003f_5478, 64, &|c, r, seed| {
             let outcome = (seed / 8) % 4;
             let obj = ALLOC_OBJ + 0x28 * ((seed / 32) % 2);
             let span = 0x40 + PROTO_ARIES_OBJECT_SIZE + 0x2000 + 0x40;
@@ -1533,16 +1464,11 @@ mod tests {
     // fake, handle word (positive/sign-extended/random) forwarded in a2, and the last callee's
     // full 64-bit v0 left by the void body.
 
-    pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s14::f_003f55b8__generated,
-        a_proto_aries_destroy
-    );
+    pair!(new_destroy, a_proto_aries_destroy);
 
     #[test]
     fn proto_aries_destroy_boundary() {
-        run(old_destroy, new_destroy, 0x003f_55b8, 48, &|c, r, seed| {
+        run(new_destroy, 0x003f_55b8, 48, &|c, r, seed| {
             fill(c, r, SOCKET, 0x40 / 4);
             let handle = match seed % 4 {
                 0 => 0,
@@ -1567,16 +1493,11 @@ mod tests {
     // big-endian port/address bytes, clears the rest of the peer block, syncs the block and
     // sends 'conn' with t0=addrs, t1=0x10); port/address junk upper halves; high-junk ref.
 
-    pair!(
-        old_connect,
-        new_connect,
-        ssx3_ee::s14::f_003f5638__generated,
-        a_proto_aries_connect
-    );
+    pair!(new_connect, a_proto_aries_connect);
 
     #[test]
     fn proto_aries_connect_boundary() {
-        run(old_connect, new_connect, 0x003f_5638, 64, &|c, r, seed| {
+        run(new_connect, 0x003f_5638, 64, &|c, r, seed| {
             fill(c, r, SOCKET, 0x40 / 4);
             fill(c, r, ADDRS_BLOCK, 0x40 / 4);
             put32(c, SOCKET + PROTO_ARIES_ADDRS, ADDRS_BLOCK);
@@ -1607,38 +1528,27 @@ mod tests {
     // Branches: request/handle/memset arguments (t0..t3 zero, full handle sign extension),
     // fill word cleared, returns 0.
 
-    pair!(
-        old_unconnect,
-        new_unconnect,
-        ssx3_ee::s14::f_003f5738__generated,
-        a_proto_aries_unconnect
-    );
+    pair!(new_unconnect, a_proto_aries_unconnect);
 
     #[test]
     fn proto_aries_unconnect_boundary() {
-        run(
-            old_unconnect,
-            new_unconnect,
-            0x003f_5738,
-            48,
-            &|c, r, seed| {
-                fill(c, r, SOCKET, 0x40 / 4);
-                fill(c, r, ADDRS_BLOCK, 0x10 / 4);
-                put32(c, SOCKET + PROTO_ARIES_ADDRS, ADDRS_BLOCK);
-                let handle = match seed % 3 {
-                    0 => 0x7fff_ffff,
-                    1 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, SOCKET + PROTO_ARIES_HANDLE, handle);
-                put32(c, SOCKET + PROTO_ARIES_RECV_FILL, r.next_u32());
-                c.g[A0][0] = if seed % 2 == 0 {
-                    sx(SOCKET)
-                } else {
-                    ((r.next_u32() as u64) << 32) | SOCKET as u64
-                };
-            },
-        );
+        run(new_unconnect, 0x003f_5738, 48, &|c, r, seed| {
+            fill(c, r, SOCKET, 0x40 / 4);
+            fill(c, r, ADDRS_BLOCK, 0x10 / 4);
+            put32(c, SOCKET + PROTO_ARIES_ADDRS, ADDRS_BLOCK);
+            let handle = match seed % 3 {
+                0 => 0x7fff_ffff,
+                1 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, SOCKET + PROTO_ARIES_HANDLE, handle);
+            put32(c, SOCKET + PROTO_ARIES_RECV_FILL, r.next_u32());
+            c.g[A0][0] = if seed % 2 == 0 {
+                sx(SOCKET)
+            } else {
+                ((r.next_u32() as u64) << 32) | SOCKET as u64
+            };
+        });
     }
 
     // --- ProtoAriesStatus. --------------------------------------------------------------------
@@ -1646,16 +1556,11 @@ mod tests {
     // low-word match with a nonzero upper select word, and a negative select word; sign-extended
     // port/address results, sign-extended handle in a2, addrs in t2, 0x20 in t3, stack words 1/0.
 
-    pair!(
-        old_status,
-        new_status,
-        ssx3_ee::s14::f_003f57c8__generated,
-        a_proto_aries_status
-    );
+    pair!(new_status, a_proto_aries_status);
 
     #[test]
     fn proto_aries_status_boundary() {
-        run(old_status, new_status, 0x003f_57c8, 112, &|c, r, seed| {
+        run(new_status, 0x003f_57c8, 112, &|c, r, seed| {
             fill(c, r, SOCKET, 0x40 / 4);
             fill(c, r, ADDRS_BLOCK, 0x40 / 4);
             put32(c, SOCKET + PROTO_ARIES_ADDRS, ADDRS_BLOCK);
@@ -1690,17 +1595,11 @@ mod tests {
     // --- ProtoAries_Nop. ---------------------------------------------------------------------
     // Leaf: touches no guest memory and leaves the incoming registers (including v0) intact.
 
-    pair!(
-        old_nop,
-        new_nop,
-        ssx3_ee::s14::f_003f5908__generated,
-        a_proto_aries_nop
-    );
+    pair!(new_nop, a_proto_aries_nop);
 
     #[test]
     fn proto_aries_nop_boundary() {
         fakes::boundary_mapped(
-            old_nop,
             new_nop,
             16,
             &|c, seed| {
@@ -1720,16 +1619,11 @@ mod tests {
     // word0, word1 and data; all four header fields and the two-entry send list compared through
     // the DirtyRpc_Call fake's journal.
 
-    pair!(
-        old_send,
-        new_send,
-        ssx3_ee::s14::f_003f5910__generated,
-        a_proto_aries_send
-    );
+    pair!(new_send, a_proto_aries_send);
 
     #[test]
     fn proto_aries_send_boundary() {
-        run(old_send, new_send, 0x003f_5910, 72, &|c, r, seed| {
+        run(new_send, 0x003f_5910, 72, &|c, r, seed| {
             fill(c, r, SOCKET, 0x40 / 4);
             let handle = match seed % 4 {
                 0 => 0,
@@ -1776,16 +1670,11 @@ mod tests {
     // (InvalidDCache + new receive) or skipping the rewind for a zero/negative fill; both read
     // > fill variants.
 
-    pair!(
-        old_peek,
-        new_peek,
-        ssx3_ee::s14::f_003f5a70__generated,
-        a_proto_aries_peek
-    );
+    pair!(new_peek, a_proto_aries_peek);
 
     #[test]
     fn proto_aries_peek_boundary() {
-        run(old_peek, new_peek, 0x003f_5a70, 128, &|c, r, seed| {
+        run(new_peek, 0x003f_5a70, 128, &|c, r, seed| {
             let state = seed % 4;
             fill(c, r, SOCKET, 0x40 / 4);
             fill(c, r, ADDRS_BLOCK, 0x10 / 4);
@@ -1899,16 +1788,11 @@ mod tests {
     // after consuming: more unread, pending receive, drained (rewind+new receive), drained with
     // negative fill (new receive without rewind); full 64-bit ref/word outputs forwarded to Peek.
 
-    pair!(
-        old_recv,
-        new_recv,
-        ssx3_ee::s14::f_003f5c38__generated,
-        a_proto_aries_recv
-    );
+    pair!(new_recv, a_proto_aries_recv);
 
     #[test]
     fn proto_aries_recv_boundary() {
-        run(old_recv, new_recv, 0x003f_5c38, 256, &|c, r, seed| {
+        run(new_recv, 0x003f_5c38, 256, &|c, r, seed| {
             fill(c, r, SOCKET, 0x40 / 4);
             fill(c, r, RECV_BUF, 0x40 / 4);
             put32(c, SOCKET + PROTO_ARIES_HANDLE, r.next_u32());
@@ -1997,16 +1881,11 @@ mod tests {
     // Branches: none (tail wrapper); the fake answers with a configurable full 64-bit clock and
     // the returned v0 is compared whole.
 
-    pair!(
-        old_tick,
-        new_tick,
-        ssx3_ee::s14::f_003f5d88__generated,
-        a_proto_aries_tick
-    );
+    pair!(new_tick, a_proto_aries_tick);
 
     #[test]
     fn proto_aries_tick_boundary() {
-        run(old_tick, new_tick, 0x003f_5d88, 32, &|c, r, _seed| {
+        run(new_tick, 0x003f_5d88, 32, &|c, r, _seed| {
             let ret = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
             c.bus.write64(CFG + CFG_TICK_LO, ret);
         });

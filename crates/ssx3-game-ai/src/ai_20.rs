@@ -898,7 +898,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -981,15 +981,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with scripts of random words, the stack
     /// window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1020,13 +1013,6 @@ mod tests {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
         }
-    }
-
-    /// The wrappers of the function that answers in `v0`: the old body leaves it there.
-    fn old_airborne(c: &mut Cpu) {
-        ssx3_ee::s00::f_0012fff8__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RESULT, v);
     }
 
     fn typed_airborne(c: &mut Cpu) {
@@ -1089,7 +1075,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_start_get_up_boundary() {
         run(
-            ssx3_ee::s00::f_0012e010__generated,
             a_rider_wipeout_sub_start_get_up,
             0x0012_e010,
             SEEDS,
@@ -1142,7 +1127,6 @@ mod tests {
     #[test]
     fn rider_board_press_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s00::f_0012fc80__generated,
             a_rider_board_press_sub_handle_input,
             0x0012_fc80,
             SEEDS * 2,
@@ -1167,19 +1151,13 @@ mod tests {
     // press mode 1 and others).
     #[test]
     fn rider_board_press_sub_handle_airborne_boundary() {
-        run(
-            old_airborne,
-            typed_airborne,
-            0x0012_fff8,
-            SEEDS * 3,
-            &|c, r, _seed| {
-                let state = pick(r, &[0, 1, 2, 2, 2, 3]);
-                press_fixture(c, r, state);
-                args(c, &[SELF]);
-                // Half the seeds: the part's virtual-base pointer is a live typed word.
-                maybe_stale::<VbPtr>(c, r, SELF + PRESS_RIDER);
-            },
-        );
+        run(typed_airborne, 0x0012_fff8, SEEDS * 3, &|c, r, _seed| {
+            let state = pick(r, &[0, 1, 2, 2, 2, 3]);
+            press_fixture(c, r, state);
+            args(c, &[SELF]);
+            // Half the seeds: the part's virtual-base pointer is a live typed word.
+            maybe_stale::<VbPtr>(c, r, SELF + PRESS_RIDER);
+        });
     }
 
     // --- RiderBoardPressSub_UpdateStart. --------------------------------------------------------
@@ -1190,7 +1168,6 @@ mod tests {
     #[test]
     fn rider_board_press_sub_update_start_boundary() {
         run(
-            ssx3_ee::s00::f_00130228__generated,
             a_rider_board_press_sub_update_start,
             0x0013_0228,
             SEEDS * 2,
@@ -1215,7 +1192,6 @@ mod tests {
     #[test]
     fn rider_board_press_sub_update_press_boundary() {
         run(
-            ssx3_ee::s00::f_001303e0__generated,
             a_rider_board_press_sub_update_press,
             0x0013_03e0,
             SEEDS * 2,

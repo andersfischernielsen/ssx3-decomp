@@ -4207,7 +4207,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -5652,8 +5652,8 @@ mod tests {
         }
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     /// The manager's own GetState/SetState/LoadSlot calls: the old body calls them by
@@ -5669,8 +5669,6 @@ mod tests {
     thread_local! {
         /// Set while the old side runs: the manager's own callees run their generated bodies.
         static RAW_MANAGER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        /// The old body [`raw_old`] runs.
-        static OLD_BODY: std::cell::Cell<Option<GuestFn>> = const { std::cell::Cell::new(None) };
     }
 
     macro_rules! raw_manager_callees {
@@ -5680,7 +5678,7 @@ mod tests {
                     if RAW_MANAGER.with(|r| r.get()) {
                         return ssx3_ee::s03::$generated(c);
                     }
-                    fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::s03::$generated);
+                    fakes::fall_back(c, fakes::prev_cell($fake));
                 }
             )*
 
@@ -5700,30 +5698,13 @@ mod tests {
         (raw_load_slot, OVERRIDE_001A3CD8, f_001a3cd8__generated),
     );
 
-    /// The old body of [`boundary_async`], with the manager's own callees raw.
-    fn raw_old(c: &mut Cpu) {
-        let old = OLD_BODY.with(|o| o.get()).expect("an old body to run");
-        RAW_MANAGER.with(|r| r.set(true));
-        old(c);
-        RAW_MANAGER.with(|r| r.set(false));
-    }
-
-    fn boundary_async(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_async(new: GuestFn, entry: u32, seeds: u32) {
         install_raw_manager_callees();
-        OLD_BODY.with(|o| o.set(Some(old)));
-        fakes::boundary_mapped(
-            raw_old,
-            new,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            async_map,
-            &[],
-        );
+        fakes::boundary_mapped(new, seeds, &|c, seed| setup(c, seed, entry), async_map, &[]);
     }
 
-    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_leaf(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -5733,11 +5714,7 @@ mod tests {
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -5745,693 +5722,363 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_001a39c0,
-        new_001a39c0,
-        ssx3_ee::s03::f_001a39c0__generated,
-        fe_async_manager_get_state_a
-    );
-    return_pair!(
-        old_001a3bf0,
-        new_001a3bf0,
-        ssx3_ee::s03::f_001a3bf0__generated,
-        fe_async_manager_find_free_slot_a
-    );
-    return_pair!(
-        old_001aaf90,
-        new_001aaf90,
-        ssx3_ee::s03::f_001aaf90__generated,
-        net_config_get_error_text_a
-    );
-    return_pair!(
-        old_001b3f78,
-        new_001b3f78,
-        ssx3_ee::s03::f_001b3f78__generated,
-        net_config_ctor_a
-    );
-    return_pair!(
-        old_001b4c00,
-        new_001b4c00,
-        ssx3_ee::s03::f_001b4c00__generated,
-        net_config_on_popup_event_passthrough_a
-    );
-    return_pair!(
-        old_001b4c40,
-        new_001b4c40,
-        ssx3_ee::s03::f_001b4c40__generated,
-        net_config_on_retry_popup_event_a
-    );
-    return_pair!(
-        old_001b55b0,
-        new_001b55b0,
-        ssx3_ee::s03::f_001b55b0__generated,
-        net_config_on_connecting_popup_event_a
-    );
-    return_pair!(
-        old_001b5740,
-        new_001b5740,
-        ssx3_ee::s03::f_001b5740__generated,
-        net_config_on_disconnect_popup_event_a
-    );
-    return_pair!(
-        old_001b5830,
-        new_001b5830,
-        ssx3_ee::s03::f_001b5830__generated,
-        net_config_on_auth_popup_event_a
-    );
-    return_pair!(
-        old_001b5a58,
-        new_001b5a58,
-        ssx3_ee::s03::f_001b5a58__generated,
-        net_config_on_login_popup_event_a
-    );
-    return_pair!(
-        old_001b5cf8,
-        new_001b5cf8,
-        ssx3_ee::s03::f_001b5cf8__generated,
-        net_config_on_info_popup_closed_a
-    );
-    return_pair!(
-        old_001b5d58,
-        new_001b5d58,
-        ssx3_ee::s03::f_001b5d58__generated,
-        net_config_on_child_event_a
-    );
-    return_pair!(
-        old_001b5e28,
-        new_001b5e28,
-        ssx3_ee::s03::f_001b5e28__generated,
-        net_config_widget_command_a
-    );
-    return_pair!(
-        old_001b6080,
-        new_001b6080,
-        ssx3_ee::s03::f_001b6080__generated,
-        net_config_on_widget_list_box_a
-    );
-    return_pair!(
-        old_001b60a8,
-        new_001b60a8,
-        ssx3_ee::s03::f_001b60a8__generated,
-        net_config_on_widget_action_a
-    );
-    return_pair!(
-        old_001bbd08,
-        new_001bbd08,
-        ssx3_ee::s03::f_001bbd08__generated,
-        dup_ctor_a
-    );
-    return_pair!(
-        old_001bc4f0,
-        new_001bc4f0,
-        ssx3_ee::s03::f_001bc4f0__generated,
-        dup_widget_command_a
-    );
-    return_pair!(
-        old_001bc6a0,
-        new_001bc6a0,
-        ssx3_ee::s03::f_001bc6a0__generated,
-        dup_on_child_event_a
-    );
-    return_pair!(
-        old_001bc728,
-        new_001bc728,
-        ssx3_ee::s03::f_001bc728__generated,
-        dup_on_error_popup_event_a
-    );
-    return_pair!(
-        old_001bc818,
-        new_001bc818,
-        ssx3_ee::s03::f_001bc818__generated,
-        dup_on_save_account_answer_a
-    );
-    return_pair!(
-        old_001bc990,
-        new_001bc990,
-        ssx3_ee::s03::f_001bc990__generated,
-        dup_on_created_popup_event_a
-    );
-    return_pair!(
-        old_003deed8,
-        new_003deed8,
-        ssx3_ee::s14::f_003deed8__generated,
-        async_file_pool_pop_a
-    );
-    return_pair!(
-        old_003df690,
-        new_003df690,
-        ssx3_ee::s14::f_003df690__generated,
-        async_file_load_a
-    );
-    return_pair!(
-        old_003df748,
-        new_003df748,
-        ssx3_ee::s14::f_003df748__generated,
-        async_file_load_into_a
-    );
-    return_pair!(
-        old_003df808,
-        new_003df808,
-        ssx3_ee::s14::f_003df808__generated,
-        async_file_read_range_a
-    );
-    return_pair!(
-        old_003dfaf0,
-        new_003dfaf0,
-        ssx3_ee::s14::f_003dfaf0__generated,
-        async_file_cancel_a
-    );
+    return_pair!(new_001a39c0, fe_async_manager_get_state_a);
+    return_pair!(new_001a3bf0, fe_async_manager_find_free_slot_a);
+    return_pair!(new_001aaf90, net_config_get_error_text_a);
+    return_pair!(new_001b3f78, net_config_ctor_a);
+    return_pair!(new_001b4c00, net_config_on_popup_event_passthrough_a);
+    return_pair!(new_001b4c40, net_config_on_retry_popup_event_a);
+    return_pair!(new_001b55b0, net_config_on_connecting_popup_event_a);
+    return_pair!(new_001b5740, net_config_on_disconnect_popup_event_a);
+    return_pair!(new_001b5830, net_config_on_auth_popup_event_a);
+    return_pair!(new_001b5a58, net_config_on_login_popup_event_a);
+    return_pair!(new_001b5cf8, net_config_on_info_popup_closed_a);
+    return_pair!(new_001b5d58, net_config_on_child_event_a);
+    return_pair!(new_001b5e28, net_config_widget_command_a);
+    return_pair!(new_001b6080, net_config_on_widget_list_box_a);
+    return_pair!(new_001b60a8, net_config_on_widget_action_a);
+    return_pair!(new_001bbd08, dup_ctor_a);
+    return_pair!(new_001bc4f0, dup_widget_command_a);
+    return_pair!(new_001bc6a0, dup_on_child_event_a);
+    return_pair!(new_001bc728, dup_on_error_popup_event_a);
+    return_pair!(new_001bc818, dup_on_save_account_answer_a);
+    return_pair!(new_001bc990, dup_on_created_popup_event_a);
+    return_pair!(new_003deed8, async_file_pool_pop_a);
+    return_pair!(new_003df690, async_file_load_a);
+    return_pair!(new_003df748, async_file_load_into_a);
+    return_pair!(new_003df808, async_file_read_range_a);
+    return_pair!(new_003dfaf0, async_file_cancel_a);
 
-    return_pair!(
-        old_001b6078,
-        new_001b6078,
-        ssx3_ee::s03::f_001b6078__generated,
-        net_config_v21_a
-    );
+    return_pair!(new_001b6078, net_config_v21_a);
 
     #[test]
     fn t_001a36e8_feasyncmanagerrequesttexture() {
-        boundary_async(
-            ssx3_ee::s03::f_001a36e8__generated,
-            fe_async_manager_request_texture_a,
-            0x001a_36e8,
-            24,
-        );
+        boundary_async(fe_async_manager_request_texture_a, 0x001a_36e8, 24);
     }
 
     #[test]
     fn t_001a3768_feasyncmanagerrequestpeakmap() {
-        boundary_async(
-            ssx3_ee::s03::f_001a3768__generated,
-            fe_async_manager_request_peak_map_a,
-            0x001a_3768,
-            24,
-        );
+        boundary_async(fe_async_manager_request_peak_map_a, 0x001a_3768, 24);
     }
 
     #[test]
     fn t_001a37f8_feasyncmanagerrequestsessiontexture() {
-        boundary_async(
-            ssx3_ee::s03::f_001a37f8__generated,
-            fe_async_manager_request_session_texture_a,
-            0x001a_37f8,
-            32,
-        );
+        boundary_async(fe_async_manager_request_session_texture_a, 0x001a_37f8, 32);
     }
 
     #[test]
     fn t_001a38c0_feasyncmanagercancel() {
-        boundary_async(
-            ssx3_ee::s03::f_001a38c0__generated,
-            fe_async_manager_cancel_a,
-            0x001a_38c0,
-            64,
-        );
+        boundary_async(fe_async_manager_cancel_a, 0x001a_38c0, 64);
     }
 
     #[test]
     fn t_001a39c0_feasyncmanagergetstate() {
-        boundary_leaf(old_001a39c0, new_001a39c0, 0x001a_39c0, 16);
+        boundary_leaf(new_001a39c0, 0x001a_39c0, 16);
     }
 
     #[test]
     fn t_001a39d8_feasyncmanagersetstate() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001a39d8__generated,
-            fe_async_manager_set_state_a,
-            0x001a_39d8,
-            16,
-        );
+        boundary_leaf(fe_async_manager_set_state_a, 0x001a_39d8, 16);
     }
 
     #[test]
     fn t_001a39f0_feasyncmanagerupdate() {
-        boundary_async(
-            ssx3_ee::s03::f_001a39f0__generated,
-            fe_async_manager_update_a,
-            0x001a_39f0,
-            96,
-        );
+        boundary_async(fe_async_manager_update_a, 0x001a_39f0, 96);
     }
 
     #[test]
     fn t_001a3bf0_feasyncmanagerfindfreeslot() {
-        boundary_async(old_001a3bf0, new_001a3bf0, 0x001a_3bf0, 32);
+        boundary_async(new_001a3bf0, 0x001a_3bf0, 32);
     }
 
     #[test]
     fn t_001a3c50_feasyncmanagerfreeall() {
-        boundary(
-            ssx3_ee::s03::f_001a3c50__generated,
-            fe_async_manager_free_all_a,
-            0x001a_3c50,
-            48,
-        );
+        boundary(fe_async_manager_free_all_a, 0x001a_3c50, 48);
     }
 
     #[test]
     fn t_001a3cd8_feasyncmanagerloadslot() {
-        boundary_async(
-            ssx3_ee::s03::f_001a3cd8__generated,
-            fe_async_manager_load_slot_a,
-            0x001a_3cd8,
-            48,
-        );
+        boundary_async(fe_async_manager_load_slot_a, 0x001a_3cd8, 48);
     }
 
     #[test]
     fn t_001aaf90_cfestatenetconfiggeterrortext() {
-        boundary(old_001aaf90, new_001aaf90, 0x001a_af90, 64);
+        boundary(new_001aaf90, 0x001a_af90, 64);
     }
 
     #[test]
     fn t_001b3f78_cfestatenetconfigctor() {
-        boundary(old_001b3f78, new_001b3f78, 0x001b_3f78, 24);
+        boundary(new_001b3f78, 0x001b_3f78, 24);
     }
 
     #[test]
     fn t_001b4018_cfestatenetconfigdtor() {
-        boundary(
-            ssx3_ee::s03::f_001b4018__generated,
-            net_config_dtor_a,
-            0x001b_4018,
-            32,
-        );
+        boundary(net_config_dtor_a, 0x001b_4018, 32);
     }
 
     #[test]
     fn t_001b40d0_cfestatenetconfiginit() {
-        boundary(
-            ssx3_ee::s03::f_001b40d0__generated,
-            net_config_init_a,
-            0x001b_40d0,
-            32,
-        );
+        boundary(net_config_init_a, 0x001b_40d0, 32);
     }
 
     #[test]
     fn t_001b4168_cfestatenetconfigshutdown() {
-        boundary(
-            ssx3_ee::s03::f_001b4168__generated,
-            net_config_shutdown_a,
-            0x001b_4168,
-            16,
-        );
+        boundary(net_config_shutdown_a, 0x001b_4168, 16);
     }
 
     #[test]
     fn t_001b4198_cfestatenetconfigsetstate6() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001b4198__generated,
-            net_config_set_state6_a,
-            0x001b_4198,
-            8,
-        );
+        boundary_leaf(net_config_set_state6_a, 0x001b_4198, 8);
     }
 
     #[test]
     fn t_001b41a8_cfestatenetconfigupdate() {
-        boundary(
-            ssx3_ee::s03::f_001b41a8__generated,
-            net_config_update_a,
-            0x001b_41a8,
-            120,
-        );
+        boundary(net_config_update_a, 0x001b_41a8, 120);
     }
 
     #[test]
     fn t_001b43a8_cfestatenetconfigcheckcard() {
-        boundary(
-            ssx3_ee::s03::f_001b43a8__generated,
-            net_config_check_card_a,
-            0x001b_43a8,
-            48,
-        );
+        boundary(net_config_check_card_a, 0x001b_43a8, 48);
     }
 
     #[test]
     fn t_001b4470_cfestatenetconfigscannextcard() {
-        boundary(
-            ssx3_ee::s03::f_001b4470__generated,
-            net_config_scan_next_card_a,
-            0x001b_4470,
-            96,
-        );
+        boundary(net_config_scan_next_card_a, 0x001b_4470, 96);
     }
 
     #[test]
     fn t_001b45e8_cfestatenetconfigstartconnect() {
-        boundary(
-            ssx3_ee::s03::f_001b45e8__generated,
-            net_config_start_connect_a,
-            0x001b_45e8,
-            48,
-        );
+        boundary(net_config_start_connect_a, 0x001b_45e8, 48);
     }
 
     #[test]
     fn t_001b4c00_cfestatenetconfigonpopupeventpassthrough() {
-        boundary(old_001b4c00, new_001b4c00, 0x001b_4c00, 16);
+        boundary(new_001b4c00, 0x001b_4c00, 16);
     }
 
     #[test]
     fn t_001b4c40_cfestatenetconfigonretrypopupevent() {
-        boundary(old_001b4c40, new_001b4c40, 0x001b_4c40, 32);
+        boundary(new_001b4c40, 0x001b_4c40, 32);
     }
 
     #[test]
     fn t_001b4fa0_cfestatenetconfighandleloaderror() {
-        boundary(
-            ssx3_ee::s03::f_001b4fa0__generated,
-            net_config_handle_load_error_a,
-            0x001b_4fa0,
-            48,
-        );
+        boundary(net_config_handle_load_error_a, 0x001b_4fa0, 48);
     }
 
     #[test]
     fn t_001b5068_cfestatenetconfigsetlistvisible() {
-        boundary(
-            ssx3_ee::s03::f_001b5068__generated,
-            net_config_set_list_visible_a,
-            0x001b_5068,
-            24,
-        );
+        boundary(net_config_set_list_visible_a, 0x001b_5068, 24);
     }
 
     #[test]
     fn t_001b5268_cfestatenetconfigstartcardscan() {
-        boundary(
-            ssx3_ee::s03::f_001b5268__generated,
-            net_config_start_card_scan_a,
-            0x001b_5268,
-            16,
-        );
+        boundary(net_config_start_card_scan_a, 0x001b_5268, 16);
     }
 
     #[test]
     fn t_001b52c8_cfestatenetconfigonwidgetcreated() {
-        boundary(
-            ssx3_ee::s03::f_001b52c8__generated,
-            net_config_on_widget_created_a,
-            0x001b_52c8,
-            72,
-        );
+        boundary(net_config_on_widget_created_a, 0x001b_52c8, 72);
     }
 
     #[test]
     fn t_001b54b8_cfestatenetconfigv25() {
-        boundary(
-            ssx3_ee::s03::f_001b54b8__generated,
-            net_config_menu_setup_a,
-            0x001b_54b8,
-            16,
-        );
+        boundary(net_config_menu_setup_a, 0x001b_54b8, 16);
     }
 
     #[test]
     fn t_001b55b0_cfestatenetconfigonconnectingpopupevent() {
-        boundary(old_001b55b0, new_001b55b0, 0x001b_55b0, 64);
+        boundary(new_001b55b0, 0x001b_55b0, 64);
     }
 
     #[test]
     fn t_001b5740_cfestatenetconfigondisconnectpopupevent() {
-        boundary(old_001b5740, new_001b5740, 0x001b_5740, 64);
+        boundary(new_001b5740, 0x001b_5740, 64);
     }
 
     #[test]
     fn t_001b5830_cfestatenetconfigonauthpopupevent() {
-        boundary(old_001b5830, new_001b5830, 0x001b_5830, 96);
+        boundary(new_001b5830, 0x001b_5830, 96);
     }
 
     #[test]
     fn t_001b5a58_cfestatenetconfigonloginpopupevent() {
-        boundary(old_001b5a58, new_001b5a58, 0x001b_5a58, 96);
+        boundary(new_001b5a58, 0x001b_5a58, 96);
     }
 
     #[test]
     fn t_001b5bd8_cfestatenetconfigoncreateconfigpopupevent() {
-        boundary(
-            ssx3_ee::s03::f_001b5bd8__generated,
-            net_config_on_create_config_popup_event_a,
-            0x001b_5bd8,
-            96,
-        );
+        boundary(net_config_on_create_config_popup_event_a, 0x001b_5bd8, 96);
     }
 
     #[test]
     fn t_001b5cf8_cfestatenetconfigoninfopopupclosed() {
-        boundary(old_001b5cf8, new_001b5cf8, 0x001b_5cf8, 32);
+        boundary(new_001b5cf8, 0x001b_5cf8, 32);
     }
 
     #[test]
     fn t_001b5d58_cfestatenetconfigonchildevent() {
-        boundary(old_001b5d58, new_001b5d58, 0x001b_5d58, 96);
+        boundary(new_001b5d58, 0x001b_5d58, 96);
     }
 
     #[test]
     fn t_001b5e28_cfestatenetconfigv31() {
-        boundary(old_001b5e28, new_001b5e28, 0x001b_5e28, 96);
+        boundary(new_001b5e28, 0x001b_5e28, 96);
     }
 
     #[test]
     fn t_001b6078_cfestatenetconfigv21() {
-        boundary_leaf(old_001b6078, new_001b6078, 0x001b_6078, 4);
+        boundary_leaf(new_001b6078, 0x001b_6078, 4);
     }
 
     #[test]
     fn t_001b6080_cfestatenetconfigonwidgetlistbox() {
-        boundary_leaf(old_001b6080, new_001b6080, 0x001b_6080, 32);
+        boundary_leaf(new_001b6080, 0x001b_6080, 32);
     }
 
     #[test]
     fn t_001b60a8_cfestatenetconfigonwidgetaction() {
-        boundary(old_001b60a8, new_001b60a8, 0x001b_60a8, 96);
+        boundary(new_001b60a8, 0x001b_60a8, 96);
     }
 
     #[test]
     fn t_001bbd08_cfestatecreateduplicatector() {
-        boundary(old_001bbd08, new_001bbd08, 0x001b_bd08, 16);
+        boundary(new_001bbd08, 0x001b_bd08, 16);
     }
 
     #[test]
     fn t_001bbd60_cfestatecreateduplicateinit() {
-        boundary(
-            ssx3_ee::s03::f_001bbd60__generated,
-            dup_init_a,
-            0x001b_bd60,
-            24,
-        );
+        boundary(dup_init_a, 0x001b_bd60, 24);
     }
 
     #[test]
     fn t_001bbde0_cfestatecreateduplicateupdate() {
-        boundary(
-            ssx3_ee::s03::f_001bbde0__generated,
-            dup_update_a,
-            0x001b_bde0,
-            8,
-        );
+        boundary(dup_update_a, 0x001b_bde0, 8);
     }
 
     #[test]
     fn t_001bbf18_cfestatecreateduplicateonwidgetaction() {
-        boundary(
-            ssx3_ee::s03::f_001bbf18__generated,
-            dup_on_widget_action_a,
-            0x001b_bf18,
-            96,
-        );
+        boundary(dup_on_widget_action_a, 0x001b_bf18, 96);
     }
 
     #[test]
     fn t_001bc190_cfestatecreateduplicatev25() {
-        boundary(
-            ssx3_ee::s03::f_001bc190__generated,
-            dup_menu_setup_a,
-            0x001b_c190,
-            24,
-        );
+        boundary(dup_menu_setup_a, 0x001b_c190, 24);
     }
 
     #[test]
     fn t_001bc290_cfestatecreateduplicatesubmitaccount() {
-        boundary(
-            ssx3_ee::s03::f_001bc290__generated,
-            dup_submit_account_a,
-            0x001b_c290,
-            16,
-        );
+        boundary(dup_submit_account_a, 0x001b_c290, 16);
     }
 
     #[test]
     fn t_001bc300_cfestatecreateduplicatesubmitpersonaname() {
-        boundary(
-            ssx3_ee::s03::f_001bc300__generated,
-            dup_submit_persona_name_a,
-            0x001b_c300,
-            32,
-        );
+        boundary(dup_submit_persona_name_a, 0x001b_c300, 32);
     }
 
     #[test]
     fn t_001bc4f0_cfestatecreateduplicatev31() {
-        boundary(old_001bc4f0, new_001bc4f0, 0x001b_c4f0, 64);
+        boundary(new_001bc4f0, 0x001b_c4f0, 64);
     }
 
     #[test]
     fn t_001bc6a0_cfestatecreateduplicateonchildevent() {
-        boundary(old_001bc6a0, new_001bc6a0, 0x001b_c6a0, 48);
+        boundary(new_001bc6a0, 0x001b_c6a0, 48);
     }
 
     #[test]
     fn t_001bc728_cfestatecreateduplicateonerrorpopupevent() {
-        boundary(old_001bc728, new_001bc728, 0x001b_c728, 64);
+        boundary(new_001bc728, 0x001b_c728, 64);
     }
 
     #[test]
     fn t_001bc818_cfestatecreateduplicateonsaveaccountanswer() {
-        boundary(old_001bc818, new_001bc818, 0x001b_c818, 64);
+        boundary(new_001bc818, 0x001b_c818, 64);
     }
 
     #[test]
     fn t_001bc990_cfestatecreateduplicateoncreatedpopupevent() {
-        boundary(old_001bc990, new_001bc990, 0x001b_c990, 64);
+        boundary(new_001bc990, 0x001b_c990, 64);
     }
 
     #[test]
     fn t_003dee70_asyncfilepoolpush() {
-        boundary(
-            ssx3_ee::s14::f_003dee70__generated,
-            async_file_pool_push_a,
-            0x003d_ee70,
-            32,
-        );
+        boundary(async_file_pool_push_a, 0x003d_ee70, 32);
     }
 
     #[test]
     fn t_003deed8_asyncfilepoolpop() {
-        boundary(old_003deed8, new_003deed8, 0x003d_eed8, 32);
+        boundary(new_003deed8, 0x003d_eed8, 32);
     }
 
     #[test]
     fn t_003def40_asyncfileassignserial() {
-        boundary_leaf(
-            ssx3_ee::s14::f_003def40__generated,
-            async_file_assign_serial_a,
-            0x003d_ef40,
-            32,
-        );
+        boundary_leaf(async_file_assign_serial_a, 0x003d_ef40, 32);
     }
 
     #[test]
     fn t_003defc0_asyncfilefree() {
-        boundary(
-            ssx3_ee::s14::f_003defc0__generated,
-            async_file_free_a,
-            0x003d_efc0,
-            48,
-        );
+        boundary(async_file_free_a, 0x003d_efc0, 48);
     }
 
     #[test]
     fn t_003df028_asyncfilefinish() {
-        boundary(
-            ssx3_ee::s14::f_003df028__generated,
-            async_file_finish_a,
-            0x003d_f028,
-            48,
-        );
+        boundary(async_file_finish_a, 0x003d_f028, 48);
     }
 
     #[test]
     fn t_003df0b8_asyncfileonclose() {
-        boundary(
-            ssx3_ee::s14::f_003df0b8__generated,
-            async_file_on_close_a,
-            0x003d_f0b8,
-            24,
-        );
+        boundary(async_file_on_close_a, 0x003d_f0b8, 24);
     }
 
     #[test]
     fn t_003df0f0_asyncfileonreadchunk() {
-        boundary(
-            ssx3_ee::s14::f_003df0f0__generated,
-            async_file_on_read_chunk_a,
-            0x003d_f0f0,
-            64,
-        );
+        boundary(async_file_on_read_chunk_a, 0x003d_f0f0, 64);
     }
 
     #[test]
     fn t_003df1e0_asyncfileonsize() {
-        boundary(
-            ssx3_ee::s14::f_003df1e0__generated,
-            async_file_on_size_a,
-            0x003d_f1e0,
-            64,
-        );
+        boundary(async_file_on_size_a, 0x003d_f1e0, 64);
     }
 
     #[test]
     fn t_003df2c0_asyncfileonopen() {
-        boundary(
-            ssx3_ee::s14::f_003df2c0__generated,
-            async_file_on_open_a,
-            0x003d_f2c0,
-            64,
-        );
+        boundary(async_file_on_open_a, 0x003d_f2c0, 64);
     }
 
     #[test]
     fn t_003df3c0_asyncfileonreadrangechunk() {
-        boundary(
-            ssx3_ee::s14::f_003df3c0__generated,
-            async_file_on_read_range_chunk_a,
-            0x003d_f3c0,
-            64,
-        );
+        boundary(async_file_on_read_range_chunk_a, 0x003d_f3c0, 64);
     }
 
     #[test]
     fn t_003df488_asyncfileinit() {
-        boundary(
-            ssx3_ee::s14::f_003df488__generated,
-            async_file_init_a,
-            0x003d_f488,
-            48,
-        );
+        boundary(async_file_init_a, 0x003d_f488, 48);
     }
 
     #[test]
     fn t_003df690_asyncfileload() {
-        boundary(old_003df690, new_003df690, 0x003d_f690, 48);
+        boundary(new_003df690, 0x003d_f690, 48);
     }
 
     #[test]
     fn t_003df748_asyncfileloadinto() {
-        boundary(old_003df748, new_003df748, 0x003d_f748, 48);
+        boundary(new_003df748, 0x003d_f748, 48);
     }
 
     #[test]
     fn t_003df808_asyncfilereadrange() {
-        boundary(old_003df808, new_003df808, 0x003d_f808, 64);
+        boundary(new_003df808, 0x003d_f808, 64);
     }
 
     #[test]
     fn t_003df8e8_asyncfilesetcallback() {
-        boundary(
-            ssx3_ee::s14::f_003df8e8__generated,
-            async_file_set_callback_a,
-            0x003d_f8e8,
-            48,
-        );
+        boundary(async_file_set_callback_a, 0x003d_f8e8, 48);
     }
 
     #[test]
     fn t_003dfaf0_asyncfilecancel() {
-        boundary(old_003dfaf0, new_003dfaf0, 0x003d_faf0, 64);
+        boundary(new_003dfaf0, 0x003d_faf0, 64);
     }
 }
 
@@ -6482,7 +6129,7 @@ mod widget_created_tests {
 
     fn set_string_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SET_STRING, ssx3_ee::s13::f_003a0c50__generated);
+            return fakes::fall_back(c, &PREV_SET_STRING);
         }
         let (this, text, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
         if crate::text_support::set_string(c, this, text).is_ok() {
@@ -6493,7 +6140,7 @@ mod widget_created_tests {
 
     fn set_text_id_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SET_TEXT_ID, ssx3_ee::s13::f_003a1000__generated);
+            return fakes::fall_back(c, &PREV_SET_TEXT_ID);
         }
         let (this, id, ra) = (abi::arg64(c, 0), abi::arg64(c, 1), c.g[RA][0]);
         if crate::text_support::set_text_id(c, this, id).is_ok() {
@@ -6504,21 +6151,21 @@ mod widget_created_tests {
 
     fn free_text(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FREE_TEXT, ssx3_ee::s13::f_003a0b38__generated);
+            return fakes::fall_back(c, &PREV_FREE_TEXT);
         }
         fakes::fake_call(c, FREE_TEXT);
     }
 
     fn allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_ALLOCATE, ssx3_ee::s10::f_00317e30__generated);
+            return fakes::fall_back(c, &PREV_ALLOCATE);
         }
         fakes::fake_call(c, ALLOCATE);
     }
 
     fn count_lines(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_COUNT_LINES, ssx3_ee::s13::f_003a0b90__generated);
+            return fakes::fall_back(c, &PREV_COUNT_LINES);
         }
         fakes::fake_call(c, COUNT_LINES);
     }
@@ -6633,7 +6280,6 @@ mod widget_created_tests {
     #[test]
     fn dup_on_widget_created_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001bbe00__generated,
             dup_on_widget_created_a,
             60,
             &setup,
@@ -6676,7 +6322,7 @@ mod checking_card_tests {
 
     fn build(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_BUILD, ssx3_ee::s03::f_001a9c50__generated);
+            return fakes::fall_back(c, &PREV_BUILD);
         }
         fakes::fake_call(c, POPUP_BUILD);
         c.g[V0][0] = u64::from(POPUP);
@@ -6684,21 +6330,21 @@ mod checking_card_tests {
 
     fn show(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_SHOW, ssx3_ee::s03::f_001a9bc0__generated);
+            return fakes::fall_back(c, &PREV_SHOW);
         }
         fakes::fake_call(c, POPUP_SHOW);
     }
 
     fn format_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_FORMAT, ssx3_ee::s08::f_002c26d0__generated);
+            return fakes::fall_back(c, &PREV_FORMAT);
         }
         fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
     }
 
     fn ascii_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_ASCII, ssx3_ee::s08::f_002c2718__generated);
+            return fakes::fall_back(c, &PREV_ASCII);
         }
         fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
     }
@@ -6790,12 +6436,7 @@ mod checking_card_tests {
     // the formatter faults on (the old body would overflow its 0x20-byte buffer).
     #[test]
     fn show_checking_card_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001b47c0__generated,
-            net_config_show_checking_card_popup_a,
-            64,
-            &setup,
-        );
+        fakes::boundary(net_config_show_checking_card_popup_a, 64, &setup);
     }
 }
 
@@ -6902,7 +6543,7 @@ mod f7c_tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$prev, $generated);
+                        return fakes::fall_back(c, &$prev);
                     }
                     let a1 = c.g[A1][0];
                     fakes::fake_call(c, $addr);
@@ -7029,14 +6670,14 @@ mod f7c_tests {
 
     fn format_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_FORMAT, ssx3_ee::s08::f_002c26d0__generated);
+            return fakes::fall_back(c, &P_FORMAT);
         }
         fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
     }
 
     fn ascii_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_ASCII, ssx3_ee::s08::f_002c2718__generated);
+            return fakes::fall_back(c, &P_ASCII);
         }
         fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
     }
@@ -7045,7 +6686,7 @@ mod f7c_tests {
     /// side leaves in the registers for the callee that follows) are put back afterwards.
     fn break_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, &P_BREAK, ssx3_ee::s12::f_00392680__generated);
+            return fakes::fall_back(c, &P_BREAK);
         }
         let (scale, width) = (c.f[12], c.f[13]);
         ssx3_ee::s12::f_00392680__generated(c);
@@ -7215,7 +6856,6 @@ mod f7c_tests {
     #[test]
     fn show_card_error_popup_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001b4888__generated,
             net_config_show_card_error_popup_a,
             96,
             &card_error_setup,
@@ -7254,7 +6894,6 @@ mod f7c_tests {
     #[test]
     fn fill_name_suggestions_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001bc400__generated,
             dup_fill_name_suggestions_a,
             96,
             &names_setup,
@@ -7335,7 +6974,6 @@ mod f7c_tests {
     #[test]
     fn load_config_list_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001b4cd8__generated,
             net_config_load_config_list_a,
             144,
             &load_list_setup,
@@ -7390,13 +7028,6 @@ mod f7c_tests {
     // cycles).
     #[test]
     fn async_file_shutdown_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s14::f_003df570__generated,
-            async_file_shutdown_a,
-            28,
-            &shutdown_setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(async_file_shutdown_a, 28, &shutdown_setup, map, &[]);
     }
 }

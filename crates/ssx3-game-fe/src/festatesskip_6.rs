@@ -1236,7 +1236,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     // Mode 1 (the HUD init): the typed side calls the getters' cores, so the old
                     // side folds the three getters and runs `HUD_AlignElemPos` for real.
@@ -1635,10 +1635,6 @@ mod tests {
 
     #[test]
     fn hud1p_init_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001e9ad0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             c_ov_state_hud1p_init_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1654,7 +1650,6 @@ mod tests {
         }
         let skip = [difftest::SP - 0x4000..difftest::SP - 0x1000];
         fakes::boundary_mapped(
-            old,
             typed,
             7530,
             &|c, seed| init_setup(c, seed, 0x001e_9ad0),

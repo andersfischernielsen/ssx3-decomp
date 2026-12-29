@@ -818,11 +818,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{
-        self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Returns, Row, STREAM_SHAPES, UNLOCK,
-    };
+    use crate::driver_fakes::{self, BIG_ENTRIES, LOCK, OBJECT, OTHER, Row, STREAM_SHAPES, UNLOCK};
     use crate::sound_state::adopt_stale;
-    use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `streamsys_2`).
@@ -893,7 +890,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $gen);
+                        return fall_back(c, &$prev);
                     }
                     let v = $ans(c);
                     c.g[V0][0] = sx(v);
@@ -1075,12 +1072,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0] as u32;
-                c.bus.write32(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0] as u32;
@@ -1090,29 +1082,12 @@ mod tests {
     }
 
     v0_pair!(
-        old_sa_get_current_request,
         new_sa_get_current_request,
-        ssx3_ee::s08::f_002ab150__generated,
         a_stream_array_get_current_request
     );
-    v0_pair!(
-        old_sa_queue,
-        new_sa_queue,
-        ssx3_ee::s08::f_002aad78__generated,
-        a_stream_array_queue
-    );
-    v0_pair!(
-        old_speech_clear,
-        new_speech_clear,
-        ssx3_ee::s08::f_002ab1a0__generated,
-        a_speech_system_clear_prebuffer_callback
-    );
-    v0_pair!(
-        old_sb_ctor,
-        new_sb_ctor,
-        ssx3_ee::s08::f_002a99d8__generated,
-        a_stream_buffer_ctor
-    );
+    v0_pair!(new_sa_queue, a_stream_array_queue);
+    v0_pair!(new_speech_clear, a_speech_system_clear_prebuffer_callback);
+    v0_pair!(new_sb_ctor, a_stream_buffer_ctor);
 
     // --- BankMonitorInstance_Play.
 
@@ -1198,15 +1173,10 @@ mod tests {
 
     #[test]
     fn bank_monitor_instance_play_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002ac220__generated,
-            a_bank_monitor_instance_play,
-            256,
-            &|c, seed| {
-                c.pc = 0x002a_c220;
-                play_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_bank_monitor_instance_play, 256, &|c, seed| {
+            c.pc = 0x002a_c220;
+            play_fixture(c, seed)
+        });
     }
 
     // `MIDIBanks_Play` attaches the bank and the sample to the live slot, and a restart of the
@@ -1225,14 +1195,6 @@ mod tests {
             play(c);
         }
         fakes::boundary(
-            |c| {
-                c.release_object(SLOT);
-                attach_then_play(
-                    c,
-                    ssx3_ee::s08::f_002abd38__generated,
-                    ssx3_ee::s08::f_002ac220__generated,
-                );
-            },
             |c| {
                 attach_then_play(
                     c,
@@ -1295,15 +1257,10 @@ mod tests {
 
     #[test]
     fn bank_monitor_instance_fade_volume_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002acb80__generated,
-            a_bank_monitor_instance_fade_volume,
-            300,
-            &|c, seed| {
-                c.pc = 0x002a_cb80;
-                fade_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_bank_monitor_instance_fade_volume, 300, &|c, seed| {
+            c.pc = 0x002a_cb80;
+            fade_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_SetPan.
@@ -1321,15 +1278,10 @@ mod tests {
 
     #[test]
     fn stream_buffer_set_pan_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a9ed8__generated,
-            a_stream_buffer_set_pan,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_9ed8;
-                set_pan_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_set_pan, 64, &|c, seed| {
+            c.pc = 0x002a_9ed8;
+            set_pan_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_GetCurrentRequest. --------------------------------------------------------
@@ -1339,9 +1291,7 @@ mod tests {
     fn stream_buffer_get_current_request_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a210,
-            old: ssx3_ee::s08::f_002aa210__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1378,15 +1328,10 @@ mod tests {
 
     #[test]
     fn stream_array_get_current_request_boundary() {
-        fakes::boundary(
-            old_sa_get_current_request,
-            new_sa_get_current_request,
-            200,
-            &|c, seed| {
-                c.pc = 0x002a_b150;
-                array_get_current_request_fixture(c, seed)
-            },
-        );
+        fakes::boundary(new_sa_get_current_request, 200, &|c, seed| {
+            c.pc = 0x002a_b150;
+            array_get_current_request_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_SetPitch.
@@ -1403,15 +1348,10 @@ mod tests {
 
     #[test]
     fn stream_buffer_set_pitch_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a9f38__generated,
-            a_stream_buffer_set_pitch,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_9f38;
-                set_pitch_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_set_pitch, 64, &|c, seed| {
+            c.pc = 0x002a_9f38;
+            set_pitch_fixture(c, seed)
+        });
     }
 
     // --- StreamBuffer_Queue. --------------------------------------------------------------------
@@ -1422,9 +1362,7 @@ mod tests {
     fn stream_buffer_queue_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a320,
-            old: ssx3_ee::s08::f_002aa320__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1475,18 +1413,13 @@ mod tests {
 
     #[test]
     fn stream_array_queue_boundary() {
-        fakes::boundary(old_sa_queue, new_sa_queue, 200, &|c, seed| {
+        fakes::boundary(new_sa_queue, 200, &|c, seed| {
             c.pc = 0x002a_ad78;
             array_queue_fixture(c, seed)
         });
     }
 
     // --- SoundRequest_SetStream.
-
-    fn old_set_stream(c: &mut Cpu) {
-        c.release_object(DATA + 0x20000);
-        ssx3_ee::s08::f_002abcf8__generated(c);
-    }
 
     // Branches: none; store the id, copy name (the strcpy fake), store the offset.
     fn sound_request_set_stream_fixture(c: &mut Cpu, seed: u32) {
@@ -1517,15 +1450,10 @@ mod tests {
 
     #[test]
     fn sound_request_set_stream_boundary() {
-        fakes::boundary(
-            old_set_stream,
-            a_sound_request_set_stream,
-            100,
-            &|c, seed| {
-                c.pc = 0x002a_bcf8;
-                sound_request_set_stream_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_sound_request_set_stream, 100, &|c, seed| {
+            c.pc = 0x002a_bcf8;
+            sound_request_set_stream_fixture(c, seed)
+        });
     }
 
     #[test]
@@ -1553,7 +1481,7 @@ mod tests {
 
     #[test]
     fn speech_system_clear_prebuffer_callback_boundary() {
-        fakes::boundary(old_speech_clear, new_speech_clear, 64, &|c, seed| {
+        fakes::boundary(new_speech_clear, 64, &|c, seed| {
             c.pc = 0x002a_b1a0;
             speech_fixture(c, seed)
         });
@@ -1652,7 +1580,7 @@ mod tests {
 
     #[test]
     fn stream_buffer_ctor_boundary() {
-        fakes::boundary(old_sb_ctor, new_sb_ctor, 240, &|c, seed| {
+        fakes::boundary(new_sb_ctor, 240, &|c, seed| {
             c.pc = 0x002a_99d8;
             ctor_fixture(c, seed)
         });
@@ -1671,14 +1599,9 @@ mod tests {
 
     #[test]
     fn stream_buffer_stop_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002aa408__generated,
-            a_stream_buffer_stop,
-            64,
-            &|c, seed| {
-                c.pc = 0x002a_a408;
-                stop_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_stream_buffer_stop, 64, &|c, seed| {
+            c.pc = 0x002a_a408;
+            stop_fixture(c, seed)
+        });
     }
 }

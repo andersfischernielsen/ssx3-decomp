@@ -1133,15 +1133,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1181,7 +1174,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1265,54 +1258,35 @@ mod tests {
     /// Tracks 0, 1, 2 and further (and a wrapping index); random weight bits.
     #[test]
     fn set_track_weight_boundary() {
-        run(
-            ssx3_ee::s10::f_00313d28__generated,
-            a_set_track_weight,
-            0x0031_3d28,
-            SEEDS,
-            &|c, r, _| {
-                let track = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[SEQS, track]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_set_track_weight, 0x0031_3d28, SEEDS, &|c, r, _| {
+            let track = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[SEQS, track]);
+            c.f[12] = rf(r);
+        });
     }
 
     #[test]
     fn set_track_loop_boundary() {
-        run(
-            ssx3_ee::s10::f_00313d40__generated,
-            a_set_track_loop,
-            0x0031_3d40,
-            SEEDS,
-            &|c, r, _| {
-                let track = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                let looping = pick(r, &[0, 1, 5]);
-                args(c, &[SEQS, track, looping]);
-            },
-        );
+        run(a_set_track_loop, 0x0031_3d40, SEEDS, &|c, r, _| {
+            let track = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            let looping = pick(r, &[0, 1, 5]);
+            args(c, &[SEQS, track, looping]);
+        });
     }
 
     /// A list with random words in it.
     #[test]
     fn list_init_boundary() {
-        run(
-            ssx3_ee::s10::f_003142e8__generated,
-            a_list_init,
-            0x0031_42e8,
-            40,
-            &|c, r, _| {
-                list_of(c, r, 2);
-                args(c, &[LIST]);
-            },
-        );
+        run(a_list_init, 0x0031_42e8, 40, &|c, r, _| {
+            list_of(c, r, 2);
+            args(c, &[LIST]);
+        });
     }
 
     #[test]
     fn mdf_file_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314978__generated);
         store_v0!(t, a_mdf_file_ctor);
-        run(o, t, 0x0031_4978, 40, &|c, r, _| {
+        run(t, 0x0031_4978, 40, &|c, r, _| {
             put32(c, FILE, r.next_u32());
             args(c, &[FILE]);
         });
@@ -1321,51 +1295,38 @@ mod tests {
     /// Positive and negative model-section offsets (the halfword is signed), any second offset.
     #[test]
     fn mdf_file_parse_header_boundary() {
-        run(
-            ssx3_ee::s10::f_00314aa0__generated,
-            a_mdf_file_parse_header,
-            0x0031_4aa0,
-            SEEDS,
-            &|c, r, _| {
-                for w in 0..8 {
-                    let v = r.next_u32();
-                    put32(c, FILE + 4 * w, v);
-                }
-                let half = pick(r, &[0x10, 0x7ffc, 0x8000, 0xfff0, 0xffff, 0]);
-                c.bus.write16(MDF_DATA + 6, half as u16);
-                let any = r.next_u32();
-                let second = pick(r, &[0, 0x40, 0xffff_ff00, any]);
-                put32(c, MDF_DATA + 8, second);
-                args(c, &[FILE, MDF_DATA]);
-            },
-        );
+        run(a_mdf_file_parse_header, 0x0031_4aa0, SEEDS, &|c, r, _| {
+            for w in 0..8 {
+                let v = r.next_u32();
+                put32(c, FILE + 4 * w, v);
+            }
+            let half = pick(r, &[0x10, 0x7ffc, 0x8000, 0xfff0, 0xffff, 0]);
+            c.bus.write16(MDF_DATA + 6, half as u16);
+            let any = r.next_u32();
+            let second = pick(r, &[0, 0x40, 0xffff_ff00, any]);
+            put32(c, MDF_DATA + 8, second);
+            args(c, &[FILE, MDF_DATA]);
+        });
     }
 
     /// Empty list (head only), one, two and four sequences already in it; a bad count.
     #[test]
     fn list_append_boundary() {
-        run(
-            ssx3_ee::s10::f_00314368__generated,
-            a_list_append,
-            0x0031_4368,
-            SEEDS,
-            &|c, r, _| {
-                let n = pick(r, &[0, 1, 2, 4]);
-                list_of(c, r, n);
-                let new = seq_at(5);
-                put32(c, new + SEQ_NEXT, r.next_u32());
-                args(c, &[LIST, new]);
-            },
-        );
+        run(a_list_append, 0x0031_4368, SEEDS, &|c, r, _| {
+            let n = pick(r, &[0, 1, 2, 4]);
+            list_of(c, r, n);
+            let new = seq_at(5);
+            put32(c, new + SEQ_NEXT, r.next_u32());
+            args(c, &[LIST, new]);
+        });
     }
 
     /// No sequences, one and several; every track active or not, random user doublewords,
     /// layers, flags, blend quadwords and times (the weight comes from the faked callee).
     #[test]
     fn list_collect_tracks_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314418__generated);
         store_v0!(t, a_list_collect_tracks);
-        run(o, t, 0x0031_4418, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4418, SEEDS, &|c, r, _| {
             arm(c);
             let n = pick(r, &[0, 1, 2, 3]);
             list_of(c, r, n);
@@ -1376,100 +1337,69 @@ mod tests {
     /// Lists of 0, 1, 2 and 3 sequences; random time bits.
     #[test]
     fn list_fade_out_all_boundary() {
-        run(
-            ssx3_ee::s10::f_003146d0__generated,
-            a_list_fade_out_all,
-            0x0031_46d0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let n = pick(r, &[0, 1, 2, 3]);
-                list_of(c, r, n);
-                args(c, &[LIST]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_list_fade_out_all, 0x0031_46d0, SEEDS, &|c, r, _| {
+            arm(c);
+            let n = pick(r, &[0, 1, 2, 3]);
+            list_of(c, r, n);
+            args(c, &[LIST]);
+            c.f[12] = rf(r);
+        });
     }
 
     /// An empty list, and lists with one, two and three triggers; every node taken off.
     #[test]
     fn free_triggers_boundary() {
-        run(
-            ssx3_ee::s10::f_00313c08__generated,
-            a_free_triggers,
-            0x0031_3c08,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2, 3]);
-                triggers(c, r, seq_at(0), n);
-                args(c, &[seq_at(0)]);
-            },
-        );
+        run(a_free_triggers, 0x0031_3c08, SEEDS, &|c, r, _| {
+            arm(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2, 3]);
+            triggers(c, r, seq_at(0), n);
+            args(c, &[seq_at(0)]);
+        });
     }
 
     /// Empty list; a key that is first, later or not there; active and inactive nodes (an
     /// inactive match is skipped for a later active one).
     #[test]
     fn remove_event_trigger_boundary() {
-        run(
-            ssx3_ee::s10::f_00313ba8__generated,
-            a_remove_event_trigger,
-            0x0031_3ba8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2, 3, 4]);
-                triggers(c, r, seq_at(0), n);
-                let key = pick(r, &[1, 2, 3, 4]);
-                args(c, &[seq_at(0), key]);
-            },
-        );
+        run(a_remove_event_trigger, 0x0031_3ba8, SEEDS, &|c, r, _| {
+            arm(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2, 3, 4]);
+            triggers(c, r, seq_at(0), n);
+            let key = pick(r, &[1, 2, 3, 4]);
+            args(c, &[seq_at(0), key]);
+        });
     }
 
     #[test]
     fn add_trigger_boundary() {
-        run(
-            ssx3_ee::s10::f_00313a70__generated,
-            a_add_trigger,
-            0x0031_3a70,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2]);
-                triggers(c, r, seq_at(0), n);
-                args(c, &[seq_at(0), r.next_u32()]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_add_trigger, 0x0031_3a70, SEEDS, &|c, r, _| {
+            arm(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2]);
+            triggers(c, r, seq_at(0), n);
+            args(c, &[seq_at(0), r.next_u32()]);
+            c.f[12] = rf(r);
+        });
     }
 
     #[test]
     fn add_event_trigger_boundary() {
-        run(
-            ssx3_ee::s10::f_00313ad8__generated,
-            a_add_event_trigger,
-            0x0031_3ad8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2]);
-                triggers(c, r, seq_at(0), n);
-                args(c, &[seq_at(0), r.next_u32()]);
-            },
-        );
+        run(a_add_event_trigger, 0x0031_3ad8, SEEDS, &|c, r, _| {
+            arm(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2]);
+            triggers(c, r, seq_at(0), n);
+            args(c, &[seq_at(0), r.next_u32()]);
+        });
     }
 
     /// Empty list and lists with sequences; the constructor answers its `this`.
     #[test]
     fn list_push_new_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003142f8__generated);
         store_v0!(t, a_list_push_new);
-        run(o, t, 0x0031_42f8, SEEDS, &|c, r, _| {
+        run(t, 0x0031_42f8, SEEDS, &|c, r, _| {
             arm(c);
             let n = pick(r, &[0, 1, 2]);
             list_of(c, r, n);
@@ -1480,9 +1410,8 @@ mod tests {
 
     #[test]
     fn list_push_anim_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314518__generated);
         store_v0!(t, a_list_push_anim);
-        run(o, t, 0x0031_4518, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4518, SEEDS, &|c, r, _| {
             arm(c);
             let n = pick(r, &[0, 1]);
             list_of(c, r, n);
@@ -1493,9 +1422,8 @@ mod tests {
 
     #[test]
     fn list_push_looping_anim_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314588__generated);
         store_v0!(t, a_list_push_looping_anim);
-        run(o, t, 0x0031_4588, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4588, SEEDS, &|c, r, _| {
             arm(c);
             let n = pick(r, &[0, 1]);
             list_of(c, r, n);
@@ -1507,85 +1435,60 @@ mod tests {
     /// Sequences with no, one and several triggers; the stream's `Write` is a fake address.
     #[test]
     fn sequence_save_boundary() {
-        run(
-            ssx3_ee::s10::f_00313dd0__generated,
-            a_sequence_save,
-            0x0031_3dd0,
-            SEEDS,
-            &|c, r, _| {
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2, 4]);
-                triggers(c, r, seq_at(0), n);
-                stream(c, r);
-                args(c, &[seq_at(0), STREAM]);
-            },
-        );
+        run(a_sequence_save, 0x0031_3dd0, SEEDS, &|c, r, _| {
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2, 4]);
+            triggers(c, r, seq_at(0), n);
+            stream(c, r);
+            args(c, &[seq_at(0), STREAM]);
+        });
     }
 
     /// Counts 0, 1, 2, 3, one too many and a negative one; the faked `AnimSequence_Save` per
     /// sequence.
     #[test]
     fn list_save_boundary() {
-        run(
-            ssx3_ee::s10::f_003147f0__generated,
-            a_list_save,
-            0x0031_47f0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let n = pick(r, &[0, 1, 2, 3]);
-                list_of(c, r, n);
-                stream(c, r);
-                args(c, &[LIST, STREAM]);
-            },
-        );
+        run(a_list_save, 0x0031_47f0, SEEDS, &|c, r, _| {
+            arm(c);
+            let n = pick(r, &[0, 1, 2, 3]);
+            list_of(c, r, n);
+            stream(c, r);
+            args(c, &[LIST, STREAM]);
+        });
     }
 
     /// The buffer there or not; the destructor with and without the delete bit.
     #[test]
     fn mdf_file_dtor_boundary() {
-        run(
-            ssx3_ee::s10::f_00314988__generated,
-            a_mdf_file_dtor,
-            0x0031_4988,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                let buffer = pick(r, &[0, ALLOC_MEM]);
-                put32(c, FILE, buffer);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[FILE, flags]);
-            },
-        );
+        run(a_mdf_file_dtor, 0x0031_4988, SEEDS, &|c, r, _| {
+            arm(c);
+            let buffer = pick(r, &[0, ALLOC_MEM]);
+            put32(c, FILE, buffer);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[FILE, flags]);
+        });
     }
 
     #[test]
     fn mdf_file_free_boundary() {
-        run(
-            ssx3_ee::s10::f_003149d0__generated,
-            a_mdf_file_free,
-            0x0031_49d0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, FILE + 4 * w, v);
-                }
-                let buffer = pick(r, &[0, ALLOC_MEM]);
-                put32(c, FILE, buffer);
-                args(c, &[FILE]);
-            },
-        );
+        run(a_mdf_file_free, 0x0031_49d0, SEEDS, &|c, r, _| {
+            arm(c);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, FILE + 4 * w, v);
+            }
+            let buffer = pick(r, &[0, ALLOC_MEM]);
+            put32(c, FILE, buffer);
+            args(c, &[FILE]);
+        });
     }
 
     /// No models (also a negative count), one and several; `strcasecmp` equal at the first, a
     /// later and no record (the answer bits).
     #[test]
     fn mdf_file_create_model_by_name_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314c00__generated);
         store_v0!(t, a_mdf_file_create_model_by_name);
-        run(o, t, 0x0031_4c00, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4c00, SEEDS, &|c, r, _| {
             arm(c);
             put32(c, FILE + MDF_HEADER, MDF_DATA);
             put32(c, FILE + MDF_MODELS, MDF_DATA + 0x100);
@@ -1640,7 +1543,6 @@ mod tests {
     #[test]
     fn list_remove_event_trigger_boundary() {
         run(
-            ssx3_ee::s10::f_00314718__generated,
             a_list_remove_event_trigger,
             0x0031_4718,
             SEEDS,
@@ -1657,44 +1559,31 @@ mod tests {
     /// one too many, -1).
     #[test]
     fn list_clear_boundary() {
-        run(
-            ssx3_ee::s10::f_00314668__generated,
-            a_list_clear,
-            0x0031_4668,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                let n = pick(r, &[0, 1, 2, 3]);
-                list_of(c, r, n);
-                args(c, &[LIST]);
-            },
-        );
+        run(a_list_clear, 0x0031_4668, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            let n = pick(r, &[0, 1, 2, 3]);
+            list_of(c, r, n);
+            args(c, &[LIST]);
+        });
     }
 
     #[test]
     fn mdf_file_set_data_boundary() {
-        run(
-            ssx3_ee::s10::f_00314a18__generated,
-            a_mdf_file_set_data,
-            0x0031_4a18,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, FILE + 4 * w, v);
-                }
-                let x = r.next_u32();
-                let d = pick(r, &[MDF_DATA, 0, x]);
-                args(c, &[FILE, d]);
-            },
-        );
+        run(a_mdf_file_set_data, 0x0031_4a18, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, FILE + 4 * w, v);
+            }
+            let x = r.next_u32();
+            let d = pick(r, &[MDF_DATA, 0, x]);
+            args(c, &[FILE, d]);
+        });
     }
 
     #[test]
     fn mdf_file_set_borrowed_data_boundary() {
         run(
-            ssx3_ee::s10::f_00314a40__generated,
             a_mdf_file_set_borrowed_data,
             0x0031_4a40,
             SEEDS,
@@ -1715,54 +1604,41 @@ mod tests {
     /// compare equal) or different; active and inactive nodes.
     #[test]
     fn sequence_remove_trigger_boundary() {
-        run(
-            ssx3_ee::s10::f_00313b38__generated,
-            a_sequence_remove_trigger,
-            0x0031_3b38,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 1, 2, 3, 4]);
-                triggers(c, r, seq_at(0), n);
-                const T: [u32; 4] = [0, 0x8000_0000, 0x3f80_0000, 0x4040_0000];
-                for i in 0..n {
-                    let t = pick(r, &T);
-                    put32(c, TRIGS + TRIG_SIZE * i + TRIG_TIME, t);
-                }
-                let key = pick(r, &[1, 2, 3, 4]);
-                args(c, &[seq_at(0), key]);
-                c.f[12] = pick(r, &T);
-            },
-        );
+        run(a_sequence_remove_trigger, 0x0031_3b38, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 1, 2, 3, 4]);
+            triggers(c, r, seq_at(0), n);
+            const T: [u32; 4] = [0, 0x8000_0000, 0x3f80_0000, 0x4040_0000];
+            for i in 0..n {
+                let t = pick(r, &T);
+                put32(c, TRIGS + TRIG_SIZE * i + TRIG_TIME, t);
+            }
+            let key = pick(r, &[1, 2, 3, 4]);
+            args(c, &[seq_at(0), key]);
+            c.f[12] = pick(r, &T);
+        });
     }
 
     /// The loader's data pointer becomes the buffer.
     #[test]
     fn mdf_file_load_boundary() {
-        run(
-            ssx3_ee::s10::f_00314a60__generated,
-            a_mdf_file_load,
-            0x0031_4a60,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, FILE + 4 * w, v);
-                }
-                args(c, &[FILE, r.next_u32(), r.next_u32()]);
-            },
-        );
+        run(a_mdf_file_load, 0x0031_4a60, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, FILE + 4 * w, v);
+            }
+            args(c, &[FILE, r.next_u32(), r.next_u32()]);
+        });
     }
 
     /// As `create_model_by_name`: no models (also a negative count), one and several; equal at
     /// the first, a later and no record.
     #[test]
     fn mdf_file_has_model_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314ae0__generated);
         store_v0!(t, a_mdf_file_has_model);
-        run(o, t, 0x0031_4ae0, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4ae0, SEEDS, &|c, r, _| {
             g2::arm_all(c);
             put32(c, FILE + MDF_HEADER, MDF_DATA);
             put32(c, FILE + MDF_MODELS, MDF_DATA + 0x100);
@@ -1780,9 +1656,8 @@ mod tests {
 
     #[test]
     fn mdf_file_find_model_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00314b70__generated);
         store_v0!(t, a_mdf_file_find_model);
-        run(o, t, 0x0031_4b70, SEEDS, &|c, r, _| {
+        run(t, 0x0031_4b70, SEEDS, &|c, r, _| {
             g2::arm_all(c);
             put32(c, FILE + MDF_HEADER, MDF_DATA);
             put32(c, FILE + MDF_MODELS, MDF_DATA + 0x100);
@@ -1802,39 +1677,27 @@ mod tests {
     /// or not (the first node hangs off the old head).
     #[test]
     fn sequence_load_boundary() {
-        run(
-            ssx3_ee::s10::f_00314050__generated,
-            a_sequence_load,
-            0x0031_4050,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                list_of(c, r, 1);
-                let n = pick(r, &[0, 0, 1, 2]);
-                triggers(c, r, seq_at(0), n);
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                read_stream(c, r, count);
-                args(c, &[seq_at(0), STREAM]);
-            },
-        );
+        run(a_sequence_load, 0x0031_4050, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            list_of(c, r, 1);
+            let n = pick(r, &[0, 0, 1, 2]);
+            triggers(c, r, seq_at(0), n);
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            read_stream(c, r, count);
+            args(c, &[seq_at(0), STREAM]);
+        });
     }
 
     /// Sequence counts 0, 1, 2, 3 and -1 (the list's own count is cleared in all).
     #[test]
     fn list_load_boundary() {
-        run(
-            ssx3_ee::s10::f_00314880__generated,
-            a_list_load,
-            0x0031_4880,
-            SEEDS,
-            &|c, r, _| {
-                g2::arm_all(c);
-                let n = pick(r, &[0, 1, 2]);
-                list_of(c, r, n);
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                read_stream(c, r, count);
-                args(c, &[LIST, STREAM]);
-            },
-        );
+        run(a_list_load, 0x0031_4880, SEEDS, &|c, r, _| {
+            g2::arm_all(c);
+            let n = pick(r, &[0, 1, 2]);
+            list_of(c, r, n);
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            read_stream(c, r, count);
+            args(c, &[LIST, STREAM]);
+        });
     }
 }

@@ -489,11 +489,7 @@ mod tests {
 
     fn fake_init_table(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_table),
-                ssx3_ee::s00::f_0011b2c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_table));
         }
         for i in 0..4 {
             let a = c.g[A0 + i][0] as u32;
@@ -507,11 +503,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let (a0, a1) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         c.bus.write32(LOG_DELETE, a0);
@@ -537,7 +529,6 @@ mod tests {
     #[test]
     fn rider_tuning_static_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013fb20__generated,
             a_rider_tuning_static_init,
             80,
             &|c, seed| {
@@ -583,7 +574,6 @@ mod tests {
     #[test]
     fn rider_iface_dtor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00140680__generated,
             a_rider_iface_dtor,
             40,
             &|c, seed| {

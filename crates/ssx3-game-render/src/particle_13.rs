@@ -715,7 +715,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
 
@@ -762,22 +761,11 @@ mod tests {
     /// at 60 Hz (native charges no cycles; the fixture keeps `next_event` at the budget).
     #[test]
     fn c_ps2_grid_mesh_build_strips_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00385eb0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_c_ps2_grid_mesh_build_strips(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary_mapped(
-            old_entry,
-            new_entry,
-            240,
-            &grid_strips_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_entry, 240, &grid_strips_setup, fakes::kernel_map, &[]);
     }
 
     // --- cPS2GridMesh_BuildDmaPacket. -----------------------------------------------------------
@@ -794,11 +782,7 @@ mod tests {
 
     fn fake_dma_mem_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dma_mem_set),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_dma_mem_set));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, DMA_EA_MEM_SET, ra);
@@ -882,13 +866,10 @@ mod tests {
     #[test]
     fn c_ps2_grid_mesh_build_dma_packet_boundary() {
         install_dma_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00386128__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_c_ps2_grid_mesh_build_dma_packet(c);
         }
-        fakes::boundary(old_entry, new_entry, 344, &dma_setup);
+        fakes::boundary(new_entry, 344, &dma_setup);
     }
 
     // --- PS2GraphicsMan_BuildDisplayModeTable. -------------------------------------------------
@@ -919,33 +900,21 @@ mod tests {
 
     fn fake_display_gs_calc_buffer_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_display_gs_calc_buffer_size),
-                ssx3_ee::s12::f_0037bc40__generated,
-            );
+            return fall_back(c, prev_cell(fake_display_gs_calc_buffer_size));
         }
         display_common(c, DISPLAY_GS_ADDR, true, true);
     }
 
     fn fake_display_extendsfdf2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_display_extendsfdf2),
-                ssx3_ee::s15::f_00413af8__generated,
-            );
+            return fall_back(c, prev_cell(fake_display_extendsfdf2));
         }
         display_common(c, DISPLAY_GCC_ADDR, false, true);
     }
 
     fn fake_display_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_display_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_display_sprintf));
         }
         display_common(c, DISPLAY_SPRINTF_ADDR, true, false);
     }
@@ -1018,12 +987,9 @@ mod tests {
     #[test]
     fn ps2_graphics_man_build_display_mode_table_boundary() {
         install_display_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037bb10__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_build_display_mode_table(c);
         }
-        fakes::boundary(old_entry, new_entry, 150, &display_setup);
+        fakes::boundary(new_entry, 150, &display_setup);
     }
 }

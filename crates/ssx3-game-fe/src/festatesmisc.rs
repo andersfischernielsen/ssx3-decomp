@@ -3734,7 +3734,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -5094,17 +5094,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -5134,22 +5129,14 @@ mod tests {
 
     fn fake_irradiance_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_irradiance_clear),
-                ee::s12::f_00389260__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_clear));
         }
         fold_real(c, ee::s12::f_00389260__generated);
     }
 
     fn fake_irradiance_add_scaled(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_irradiance_add_scaled),
-                ee::s12::f_00389590__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_add_scaled));
         }
         fold_real(c, ee::s12::f_00389590__generated);
     }
@@ -5160,11 +5147,7 @@ mod tests {
             // guest call.
             ssx3_ee_rt::prof::trace::pop_last();
         }
-        fakes::fall_back(
-            c,
-            fakes::prev_cell(fake_irradiance_camera_light),
-            ee::s12::f_00389cb8__generated,
-        );
+        fakes::fall_back(c, fakes::prev_cell(fake_irradiance_camera_light));
     }
 
     fn install_render_fakes() {
@@ -5434,13 +5417,7 @@ mod tests {
     #[test]
     fn preview_light_is_at_the_typed_root_bone() {
         use ssx3_game_animation::animmodel::SkelPoses;
-        /// The generated body reads the block: it is written back first.
-        fn old(c: &mut Cpu) {
-            c.release_object(BONE_TABLE);
-            ee::s03::f_0019ee88__generated(c);
-        }
         fakes::boundary_mapped(
-            old,
             rider_preview_render_a,
             60,
             &|c, seed| {

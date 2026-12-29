@@ -256,7 +256,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row
@@ -287,55 +286,35 @@ mod tests {
 
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s13::f_003b0770__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         fakes::fake_call(c, 0x003b_0770);
     }
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s13::f_003b1300__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         fakes::fake_call(c, 0x003b_1300);
     }
 
     fn fake_marker_bit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_marker_bit),
-                ssx3_ee::s13::f_003b2360__generated,
-            );
+            return fall_back(c, prev_cell(fake_marker_bit));
         }
         fakes::fake_call(c, 0x003b_2360);
     }
 
     fn fake_extension_and_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_extension_and_user_data),
-                ssx3_ee::s13::f_003b1988__generated,
-            );
+            return fall_back(c, prev_cell(fake_extension_and_user_data));
         }
         fakes::fake_call(c, 0x003b_1988);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         fakes::fake_call(c, 0x0031_7e50);
     }
@@ -380,11 +359,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -397,23 +372,13 @@ mod tests {
     // callee-unwind early return is not reached by deterministic boundary fakes (they always
     // return). Whole callee `v0` compared via RESULT.
 
-    pair!(
-        old_rcmp_global_ctors,
-        new_rcmp_global_ctors,
-        ssx3_ee::s13::f_003b07b8__generated,
-        a_rcmp_global_ctors
-    );
+    pair!(new_rcmp_global_ctors, a_rcmp_global_ctors);
 
     #[test]
     fn rcmp_global_ctors_boundary() {
-        fakes::boundary(
-            old_rcmp_global_ctors,
-            new_rcmp_global_ctors,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_07b8);
-            },
-        );
+        fakes::boundary(new_rcmp_global_ctors, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_07b8);
+        });
     }
 
     // --- RCMP_GlobalDtors. ---------------------------------------------------------------------
@@ -421,23 +386,13 @@ mod tests {
     // callee-unwind early return is not reached by deterministic boundary fakes. Whole callee
     // `v0` compared via RESULT.
 
-    pair!(
-        old_rcmp_global_dtors,
-        new_rcmp_global_dtors,
-        ssx3_ee::s13::f_003b07d8__generated,
-        a_rcmp_global_dtors
-    );
+    pair!(new_rcmp_global_dtors, a_rcmp_global_dtors);
 
     #[test]
     fn rcmp_global_dtors_boundary() {
-        fakes::boundary(
-            old_rcmp_global_dtors,
-            new_rcmp_global_dtors,
-            16,
-            &|c, seed| {
-                prepare(c, seed, 0x003b_07d8);
-            },
-        );
+        fakes::boundary(new_rcmp_global_dtors, 16, &|c, seed| {
+            prepare(c, seed, 0x003b_07d8);
+        });
     }
 
     // --- PS2_SONY_CODEC_INTERNAL_v05 (GetCurrentFrameNumber). ----------------------------------
@@ -446,16 +401,13 @@ mod tests {
     // sign-extended result compared through RESULT.
 
     pair!(
-        old_ps2_sony_codec_internal_v05,
         new_ps2_sony_codec_internal_v05,
-        ssx3_ee::s13::f_003b0fa0__generated,
         a_ps2_sony_codec_internal_v05_003b0fa0
     );
 
     #[test]
     fn ps2_sony_codec_internal_v05_boundary() {
         fakes::boundary_mapped(
-            old_ps2_sony_codec_internal_v05,
             new_ps2_sony_codec_internal_v05,
             32,
             &|c, seed| {
@@ -477,35 +429,28 @@ mod tests {
     // via RESULT.
 
     pair!(
-        old_mpeg2_group_of_pictures_header,
         new_mpeg2_group_of_pictures_header,
-        ssx3_ee::s13::f_003b16e0__generated,
         a_mpeg2_group_of_pictures_header_2
     );
 
     #[test]
     fn mpeg2_group_of_pictures_header_boundary() {
-        fakes::boundary(
-            old_mpeg2_group_of_pictures_header,
-            new_mpeg2_group_of_pictures_header,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_16e0);
-                seed_decoder_globals(c, seed);
-                fill(c, &mut r, 0x0044_c370, 0x20 / 4);
-                let ld = if seed % 2 == 0 {
-                    0x0050_9648
-                } else {
-                    match seed % 8 {
-                        1 => 0,
-                        3 => 0x0050_9649,
-                        5 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    }
-                };
-                c.bus.write32(LD_PTR, ld);
-            },
-        );
+        fakes::boundary(new_mpeg2_group_of_pictures_header, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_16e0);
+            seed_decoder_globals(c, seed);
+            fill(c, &mut r, 0x0044_c370, 0x20 / 4);
+            let ld = if seed % 2 == 0 {
+                0x0050_9648
+            } else {
+                match seed % 8 {
+                    1 => 0,
+                    3 => 0x0050_9649,
+                    5 => 0x8000_0000,
+                    _ => r.next_u32(),
+                }
+            };
+            c.bus.write32(LD_PTR, ld);
+        });
     }
 
     // --- RCMP_CODEC_dtor. ----------------------------------------------------------------------
@@ -514,16 +459,11 @@ mod tests {
     // sees all pointer high-bit variants, the store lands at `this + 0x0`; free-hook unwind path
     // not reached by deterministic boundary fakes.
 
-    pair!(
-        old_rcmp_codec_dtor,
-        new_rcmp_codec_dtor,
-        ssx3_ee::s15::f_0042e278__generated,
-        a_rcmp_codec_dtor
-    );
+    pair!(new_rcmp_codec_dtor, a_rcmp_codec_dtor);
 
     #[test]
     fn rcmp_codec_dtor_boundary() {
-        fakes::boundary(old_rcmp_codec_dtor, new_rcmp_codec_dtor, 16, &|c, seed| {
+        fakes::boundary(new_rcmp_codec_dtor, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0042_e278);
             fill(c, &mut r, OBJECT, 0x80 / 4);
             c.bus.write32(RCMP_FREE_HOOK, RCMP_OPERATOR_DELETE);
@@ -538,25 +478,15 @@ mod tests {
     // each arm sees all pointer high-bit variants, the store lands at `this + 0xc`; delete-unwind
     // path not reached by deterministic boundary fakes.
 
-    pair!(
-        old_rcmp_system_dtor,
-        new_rcmp_system_dtor,
-        ssx3_ee::s15::f_0042e498__generated,
-        a_rcmp_system_dtor
-    );
+    pair!(new_rcmp_system_dtor, a_rcmp_system_dtor);
 
     #[test]
     fn rcmp_system_dtor_boundary() {
-        fakes::boundary(
-            old_rcmp_system_dtor,
-            new_rcmp_system_dtor,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0042_e498);
-                fill(c, &mut r, OBJECT, 0x80 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJECT as u64;
-                c.g[A1][0] = (full64(&mut r) & !1) | ((seed >> 2) & 1) as u64;
-            },
-        );
+        fakes::boundary(new_rcmp_system_dtor, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0042_e498);
+            fill(c, &mut r, OBJECT, 0x80 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJECT as u64;
+            c.g[A1][0] = (full64(&mut r) & !1) | ((seed >> 2) & 1) as u64;
+        });
     }
 }

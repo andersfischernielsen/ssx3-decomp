@@ -502,10 +502,9 @@ mod tests {
     };
     use crate::difftest::{GAME_GP, Rng, fill};
     use crate::driver_fakes::{
-        BASE, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B, check_folded, method, pick, pointer,
-        run_alone, saw,
+        BASE, Row, Script, VIRTUAL_A, VIRTUAL_B, check_folded, method, pick, pointer, run_alone,
+        saw,
     };
-    use crate::ssx3_ee::s07::*;
 
     /// The audio system, and one bank manager and another that a call may put in its place.
     const AUDIO: u32 = BASE + 0x1000;
@@ -584,22 +583,6 @@ mod tests {
         }
     }
 
-    /// The generated bodies, with the adopted words written back first (the harness's unwinding
-    /// runs do not release them).
-    fn old_front_end(c: &mut Cpu) {
-        for at in VBASES {
-            c.release_object(at);
-        }
-        f_00285fb0__generated(c);
-    }
-
-    fn old_world(c: &mut Cpu) {
-        for at in VBASES {
-            c.release_object(at);
-        }
-        f_002862a8__generated(c);
-    }
-
     /// Keys of a section: known ones with a path, and others.
     fn keys(t: &mut Text, names: &[&str], longest: usize) {
         for _ in 0..t.r.next_u32() % 7 {
@@ -665,9 +648,7 @@ mod tests {
 
     const LOAD_FRONT_END: Row = Row {
         entry: 0x0028_5fb0,
-        old: old_front_end,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: front_end_fixture,
@@ -796,9 +777,7 @@ mod tests {
 
     const LOAD_WORLD: Row = Row {
         entry: 0x0028_62a8,
-        old: old_world,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 800,
         unwind_seeds: 60,
         fixture: world_fixture,
@@ -999,9 +978,7 @@ mod tests {
 
     const LOAD_MIXES: Row = Row {
         entry: 0x0028_7fc8,
-        old: f_00287fc8__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 40,
         fixture: mix_fixture,
@@ -1067,9 +1044,7 @@ mod tests {
 
     const READ_NAMES: Row = Row {
         entry: 0x0028_9470,
-        old: f_00289470__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 200,
         unwind_seeds: 40,
         fixture: names_fixture,
@@ -1160,9 +1135,7 @@ mod tests {
 
     const LOAD_PLAYLIST: Row = Row {
         entry: 0x0028_9520,
-        old: f_00289520__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 400,
         unwind_seeds: 60,
         fixture: playlist_fixture,

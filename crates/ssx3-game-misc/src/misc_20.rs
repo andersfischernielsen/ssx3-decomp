@@ -1025,7 +1025,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_20`).
@@ -1157,10 +1156,6 @@ mod tests {
         c.g[A2][0] = chainsaw as u64;
     }
 
-    fn old_huff_analysis(c: &mut Cpu) {
-        ssx3_ee::s09::f_002c8e48__generated(c);
-    }
-
     fn new_huff_analysis(c: &mut Cpu) {
         a_huff_analysis(c);
     }
@@ -1173,7 +1168,6 @@ mod tests {
         // outer frame and never touches that deeper scratch. Skip the whole old stack extent
         // (0x8c0 + 0x860 + up to 255 recursive 0x40 frames < 0x6000).
         fakes::boundary_mapped(
-            old_huff_analysis,
             new_huff_analysis,
             96,
             &|c, seed| {

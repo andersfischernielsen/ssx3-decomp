@@ -3211,15 +3211,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3355,7 +3348,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -3623,9 +3616,8 @@ mod tests {
     /// Counts of none, one, a few, sixteen, negative and the minimum; any memory flags.
     #[test]
     fn data_instance_man_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275828__generated);
         store_v0!(t, a_data_instance_man_ctor);
-        run(o, t, 0x0027_5828, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5828, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             let flags = r.next_u32();
@@ -3637,28 +3629,21 @@ mod tests {
     /// With and without a heap; flags with bit 0 clear and set (and others).
     #[test]
     fn data_instance_man_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002758c0__generated,
-            a_data_instance_man_dtor,
-            0x0027_58c0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                manager(c, r);
-                let heap = pick(r, &[0, HEAP]);
-                put32(c, THIS + DM_HEAP, heap);
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[THIS, flags]);
-                maybe_stale::<DataManager>(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_dtor, 0x0027_58c0, SEEDS, &|c, r, _| {
+            base(c, r);
+            manager(c, r);
+            let heap = pick(r, &[0, HEAP]);
+            put32(c, THIS + DM_HEAP, heap);
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[THIS, flags]);
+            maybe_stale::<DataManager>(c, r, THIS);
+        });
     }
 
     /// No records, negative counts, and up to four records with the root flag set or clear.
     #[test]
     fn data_instance_man_remove_all_boundary() {
         run(
-            ssx3_ee::s07::f_00275b08__generated,
             a_data_instance_man_remove_all,
             0x0027_5b08,
             SEEDS,
@@ -3682,9 +3667,8 @@ mod tests {
     /// vtable deltas of both signs.
     #[test]
     fn data_instance_man_add_big_entries_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275b98__generated);
         store_v0!(t, a_data_instance_man_add_big_entries);
-        run(o, t, 0x0027_5b98, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5b98, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             for w in 0..8u32 {
@@ -3701,7 +3685,6 @@ mod tests {
     #[test]
     fn data_instance_man_free_info_boundary() {
         run(
-            ssx3_ee::s07::f_00275cd0__generated,
             a_data_instance_man_free_info,
             0x0027_5cd0,
             40,
@@ -3716,9 +3699,8 @@ mod tests {
     /// A free list of records with random next words.
     #[test]
     fn data_instance_man_alloc_info_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275cf8__generated);
         store_v0!(t, a_data_instance_man_alloc_info);
-        run(o, t, 0x0027_5cf8, 40, &|c, r, _| {
+        run(t, 0x0027_5cf8, 40, &|c, r, _| {
             manager(c, r);
             put32(c, THIS + DM_FREE, HEAP + 0x30);
             args(c, &[THIS]);
@@ -3730,9 +3712,8 @@ mod tests {
 
     #[test]
     fn script_list_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275d10__generated);
         store_v0!(t, a_script_list_ctor);
-        run(o, t, 0x0027_5d10, 40, &|c, r, _| {
+        run(t, 0x0027_5d10, 40, &|c, r, _| {
             base(c, r);
             list(c, r);
             args(c, &[THIS]);
@@ -3742,18 +3723,12 @@ mod tests {
     /// Flags with bit 0 clear and set.
     #[test]
     fn script_list_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00275d90__generated,
-            a_script_list_dtor,
-            0x0027_5d90,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[THIS, flags]);
-            },
-        );
+        run(a_script_list_dtor, 0x0027_5d90, SEEDS, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[THIS, flags]);
+        });
     }
 
     /// A full queue (a bit of the script), an idle list, a list with a pending entry, and
@@ -3761,9 +3736,8 @@ mod tests {
     /// process or not.
     #[test]
     fn script_list_add_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275dd8__generated);
         store_v0!(t, a_scriptlist_add);
-        run(o, t, 0x0027_5dd8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5dd8, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[0, 1, 3, 3]);
@@ -3781,9 +3755,8 @@ mod tests {
     /// categories.
     #[test]
     fn script_list_get_entry_type_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276998__generated);
         store_v0!(t, a_script_list_get_entry_type);
-        run(o, t, 0x0027_6998, SEEDS, &|c, r, _| {
+        run(t, 0x0027_6998, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
@@ -3794,9 +3767,8 @@ mod tests {
     /// Every state; the poll leaves the list ready.
     #[test]
     fn script_list_get_state_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276b98__generated);
         store_v0!(t, a_script_list_get_state);
-        run(o, t, 0x0027_6b98, SEEDS, &|c, r, _| {
+        run(t, 0x0027_6b98, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[0, 1, 2, 3, 0x77]);
@@ -3813,33 +3785,27 @@ mod tests {
     /// in state 2, finished or not).
     #[test]
     fn script_list_update_boundary() {
-        run(
-            ssx3_ee::s07::f_00276cc8__generated,
-            a_script_list_update,
-            0x0027_6cc8,
-            800,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let fields: [(u32, &[u32]); 10] = [
-                    (NL_STATE, &[1, 2, 2, 3, 3, 3, 3, 3, 0]),
-                    (NL_PLAY_ON_READY, &[0, 1, 2]),
-                    (NL_NUM_PAUSE, &[0, 0, 0, 0, 1]),
-                    (NL_IN_TRANSITION, &[0, 1, 1]),
-                    (NL_WAIT_FRAMES, &[0, 1, 2]),
-                    (NL_START_TRANSITION, &[0, 1]),
-                    (NL_PAUSED_ON_LOADING, &[0, 0, 1]),
-                    (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
-                    (NL_DO_SKIP, &[0, 1, 2]),
-                    (NL_ENGINE, &[ENGINE]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                args(c, &[THIS]);
-            },
-        );
+        run(a_script_list_update, 0x0027_6cc8, 800, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let fields: [(u32, &[u32]); 10] = [
+                (NL_STATE, &[1, 2, 2, 3, 3, 3, 3, 3, 0]),
+                (NL_PLAY_ON_READY, &[0, 1, 2]),
+                (NL_NUM_PAUSE, &[0, 0, 0, 0, 1]),
+                (NL_IN_TRANSITION, &[0, 1, 1]),
+                (NL_WAIT_FRAMES, &[0, 1, 2]),
+                (NL_START_TRANSITION, &[0, 1]),
+                (NL_PAUSED_ON_LOADING, &[0, 0, 1]),
+                (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
+                (NL_DO_SKIP, &[0, 1, 2]),
+                (NL_ENGINE, &[ENGINE]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            args(c, &[THIS]);
+        });
     }
 
     /// Updates of a playing list until the countdown at `field` (+0xb8 the transition wait, +0xc8
@@ -3907,9 +3873,8 @@ mod tests {
     /// and negative.
     #[test]
     fn script_list_can_skip_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277060__generated);
         store_v0!(t, a_script_list_can_skip);
-        run(o, t, 0x0027_7060, SEEDS, &|c, r, _| {
+        run(t, 0x0027_7060, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 0]);
@@ -3923,9 +3888,8 @@ mod tests {
     /// Playing and not; every control word (bit 2 set or clear, either sign).
     #[test]
     fn script_list_is_current_skippable_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002770c0__generated);
         store_v0!(t, a_script_list_is_current_skippable);
-        run(o, t, 0x0027_70c0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_70c0, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 0]);
@@ -3938,9 +3902,8 @@ mod tests {
     /// asked-for one (one of the two processes the engine answers) or not.
     #[test]
     fn script_list_is_playing_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002771c8__generated);
         store_v0!(t, a_scriptlist_is_playing_script);
-        run(o, t, 0x0027_71c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_71c8, SEEDS, &|c, r, _| {
             base(c, r);
             list(c, r);
             let state = pick(r, &[3, 3, 3, 1]);
@@ -3953,9 +3916,8 @@ mod tests {
     /// Every state and pause flag (zero, positive, negative).
     #[test]
     fn script_list_is_paused_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277298__generated);
         store_v0!(t, a_script_list_is_paused);
-        run(o, t, 0x0027_7298, SEEDS, &|c, r, _| {
+        run(t, 0x0027_7298, SEEDS, &|c, r, _| {
             list(c, r);
             let state = pick(r, &[3, 3, 0, 1]);
             put32(c, THIS + NL_STATE, state);
@@ -3969,7 +3931,6 @@ mod tests {
     #[test]
     fn script_list_on_seq_start_boundary() {
         run(
-            ssx3_ee::s07::f_002772c0__generated,
             a_script_list_on_seq_start,
             0x0027_72c0,
             SEEDS,
@@ -3987,7 +3948,6 @@ mod tests {
     #[test]
     fn script_list_on_seq_advance_boundary() {
         run(
-            ssx3_ee::s07::f_00277310__generated,
             a_script_list_on_seq_advance,
             0x0027_7310,
             SEEDS,
@@ -4009,27 +3969,20 @@ mod tests {
     /// pause call with `a1`, then the next-ready check with either `a1`).
     #[test]
     fn script_list_on_seq_end_boundary() {
-        run(
-            ssx3_ee::s07::f_002773a0__generated,
-            a_script_list_on_seq_end,
-            0x0027_73a0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                let wait = pick(r, &[0, 0, 1, 3]);
-                put32(c, THIS + NL_WAIT_FRAMES, wait);
-                let a1 = r.next_u32();
-                args(c, &[THIS, a1, OBJ]);
-            },
-        );
+        run(a_script_list_on_seq_end, 0x0027_73a0, SEEDS, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            let wait = pick(r, &[0, 0, 1, 3]);
+            put32(c, THIS + NL_WAIT_FRAMES, wait);
+            let a1 = r.next_u32();
+            args(c, &[THIS, a1, OBJ]);
+        });
     }
 
     /// As `OnSeqStart`, with the message 0.
     #[test]
     fn script_list_on_seq_stopped_boundary() {
         run(
-            ssx3_ee::s07::f_00277400__generated,
             a_script_list_on_seq_stopped,
             0x0027_7400,
             SEEDS,
@@ -4050,7 +4003,6 @@ mod tests {
     #[test]
     fn script_list_check_next_ready_boundary() {
         run(
-            ssx3_ee::s07::f_002776e0__generated,
             a_script_list_check_next_ready,
             0x0027_76e0,
             SEEDS,
@@ -4070,7 +4022,6 @@ mod tests {
     #[test]
     fn script_list_poll_loading_boundary() {
         run(
-            ssx3_ee::s07::f_00277778__generated,
             a_script_list_poll_loading,
             0x0027_7778,
             SEEDS,
@@ -4088,9 +4039,8 @@ mod tests {
     /// Categories either side of 29 (and negative).
     #[test]
     fn script_list_is_movie_entry_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277dd8__generated);
         store_v0!(t, a_script_list_is_movie_entry);
-        run(o, t, 0x0027_7dd8, 60, &|c, r, _| {
+        run(t, 0x0027_7dd8, 60, &|c, r, _| {
             let category = pick(r, &[0, 28, 29, 30, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff]);
             put32(c, ENTRIES, category);
             args(c, &[THIS, ENTRIES]);
@@ -4099,51 +4049,38 @@ mod tests {
 
     #[test]
     fn script_bank_slot_clear_boundary() {
-        run(
-            ssx3_ee::s07::f_00277f08__generated,
-            a_script_bank_slot_clear,
-            0x0027_7f08,
-            40,
-            &|c, r, _| {
-                for w in 0..6u32 {
-                    let v = r.next_u32();
-                    put32(c, THIS + 4 * w, v);
-                }
-                args(c, &[THIS]);
-                maybe_stale::<ScriptBankInfo>(c, r, THIS);
-            },
-        );
+        run(a_script_bank_slot_clear, 0x0027_7f08, 40, &|c, r, _| {
+            for w in 0..6u32 {
+                let v = r.next_u32();
+                put32(c, THIS + 4 * w, v);
+            }
+            args(c, &[THIS]);
+            maybe_stale::<ScriptBankInfo>(c, r, THIS);
+        });
     }
 
     /// A master table loaded or not (the unload), flags of both bit 0 states.
     #[test]
     fn script_engine_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_002780b8__generated,
-            a_script_engine_dtor,
-            0x0027_80b8,
-            200,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                engine(c, r);
-                let header = pick(r, &[0, HDR]);
-                put32(c, ENG + SE_MASTER_HDR, header);
-                for view in 0..2u32 {
-                    put32(c, ENG + SE_VIEW0 + SE_VIEW_SIZE * view + 0xc, VT_VIEW);
-                }
-                let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
-                args(c, &[ENG, flags]);
-                maybe_stale::<ScriptEngine>(c, r, ENG);
-            },
-        );
+        run(a_script_engine_dtor, 0x0027_80b8, 200, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            engine(c, r);
+            let header = pick(r, &[0, HDR]);
+            put32(c, ENG + SE_MASTER_HDR, header);
+            for view in 0..2u32 {
+                put32(c, ENG + SE_VIEW0 + SE_VIEW_SIZE * view + 0xc, VT_VIEW);
+            }
+            let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
+            args(c, &[ENG, flags]);
+            maybe_stale::<ScriptEngine>(c, r, ENG);
+        });
     }
 
     /// A debug block or none (`a1`..`a3` random: passed to every callee).
     #[test]
     fn script_engine_unload_master_boundary() {
         run(
-            ssx3_ee::s07::f_00278308__generated,
             a_script_engine_unload_master,
             0x0027_8308,
             SEEDS,
@@ -4164,36 +4101,30 @@ mod tests {
     /// words random); a forced cut scene or not; `a2` / `a3` random.
     #[test]
     fn script_movie_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00283818__generated,
-            a_script_movie_stop,
-            0x0028_3818,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                for w in 0..8u32 {
-                    let v = r.next_u32();
-                    put32(c, MOVIE + 4 * w, v);
-                }
-                let player = pick(r, &[0, 0x0012_3450]);
-                put32(c, MOVIE + MOVIE_PLAYER, player);
-                let sound = pick(r, &[0, 1, 1]);
-                put32(c, MOVIE + MOVIE_SOUND_ON, sound);
-                let forced = pick(r, &[0, 1]);
-                put32(c, MOVIE + MOVIE_FORCED, forced);
-                let depth = pick(r, &[1, 2, 3]);
-                put32(c, MOVIE_STACK_DEPTH, depth);
-                for w in 0..4u32 {
-                    let index = pick(r, &[0, 1, 2]);
-                    put32(c, MOVIE_STACK_BASE + 4 * w, index);
-                    let word = r.next_u32();
-                    put32(c, MOVIE_SLOT_TABLE + 4 * w, word);
-                }
-                args_rand(c, r, MOVIE);
-                maybe_stale::<VidEngine>(c, r, MOVIE);
-            },
-        );
+        run(a_script_movie_stop, 0x0028_3818, SEEDS, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            for w in 0..8u32 {
+                let v = r.next_u32();
+                put32(c, MOVIE + 4 * w, v);
+            }
+            let player = pick(r, &[0, 0x0012_3450]);
+            put32(c, MOVIE + MOVIE_PLAYER, player);
+            let sound = pick(r, &[0, 1, 1]);
+            put32(c, MOVIE + MOVIE_SOUND_ON, sound);
+            let forced = pick(r, &[0, 1]);
+            put32(c, MOVIE + MOVIE_FORCED, forced);
+            let depth = pick(r, &[1, 2, 3]);
+            put32(c, MOVIE_STACK_DEPTH, depth);
+            for w in 0..4u32 {
+                let index = pick(r, &[0, 1, 2]);
+                put32(c, MOVIE_STACK_BASE + 4 * w, index);
+                let word = r.next_u32();
+                put32(c, MOVIE_SLOT_TABLE + 4 * w, word);
+            }
+            args_rand(c, r, MOVIE);
+            maybe_stale::<VidEngine>(c, r, MOVIE);
+        });
     }
 
     /// Every state; paused (a pause count), skipping, a head with control bit 3 (a transition
@@ -4201,9 +4132,8 @@ mod tests {
     /// not; a pending entry or none.
     #[test]
     fn script_list_get_play_status_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276bd8__generated);
         store_v0!(t, a_script_list_get_play_status);
-        run(o, t, 0x0027_6bd8, 400, &|c, r, _| {
+        run(t, 0x0027_6bd8, 400, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4230,9 +4160,8 @@ mod tests {
     /// transition object made or not.
     #[test]
     fn script_list_start_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276388__generated);
         store_v0!(t, a_script_list_start);
-        run(o, t, 0x0027_6388, 1200, &|c, r, _| {
+        run(t, 0x0027_6388, 1200, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4253,9 +4182,8 @@ mod tests {
     /// category, movies with an idle or busy player (opened or not).
     #[test]
     fn script_list_prepare_entry_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277450__generated);
         store_v0!(t, a_script_list_prepare_entry);
-        run(o, t, 0x0027_7450, 800, &|c, r, _| {
+        run(t, 0x0027_7450, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4274,31 +4202,24 @@ mod tests {
     /// not, through the audio system) or not.
     #[test]
     fn script_list_pop_entries_boundary() {
-        run(
-            ssx3_ee::s07::f_00277598__generated,
-            a_script_list_pop_entries,
-            0x0027_7598,
-            600,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let playing = pick(r, &[0, 1, 1]);
-                put32(c, ENGINE + ENGINE_MOVIE_PLAYING, playing);
-                let n = pick(r, &[0, 1, 2, 3, 5]);
-                let (a2, a3) = (r.next_u32(), r.next_u32());
-                args(c, &[THIS, n, a2, a3]);
-                maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
-            },
-        );
+        run(a_script_list_pop_entries, 0x0027_7598, 600, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let playing = pick(r, &[0, 1, 1]);
+            put32(c, ENGINE + ENGINE_MOVIE_PLAYING, playing);
+            let n = pick(r, &[0, 1, 2, 3, 5]);
+            let (a2, a3) = (r.next_u32(), r.next_u32());
+            args(c, &[THIS, n, a2, a3]);
+            maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
+        });
     }
 
     /// A BIG archive (the bit of the fake) or not; any abort flag; the vtable slots 2 and 4.
     #[test]
     fn data_instance_man_add_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275920__generated);
         store_v0!(t, a_data_instance_man_add_data);
-        run(o, t, 0x0027_5920, SEEDS, &|c, r, _| {
+        run(t, 0x0027_5920, SEEDS, &|c, r, _| {
             base(c, r);
             manager(c, r);
             let delta = pick(r, &[0, 8, 0xfff8, 0x20]);
@@ -4317,9 +4238,8 @@ mod tests {
     /// movie head on its last frame or not, a script head ending or not).
     #[test]
     fn script_list_add_choice_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275ed0__generated);
         store_v0!(t, a_script_list_add_choice);
-        run(o, t, 0x0027_5ed0, 900, &|c, r, _| {
+        run(t, 0x0027_5ed0, 900, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4343,38 +4263,31 @@ mod tests {
     /// running transition stopped or not), the HUD state up or not.
     #[test]
     fn script_list_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00276868__generated,
-            a_script_list_stop,
-            0x0027_6868,
-            600,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let fields: [(u32, &[u32]); 5] = [
-                    (NL_PAUSED_ON_LOADING, &[0, 1]),
-                    (NL_NUM_PAUSE, &[0, 1, 3]),
-                    (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
-                    (NL_STATE, &[3, 3, 3, 0, 2]),
-                    (NL_IN_TRANSITION, &[0, 1]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                let reset = pick(r, &[0, 1, 5]);
-                let (a2, a3) = (r.next_u32(), r.next_u32());
-                args(c, &[THIS, reset, a2, a3]);
-            },
-        );
+        run(a_script_list_stop, 0x0027_6868, 600, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let fields: [(u32, &[u32]); 5] = [
+                (NL_PAUSED_ON_LOADING, &[0, 1]),
+                (NL_NUM_PAUSE, &[0, 1, 3]),
+                (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
+                (NL_STATE, &[3, 3, 3, 0, 2]),
+                (NL_IN_TRANSITION, &[0, 1]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            let reset = pick(r, &[0, 1, 5]);
+            let (a2, a3) = (r.next_u32(), r.next_u32());
+            args(c, &[THIS, reset, a2, a3]);
+        });
     }
 
     #[test]
     fn script_engine_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277f20__generated);
         store_v0!(t, a_script_engine_ctor);
-        run(o, t, 0x0027_7f20, 40, &|c, r, _| {
+        run(t, 0x0027_7f20, 40, &|c, r, _| {
             base(c, r);
             engine(c, r);
             args_rand(c, r, ENG);
@@ -4385,9 +4298,8 @@ mod tests {
     /// plain one without); delta words either way.
     #[test]
     fn data_instance_man_remove_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00275a20__generated);
         store_v0!(t, a_data_instance_man_remove_data);
-        run(o, t, 0x0027_5a20, 200, &|c, r, _| {
+        run(t, 0x0027_5a20, 200, &|c, r, _| {
             base(c, r);
             manager(c, r);
             for slot in [0x18u32, 0x28] {
@@ -4416,9 +4328,8 @@ mod tests {
     /// process is loading or not.
     #[test]
     fn script_list_prepare_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276270__generated);
         store_v0!(t, a_script_list_prepare);
-        run(o, t, 0x0027_6270, 800, &|c, r, _| {
+        run(t, 0x0027_6270, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             world2(c, r);
@@ -4436,24 +4347,18 @@ mod tests {
     /// killed, a movie with a handle stopped, one without not), with the new one negative or not.
     #[test]
     fn script_list_skip_current_boundary() {
-        run(
-            ssx3_ee::s07::f_00276f48__generated,
-            a_script_list_skip_current,
-            0x0027_6f48,
-            900,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let state = pick(r, &[3, 3, 3, 2]);
-                put32(c, THIS + NL_STATE, state);
-                let skip = pick(r, &[0, 0, 1]);
-                put32(c, THIS + NL_DO_SKIP, skip);
-                let pending = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
-                put32(c, THIS + NL_NEXT_PENDING, pending);
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_skip_current, 0x0027_6f48, 900, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let state = pick(r, &[3, 3, 3, 2]);
+            put32(c, THIS + NL_STATE, state);
+            let skip = pick(r, &[0, 0, 1]);
+            put32(c, THIS + NL_DO_SKIP, skip);
+            let pending = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            put32(c, THIS + NL_NEXT_PENDING, pending);
+            args_rand(c, r, THIS);
+        });
     }
 
     /// A pending entry (above 0: the new head a script or a movie, a transition running or not)
@@ -4461,51 +4366,39 @@ mod tests {
     /// not).
     #[test]
     fn script_list_next_entry_boundary() {
-        run(
-            ssx3_ee::s07::f_00277838__generated,
-            a_script_list_next_entry,
-            0x0027_7838,
-            900,
-            &|c, r, _| {
-                base(c, r);
-                list(c, r);
-                world2(c, r);
-                let fields: [(u32, &[u32]); 3] = [
-                    (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
-                    (NL_IN_TRANSITION, &[0, 1]),
-                    (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
-                ];
-                for (off, of) in fields {
-                    let v = pick(r, of);
-                    put32(c, THIS + off, v);
-                }
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_next_entry, 0x0027_7838, 900, &|c, r, _| {
+            base(c, r);
+            list(c, r);
+            world2(c, r);
+            let fields: [(u32, &[u32]); 3] = [
+                (NL_NEXT_PENDING, &[0xffff_ffff, 0, 1, 2, 3]),
+                (NL_IN_TRANSITION, &[0, 1]),
+                (NL_IS_CUT_SCENE_HANDLER, &[0, 1, 1]),
+            ];
+            for (off, of) in fields {
+                let v = pick(r, of);
+                put32(c, THIS + off, v);
+            }
+            args_rand(c, r, THIS);
+        });
     }
 
     /// A table of none to three entries (or a negative count) with a debug file or without.
     #[test]
     fn script_engine_load_master_boundary() {
-        run(
-            ssx3_ee::s07::f_00278210__generated,
-            a_script_engine_load_master,
-            0x0027_8210,
-            200,
-            &|c, r, _| {
-                base(c, r);
-                world2(c, r);
-                engine(c, r);
-                for w in 0..0x20u32 {
-                    let v = r.next_u32();
-                    put32(c, HDR + 4 * w, v);
-                }
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                put32(c, HDR, count);
-                args_rand(c, r, ENG);
-                maybe_stale::<ScriptEngine>(c, r, ENG);
-            },
-        );
+        run(a_script_engine_load_master, 0x0027_8210, 200, &|c, r, _| {
+            base(c, r);
+            world2(c, r);
+            engine(c, r);
+            for w in 0..0x20u32 {
+                let v = r.next_u32();
+                put32(c, HDR + 4 * w, v);
+            }
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            put32(c, HDR, count);
+            args_rand(c, r, ENG);
+            maybe_stale::<ScriptEngine>(c, r, ENG);
+        });
     }
 
     // --- List 3: fixtures and tests. ---------------------------------------------------------------
@@ -4571,9 +4464,8 @@ mod tests {
 
     #[test]
     fn script_list_get_field_b0_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002772b8__generated);
         store_v0!(t, a_script_list_get_field_b0);
-        run(o, t, 0x0027_72b8, 100, &|c, r, _| {
+        run(t, 0x0027_72b8, 100, &|c, r, _| {
             list(c, r);
             args(c, &[THIS]);
         });
@@ -4582,16 +4474,10 @@ mod tests {
     /// The list paused on loading (flag set: only the check) or not (the next entry too).
     #[test]
     fn script_list_try_advance_boundary() {
-        run(
-            ssx3_ee::s07::f_00277800__generated,
-            a_script_list_try_advance,
-            0x0027_7800,
-            200,
-            &|c, r, _| {
-                list3(c, r, &[3]);
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_script_list_try_advance, 0x0027_7800, 200, &|c, r, _| {
+            list3(c, r, &[3]);
+            args_rand(c, r, THIS);
+        });
     }
 
     /// Queue full (answer) or not; state 0 (done), a pending entry (done), none: prepared; not
@@ -4599,9 +4485,8 @@ mod tests {
     /// ending or not, the check called or not).
     #[test]
     fn script_list_add_movie_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276048__generated);
         store_v0!(t, a_script_list_add_movie);
-        run(o, t, 0x0027_6048, 1200, &|c, r, _| {
+        run(t, 0x0027_6048, 1200, &|c, r, _| {
             list3(c, r, &[0, 1, 2, 3, 3, 3, 3]);
             let words = [
                 r.next_u32(),
@@ -4621,9 +4506,8 @@ mod tests {
     /// pending entry (1) or without (prepared).
     #[test]
     fn script_list_take_from_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276198__generated);
         store_v0!(t, a_script_list_take_from);
-        run(o, t, 0x0027_6198, 1200, &|c, r, _| {
+        run(t, 0x0027_6198, 1200, &|c, r, _| {
             list3(c, r, &[0, 1, 2, 3]);
             for w in 0..0x34u32 {
                 let v = r.next_u32();
@@ -4639,7 +4523,6 @@ mod tests {
     #[test]
     fn script_list_set_paused_nested_boundary() {
         run(
-            ssx3_ee::s07::f_002766b0__generated,
             a_script_list_set_paused_nested,
             0x0027_66b0,
             100,
@@ -4654,9 +4537,8 @@ mod tests {
     /// Indices in and out of range (count word 0, 1, 2, 5, -1), categories below, at and above 29.
     #[test]
     fn script_list_get_entry_ext_type_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276a08__generated);
         store_v0!(t, a_script_list_get_entry_ext_type);
-        run(o, t, 0x0027_6a08, 600, &|c, r, _| {
+        run(t, 0x0027_6a08, 600, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4669,9 +4551,8 @@ mod tests {
     /// handle (negative: -1; else its process's script id).
     #[test]
     fn script_list_get_entry_script_index_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276a78__generated);
         store_v0!(t, a_script_list_get_entry_script_index);
-        run(o, t, 0x0027_6a78, 800, &|c, r, _| {
+        run(t, 0x0027_6a78, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4683,9 +4564,8 @@ mod tests {
     /// Out of range, a movie entry, no handle, a handle (the process).
     #[test]
     fn script_list_get_entry_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276b08__generated);
         store_v0!(t, a_script_list_get_entry_script);
-        run(o, t, 0x0027_6b08, 800, &|c, r, _| {
+        run(t, 0x0027_6b08, 800, &|c, r, _| {
             base(c, r);
             list(c, r);
             let i = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
@@ -4696,9 +4576,8 @@ mod tests {
 
     #[test]
     fn script_list_count_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00276ca8__generated);
         store_v0!(t, a_script_list_count);
-        run(o, t, 0x0027_6ca8, 100, &|c, r, _| {
+        run(t, 0x0027_6ca8, 100, &|c, r, _| {
             base(c, r);
             list(c, r);
             args_rand(c, r, THIS);
@@ -4709,9 +4588,8 @@ mod tests {
     /// script whose process is in state 2 or not.
     #[test]
     fn script_list_is_next_ready_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277100__generated);
         store_v0!(t, a_script_list_is_next_ready);
-        run(o, t, 0x0027_7100, 800, &|c, r, _| {
+        run(t, 0x0027_7100, 800, &|c, r, _| {
             list3(c, r, &[1, 2, 3, 0]);
             args_rand(c, r, THIS);
         });
@@ -4719,9 +4597,8 @@ mod tests {
 
     #[test]
     fn script_list_is_full_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002771a8__generated);
         store_v0!(t, a_script_list_is_full);
-        run(o, t, 0x0027_71a8, 100, &|c, r, _| {
+        run(t, 0x0027_71a8, 100, &|c, r, _| {
             base(c, r);
             list(c, r);
             args_rand(c, r, THIS);
@@ -4731,9 +4608,8 @@ mod tests {
     /// Playing (the head is a movie or not) and not playing.
     #[test]
     fn script_list_is_playing_movie_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277248__generated);
         store_v0!(t, a_script_list_is_playing_movie);
-        run(o, t, 0x0027_7248, 300, &|c, r, _| {
+        run(t, 0x0027_7248, 300, &|c, r, _| {
             list3(c, r, &[3, 3, 0, 1]);
             args_rand(c, r, THIS);
         });
@@ -4744,9 +4620,8 @@ mod tests {
     /// script head (the frames summing to nothing; kind 7 or another, the target made or not).
     #[test]
     fn script_list_start_transition_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277980__generated);
         store_v0!(t, a_script_list_start_transition);
-        run(o, t, 0x0027_7980, 2500, &|c, r, _| {
+        run(t, 0x0027_7980, 2500, &|c, r, _| {
             list3(c, r, &[3]);
             transition_records(c, r);
             args_rand(c, r, THIS);
@@ -4759,28 +4634,21 @@ mod tests {
     /// plays or not; pause and resume.
     #[test]
     fn script_list_set_paused_boundary() {
-        run(
-            ssx3_ee::s07::f_00277c08__generated,
-            a_script_list_set_paused,
-            0x0027_7c08,
-            3000,
-            &|c, r, _| {
-                list3(c, r, &[3, 3, 3, 2]);
-                put32(c, WIDE_PAUSE, 1);
-                let on = pick(r, &[0, 1, 1, 5]);
-                let hard = pick(r, &[0, 0, 1, 3]);
-                let a3 = r.next_u32();
-                args(c, &[THIS, on, hard, a3]);
-            },
-        );
+        run(a_script_list_set_paused, 0x0027_7c08, 3000, &|c, r, _| {
+            list3(c, r, &[3, 3, 3, 2]);
+            put32(c, WIDE_PAUSE, 1);
+            let on = pick(r, &[0, 1, 1, 5]);
+            let hard = pick(r, &[0, 0, 1, 3]);
+            let a3 = r.next_u32();
+            args(c, &[THIS, on, hard, a3]);
+        });
     }
 
     /// Both record arrays (the table word's mask equal to 0x200000 or not) and any video index.
     #[test]
     fn script_list_get_movie_info_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00277de8__generated);
         store_v0!(t, a_script_list_get_movie_info);
-        run(o, t, 0x0027_7de8, 300, &|c, r, _| {
+        run(t, 0x0027_7de8, 300, &|c, r, _| {
             base(c, r);
             list(c, r);
             let word = pick(
@@ -4802,9 +4670,8 @@ mod tests {
     /// stopped.
     #[test]
     fn script_list_skip_2_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002766d0__generated);
         store_v0!(t, a_script_list_skip_2);
-        run(o, t, 0x0027_66d0, 3000, &|c, r, _| {
+        run(t, 0x0027_66d0, 3000, &|c, r, _| {
             list3(c, r, &[3, 3, 3, 0, 1, 2]);
             let pos = pick(r, &[0, 1, 2, 0xffff_ffff]);
             put32(c, THIS + NL_SKIP_POS, pos);
@@ -4819,53 +4686,29 @@ mod tests {
 
     #[test]
     fn data_instance_man_on_data_added_boundary() {
-        run(
-            ssx3_ee::s07::f_002847a8__generated,
-            a_data_instance_man_nop,
-            0x0028_47a8,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47a8, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_on_data_removed_boundary() {
-        run(
-            ssx3_ee::s07::f_002847b0__generated,
-            a_data_instance_man_nop,
-            0x0028_47b0,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47b0, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_v04_boundary() {
-        run(
-            ssx3_ee::s07::f_002847b8__generated,
-            a_data_instance_man_nop,
-            0x0028_47b8,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47b8, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 
     #[test]
     fn data_instance_man_v05_boundary() {
-        run(
-            ssx3_ee::s07::f_002847c0__generated,
-            a_data_instance_man_nop,
-            0x0028_47c0,
-            20,
-            &|c, r, _| {
-                args_rand(c, r, THIS);
-            },
-        );
+        run(a_data_instance_man_nop, 0x0028_47c0, 20, &|c, r, _| {
+            args_rand(c, r, THIS);
+        });
     }
 }

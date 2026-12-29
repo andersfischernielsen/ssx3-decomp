@@ -280,7 +280,7 @@ mod tests {
         GATE, MAGIC, callee, camera_fakes, run, setup, variants, wide,
     };
     use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, put_vec};
-    use crate::ssx3_ee::{s01, s02, s10};
+
     use ssx3_ee_rt::cpu::reg::A0;
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
@@ -296,7 +296,6 @@ mod tests {
     #[test]
     fn camera_base_ctor_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015d698__generated),
             |c| run(c, a_construct),
             12,
             &|c, seed| {
@@ -334,7 +333,6 @@ mod tests {
             [3.0, -2.0, 0.0, 7.0],
         ];
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015d780__generated),
             |c| run(c, a_yaw),
             12 + 5 * 14,
             &|c, seed| {
@@ -366,7 +364,6 @@ mod tests {
     #[test]
     fn camera_base_update_matrices_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015d928__generated),
             |c| run(c, a_update_matrices),
             60,
             &|c, seed| {
@@ -403,7 +400,6 @@ mod tests {
     #[test]
     fn camera_base_update_matrices_masked_lanes_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015d928__generated),
             |c| run(c, a_update_matrices),
             12,
             &|c, seed| {
@@ -548,7 +544,6 @@ mod tests {
     fn camera_base_update_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s02::f_00168060__generated),
             |c| run(c, a_update),
             10,
             &|c, seed| {

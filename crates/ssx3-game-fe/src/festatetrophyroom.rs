@@ -1520,7 +1520,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1739,7 +1738,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, ee::$shard::$old);
+                        return fakes::fall_back(c, &$previous);
                     }
                     let args = record(c, $target, $argc);
                     answer(c, $target, $id, args);
@@ -1968,100 +1967,51 @@ mod tests {
     }
 
     macro_rules! returns {
-        ($old:ident, $new:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                result(c, ee::s04::$generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 result(c, $adapter);
             }
         };
     }
 
-    returns!(
-        old_rewards_ctor,
-        new_rewards_ctor,
-        f_001d4bc8__generated,
-        rewards_ctor_a
-    );
-    returns!(
-        old_relogin_ctor,
-        new_relogin_ctor,
-        f_001d5038__generated,
-        relogin_ctor_a
-    );
-    returns!(
-        old_relogin_child,
-        new_relogin_child,
-        f_001d5240__generated,
-        relogin_child_a
-    );
-    returns!(
-        old_mc_ctor_context,
-        new_mc_ctor_context,
-        f_001d5330__generated,
-        memcard_ctor_context_a
-    );
-    returns!(
-        old_mc_ctor,
-        new_mc_ctor,
-        f_001d53b0__generated,
-        memcard_ctor_a
-    );
-    returns!(old_v31, new_v31, f_001d5138__generated, relogin_v31_a);
-    returns!(
-        old_read_chunk,
-        new_read_chunk,
-        f_001d5c28__generated,
-        memcard_read_chunk_a
-    );
-    returns!(
-        old_query,
-        new_query,
-        f_001ced90__generated,
-        trophy_query_reward_a
-    );
+    returns!(new_rewards_ctor, rewards_ctor_a);
+    returns!(new_relogin_ctor, relogin_ctor_a);
+    returns!(new_relogin_child, relogin_child_a);
+    returns!(new_mc_ctor_context, memcard_ctor_context_a);
+    returns!(new_mc_ctor, memcard_ctor_a);
+    returns!(new_v31, relogin_v31_a);
+    returns!(new_read_chunk, memcard_read_chunk_a);
+    returns!(new_query, trophy_query_reward_a);
 
     // Missing/successful screens, wide return handles, the engine cached before
     // hashing, compatibility-store timing and failure to return from either call.
     #[test]
     fn trophy_init_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4368__generated,
-            trophy_init_a,
-            18,
-            &|c, seed| {
-                base(c, seed, 0x001d_4368);
-                set_answer(
-                    c,
-                    1,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        wide(seed, WIDGET2)
-                    },
-                );
-                c.bus.write32(MUTATE, 1);
-                if seed >= 15 {
-                    c.bus.write32(UNWIND, seed % 3);
-                }
-            },
-        );
+        fakes::boundary(trophy_init_a, 18, &|c, seed| {
+            base(c, seed, 0x001d_4368);
+            set_answer(
+                c,
+                1,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    wide(seed, WIDGET2)
+                },
+            );
+            c.bus.write32(MUTATE, 1);
+            if seed >= 15 {
+                c.bus.write32(UNWIND, seed % 3);
+            }
+        });
     }
 
-    returns!(
-        old_trophy_notify,
-        new_trophy_notify,
-        f_001d4660__generated,
-        trophy_notify_a
-    );
+    returns!(new_trophy_notify, trophy_notify_a);
 
     // Includes noncanonical high words: a low word of 6/8 is not necessarily 6/8.
     #[test]
     fn trophy_notify_boundary() {
         let events = [0, 5, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0006, 0x1_0000_0008];
         fakes::boundary_mapped(
-            old_trophy_notify,
             new_trophy_notify,
             events.len() as u32,
             &|c, seed| {
@@ -2079,7 +2029,6 @@ mod tests {
     fn trophy_action_boundary() {
         let events = [0, 1, 6, 7, 0x1_0000_0001, 0x1_0000_0006];
         fakes::boundary_mapped(
-            ee::s04::f_001d4698__generated,
             trophy_action_a,
             42,
             &|c, seed| {
@@ -2112,18 +2061,13 @@ mod tests {
     // Signed lw counts, including i32::MIN, distinguish pending work from none.
     #[test]
     fn trophy_update_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4760__generated,
-            trophy_update_a,
-            15,
-            &|c, seed| {
-                base(c, seed, 0x001d_4760);
-                c.bus.write32(
-                    STATE + PENDING,
-                    [0, 1, 5, u32::MAX, 0x8000_0000][seed as usize % 5],
-                );
-            },
-        );
+        fakes::boundary(trophy_update_a, 15, &|c, seed| {
+            base(c, seed, 0x001d_4760);
+            c.bus.write32(
+                STATE + PENDING,
+                [0, 1, 5, u32::MAX, 0x8000_0000][seed as usize % 5],
+            );
+        });
     }
 
     // Absent info, hide/show, noncanonical selections, and a visibility callback
@@ -2131,7 +2075,6 @@ mod tests {
     #[test]
     fn trophy_show_info_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001d4890__generated,
             trophy_show_info_a,
             24,
             &|c, seed| {
@@ -2153,32 +2096,27 @@ mod tests {
     // before request/character rereads. All five persistent slots are checked.
     #[test]
     fn trophy_release_images_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4b20__generated,
-            trophy_release_images_a,
-            18,
-            &|c, seed| {
-                base(c, seed, 0x001d_4b20);
-                for i in 0..5 {
-                    if (seed + i) % 3 == 0 {
-                        c.bus.write32(STATE + TEXTURES + 4 * i, u32::MAX);
-                    }
-                    if (seed + i) % 3 == 1 {
-                        c.bus.write32(STATE + REQUESTS + 4 * i, 0x8000_0000);
-                    }
+        fakes::boundary(trophy_release_images_a, 18, &|c, seed| {
+            base(c, seed, 0x001d_4b20);
+            for i in 0..5 {
+                if (seed + i) % 3 == 0 {
+                    c.bus.write32(STATE + TEXTURES + 4 * i, u32::MAX);
                 }
-                if seed % 2 != 0 {
-                    c.bus.write32(MUTATE, 32);
+                if (seed + i) % 3 == 1 {
+                    c.bus.write32(STATE + REQUESTS + 4 * i, 0x8000_0000);
                 }
-            },
-        );
+            }
+            if seed % 2 != 0 {
+                c.bus.write32(MUTATE, 32);
+            }
+        });
     }
 
     // The profile is sign-extended from its low byte; the context/this retain
     // their ABI width until their specified byte/word compatibility stores.
     #[test]
     fn rewards_ctor_boundary() {
-        fakes::boundary(old_rewards_ctor, new_rewards_ctor, 18, &|c, seed| {
+        fakes::boundary(new_rewards_ctor, 18, &|c, seed| {
             base(c, seed, 0x001d_4bc8);
             c.g[A1][0] = wide(seed + 1, UI_ENGINE);
             c.g[A2][0] = wide(
@@ -2192,18 +2130,13 @@ mod tests {
     // Audio state 6 is selected even if screen creation returns null.
     #[test]
     fn rewards_init_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4c60__generated,
-            rewards_init_a,
-            12,
-            &|c, seed| {
-                base(c, seed, 0x001d_4c60);
-                if seed % 2 == 0 {
-                    set_answer(c, 1, 0);
-                }
-                c.bus.write32(MUTATE, 1);
-            },
-        );
+        fakes::boundary(rewards_init_a, 12, &|c, seed| {
+            base(c, seed, 0x001d_4c60);
+            if seed % 2 == 0 {
+                set_answer(c, 1, 0);
+            }
+            c.bus.write32(MUTATE, 1);
+        });
     }
 
     // Case 5 switches even to null, unlike case 6. Includes ignored/wide events,
@@ -2211,37 +2144,26 @@ mod tests {
     #[test]
     fn rewards_action_boundary() {
         let events = [0, 4, 5, 6, 7, 0x1_0000_0005, 0x1_0000_0006];
-        fakes::boundary(
-            ee::s04::f_001d4ea8__generated,
-            rewards_action_a,
-            42,
-            &|c, seed| {
-                base(c, seed, 0x001d_4ea8);
-                c.g[A2][0] = events[seed as usize % events.len()];
-                if seed / 7 == 0 {
-                    c.g[A1][0] = 0;
-                }
-                if seed / 7 % 2 != 0 {
-                    set_answer(c, 72, 0);
-                    set_answer(c, 73, 0);
-                }
-                c.bus.write32(MUTATE, 64);
-            },
-        );
+        fakes::boundary(rewards_action_a, 42, &|c, seed| {
+            base(c, seed, 0x001d_4ea8);
+            c.g[A2][0] = events[seed as usize % events.len()];
+            if seed / 7 == 0 {
+                c.g[A1][0] = 0;
+            }
+            if seed / 7 % 2 != 0 {
+                set_answer(c, 72, 0);
+                set_answer(c, 73, 0);
+            }
+            c.bus.write32(MUTATE, 64);
+        });
     }
 
-    returns!(
-        old_rewards_notify,
-        new_rewards_notify,
-        f_001d4f68__generated,
-        rewards_notify_a
-    );
+    returns!(new_rewards_notify, rewards_notify_a);
 
     #[test]
     fn rewards_notify_boundary() {
         let events = [0, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0008];
         fakes::boundary_mapped(
-            old_rewards_notify,
             new_rewards_notify,
             events.len() as u32,
             &|c, seed| {
@@ -2255,7 +2177,7 @@ mod tests {
 
     #[test]
     fn relogin_ctor_boundary() {
-        fakes::boundary(old_relogin_ctor, new_relogin_ctor, 9, &|c, seed| {
+        fakes::boundary(new_relogin_ctor, 9, &|c, seed| {
             base(c, seed, 0x001d_5038);
             c.g[A1][0] = wide(seed + 1, UI_ENGINE);
         });
@@ -2263,41 +2185,31 @@ mod tests {
 
     #[test]
     fn relogin_init_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d5078__generated,
-            relogin_init_a,
-            12,
-            &|c, seed| {
-                base(c, seed, 0x001d_5078);
-                if seed % 2 == 0 {
-                    set_answer(c, 1, 0);
-                }
-                c.bus.write32(MUTATE, 1);
-            },
-        );
+        fakes::boundary(relogin_init_a, 12, &|c, seed| {
+            base(c, seed, 0x001d_5078);
+            if seed % 2 == 0 {
+                set_answer(c, 1, 0);
+            }
+            c.bus.write32(MUTATE, 1);
+        });
     }
 
     // Cached name matches/nonmatches; changing the widget's name in the first
     // hash callback must not change the already-made comparison.
     #[test]
     fn relogin_widget_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d50e0__generated,
-            relogin_widget_a,
-            12,
-            &|c, seed| {
-                base(c, seed, 0x001d_50e0);
-                if seed % 2 != 0 {
-                    c.bus.write32(WIDGET + WIDGET_NAME, hash_value(0x0046_7790));
-                }
-                c.bus.write32(MUTATE, 1);
-            },
-        );
+        fakes::boundary(relogin_widget_a, 12, &|c, seed| {
+            base(c, seed, 0x001d_50e0);
+            if seed % 2 != 0 {
+                c.bus.write32(WIDGET + WIDGET_NAME, hash_value(0x0046_7790));
+            }
+            c.bus.write32(MUTATE, 1);
+        });
     }
 
     #[test]
     fn relogin_child_boundary() {
-        fakes::boundary(old_relogin_child, new_relogin_child, 18, &|c, seed| {
+        fakes::boundary(new_relogin_child, 18, &|c, seed| {
             base(c, seed, 0x001d_5240);
             c.bus.write32(
                 WIDGET + WIDGET_DATA,
@@ -2311,28 +2223,23 @@ mod tests {
     // pop/current-state callbacks can change the engine before the next reread.
     #[test]
     fn relogin_v33_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d5280__generated,
-            relogin_v33_a,
-            24,
-            &|c, seed| {
-                base(c, seed, 0x001d_5280);
-                c.g[A2][0] = [0, 15, 20, 0x1_0000_000f, 0x1_0000_0014, u64::MAX][seed as usize % 6];
-                if seed % 2 != 0 {
-                    c.bus.write32(MUTATE, 64);
-                }
-                if seed / 6 >= 2 {
-                    set_answer(c, 12, 0);
-                }
-            },
-        );
+        fakes::boundary(relogin_v33_a, 24, &|c, seed| {
+            base(c, seed, 0x001d_5280);
+            c.g[A2][0] = [0, 15, 20, 0x1_0000_000f, 0x1_0000_0014, u64::MAX][seed as usize % 6];
+            if seed % 2 != 0 {
+                c.bus.write32(MUTATE, 64);
+            }
+            if seed / 6 >= 2 {
+                set_answer(c, 12, 0);
+            }
+        });
     }
 
     // Unlike the historical hand port, both generated constructors first install
     // 0x474e08, then 0x46c980. The callback sees the completed persistent layout.
     #[test]
     fn memcard_ctor_context_boundary() {
-        fakes::boundary(old_mc_ctor_context, new_mc_ctor_context, 12, &|c, seed| {
+        fakes::boundary(new_mc_ctor_context, 12, &|c, seed| {
             base(c, seed, 0x001d_5330);
             c.g[A1][0] = wide(seed + 1, UI_ENGINE);
             c.g[A2][0] = wide(seed + 2, seed % 4);
@@ -2344,7 +2251,7 @@ mod tests {
 
     #[test]
     fn memcard_ctor_boundary() {
-        fakes::boundary(old_mc_ctor, new_mc_ctor, 12, &|c, seed| {
+        fakes::boundary(new_mc_ctor, 12, &|c, seed| {
             base(c, seed, 0x001d_53b0);
             c.g[A1][0] = wide(seed + 1, UI_ENGINE);
             c.g[A2][0] = wide(seed + 2, seed % 4);
@@ -2356,29 +2263,18 @@ mod tests {
     // Deletion flags are genuine forwarded inputs, not caller-saved debris.
     #[test]
     fn memcard_dtor_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d5428__generated,
-            memcard_dtor_a,
-            12,
-            &|c, seed| {
-                base(c, seed, 0x001d_5428);
-                c.g[A1][0] = wide(seed, [0, 1, 2, u32::MAX][seed as usize % 4]);
-            },
-        );
+        fakes::boundary(memcard_dtor_a, 12, &|c, seed| {
+            base(c, seed, 0x001d_5428);
+            c.g[A1][0] = wide(seed, [0, 1, 2, u32::MAX][seed as usize % 4]);
+        });
     }
 
-    returns!(
-        old_mc_notify,
-        new_mc_notify,
-        f_001d5460__generated,
-        memcard_notify_a
-    );
+    returns!(new_mc_notify, memcard_notify_a);
 
     #[test]
     fn memcard_notify_boundary() {
         let events = [0, 6, 7, 8, 9, 10, u64::MAX, 0x1_0000_0009];
         fakes::boundary_mapped(
-            old_mc_notify,
             new_mc_notify,
             events.len() as u32,
             &|c, seed| {
@@ -2394,35 +2290,25 @@ mod tests {
     // free/null buffers. Free may repoint the global, but Shutdown owns `this`.
     #[test]
     fn memcard_shutdown_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d58b8__generated,
-            memcard_shutdown_a,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x001d_58b8);
-                c.bus.write32(STATE + MC_TYPE, seed % 2);
-                c.bus.write32(STATE + MC_BUFFER_STATE, seed / 2 % 3);
-                c.bus.write32(STATE + MC_ERROR, seed / 6 % 2);
-                c.bus.write32(MANAGER + MANAGER_ACTIVE, seed / 12 % 2);
-                if seed / 24 != 0 {
-                    c.bus.write32(STATE + MC_BUFFER, 0);
-                }
-                c.bus.write32(MUTATE, 8);
-            },
-        );
+        fakes::boundary(memcard_shutdown_a, 48, &|c, seed| {
+            base(c, seed, 0x001d_58b8);
+            c.bus.write32(STATE + MC_TYPE, seed % 2);
+            c.bus.write32(STATE + MC_BUFFER_STATE, seed / 2 % 3);
+            c.bus.write32(STATE + MC_ERROR, seed / 6 % 2);
+            c.bus.write32(MANAGER + MANAGER_ACTIVE, seed / 12 % 2);
+            if seed / 24 != 0 {
+                c.bus.write32(STATE + MC_BUFFER, 0);
+            }
+            c.bus.write32(MUTATE, 8);
+        });
     }
 
     #[test]
     fn trophy_activate_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d43d0__generated,
-            trophy_activate_a,
-            9,
-            &|c, seed| {
-                base(c, seed, 0x001d_43d0);
-                c.g[A1][0] = wide(seed, 0x1234_5678);
-            },
-        );
+        fakes::boundary(trophy_activate_a, 9, &|c, seed| {
+            base(c, seed, 0x001d_43d0);
+            c.g[A1][0] = wide(seed, 0x1234_5678);
+        });
     }
 
     // All three fixed widget names, all six label/box names and no match; title
@@ -2430,7 +2316,6 @@ mod tests {
     #[test]
     fn trophy_widget_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001d43f0__generated,
             trophy_widget_a,
             96,
             &|c, seed| {
@@ -2481,7 +2366,6 @@ mod tests {
     #[test]
     fn trophy_show_image_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001d47a0__generated,
             trophy_show_image_a,
             72,
             &|c, seed| {
@@ -2510,20 +2394,15 @@ mod tests {
     // iteration. RequestImage consumes t0/t1; both are journaled in RAM.
     #[test]
     fn trophy_request_images_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4918__generated,
-            trophy_request_images_a,
-            18,
-            &|c, seed| {
-                base(c, seed, 0x001d_4918);
-                for i in 0..4 {
-                    if (seed + i) % 3 == 0 {
-                        c.bus.write32(DESCRIPTION + (i + 1) * 0x20 + 4, 0);
-                    }
+        fakes::boundary(trophy_request_images_a, 18, &|c, seed| {
+            base(c, seed, 0x001d_4918);
+            for i in 0..4 {
+                if (seed + i) % 3 == 0 {
+                    c.bus.write32(DESCRIPTION + (i + 1) * 0x20 + 4, 0);
                 }
-                c.bus.write32(MUTATE, 32 | 128);
-            },
-        );
+            }
+            c.bus.write32(MUTATE, 32 | 128);
+        });
     }
 
     // Negative/pending/ready requests and callbacks that mutate request, rider,
@@ -2531,23 +2410,18 @@ mod tests {
     // PS2GraphicsMan slot consumes t0/t1 and records them.
     #[test]
     fn trophy_load_textures_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d4a20__generated,
-            trophy_load_textures_a,
-            18,
-            &|c, seed| {
-                base(c, seed, 0x001d_4a20);
-                for i in 0..5 {
-                    if (seed + i) % 3 == 0 {
-                        c.bus.write32(STATE + REQUESTS + 4 * i, u32::MAX);
-                    }
+        fakes::boundary(trophy_load_textures_a, 18, &|c, seed| {
+            base(c, seed, 0x001d_4a20);
+            for i in 0..5 {
+                if (seed + i) % 3 == 0 {
+                    c.bus.write32(STATE + REQUESTS + 4 * i, u32::MAX);
                 }
-                if seed % 3 == 0 {
-                    set_answer(c, 24, 0);
-                }
-                c.bus.write32(MUTATE, 32);
-            },
-        );
+            }
+            if seed % 3 == 0 {
+                set_answer(c, 24, 0);
+            }
+            c.bus.write32(MUTATE, 32);
+        });
     }
 
     // All six kind buttons, all six count labels, no match; mutations after the
@@ -2569,19 +2443,14 @@ mod tests {
             0x0046_7768,
             0,
         ];
-        fakes::boundary(
-            ee::s04::f_001d4cd8__generated,
-            rewards_widget_a,
-            39,
-            &|c, seed| {
-                base(c, seed, 0x001d_4cd8);
-                c.bus.write32(
-                    WIDGET + WIDGET_NAME,
-                    hash_value(names[seed as usize % names.len()]),
-                );
-                c.bus.write32(MUTATE, 1);
-            },
-        );
+        fakes::boundary(rewards_widget_a, 39, &|c, seed| {
+            base(c, seed, 0x001d_4cd8);
+            c.bus.write32(
+                WIDGET + WIDGET_NAME,
+                hash_value(names[seed as usize % names.len()]),
+            );
+            c.bus.write32(MUTATE, 1);
+        });
     }
 
     // Login_OnNetEvent forwards a2 to NetFEState_HandleNetEvent (0x1a8e40),
@@ -2599,7 +2468,7 @@ mod tests {
             u64::MAX,
             0x1_0000_0101,
         ];
-        fakes::boundary(old_v31, new_v31, 24, &|c, seed| {
+        fakes::boundary(new_v31, 24, &|c, seed| {
             base(c, seed, 0x001d_5138);
             c.g[A1][0] = events[seed as usize % events.len()];
             c.g[A2][0] = wide(seed + 2, 0x7fff_fffc);
@@ -2616,7 +2485,6 @@ mod tests {
     #[test]
     fn memcard_read_chunk_boundary() {
         fakes::boundary_mapped(
-            old_read_chunk,
             new_read_chunk,
             96,
             &|c, seed| {
@@ -2644,7 +2512,7 @@ mod tests {
     // as wrapping words, and forward the signed byte pair including consumed t0.
     #[test]
     fn trophy_query_reward_boundary() {
-        fakes::boundary(old_query, new_query, 48, &|c, seed| {
+        fakes::boundary(new_query, 48, &|c, seed| {
             base(c, seed, 0x001c_ed90);
             c.g[A0][0] = wide(seed, 2);
             c.g[A1][0] = wide(seed + 1, 3);
@@ -2764,7 +2632,7 @@ mod n37_tests {
         (@one fake $name:ident $shard:ident $generated:ident $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$generated);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 fake_body(c, $target);
             }
@@ -2772,7 +2640,7 @@ mod n37_tests {
         (@one fold $name:ident $shard:ident $generated:ident $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), ee::$shard::$generated);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 fakes::fold(c, ee::$shard::$generated);
             }
@@ -2997,7 +2865,6 @@ mod n37_tests {
     #[test]
     fn set_event_stat_text_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001ce9e0__generated,
             set_event_stat_text_a,
             224,
             &stat_setup,
@@ -3060,14 +2927,7 @@ mod n37_tests {
     // uninitialised stack; the typed side halts).
     #[test]
     fn install_callbacks_boundary() {
-        fakes::boundary_mapped(
-            ee::s04::f_001d5488__generated,
-            install_callbacks_a,
-            64,
-            &callbacks_setup,
-            map,
-            &[],
-        );
+        fakes::boundary_mapped(install_callbacks_a, 64, &callbacks_setup, map, &[]);
     }
 
     // ----------------------------------------------------------------------- n47 list f5b
@@ -3217,7 +3077,6 @@ mod n37_tests {
     #[test]
     fn set_event_name_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001ce758__generated,
             set_event_name_a,
             288,
             &event_name_setup,
@@ -3272,7 +3131,6 @@ mod n37_tests {
     #[test]
     fn write_save_data_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001d59a0__generated,
             write_save_data_a,
             432,
             &save_data_setup,
@@ -3333,7 +3191,6 @@ mod n37_tests {
     #[test]
     fn write_replay_save_block_boundary() {
         fakes::boundary_mapped(
-            ee::s04::f_001d5d78__generated,
             write_replay_save_block_a,
             144,
             &replay_block_setup,

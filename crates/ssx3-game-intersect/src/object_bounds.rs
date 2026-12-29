@@ -489,7 +489,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $tag);
                 }
@@ -608,9 +608,8 @@ mod tests {
     /// A leaf method on its own: the object's words random (the node pointer at +0x3c from a set
     /// of edge values), `this` at one of the objects or, for the methods that do not read it, at
     /// a wild address, `a0` with a random upper half on one seed in four.
-    fn leaf(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), reads: bool) {
+    fn leaf(entry: u32, typed: fn(&mut Cpu), reads: bool) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -646,9 +645,8 @@ mod tests {
         ($name:ident, $old:expr, $typed:expr, $entry:expr, $reads:expr) => {
             #[test]
             fn $name() {
-                wrapped!(old, $old);
                 wrapped!(typed, $typed);
-                leaf($entry, old, typed, $reads);
+                leaf($entry, typed, $reads);
             }
         };
     }
@@ -658,8 +656,8 @@ mod tests {
     /// +0x78 (null, high bit, all ones, a pointer or random), the script; on odd seeds the gate
     /// is open: the block's bounds are the scripted whole answers (and the fakes unwind on some
     /// seeds), on even seeds the real block and getters answer.
-    fn wrapper(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu)) {
-        fakes::boundary(old, typed, SEEDS, &|c, seed| {
+    fn wrapper(entry: u32, typed: fn(&mut Cpu)) {
+        fakes::boundary(typed, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             hook_modifier_block();
@@ -685,7 +683,6 @@ mod tests {
 
     // --- The tests. ------------------------------------------------------------------------------
 
-    wrapped!(old_modifier_block, ssx3_ee::s11::f_00352b88__generated);
     wrapped!(typed_modifier_block, a_modifier_block_get_transform_bounds);
 
     // Branches: no root transform (seed % 13 == 12: null result); a root transform, the method of
@@ -698,25 +695,19 @@ mod tests {
     // four.
     #[test]
     fn modifier_block_get_transform_bounds_boundary() {
-        fakes::boundary(
-            old_modifier_block,
-            typed_modifier_block,
-            SEEDS,
-            &|c, seed| {
-                let entry: u32 = 0x0035_2b88;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-                c.pc = entry;
-                let block = modifier_block(c, &mut r, seed);
-                script(c, &mut r);
-                if wide(seed) {
-                    armed(c, seed);
-                }
-                c.g[A0][0] = junk(&mut r, block);
-            },
-        );
+        fakes::boundary(typed_modifier_block, SEEDS, &|c, seed| {
+            let entry: u32 = 0x0035_2b88;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
+            c.pc = entry;
+            let block = modifier_block(c, &mut r, seed);
+            script(c, &mut r);
+            if wide(seed) {
+                armed(c, seed);
+            }
+            c.g[A0][0] = junk(&mut r, block);
+        });
     }
 
-    wrapped!(old_mod_obj_v44, ssx3_ee::s11::f_003569d0__generated);
     wrapped!(typed_mod_obj_v44, a_mod_obj_v44);
 
     // Branches: no modifier block (seed % 6 == 0: false); a block, answered by the real chain
@@ -726,20 +717,18 @@ mod tests {
     // whole register; one armed seed in ten unwinds and the result stays the callee's).
     #[test]
     fn mod_obj_v44_boundary() {
-        wrapper(0x0035_69d0, old_mod_obj_v44, typed_mod_obj_v44);
+        wrapper(0x0035_69d0, typed_mod_obj_v44);
     }
 
-    wrapped!(old_mod_obj_v45, ssx3_ee::s11::f_00356a00__generated);
     wrapped!(typed_mod_obj_v45, a_mod_obj_v45);
 
     // Branches: no modifier block (null); a block, real chain or scripted whole answers handed
     // on unchanged (as for `ModObj_v44`, without the nonzero test).
     #[test]
     fn mod_obj_v45_boundary() {
-        wrapper(0x0035_6a00, old_mod_obj_v45, typed_mod_obj_v45);
+        wrapper(0x0035_6a00, typed_mod_obj_v45);
     }
 
-    wrapped!(old_floating_v45, ssx3_ee::s12::f_00361778__generated);
     wrapped!(typed_floating_v45, a_floating_v45);
 
     // Branches: a block (the real chain or the scripted whole answers handed on, the `Info`
@@ -747,7 +736,7 @@ mod tests {
     // ones, a pointer or random) sign-extended into `v0`.
     #[test]
     fn floating_v45_boundary() {
-        wrapper(0x0036_1778, old_floating_v45, typed_floating_v45);
+        wrapper(0x0036_1778, typed_floating_v45);
     }
 
     // The constant methods: no branches; `a0` junk (including addresses near the wrap, which the

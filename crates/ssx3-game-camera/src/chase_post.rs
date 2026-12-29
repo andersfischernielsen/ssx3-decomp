@@ -282,7 +282,6 @@ mod boundary {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
-    use crate::ssx3_ee::s02;
     use ssx3_ee_rt::cpu::reg::*;
 
     /// This module's gate word (the fakes run only while it holds `MAGIC`), the call counter,
@@ -363,7 +362,7 @@ mod boundary {
         ($($name:ident $slot:ident $gen:ident $target:expr;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), s02::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 step(c, $target);
             })*
@@ -414,10 +413,6 @@ mod boundary {
         }
     }
 
-    fn old(c: &mut Cpu) {
-        run(c, s02::f_00166228__generated);
-    }
-
     fn typed(c: &mut Cpu) {
         run(c, a_chase_camera_algorithm_post_update);
     }
@@ -451,6 +446,6 @@ mod boundary {
     /// tuning in `f12`..`f15`) and without (three steps); unwinding at each step.
     #[test]
     fn chase_camera_algorithm_post_update_boundary() {
-        fakes::boundary_mapped(old, typed, 160, &setup, map, &[]);
+        fakes::boundary_mapped(typed, 160, &setup, map, &[]);
     }
 }

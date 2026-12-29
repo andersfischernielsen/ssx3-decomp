@@ -1260,7 +1260,6 @@ mod tests {
             return crate::difftest::fakes::fall_back(
                 c,
                 crate::difftest::fakes::prev_cell(fake_async_load_into),
-                ssx3_ee::s14::f_003df748__generated,
             );
         }
         let entry = c.g[A0][0] as u32;
@@ -1276,7 +1275,6 @@ mod tests {
             return crate::difftest::fakes::fall_back(
                 c,
                 crate::difftest::fakes::prev_cell(fake_new_buffer),
-                ssx3_ee::s10::f_00317e30__generated,
             );
         }
         c.g[V0][0] = 0x0180_0000;

@@ -165,10 +165,7 @@ macro_rules! adapter_leaf_ret {
 /// oracle compares RAM, not registers): `result_pair!(old, new, generated_fn, adapter)`.
 #[cfg(test)]
 macro_rules! result_pair {
-    ($old:ident, $new:ident, $generated:path, $adapter:path) => {
-        fn $old(c: &mut Cpu) {
-            harness::save_result(c, $generated);
-        }
+    ($new:ident, $adapter:path) => {
         fn $new(c: &mut Cpu) {
             harness::save_result(c, $adapter);
         }
@@ -4409,7 +4406,7 @@ pub mod harness {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back(c, prev_cell($name));
                     }
                     // `UStr_Sprintf`, which the typed side does natively.
                     if $target == 0x002c_26d0 {
@@ -4427,7 +4424,7 @@ pub mod harness {
             /// tests that let a callee run for real underneath the gated fakes.
             pub fn run_port(c: &mut Cpu, target: u32) {
                 match target {
-                    $($target => fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated),)*
+                    $($target => fall_back(c, prev_cell($name)),)*
                     _ => panic!("no gated fake at {target:#x}"),
                 }
             }
@@ -4597,12 +4594,7 @@ mod t0 {
         }
     }
 
-    result_pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s03::f_001a8500__generated,
-        net_fe_state_base_ctor_a
-    );
+    result_pair!(new_ctor, net_fe_state_base_ctor_a);
 
     // Every guest call and store of the constructor: the base constructor receives `this`, the
     // engine and the parent whole (wide upper words); the allocation lands outside the object, on
@@ -4610,7 +4602,7 @@ mod t0 {
     // queue word after each store like the old body); any of the three calls unwinds.
     #[test]
     fn net_fe_state_base_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 30, &|c, seed| {
+        fakes::boundary(new_ctor, 30, &|c, seed| {
             machine(c, seed, 0x001a_8500);
             object(c, OBJ, 0x1c0);
             c.g[A0][0] = wide(seed, OBJ);
@@ -4626,7 +4618,6 @@ mod t0 {
     #[test]
     fn net_fe_state_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a8768__generated,
             net_fe_state_init_a,
             8,
             &|c, seed| {
@@ -4639,18 +4630,12 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_transition_in,
-        new_transition_in,
-        ssx3_ee::s03::f_001a8828__generated,
-        net_fe_state_transition_in_a
-    );
+    result_pair!(new_transition_in, net_fe_state_transition_in_a);
 
     // Always zero.
     #[test]
     fn net_fe_state_transition_in_boundary() {
         fakes::boundary_mapped(
-            old_transition_in,
             new_transition_in,
             8,
             &|c, seed| {
@@ -4662,18 +4647,12 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_handle_input,
-        new_handle_input,
-        ssx3_ee::s04::f_001de860__generated,
-        net_fe_state_handle_input_a
-    );
+    result_pair!(new_handle_input, net_fe_state_handle_input_a);
 
     // The word at +0x58: positive, with the sign bit (sign-extended result), zero.
     #[test]
     fn net_fe_state_handle_input_boundary() {
         fakes::boundary_mapped(
-            old_handle_input,
             new_handle_input,
             12,
             &|c, seed| {
@@ -4694,7 +4673,6 @@ mod t0 {
     #[test]
     fn net_fe_state_v25_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s04::f_001de868__generated,
             net_fe_state_v25_a,
             8,
             &|c, seed| {
@@ -4707,18 +4685,12 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_v29,
-        new_v29,
-        ssx3_ee::s04::f_001de870__generated,
-        net_fe_state_v29_a
-    );
+    result_pair!(new_v29, net_fe_state_v29_a);
 
     // Always one.
     #[test]
     fn net_fe_state_v29_boundary() {
         fakes::boundary_mapped(
-            old_v29,
             new_v29,
             8,
             &|c, seed| machine(c, seed, 0x001d_e870),
@@ -4727,18 +4699,12 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_v30,
-        new_v30,
-        ssx3_ee::s04::f_001de8a8__generated,
-        net_fe_state_v30_a
-    );
+    result_pair!(new_v30, net_fe_state_v30_a);
 
     // +0x40 zero (the second word is not looked at), +0x40 set with +0x48 zero, set, and negative.
     #[test]
     fn net_fe_state_v30_boundary() {
         fakes::boundary_mapped(
-            old_v30,
             new_v30,
             16,
             &|c, seed| {
@@ -4757,18 +4723,12 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_get_selected_user,
-        new_get_selected_user,
-        ssx3_ee::s03::f_001a98b0__generated,
-        net_fe_state_get_selected_user_a
-    );
+    result_pair!(new_get_selected_user, net_fe_state_get_selected_user_a);
 
     // The first word of the embedded string: a pointer, a negative word, zero.
     #[test]
     fn net_fe_state_get_selected_user_boundary() {
         fakes::boundary_mapped(
-            old_get_selected_user,
             new_get_selected_user,
             12,
             &|c, seed| {
@@ -4785,31 +4745,21 @@ mod t0 {
         );
     }
 
-    result_pair!(
-        old_set_selected_user,
-        new_set_selected_user,
-        ssx3_ee::s03::f_001a9890__generated,
-        net_fe_state_set_selected_user_a
-    );
+    result_pair!(new_set_selected_user, net_fe_state_set_selected_user_a);
 
     // `this` and the name whole; the string assignment's answer comes back in `v0` (a pointer, a
     // negative word, a wide value) and the call can unwind.
     #[test]
     fn net_fe_state_set_selected_user_boundary() {
-        fakes::boundary(
-            old_set_selected_user,
-            new_set_selected_user,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9890);
-                object(c, OBJ, 0x1c0);
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, 0x0045_1234);
-                let answer_value = [0x0080_0100, 0xffff_ffff_8000_0000, 0, 1][seed as usize % 4];
-                answer(c, C_BX_STRING_ASSIGN_CSTR, 0, answer_value);
-                unwind_some(c, seed, 1);
-            },
-        );
+        fakes::boundary(new_set_selected_user, 24, &|c, seed| {
+            machine(c, seed, 0x001a_9890);
+            object(c, OBJ, 0x1c0);
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, 0x0045_1234);
+            let answer_value = [0x0080_0100, 0xffff_ffff_8000_0000, 0, 1][seed as usize % 4];
+            answer(c, C_BX_STRING_ASSIGN_CSTR, 0, answer_value);
+            unwind_some(c, seed, 1);
+        });
     }
 }
 
@@ -4910,66 +4860,56 @@ mod t1 {
     // its loop test and the final sentinel delete; every call unwinds.
     #[test]
     fn net_fe_state_base_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a85d0__generated,
-            net_fe_state_base_dtor_a,
-            150,
-            &|c, seed| {
-                machine(c, seed, 0x001a_85d0);
-                read_mask(c, _BUILTIN_DELETE, 0x01);
-                p1_fill(c, OBJ, 0x800);
-                let node = |i: u32| NODES + 0x40 * i;
-                let payload = |i: u32| PAYLOADS + 0x40 * i;
-                let table = |i: u32| PAYLOAD_VT + 0x40 * i;
-                let shape = seed / 3 % 5;
-                let nodes: Vec<(u32, u32)> = match shape {
-                    0 => vec![],
-                    1 => vec![(node(0), payload(0))],
-                    2 => vec![(node(0), payload(0)), (node(1), payload(1))],
-                    3 => vec![(node(0), 0)],
-                    _ => vec![(node(0), payload(0)), (node(1), 0), (node(2), payload(2))],
-                };
-                p1_list(c, SENT, &nodes);
-                p1_list(c, SENT2, &[]);
-                c.bus.write32(OBJ + NETFE_QUEUE, SENT);
-                for (i, delta) in [8i16, -8, 16].into_iter().enumerate() {
-                    let i = i as u32;
-                    c.bus.write32(payload(i) + 4, table(i));
-                    let target = vslot(c, table(i), 8, delta, 1 + i, 0x03);
-                    // The payload destructor of the first node changes the queue head.
-                    if i == 0 && seed / 15 % 3 == 1 {
-                        effect(c, target, 0, OBJ + NETFE_QUEUE, SENT2);
-                    }
+        fakes::boundary(net_fe_state_base_dtor_a, 150, &|c, seed| {
+            machine(c, seed, 0x001a_85d0);
+            read_mask(c, _BUILTIN_DELETE, 0x01);
+            p1_fill(c, OBJ, 0x800);
+            let node = |i: u32| NODES + 0x40 * i;
+            let payload = |i: u32| PAYLOADS + 0x40 * i;
+            let table = |i: u32| PAYLOAD_VT + 0x40 * i;
+            let shape = seed / 3 % 5;
+            let nodes: Vec<(u32, u32)> = match shape {
+                0 => vec![],
+                1 => vec![(node(0), payload(0))],
+                2 => vec![(node(0), payload(0)), (node(1), payload(1))],
+                3 => vec![(node(0), 0)],
+                _ => vec![(node(0), payload(0)), (node(1), 0), (node(2), payload(2))],
+            };
+            p1_list(c, SENT, &nodes);
+            p1_list(c, SENT2, &[]);
+            c.bus.write32(OBJ + NETFE_QUEUE, SENT);
+            for (i, delta) in [8i16, -8, 16].into_iter().enumerate() {
+                let i = i as u32;
+                c.bus.write32(payload(i) + 4, table(i));
+                let target = vslot(c, table(i), 8, delta, 1 + i, 0x03);
+                // The payload destructor of the first node changes the queue head.
+                if i == 0 && seed / 15 % 3 == 1 {
+                    effect(c, target, 0, OBJ + NETFE_QUEUE, SENT2);
                 }
-                if seed / 15 % 3 == 2 {
-                    effect(c, _BUILTIN_DELETE, 0, OBJ + NETFE_QUEUE, SENT2);
-                }
-                c.bus.write32(
-                    OBJ + NETFE_BUFFER,
-                    if seed % 2 == 0 { 0 } else { 0x0090_1230 },
-                );
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, [0, 1, 2, 3][seed as usize % 4]);
-                unwind_some(c, seed, 12);
-            },
-        );
+            }
+            if seed / 15 % 3 == 2 {
+                effect(c, _BUILTIN_DELETE, 0, OBJ + NETFE_QUEUE, SENT2);
+            }
+            c.bus.write32(
+                OBJ + NETFE_BUFFER,
+                if seed % 2 == 0 { 0 } else { 0x0090_1230 },
+            );
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, [0, 1, 2, 3][seed as usize % 4]);
+            unwind_some(c, seed, 12);
+        });
     }
 
     // ---- NetFEState_Update ----
 
-    result_pair!(
-        old_update,
-        new_update,
-        ssx3_ee::s03::f_001a8770__generated,
-        net_fe_state_update_a
-    );
+    result_pair!(new_update, net_fe_state_update_a);
 
     // Straight line: the two virtual hooks (each re-reads the vtable word), the base update, the
     // event dispatch with 0x114 and 0 (its answer comes back whole: zero, small, upper-word only,
     // negative); every call unwinds.
     #[test]
     fn net_fe_state_update_boundary() {
-        fakes::boundary(old_update, new_update, 40, &|c, seed| {
+        fakes::boundary(new_update, 40, &|c, seed| {
             machine(c, seed, 0x001a_8770);
             p1_fill(c, OBJ, 0x800);
             c.bus.write32(OBJ + NETFE_VTABLE, VT);
@@ -4992,21 +4932,16 @@ mod t1 {
     // becomes 1 (it held garbage before); every call unwinds.
     #[test]
     fn net_fe_state_on_activate_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a87d0__generated,
-            net_fe_state_on_activate_a,
-            40,
-            &|c, seed| {
-                machine(c, seed, 0x001a_87d0);
-                p1_fill(c, OBJ, 0x800);
-                c.bus.write32(OBJ + NETFE_VTABLE, VT);
-                vslot(c, VT, UI_SLOT_V32, [8, -8, 16][seed as usize % 3], 1, 0x01);
-                c.bus.write32(OBJ + NETFE_ACTIVE, 0xdead_beef);
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, [0, 1, 7, 0xffff_ffff][seed as usize % 4]);
-                unwind_some(c, seed, 2);
-            },
-        );
+        fakes::boundary(net_fe_state_on_activate_a, 40, &|c, seed| {
+            machine(c, seed, 0x001a_87d0);
+            p1_fill(c, OBJ, 0x800);
+            c.bus.write32(OBJ + NETFE_VTABLE, VT);
+            vslot(c, VT, UI_SLOT_V32, [8, -8, 16][seed as usize % 3], 1, 0x01);
+            c.bus.write32(OBJ + NETFE_ACTIVE, 0xdead_beef);
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, [0, 1, 7, 0xffff_ffff][seed as usize % 4]);
+            unwind_some(c, seed, 2);
+        });
     }
 
     // ---- NetFEState_v32 ----
@@ -5017,36 +4952,26 @@ mod t1 {
     // disconnected when no manager is left (which can bring one back, re-read for the presence).
     #[test]
     fn net_fe_state_v32_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a8830__generated,
-            net_fe_state_v32_a,
-            512,
-            &|c, seed| {
-                machine(c, seed, 0x001a_8830);
-                p1_fill(c, OBJ, 0x800);
-                c.bus.write32(OBJ + NETFE_VTABLE, VT);
-                let selector = vslot(c, VT, UI_SLOT_V29, 8, 1, 0x01);
-                answer(
-                    c,
-                    selector,
-                    0,
-                    [0, 1, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][(seed >> 7 & 3) as usize],
-                );
-                p1_buddy_world(c, seed);
-                c.g[A0][0] = wide(seed, OBJ);
-                unwind_some(c, seed, 6);
-            },
-        );
+        fakes::boundary(net_fe_state_v32_a, 512, &|c, seed| {
+            machine(c, seed, 0x001a_8830);
+            p1_fill(c, OBJ, 0x800);
+            c.bus.write32(OBJ + NETFE_VTABLE, VT);
+            let selector = vslot(c, VT, UI_SLOT_V29, 8, 1, 0x01);
+            answer(
+                c,
+                selector,
+                0,
+                [0, 1, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][(seed >> 7 & 3) as usize],
+            );
+            p1_buddy_world(c, seed);
+            c.g[A0][0] = wide(seed, OBJ);
+            unwind_some(c, seed, 6);
+        });
     }
 
     // ---- NetFEState_v26 ----
 
-    result_pair!(
-        old_v26,
-        new_v26,
-        ssx3_ee::s03::f_001a89b0__generated,
-        net_fe_state_v26_a
-    );
+    result_pair!(new_v26, net_fe_state_v26_a);
 
     // Mode off; each pass-through kind (0x31, 0x33, 0x4d, 0x4e), other kinds, kind 0; a live
     // lobby (first word non-zero), a dead one, no lobby; a null message (its kind word is read at
@@ -5054,7 +4979,7 @@ mod t1 {
     // disconnected popup run; every call unwinds.
     #[test]
     fn net_fe_state_v26_boundary() {
-        fakes::boundary(old_v26, new_v26, 432, &|c, seed| {
+        fakes::boundary(new_v26, 432, &|c, seed| {
             machine(c, seed, 0x001a_89b0);
             read_mask(c, NET_FE_STATE_SHOW_DISCONNECTED_POPUP, 0x01);
             p1_fill(c, OBJ, 0x800);
@@ -5098,12 +5023,7 @@ mod t1 {
 
     // ---- NetFEState_GotoNextState ----
 
-    result_pair!(
-        old_goto,
-        new_goto,
-        ssx3_ee::s03::f_001a8a40__generated,
-        net_fe_state_goto_next_state_a
-    );
+    result_pair!(new_goto, net_fe_state_goto_next_state_a);
 
     // No, one or two child states (the innermost one is asked); its answer is null, a pointer,
     // upper-word only or negative; the frame lookup answers "none" (0xffff), a frame, a value
@@ -5112,7 +5032,7 @@ mod t1 {
     // changed them; every call unwinds.
     #[test]
     fn net_fe_state_goto_next_state_boundary() {
-        fakes::boundary(old_goto, new_goto, 360, &|c, seed| {
+        fakes::boundary(new_goto, 360, &|c, seed| {
             machine(c, seed, 0x001a_8a40);
             let chain = [OBJ, FIXTURE + 0x1000, FIXTURE + 0x1800];
             let depth = (seed % 3) as usize;
@@ -5183,54 +5103,49 @@ mod t1 {
     // queue head, both re-read by the typed side; every call unwinds.
     #[test]
     fn net_fe_state_queue_net_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a8ae8__generated,
-            net_fe_state_queue_net_event_a,
-            240,
-            &|c, seed| {
-                machine(c, seed, 0x001a_8ae8);
-                p1_fill(c, OBJ, 0x800);
-                let existing = (0..seed % 3)
-                    .map(|i| (NODES + 0x40 * i, 0))
-                    .collect::<Vec<_>>();
-                p1_list(c, SENT, &existing);
-                p1_list(c, SENT2, &[(NODES + 0x200, 0)]);
-                c.bus.write32(OBJ + NETFE_QUEUE, SENT);
-                let event = FIXTURE + 0x1000;
-                let table = FIXTURE + 0x1100;
-                p1_fill(c, event, 0x40);
-                c.bus.write32(event + 4, table);
-                let item = vslot(c, table, 0x10, [8, -8, 0][(seed / 3 % 3) as usize], 1, 0x01);
-                answer(
-                    c,
-                    item,
-                    0,
-                    [0, 0x00a1_2340, 0x1_0000_0000, 0xffff_ffff_8000_0010][(seed / 9 % 4) as usize],
-                );
-                let last = existing.last().map_or(SENT, |&(node, _)| node);
-                let node = if seed / 36 % 2 == 0 {
-                    NODES + 0x300
-                } else {
-                    last
-                };
-                answer(c, EA_MEM_ALLOC_NAMED, 0, u64::from(node));
-                if seed / 72 % 3 == 1 {
-                    effect(c, EA_MEM_ALLOC_NAMED, 0, SENT + 4, NODES + 0x340);
-                }
-                if seed / 72 % 3 == 2 {
-                    effect(c, item, 0, OBJ + NETFE_QUEUE, SENT2);
-                }
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = match seed / 216 % 2 {
-                    0 => wide(seed, event),
-                    _ => 0,
-                };
-                if seed % 40 == 39 {
-                    c.g[A1][0] = 0;
-                }
-                unwind_some(c, seed, 2);
-            },
-        );
+        fakes::boundary(net_fe_state_queue_net_event_a, 240, &|c, seed| {
+            machine(c, seed, 0x001a_8ae8);
+            p1_fill(c, OBJ, 0x800);
+            let existing = (0..seed % 3)
+                .map(|i| (NODES + 0x40 * i, 0))
+                .collect::<Vec<_>>();
+            p1_list(c, SENT, &existing);
+            p1_list(c, SENT2, &[(NODES + 0x200, 0)]);
+            c.bus.write32(OBJ + NETFE_QUEUE, SENT);
+            let event = FIXTURE + 0x1000;
+            let table = FIXTURE + 0x1100;
+            p1_fill(c, event, 0x40);
+            c.bus.write32(event + 4, table);
+            let item = vslot(c, table, 0x10, [8, -8, 0][(seed / 3 % 3) as usize], 1, 0x01);
+            answer(
+                c,
+                item,
+                0,
+                [0, 0x00a1_2340, 0x1_0000_0000, 0xffff_ffff_8000_0010][(seed / 9 % 4) as usize],
+            );
+            let last = existing.last().map_or(SENT, |&(node, _)| node);
+            let node = if seed / 36 % 2 == 0 {
+                NODES + 0x300
+            } else {
+                last
+            };
+            answer(c, EA_MEM_ALLOC_NAMED, 0, u64::from(node));
+            if seed / 72 % 3 == 1 {
+                effect(c, EA_MEM_ALLOC_NAMED, 0, SENT + 4, NODES + 0x340);
+            }
+            if seed / 72 % 3 == 2 {
+                effect(c, item, 0, OBJ + NETFE_QUEUE, SENT2);
+            }
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = match seed / 216 % 2 {
+                0 => wide(seed, event),
+                _ => 0,
+            };
+            if seed % 40 == 39 {
+                c.g[A1][0] = 0;
+            }
+            unwind_some(c, seed, 2);
+        });
     }
 
     // ---- NetFEState_OpenKeyboard{Str,WStr,TextId} ----
@@ -5266,36 +5181,23 @@ mod t1 {
 
     #[test]
     fn net_fe_state_open_keyboard_str_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9090__generated,
-            net_fe_state_open_keyboard_str_a,
-            60,
-            &|c, seed| p1_keyboard_fixture(c, seed, 0x001a_9090, C_KEYBOARD_POPUP_SET_STATIC_TEXT),
-        );
+        fakes::boundary(net_fe_state_open_keyboard_str_a, 60, &|c, seed| {
+            p1_keyboard_fixture(c, seed, 0x001a_9090, C_KEYBOARD_POPUP_SET_STATIC_TEXT)
+        });
     }
 
     #[test]
     fn net_fe_state_open_keyboard_wstr_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a90f0__generated,
-            net_fe_state_open_keyboard_wstr_a,
-            60,
-            &|c, seed| {
-                p1_keyboard_fixture(c, seed, 0x001a_90f0, C_KEYBOARD_POPUP_SET_STATIC_WIDE_TEXT)
-            },
-        );
+        fakes::boundary(net_fe_state_open_keyboard_wstr_a, 60, &|c, seed| {
+            p1_keyboard_fixture(c, seed, 0x001a_90f0, C_KEYBOARD_POPUP_SET_STATIC_WIDE_TEXT)
+        });
     }
 
     #[test]
     fn net_fe_state_open_keyboard_text_id_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9150__generated,
-            net_fe_state_open_keyboard_text_id_a,
-            60,
-            &|c, seed| {
-                p1_keyboard_fixture(c, seed, 0x001a_9150, C_KEYBOARD_POPUP_SET_STATIC_TEXT_ID)
-            },
-        );
+        fakes::boundary(net_fe_state_open_keyboard_text_id_a, 60, &|c, seed| {
+            p1_keyboard_fixture(c, seed, 0x001a_9150, C_KEYBOARD_POPUP_SET_STATIC_TEXT_ID)
+        });
     }
 
     // ---- NetFEState_CreateKeyboardPopup ----
@@ -5307,73 +5209,63 @@ mod t1 {
     // the state; every call unwinds.
     #[test]
     fn net_fe_state_create_keyboard_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a91b0__generated,
-            net_fe_state_create_keyboard_popup_a,
-            96,
-            &|c, seed| {
-                machine(c, seed, 0x001a_91b0);
-                p1_fill(c, OBJ, 0x800);
-                let screens = [FIXTURE + 0x1000, FIXTURE + 0x1100];
-                let holders = [FIXTURE + 0x1200, FIXTURE + 0x1300];
-                let lists = [FIXTURE + 0x1400, FIXTURE + 0x1500];
-                let popups = [FIXTURE + 0x1600, FIXTURE + 0x1700, FIXTURE + 0x1800];
-                for i in 0..2 {
-                    p1_fill(c, screens[i], 0x100);
-                    c.bus.write32(screens[i] + 0xd0, holders[i]);
-                    p1_fill(c, holders[i], 0x40);
-                    c.bus.write32(holders[i] + 0x10, lists[i]);
-                }
-                for popup in popups {
-                    p1_fill(c, popup, 0x40);
-                }
-                c.bus.write32(OBJ + UISTATE_SCREEN, screens[0]);
-                c.bus.write32(OBJ + UISTATE_ENGINE, FIXTURE + 0x1900);
-                answer(
+        fakes::boundary(net_fe_state_create_keyboard_popup_a, 96, &|c, seed| {
+            machine(c, seed, 0x001a_91b0);
+            p1_fill(c, OBJ, 0x800);
+            let screens = [FIXTURE + 0x1000, FIXTURE + 0x1100];
+            let holders = [FIXTURE + 0x1200, FIXTURE + 0x1300];
+            let lists = [FIXTURE + 0x1400, FIXTURE + 0x1500];
+            let popups = [FIXTURE + 0x1600, FIXTURE + 0x1700, FIXTURE + 0x1800];
+            for i in 0..2 {
+                p1_fill(c, screens[i], 0x100);
+                c.bus.write32(screens[i] + 0xd0, holders[i]);
+                p1_fill(c, holders[i], 0x40);
+                c.bus.write32(holders[i] + 0x10, lists[i]);
+            }
+            for popup in popups {
+                p1_fill(c, popup, 0x40);
+            }
+            c.bus.write32(OBJ + UISTATE_SCREEN, screens[0]);
+            c.bus.write32(OBJ + UISTATE_ENGINE, FIXTURE + 0x1900);
+            answer(
+                c,
+                C_KEYBOARD_POPUP_CTOR,
+                0,
+                match seed % 2 {
+                    0 => u64::from(popups[0]),
+                    _ => wide(seed, popups[0]),
+                },
+            );
+            if seed / 2 % 2 == 1 {
+                effect(
                     c,
                     C_KEYBOARD_POPUP_CTOR,
                     0,
-                    match seed % 2 {
-                        0 => u64::from(popups[0]),
-                        _ => wide(seed, popups[0]),
-                    },
+                    OBJ + UISTATE_SCREEN,
+                    screens[1],
                 );
-                if seed / 2 % 2 == 1 {
-                    effect(
-                        c,
-                        C_KEYBOARD_POPUP_CTOR,
-                        0,
-                        OBJ + UISTATE_SCREEN,
-                        screens[1],
-                    );
-                }
-                if seed / 4 % 2 == 1 {
-                    effect(
-                        c,
-                        UI_STATE_MGR_PUSH_POPUP,
-                        0,
-                        OBJ + NETFE_KEYBOARD,
-                        popups[1],
-                    );
-                }
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, 0x77);
-                c.g[A2][0] = wide(seed + 2, 0x0045_2220);
-                c.g[A3][0] = wide(seed + 3, 0x0001_0203);
-                c.g[T0][0] = wide(seed + 4, 0x40);
-                unwind_some(c, seed, 4);
-            },
-        );
+            }
+            if seed / 4 % 2 == 1 {
+                effect(
+                    c,
+                    UI_STATE_MGR_PUSH_POPUP,
+                    0,
+                    OBJ + NETFE_KEYBOARD,
+                    popups[1],
+                );
+            }
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, 0x77);
+            c.g[A2][0] = wide(seed + 2, 0x0045_2220);
+            c.g[A3][0] = wide(seed + 3, 0x0001_0203);
+            c.g[T0][0] = wide(seed + 4, 0x40);
+            unwind_some(c, seed, 4);
+        });
     }
 
     // ---- NetFEState_OnNetEvent ----
 
-    result_pair!(
-        old_net_event,
-        new_net_event,
-        ssx3_ee::s03::f_001a8b88__generated,
-        net_fe_state_on_net_event_a
-    );
+    result_pair!(new_net_event, net_fe_state_on_net_event_a);
 
     /// Net event ids the queued payloads carry: the sound-and-notify ids (0xec, 0x109), the
     /// notify-only ones (0xed, 0xef, 0xf1, 0x112, 0x113), ids the jump table ignores (0xee, 0xeb,
@@ -5536,17 +5428,12 @@ mod t1 {
     // readiness query; every call unwinds.
     #[test]
     fn net_fe_state_on_net_event_boundary() {
-        fakes::boundary(old_net_event, new_net_event, 336, &p1_net_event_fixture);
+        fakes::boundary(new_net_event, 336, &p1_net_event_fixture);
     }
 
     // ---- NetFEState_HandleNetEvent ----
 
-    result_pair!(
-        old_handle,
-        new_handle,
-        ssx3_ee::s03::f_001a8e40__generated,
-        net_fe_state_handle_net_event_a
-    );
+    result_pair!(new_handle, net_fe_state_handle_net_event_a);
 
     /// Messages of the dispatch: out of range below and above, each case of the jump table, a
     /// whole register whose low word selects a case, and the in-range ones that do nothing.
@@ -5581,11 +5468,7 @@ mod t1 {
         if c.bus.read32(HANDLE_GATE) == MAGIC {
             ssx3_ee::s03::f_001a9cc0__generated(c)
         } else {
-            fakes::fall_back(
-                c,
-                fakes::prev_cell(real_show_net_error_popup),
-                ssx3_ee::s03::f_001a9cc0__generated,
-            )
+            fakes::fall_back(c, fakes::prev_cell(real_show_net_error_popup))
         }
     }
 
@@ -5701,14 +5584,7 @@ mod t1 {
     // plain code; every call unwinds. Not reached here: "lock" and "down" (own tests above).
     #[test]
     fn net_fe_state_handle_net_event_boundary() {
-        fakes::boundary_mapped(
-            old_handle,
-            new_handle,
-            216,
-            &p1_handle_event_fixture,
-            handle_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_handle, 216, &p1_handle_event_fixture, handle_map, &[]);
     }
 
     // ---- NetFEState_OnNetTimeout ----
@@ -5719,43 +5595,33 @@ mod t1 {
     // every call unwinds.
     #[test]
     fn net_fe_state_on_net_timeout_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a8f98__generated,
-            net_fe_state_on_net_timeout_a,
-            256,
-            &|c, seed| {
-                machine(c, seed, 0x001a_8f98);
-                read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
-                p1_fill(c, OBJ, 0x800);
-                let popup = FIXTURE + 0x1400;
-                p1_fill(c, popup, 0x200);
-                answer(
-                    c,
-                    NET_FE_STATE_GET_POPUP,
-                    0,
-                    [u64::from(popup), wide(seed, popup)][(seed >> 7 & 1) as usize],
-                );
-                answer(
-                    c,
-                    NET_GET_CONN_MANAGER,
-                    0,
-                    [0x00a3_0000, 0xffff_ffff_8000_0200][(seed >> 7 & 1) as usize],
-                );
-                p1_buddy_world(c, seed);
-                c.g[A0][0] = wide(seed, OBJ);
-                unwind_some(c, seed, 13);
-            },
-        );
+        fakes::boundary(net_fe_state_on_net_timeout_a, 256, &|c, seed| {
+            machine(c, seed, 0x001a_8f98);
+            read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
+            p1_fill(c, OBJ, 0x800);
+            let popup = FIXTURE + 0x1400;
+            p1_fill(c, popup, 0x200);
+            answer(
+                c,
+                NET_FE_STATE_GET_POPUP,
+                0,
+                [u64::from(popup), wide(seed, popup)][(seed >> 7 & 1) as usize],
+            );
+            answer(
+                c,
+                NET_GET_CONN_MANAGER,
+                0,
+                [0x00a3_0000, 0xffff_ffff_8000_0200][(seed >> 7 & 1) as usize],
+            );
+            p1_buddy_world(c, seed);
+            c.g[A0][0] = wide(seed, OBJ);
+            unwind_some(c, seed, 13);
+        });
     }
 
     // ---- cFEStateAuthDNASError ----
 
-    result_pair!(
-        old_dnas_ctor,
-        new_dnas_ctor,
-        ssx3_ee::s03::f_001b6ab8__generated,
-        c_fe_state_auth_dnas_error_ctor_a
-    );
+    result_pair!(new_dnas_ctor, c_fe_state_auth_dnas_error_ctor_a);
 
     // `this`, engine and parent reach the base constructor whole, the three texts (a3, t0, t1)
     // are stored at +0x6d0/+0x6d4/+0x6d8, the vtable and kind written after the call; the
@@ -5763,7 +5629,7 @@ mod t1 {
     // the base constructor can unwind.
     #[test]
     fn c_fe_state_auth_dnas_error_ctor_boundary() {
-        fakes::boundary(old_dnas_ctor, new_dnas_ctor, 24, &|c, seed| {
+        fakes::boundary(new_dnas_ctor, 24, &|c, seed| {
             machine(c, seed, 0x001b_6ab8);
             p1_fill(c, OBJ, 0x800);
             c.g[A0][0] = wide(seed, OBJ);
@@ -5781,18 +5647,13 @@ mod t1 {
     // the base destructor can unwind.
     #[test]
     fn cfe_state_auth_dnas_error_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001b6b28__generated,
-            cfe_state_auth_dnas_error_dtor_a,
-            24,
-            &|c, seed| {
-                machine(c, seed, 0x001b_6b28);
-                p1_fill(c, OBJ, 0x800);
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, [0, 1, 3, 0xffff_ffff][seed as usize % 4]);
-                unwind_some(c, seed, 1);
-            },
-        );
+        fakes::boundary(cfe_state_auth_dnas_error_dtor_a, 24, &|c, seed| {
+            machine(c, seed, 0x001b_6b28);
+            p1_fill(c, OBJ, 0x800);
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, [0, 1, 3, 0xffff_ffff][seed as usize % 4]);
+            unwind_some(c, seed, 1);
+        });
     }
 
     // The engine is read before the name hash (the hash changes it, the creation still sees the
@@ -5800,27 +5661,22 @@ mod t1 {
     // starts only for a non-zero register); every call unwinds.
     #[test]
     fn cfe_state_auth_dnas_error_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001b6b50__generated,
-            cfe_state_auth_dnas_error_init_a,
-            72,
-            &|c, seed| {
-                machine(c, seed, 0x001b_6b50);
-                p1_fill(c, OBJ, 0x800);
-                c.bus.write32(OBJ + UISTATE_ENGINE, FIXTURE + 0x1000);
-                if seed % 2 == 1 {
-                    effect(c, STR_HASH, 0, OBJ + UISTATE_ENGINE, FIXTURE + 0x1100);
-                }
-                answer(
-                    c,
-                    UI_ENGINE_CREATE_SCREEN,
-                    0,
-                    [0, 0x00b1_2340, 0x1_0000_0000, 0xffff_ffff_8000_0100][(seed / 2 % 4) as usize],
-                );
-                c.g[A0][0] = wide(seed, OBJ);
-                unwind_some(c, seed, 3);
-            },
-        );
+        fakes::boundary(cfe_state_auth_dnas_error_init_a, 72, &|c, seed| {
+            machine(c, seed, 0x001b_6b50);
+            p1_fill(c, OBJ, 0x800);
+            c.bus.write32(OBJ + UISTATE_ENGINE, FIXTURE + 0x1000);
+            if seed % 2 == 1 {
+                effect(c, STR_HASH, 0, OBJ + UISTATE_ENGINE, FIXTURE + 0x1100);
+            }
+            answer(
+                c,
+                UI_ENGINE_CREATE_SCREEN,
+                0,
+                [0, 0x00b1_2340, 0x1_0000_0000, 0xffff_ffff_8000_0100][(seed / 2 % 4) as usize],
+            );
+            c.g[A0][0] = wide(seed, OBJ);
+            unwind_some(c, seed, 3);
+        });
     }
 
     // Each of the five names matches in its turn (the object's name is re-read before every
@@ -5830,7 +5686,6 @@ mod t1 {
     #[test]
     fn c_fe_state_auth_dnas_error_on_widget_created_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001b6bb8__generated,
             c_fe_state_auth_dnas_error_on_widget_created_a,
             216,
             &|c, seed| {
@@ -5881,9 +5736,7 @@ mod t1 {
     }
 
     result_pair!(
-        old_dnas_transition_in,
         new_dnas_transition_in,
-        ssx3_ee::s03::f_001b6c98__generated,
         cfe_state_auth_dnas_error_transition_in_a
     );
 
@@ -5894,59 +5747,49 @@ mod t1 {
     // 0xffff only in the upper word; every call unwinds.
     #[test]
     fn cfe_state_auth_dnas_error_transition_in_boundary() {
-        fakes::boundary(
-            old_dnas_transition_in,
-            new_dnas_transition_in,
-            324,
-            &|c, seed| {
-                machine(c, seed, 0x001b_6c98);
-                p1_fill(c, OBJ, 0x800);
-                c.bus.write32(OBJ + UISTATE_SCREEN, FIXTURE + 0x1000);
-                let widgets = [FIXTURE + 0x1100, FIXTURE + 0x1200, FIXTURE + 0x1300];
-                let tables = [FIXTURE + 0x1400, FIXTURE + 0x1500, FIXTURE + 0x1600];
-                let fields = [DNAS_WIDGET_1, DNAS_WIDGET_0, DNAS_WIDGET_2];
-                for i in 0..3usize {
-                    p1_fill(c, widgets[i], 0x40);
-                    c.bus.write32(widgets[i] + NETFE_VTABLE, tables[i]);
-                    vslot(c, tables[i], UI_SLOT_V9, [8, -8, 16][i], 1 + i as u32, 0x03);
-                    c.bus.write32(OBJ + fields[i], widgets[i]);
-                }
-                c.bus.write32(OBJ + DNAS_TEXT_0, FIXTURE + 0x1700);
-                c.bus.write32(OBJ + DNAS_TEXT_1, FIXTURE + 0x1740);
-                c.bus.write32(OBJ + DNAS_TEXT_2, FIXTURE + 0x1780);
-                let length = |digit: u32| [0u64, 5, 0x1_0000_0000][digit as usize];
-                // Calls to the string length: text 1 first, then text 0, then text 2.
-                answer(c, U_STR_LEN_2, 0, length(seed % 3));
-                answer(c, U_STR_LEN_2, 1, length(seed / 3 % 3));
-                answer(c, U_STR_LEN_2, 2, length(seed / 9 % 3));
-                let lookup = |digit: u32| [0xffffu64, 0x1234, 0x1_0000_ffff][digit as usize];
-                answer(c, UI_SCREEN_LOOKUP_VALUE, 0, lookup(seed / 27 % 3));
-                answer(c, UI_SCREEN_LOOKUP_VALUE, 1, lookup(seed / 81 % 3));
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = match seed / 243 % 2 {
-                    0 => 0x1_0000_0000,
-                    _ => wide(seed, 1),
-                };
-                if seed % 40 == 39 {
-                    c.g[A1][0] = 0;
-                }
-                unwind_some(c, seed, 12);
-            },
-        );
+        fakes::boundary(new_dnas_transition_in, 324, &|c, seed| {
+            machine(c, seed, 0x001b_6c98);
+            p1_fill(c, OBJ, 0x800);
+            c.bus.write32(OBJ + UISTATE_SCREEN, FIXTURE + 0x1000);
+            let widgets = [FIXTURE + 0x1100, FIXTURE + 0x1200, FIXTURE + 0x1300];
+            let tables = [FIXTURE + 0x1400, FIXTURE + 0x1500, FIXTURE + 0x1600];
+            let fields = [DNAS_WIDGET_1, DNAS_WIDGET_0, DNAS_WIDGET_2];
+            for i in 0..3usize {
+                p1_fill(c, widgets[i], 0x40);
+                c.bus.write32(widgets[i] + NETFE_VTABLE, tables[i]);
+                vslot(c, tables[i], UI_SLOT_V9, [8, -8, 16][i], 1 + i as u32, 0x03);
+                c.bus.write32(OBJ + fields[i], widgets[i]);
+            }
+            c.bus.write32(OBJ + DNAS_TEXT_0, FIXTURE + 0x1700);
+            c.bus.write32(OBJ + DNAS_TEXT_1, FIXTURE + 0x1740);
+            c.bus.write32(OBJ + DNAS_TEXT_2, FIXTURE + 0x1780);
+            let length = |digit: u32| [0u64, 5, 0x1_0000_0000][digit as usize];
+            // Calls to the string length: text 1 first, then text 0, then text 2.
+            answer(c, U_STR_LEN_2, 0, length(seed % 3));
+            answer(c, U_STR_LEN_2, 1, length(seed / 3 % 3));
+            answer(c, U_STR_LEN_2, 2, length(seed / 9 % 3));
+            let lookup = |digit: u32| [0xffffu64, 0x1234, 0x1_0000_ffff][digit as usize];
+            answer(c, UI_SCREEN_LOOKUP_VALUE, 0, lookup(seed / 27 % 3));
+            answer(c, UI_SCREEN_LOOKUP_VALUE, 1, lookup(seed / 81 % 3));
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = match seed / 243 % 2 {
+                0 => 0x1_0000_0000,
+                _ => wide(seed, 1),
+            };
+            if seed % 40 == 39 {
+                c.g[A1][0] = 0;
+            }
+            unwind_some(c, seed, 12);
+        });
     }
 
-    result_pair!(
-        old_dnas_v24,
-        new_dnas_v24,
-        ssx3_ee::s03::f_001b6e10__generated,
-        c_fe_state_auth_dnas_error_v24_a
-    );
+    result_pair!(new_dnas_v24, c_fe_state_auth_dnas_error_v24_a);
 
     // The child's slot-24 method gets the two incoming words unchanged and its whole answer comes
     // back; it can unwind.
     #[test]
     fn c_fe_state_auth_dnas_error_v24_boundary() {
-        fakes::boundary(old_dnas_v24, new_dnas_v24, 40, &|c, seed| {
+        fakes::boundary(new_dnas_v24, 40, &|c, seed| {
             machine(c, seed, 0x001b_6e10);
             p1_fill(c, OBJ, 0x800);
             let child = FIXTURE + 0x1000;
@@ -5981,7 +5824,6 @@ mod t1 {
     #[test]
     fn c_fe_state_auth_dnas_error_on_widget_action_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001b6e40__generated,
             c_fe_state_auth_dnas_error_on_widget_action_a,
             132,
             &|c, seed| {
@@ -6022,18 +5864,12 @@ mod t1 {
         );
     }
 
-    result_pair!(
-        old_dnas_notify,
-        new_dnas_notify,
-        ssx3_ee::s03::f_001b6ea8__generated,
-        fe_state_auth_dnas_error_on_widget_notify_a
-    );
+    result_pair!(new_dnas_notify, fe_state_auth_dnas_error_on_widget_notify_a);
 
     // Keys 0..7 answer 0x101, 8 and 9 answer 0x100, 10 and up (also only in the upper word) 0x101.
     #[test]
     fn fe_state_auth_dnas_error_on_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_dnas_notify,
             new_dnas_notify,
             16,
             &|c, seed| {
@@ -6177,25 +6013,20 @@ mod t2 {
     // word in range) do nothing. Not reachable: nothing (every table entry is hit).
     #[test]
     fn net_fe_state_on_child_event_default_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a93d0__generated,
-            net_fe_state_on_child_event_default_a,
-            160,
-            &|c, seed| {
-                machine(c, seed, 0x001a_93d0);
-                scene(c, seed);
-                let popup_word = [POPUP, 0x8000_1234, 0, POPUP][(seed / 7 % 4) as usize];
-                c.bus.write32(THIS + NETFE_POPUP, popup_word);
-                let sender = [
-                    sx(popup_word),
-                    u64::from(popup_word),
-                    sx(popup_word) ^ 0x1_0000_0000,
-                    u64::from(SENDER),
-                ][(seed / 3 % 4) as usize];
-                event_args(c, seed, sender, kind_for(seed));
-                unwind_some(c, seed, 1);
-            },
-        );
+        fakes::boundary(net_fe_state_on_child_event_default_a, 160, &|c, seed| {
+            machine(c, seed, 0x001a_93d0);
+            scene(c, seed);
+            let popup_word = [POPUP, 0x8000_1234, 0, POPUP][(seed / 7 % 4) as usize];
+            c.bus.write32(THIS + NETFE_POPUP, popup_word);
+            let sender = [
+                sx(popup_word),
+                u64::from(popup_word),
+                sx(popup_word) ^ 0x1_0000_0000,
+                u64::from(SENDER),
+            ][(seed / 3 % 4) as usize];
+            event_args(c, seed, sender, kind_for(seed));
+            unwind_some(c, seed, 1);
+        });
     }
 
     // OnMessengerPopupEvent: kind 0xf (also with a changed upper word: other path) runs the default
@@ -6203,21 +6034,16 @@ mod t2 {
     // allocation (an effect changes it), switches state; every call can unwind.
     #[test]
     fn net_fe_state_on_messenger_popup_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9268__generated,
-            net_fe_state_on_messenger_popup_event_a,
-            160,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9268);
-                scene(c, seed);
-                event_args(c, seed, sender_for(seed), kind_for(seed));
-                c.bus.write32(THIS + 0x10, ENGINE);
-                if seed / 3 % 2 == 1 {
-                    effect(c, EA_MEM_ALLOC_NAMED, 0, THIS + 0x10, ENGINE2);
-                }
-                unwind_some(c, seed, 4);
-            },
-        );
+        fakes::boundary(net_fe_state_on_messenger_popup_event_a, 160, &|c, seed| {
+            machine(c, seed, 0x001a_9268);
+            scene(c, seed);
+            event_args(c, seed, sender_for(seed), kind_for(seed));
+            c.bus.write32(THIS + 0x10, ENGINE);
+            if seed / 3 % 2 == 1 {
+                effect(c, EA_MEM_ALLOC_NAMED, 0, THIS + 0x10, ENGINE2);
+            }
+            unwind_some(c, seed, 4);
+        });
     }
 
     // OnChallengePopupEvent: kinds 0x15 (answer 2) and 0xf (answer 0) with the default handler;
@@ -6227,25 +6053,20 @@ mod t2 {
     // other kinds (also with a matching low word) take the default handler. Unwind at every call.
     #[test]
     fn net_fe_state_on_challenge_popup_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a92d8__generated,
-            net_fe_state_on_challenge_popup_event_a,
-            192,
-            &|c, seed| {
-                machine(c, seed, 0x001a_92d8);
-                scene(c, seed);
-                event_args(c, seed, sender_for(seed), kind_for(seed));
-                let initial = [0u32, 3, 0x8000_0000][(seed / 4 % 3) as usize];
-                c.bus.write32(THIS + 0x6bc, initial);
-                match seed / 12 % 4 {
-                    1 => effect(c, fakes::FAKE, 0, THIS + 0x6bc, 0),
-                    2 => effect(c, fakes::FAKE, 0, THIS + 0x6bc, 9),
-                    3 => effect(c, fakes::FAKE, 0, THIS + 0x20, OWNER2),
-                    _ => {}
-                }
-                unwind_some(c, seed, 3);
-            },
-        );
+        fakes::boundary(net_fe_state_on_challenge_popup_event_a, 192, &|c, seed| {
+            machine(c, seed, 0x001a_92d8);
+            scene(c, seed);
+            event_args(c, seed, sender_for(seed), kind_for(seed));
+            let initial = [0u32, 3, 0x8000_0000][(seed / 4 % 3) as usize];
+            c.bus.write32(THIS + 0x6bc, initial);
+            match seed / 12 % 4 {
+                1 => effect(c, fakes::FAKE, 0, THIS + 0x6bc, 0),
+                2 => effect(c, fakes::FAKE, 0, THIS + 0x6bc, 9),
+                3 => effect(c, fakes::FAKE, 0, THIS + 0x20, OWNER2),
+                _ => {}
+            }
+            unwind_some(c, seed, 3);
+        });
     }
 
     // OnMemCardLoginPopupEvent: kind 0x16 calls slot 32 (delta varies), allocates, constructs the
@@ -6255,7 +6076,6 @@ mod t2 {
     #[test]
     fn net_fe_state_on_mem_card_login_popup_event_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001a9438__generated,
             net_fe_state_on_mem_card_login_popup_event_a,
             192,
             &|c, seed| {
@@ -6275,18 +6095,13 @@ mod t2 {
     // handler. Unwind at every call.
     #[test]
     fn net_fe_state_on_keyboard_popup_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a94e0__generated,
-            net_fe_state_on_keyboard_popup_event_a,
-            160,
-            &|c, seed| {
-                machine(c, seed, 0x001a_94e0);
-                scene(c, seed);
-                event_args(c, seed, sender_for(seed), kind_for(seed));
-                c.bus.write32(THIS + NETFE_KEYBOARD, SENDER);
-                unwind_some(c, seed, 2);
-            },
-        );
+        fakes::boundary(net_fe_state_on_keyboard_popup_event_a, 160, &|c, seed| {
+            machine(c, seed, 0x001a_94e0);
+            scene(c, seed);
+            event_args(c, seed, sender_for(seed), kind_for(seed));
+            c.bus.write32(THIS + NETFE_KEYBOARD, SENDER);
+            unwind_some(c, seed, 2);
+        });
     }
 
     // OnSessionLostPopupEvent: other kinds are the default handler alone. Kinds 0xf and 0x14: the
@@ -6298,7 +6113,6 @@ mod t2 {
     #[test]
     fn net_fe_state_on_session_lost_popup_event_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001a9578__generated,
             net_fe_state_on_session_lost_popup_event_a,
             240,
             &|c, seed| {
@@ -6333,7 +6147,6 @@ mod t2 {
     #[test]
     fn net_fe_state_on_child_event_ignore_close_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001a9638__generated,
             net_fe_state_on_child_event_ignore_close_a,
             160,
             &|c, seed| {
@@ -6354,7 +6167,6 @@ mod t2 {
     #[test]
     fn net_fe_state_on_disconnected_popup_event_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001a9668__generated,
             net_fe_state_on_disconnected_popup_event_a,
             240,
             &|c, seed| {
@@ -6383,7 +6195,6 @@ mod t2 {
     #[test]
     fn net_fe_state_on_net_interrupted_popup_event_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001a9710__generated,
             net_fe_state_on_net_interrupted_popup_event_a,
             240,
             &|c, seed| {
@@ -6414,64 +6225,59 @@ mod t2 {
     // (masks widened to a0..a2); the call can unwind.
     #[test]
     fn net_fe_state_on_child_event_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a97b8__generated,
-            net_fe_state_on_child_event_a,
-            240,
-            &|c, seed| {
-                machine(c, seed, 0x001a_97b8);
-                scene(c, seed);
-                for target in [
-                    NET_FE_STATE_ON_KEYBOARD_POPUP_EVENT,
-                    NET_FE_STATE_ON_MEM_CARD_LOGIN_POPUP_EVENT,
-                    NET_FE_STATE_ON_MESSENGER_POPUP_EVENT,
-                    NET_FE_STATE_ON_CHALLENGE_POPUP_EVENT,
-                    NET_FE_STATE_ON_SESSION_LOST_POPUP_EVENT,
-                    NET_FE_STATE_ON_CHILD_EVENT_IGNORE_CLOSE,
-                    NET_FE_STATE_ON_DISCONNECTED_POPUP_EVENT,
-                    NET_FE_STATE_ON_NET_INTERRUPTED_POPUP_EVENT,
-                    NET_FE_STATE_ON_CHILD_EVENT_DEFAULT,
-                ] {
-                    read_mask(c, target, 0x07);
-                }
-                let ids: [u32; 20] = [
-                    0x832,
-                    0x833,
-                    0x834,
-                    0x835,
-                    0x836,
-                    0x837,
-                    0x838,
-                    0x839,
-                    0x83a,
-                    0x83b,
-                    0x83c,
-                    0x83d,
-                    0x83e,
-                    0x831,
-                    0x83f,
-                    0x0,
-                    0x8000_0832,
-                    0xffff_ffff,
-                    0x7fff_0832,
-                    0xffff_f832,
-                ];
-                c.bus
-                    .write32(SENDER + UI_CHILD_ID, ids[seed as usize % ids.len()]);
-                c.bus
-                    .write32(SENDER2 + UI_CHILD_ID, ids[(seed as usize + 3) % ids.len()]);
-                let keyboard = [SENDER, SENDER2, 0, 0x8000_0040][(seed / 20 % 4) as usize];
-                c.bus.write32(THIS + NETFE_KEYBOARD, keyboard);
-                let sender = [
-                    u64::from(SENDER),
-                    u64::from(SENDER2),
-                    wide(seed, SENDER),
-                    u64::from(SENDER) | 0x1_0000_0000,
-                ][(seed / 80 % 4) as usize];
-                event_args(c, seed, sender, kind_for(seed));
-                unwind_some(c, seed, 1);
-            },
-        );
+        fakes::boundary(net_fe_state_on_child_event_a, 240, &|c, seed| {
+            machine(c, seed, 0x001a_97b8);
+            scene(c, seed);
+            for target in [
+                NET_FE_STATE_ON_KEYBOARD_POPUP_EVENT,
+                NET_FE_STATE_ON_MEM_CARD_LOGIN_POPUP_EVENT,
+                NET_FE_STATE_ON_MESSENGER_POPUP_EVENT,
+                NET_FE_STATE_ON_CHALLENGE_POPUP_EVENT,
+                NET_FE_STATE_ON_SESSION_LOST_POPUP_EVENT,
+                NET_FE_STATE_ON_CHILD_EVENT_IGNORE_CLOSE,
+                NET_FE_STATE_ON_DISCONNECTED_POPUP_EVENT,
+                NET_FE_STATE_ON_NET_INTERRUPTED_POPUP_EVENT,
+                NET_FE_STATE_ON_CHILD_EVENT_DEFAULT,
+            ] {
+                read_mask(c, target, 0x07);
+            }
+            let ids: [u32; 20] = [
+                0x832,
+                0x833,
+                0x834,
+                0x835,
+                0x836,
+                0x837,
+                0x838,
+                0x839,
+                0x83a,
+                0x83b,
+                0x83c,
+                0x83d,
+                0x83e,
+                0x831,
+                0x83f,
+                0x0,
+                0x8000_0832,
+                0xffff_ffff,
+                0x7fff_0832,
+                0xffff_f832,
+            ];
+            c.bus
+                .write32(SENDER + UI_CHILD_ID, ids[seed as usize % ids.len()]);
+            c.bus
+                .write32(SENDER2 + UI_CHILD_ID, ids[(seed as usize + 3) % ids.len()]);
+            let keyboard = [SENDER, SENDER2, 0, 0x8000_0040][(seed / 20 % 4) as usize];
+            c.bus.write32(THIS + NETFE_KEYBOARD, keyboard);
+            let sender = [
+                u64::from(SENDER),
+                u64::from(SENDER2),
+                wide(seed, SENDER),
+                u64::from(SENDER) | 0x1_0000_0000,
+            ][(seed / 80 % 4) as usize];
+            event_args(c, seed, sender, kind_for(seed));
+            unwind_some(c, seed, 1);
+        });
     }
 
     // MakePasswordMask: the string length answers 0 (a space and the terminator after it), 1, 5, 62,
@@ -6481,34 +6287,29 @@ mod t2 {
     // pre-filled to see every store. The length call can unwind.
     #[test]
     fn net_fe_state_make_password_mask_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a98b8__generated,
-            net_fe_state_make_password_mask_a,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x001a_98b8);
-                fill_object(c, THIS, 0x800, seed);
-                let length: [u64; 12] = [
-                    0,
-                    1,
-                    5,
-                    62,
-                    63,
-                    64,
-                    100,
-                    0xffff_ffff_ffff_ffff,
-                    0x1_0000_0003,
-                    0xffff_ffff_0000_0005,
-                    2,
-                    3,
-                ];
-                answer(c, STRLEN, 0, length[seed as usize % length.len()]);
-                c.g[A0][0] = wide(seed, THIS);
-                c.g[A1][0] = wide(seed + 1, 0x0123_4560);
-                c.g[A2][0] = wide(seed + 2, 0x55);
-                unwind_some(c, seed, 1);
-            },
-        );
+        fakes::boundary(net_fe_state_make_password_mask_a, 120, &|c, seed| {
+            machine(c, seed, 0x001a_98b8);
+            fill_object(c, THIS, 0x800, seed);
+            let length: [u64; 12] = [
+                0,
+                1,
+                5,
+                62,
+                63,
+                64,
+                100,
+                0xffff_ffff_ffff_ffff,
+                0x1_0000_0003,
+                0xffff_ffff_0000_0005,
+                2,
+                3,
+            ];
+            answer(c, STRLEN, 0, length[seed as usize % length.len()]);
+            c.g[A0][0] = wide(seed, THIS);
+            c.g[A1][0] = wide(seed + 1, 0x0123_4560);
+            c.g[A2][0] = wide(seed + 2, 0x55);
+            unwind_some(c, seed, 1);
+        });
     }
 
     // ShowDisconnectedPopup: a marker already set (+0x6ac nonzero, also negative) does nothing; else
@@ -6518,34 +6319,29 @@ mod t2 {
     // negative) and the popup is shown (ShowPopup masked to a0, a1). The seven calls can unwind.
     #[test]
     fn net_fe_state_show_disconnected_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9930__generated,
-            net_fe_state_show_disconnected_popup_a,
-            160,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9930);
-                scene(c, seed);
-                read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
-                c.g[A0][0] = wide(seed, THIS);
-                c.g[A1][0] = wide(seed + 1, 0x0123_0001);
-                c.bus.write32(
-                    THIS + NETFE_DISCONNECT_SHOWN,
-                    [0, 0, 0, 1, 0x8000_0000][(seed % 5) as usize],
-                );
-                answer(
-                    c,
-                    NET_FE_STATE_GET_POPUP,
-                    0,
-                    u64::from([POPUP, POPUP2][(seed / 5 % 2) as usize]),
-                );
-                answer(c, NET_GET_CONN_MANAGER, 0, u64::from(CONNECTION));
-                c.bus.write32(
-                    CONNECTION,
-                    [0, 1, 0x8000_0000, 0xffff_ffff][(seed / 10 % 4) as usize],
-                );
-                unwind_some(c, seed, 7);
-            },
-        );
+        fakes::boundary(net_fe_state_show_disconnected_popup_a, 160, &|c, seed| {
+            machine(c, seed, 0x001a_9930);
+            scene(c, seed);
+            read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
+            c.g[A0][0] = wide(seed, THIS);
+            c.g[A1][0] = wide(seed + 1, 0x0123_0001);
+            c.bus.write32(
+                THIS + NETFE_DISCONNECT_SHOWN,
+                [0, 0, 0, 1, 0x8000_0000][(seed % 5) as usize],
+            );
+            answer(
+                c,
+                NET_FE_STATE_GET_POPUP,
+                0,
+                u64::from([POPUP, POPUP2][(seed / 5 % 2) as usize]),
+            );
+            answer(c, NET_GET_CONN_MANAGER, 0, u64::from(CONNECTION));
+            c.bus.write32(
+                CONNECTION,
+                [0, 1, 0x8000_0000, 0xffff_ffff][(seed / 10 % 4) as usize],
+            );
+            unwind_some(c, seed, 7);
+        });
     }
 
     // FillYesNoList: the flags word (zero, bit 0, bit 7, ones, sign bit) gets bit 0 cleared and bit 7
@@ -6555,31 +6351,21 @@ mod t2 {
     // six calls can unwind.
     #[test]
     fn net_fe_state_fill_yes_no_list_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9a18__generated,
-            net_fe_state_fill_yes_no_list_a,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9a18);
-                fill_list(c, seed);
-                unwind_some(c, seed, 6);
-            },
-        );
+        fakes::boundary(net_fe_state_fill_yes_no_list_a, 120, &|c, seed| {
+            machine(c, seed, 0x001a_9a18);
+            fill_list(c, seed);
+            unwind_some(c, seed, 6);
+        });
     }
 
     // FillOnOffList: the same fixture as FillYesNoList with the on/off strings.
     #[test]
     fn net_fe_state_fill_on_off_list_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9ab8__generated,
-            net_fe_state_fill_on_off_list_a,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9ab8);
-                fill_list(c, seed);
-                unwind_some(c, seed, 6);
-            },
-        );
+        fakes::boundary(net_fe_state_fill_on_off_list_a, 120, &|c, seed| {
+            machine(c, seed, 0x001a_9ab8);
+            fill_list(c, seed);
+            unwind_some(c, seed, 6);
+        });
     }
 
     fn fill_list(c: &mut Cpu, seed: u32) {
@@ -6604,45 +6390,35 @@ mod t2 {
     // sign-extended). The three calls can unwind.
     #[test]
     fn net_fe_state_open_messenger_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9b58__generated,
-            net_fe_state_open_messenger_a,
-            120,
-            &|c, seed| {
-                machine(c, seed, 0x001a_9b58);
-                scene(c, seed);
-                fill_object(c, SCREEN, 0x100, seed);
-                fill_object(c, SCREEN2, 0x100, seed);
-                fill_object(c, SCREEN_OWNER, 0x40, seed);
-                fill_object(c, SCREEN_OWNER2, 0x40, seed);
-                c.bus.write32(SCREEN + 0xd0, SCREEN_OWNER);
-                c.bus.write32(SCREEN2 + 0xd0, SCREEN_OWNER2);
-                c.bus.write32(
-                    SCREEN_OWNER + 0x10,
-                    [SCREEN_ENGINE, 0x8000_0100, 0xffff_fff0][(seed / 4 % 3) as usize],
-                );
-                c.bus.write32(SCREEN_OWNER2 + 0x10, SCREEN_ENGINE2);
-                fill_object(c, MESSENGER, 0x40, seed);
-                answer(c, C_FE_STATE_NET_MESSENGER_CTOR, 0, u64::from(MESSENGER));
-                if seed / 12 % 2 == 1 {
-                    effect(c, EA_MEM_ALLOC_NAMED, 0, THIS + 0x10, ENGINE2);
-                }
-                if seed / 3 % 2 == 1 {
-                    effect(c, C_FE_STATE_NET_MESSENGER_CTOR, 0, THIS + 0x40, SCREEN2);
-                }
-                c.g[A0][0] = wide(seed, THIS);
-                c.g[A1][0] = wide(seed + 1, 0x0123_0001);
-                unwind_some(c, seed, 3);
-            },
-        );
+        fakes::boundary(net_fe_state_open_messenger_a, 120, &|c, seed| {
+            machine(c, seed, 0x001a_9b58);
+            scene(c, seed);
+            fill_object(c, SCREEN, 0x100, seed);
+            fill_object(c, SCREEN2, 0x100, seed);
+            fill_object(c, SCREEN_OWNER, 0x40, seed);
+            fill_object(c, SCREEN_OWNER2, 0x40, seed);
+            c.bus.write32(SCREEN + 0xd0, SCREEN_OWNER);
+            c.bus.write32(SCREEN2 + 0xd0, SCREEN_OWNER2);
+            c.bus.write32(
+                SCREEN_OWNER + 0x10,
+                [SCREEN_ENGINE, 0x8000_0100, 0xffff_fff0][(seed / 4 % 3) as usize],
+            );
+            c.bus.write32(SCREEN_OWNER2 + 0x10, SCREEN_ENGINE2);
+            fill_object(c, MESSENGER, 0x40, seed);
+            answer(c, C_FE_STATE_NET_MESSENGER_CTOR, 0, u64::from(MESSENGER));
+            if seed / 12 % 2 == 1 {
+                effect(c, EA_MEM_ALLOC_NAMED, 0, THIS + 0x10, ENGINE2);
+            }
+            if seed / 3 % 2 == 1 {
+                effect(c, C_FE_STATE_NET_MESSENGER_CTOR, 0, THIS + 0x40, SCREEN2);
+            }
+            c.g[A0][0] = wide(seed, THIS);
+            c.g[A1][0] = wide(seed + 1, 0x0123_0001);
+            unwind_some(c, seed, 3);
+        });
     }
 
-    result_pair!(
-        old_get_popup,
-        new_get_popup,
-        ssx3_ee::s03::f_001a9c50__generated,
-        net_fe_state_get_popup_a
-    );
+    result_pair!(new_get_popup, net_fe_state_get_popup_a);
 
     // GetPopup: no popup yet (word zero): allocation, engine read after it (effect), the popup base
     // constructor with the engine and `this` (answer: a fixture popup, a negative word, a wide
@@ -6652,7 +6428,7 @@ mod t2 {
     // Every call can unwind.
     #[test]
     fn net_fe_state_get_popup_boundary() {
-        fakes::boundary(old_get_popup, new_get_popup, 120, &|c, seed| {
+        fakes::boundary(new_get_popup, 120, &|c, seed| {
             machine(c, seed, 0x001a_9c50);
             scene(c, seed);
             c.g[A0][0] = wide(seed, THIS);
@@ -6695,71 +6471,66 @@ mod t2 {
     // effect changes it, flipping the answer). Calls can unwind at any of up to nine places.
     #[test]
     fn net_fe_state_update_message_hints_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001aa9b0__generated,
-            net_fe_state_update_message_hints_a,
-            240,
-            &|c, seed| {
-                machine(c, seed, 0x001a_a9b0);
-                scene(c, seed);
-                let now = [1000u32, 0xffff_ffe0, 59, 0x8000_0010][(seed % 4) as usize];
-                c.bus.write32(GAME_GP + 0x2a74, CLOCK);
-                c.bus.write32(CLOCK + 0x18, now);
-                let word = [SCREEN, 0x8000_0040, 0][(seed / 3 % 3) as usize];
-                c.bus.write32(THIS + NETFE_SCREEN, word);
-                let stamps = |difference: u32| now.wrapping_sub(difference);
-                let challenge = [
-                    0,
-                    stamps(29),
-                    stamps(30),
-                    stamps(31),
-                    stamps(59),
-                    stamps(60),
-                    now.wrapping_add(7),
-                ][(seed / 12 % 7) as usize];
-                let message = [
-                    0,
-                    stamps(31),
-                    stamps(30),
-                    stamps(45),
-                    stamps(120),
-                    now.wrapping_add(31),
-                ][(seed / 5 % 6) as usize];
-                c.bus.write32(THIS + NETFE_CHALLENGE_STAMP, challenge);
-                c.bus.write32(THIS + NETFE_MESSAGE_STAMP, message);
-                for object in [UI_A, UI_B, UI_C] {
-                    fill_object(c, object, 0x40, seed);
-                    c.bus.write32(object + 8, UI_VT);
+        fakes::boundary(net_fe_state_update_message_hints_a, 240, &|c, seed| {
+            machine(c, seed, 0x001a_a9b0);
+            scene(c, seed);
+            let now = [1000u32, 0xffff_ffe0, 59, 0x8000_0010][(seed % 4) as usize];
+            c.bus.write32(GAME_GP + 0x2a74, CLOCK);
+            c.bus.write32(CLOCK + 0x18, now);
+            let word = [SCREEN, 0x8000_0040, 0][(seed / 3 % 3) as usize];
+            c.bus.write32(THIS + NETFE_SCREEN, word);
+            let stamps = |difference: u32| now.wrapping_sub(difference);
+            let challenge = [
+                0,
+                stamps(29),
+                stamps(30),
+                stamps(31),
+                stamps(59),
+                stamps(60),
+                now.wrapping_add(7),
+            ][(seed / 12 % 7) as usize];
+            let message = [
+                0,
+                stamps(31),
+                stamps(30),
+                stamps(45),
+                stamps(120),
+                now.wrapping_add(31),
+            ][(seed / 5 % 6) as usize];
+            c.bus.write32(THIS + NETFE_CHALLENGE_STAMP, challenge);
+            c.bus.write32(THIS + NETFE_MESSAGE_STAMP, message);
+            for object in [UI_A, UI_B, UI_C] {
+                fill_object(c, object, 0x40, seed);
+                c.bus.write32(object + 8, UI_VT);
+            }
+            let delta = [0i16, 0x10, -0x8][(seed / 7 % 3) as usize];
+            vslot(c, UI_VT, UI_SLOT_SET_VISIBLE, delta, 2, 0x03);
+            let present = (seed / 2) as usize % 8;
+            let find = |bit: usize, object: u32| {
+                if present >> bit & 1 == 1 {
+                    u64::from(object)
+                } else {
+                    0
                 }
-                let delta = [0i16, 0x10, -0x8][(seed / 7 % 3) as usize];
-                vslot(c, UI_VT, UI_SLOT_SET_VISIBLE, delta, 2, 0x03);
-                let present = (seed / 2) as usize % 8;
-                let find = |bit: usize, object: u32| {
-                    if present >> bit & 1 == 1 {
-                        u64::from(object)
-                    } else {
-                        0
-                    }
-                };
-                answer(c, UI_SCREEN_FIND_OBJECT, 0, find(0, UI_A));
-                answer(c, UI_SCREEN_FIND_OBJECT, 1, find(1, UI_B));
-                answer(c, UI_SCREEN_FIND_OBJECT, 2, find(2, UI_C));
-                if seed / 9 % 2 == 1 {
-                    // After the message icon's call the stamp changes (the icon is the second
-                    // setVisible call when the challenge icon is present, else the first).
-                    let nth = if present & 1 == 1 { 1 } else { 0 };
-                    effect(
-                        c,
-                        fakes::FAKE + 0x20,
-                        nth,
-                        THIS + NETFE_MESSAGE_STAMP,
-                        now.wrapping_sub(40),
-                    );
-                }
-                c.g[A0][0] = wide(seed, THIS);
-                unwind_some(c, seed, 9);
-            },
-        );
+            };
+            answer(c, UI_SCREEN_FIND_OBJECT, 0, find(0, UI_A));
+            answer(c, UI_SCREEN_FIND_OBJECT, 1, find(1, UI_B));
+            answer(c, UI_SCREEN_FIND_OBJECT, 2, find(2, UI_C));
+            if seed / 9 % 2 == 1 {
+                // After the message icon's call the stamp changes (the icon is the second
+                // setVisible call when the challenge icon is present, else the first).
+                let nth = if present & 1 == 1 { 1 } else { 0 };
+                effect(
+                    c,
+                    fakes::FAKE + 0x20,
+                    nth,
+                    THIS + NETFE_MESSAGE_STAMP,
+                    now.wrapping_sub(40),
+                );
+            }
+            c.g[A0][0] = wide(seed, THIS);
+            unwind_some(c, seed, 9);
+        });
     }
 
     // ---- UpdateMessageCount ----
@@ -6784,7 +6555,7 @@ mod t2 {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(REAL_GATE) != REAL_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     run_port(c, $target);
                 }
@@ -6808,11 +6579,7 @@ mod t2 {
 
     fn real_sprintf(c: &mut Cpu) {
         if c.bus.read32(REAL_GATE) != REAL_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(real_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(real_sprintf));
         }
         fakes::fold(c, |c| run_port(c, 0x0041_7828))
     }
@@ -6878,7 +6645,6 @@ mod t2 {
     #[test]
     fn net_fe_state_update_message_count_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001aab68__generated,
             net_fe_state_update_message_count_a,
             300,
             &|c, seed| {
@@ -7007,34 +6773,23 @@ mod t2 {
     // popup. The three calls can unwind.
     #[test]
     fn net_fe_state_show_wait_player_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001ab108__generated,
-            net_fe_state_show_wait_player_popup_a,
-            96,
-            &|c, seed| {
-                machine(c, seed, 0x001a_b108);
-                scene(c, seed);
-                read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
-                c.g[A0][0] = wide(seed, THIS);
-                c.g[A1][0] = wide(seed + 1, 0x0123_0001);
-                answer(
-                    c,
-                    NET_FE_STATE_GET_POPUP,
-                    0,
-                    [u64::from(POPUP), u64::from(POPUP2), wide(seed, POPUP)]
-                        [(seed / 3 % 3) as usize],
-                );
-                unwind_some(c, seed, 3);
-            },
-        );
+        fakes::boundary(net_fe_state_show_wait_player_popup_a, 96, &|c, seed| {
+            machine(c, seed, 0x001a_b108);
+            scene(c, seed);
+            read_mask(c, NET_FE_STATE_SHOW_POPUP, 0x03);
+            c.g[A0][0] = wide(seed, THIS);
+            c.g[A1][0] = wide(seed + 1, 0x0123_0001);
+            answer(
+                c,
+                NET_FE_STATE_GET_POPUP,
+                0,
+                [u64::from(POPUP), u64::from(POPUP2), wide(seed, POPUP)][(seed / 3 % 3) as usize],
+            );
+            unwind_some(c, seed, 3);
+        });
     }
 
-    result_pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s04::f_001de7b0__generated,
-        net_fe_state_ctor_2_a
-    );
+    result_pair!(new_ctor_2, net_fe_state_ctor_2_a);
 
     // ctor_2: the base constructor is called with `this` and two zeros (the incoming a1/a2 are
     // garbage and must not be forwarded); the stores; the allocation lands outside the object, on
@@ -7042,7 +6797,7 @@ mod t2 {
     // old body); any of the three calls unwinds; `this` is returned whole.
     #[test]
     fn net_fe_state_ctor_2_boundary() {
-        fakes::boundary(old_ctor_2, new_ctor_2, 30, &|c, seed| {
+        fakes::boundary(new_ctor_2, 30, &|c, seed| {
             machine(c, seed, 0x001d_e7b0);
             fill_object(c, THIS, 0x700, seed);
             c.g[A0][0] = wide(seed, THIS);
@@ -7194,7 +6949,7 @@ mod t3 {
                     if c.bus.read32(REAL_GATE) == MAGIC {
                         run_port(c, $target)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$generated)
+                        fakes::fall_back(c, fakes::prev_cell($name))
                     }
                 }
             )*
@@ -7298,7 +7053,6 @@ mod t3 {
     fn net_fe_state_show_net_error_popup_codes_boundary() {
         let total = ERR_TEXTS.len() as u32 + 1;
         fakes::boundary(
-            ssx3_ee::s03::f_001a9cc0__generated,
             net_fe_state_show_net_error_popup_a,
             total * 2,
             &|c, seed| {
@@ -7322,27 +7076,22 @@ mod t3 {
     // one, "dnsf", an unknown one.
     #[test]
     fn net_fe_state_show_net_error_popup_aliasing_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9cc0__generated,
-            net_fe_state_show_net_error_popup_a,
-            24,
-            &|c, seed| {
-                let code = [0x6175_7468, ERR_CODE_DNSF, 0x7a7a_7a7a][(seed / 4 % 3) as usize];
-                fixture(c, seed, code);
-                match seed % 4 {
-                    0 => c.g[A1][0] = wide(seed, MESSAGE + ERR_DATA_CODE),
-                    1 => c.g[A1][0] = wide(seed, POPUP + ERR_POPUP_CFG),
-                    2 => c.g[A1][0] = wide(seed, POPUP + ERR_POPUP_RESULT),
-                    _ => effect(
-                        c,
-                        C_FE_POPUP_CONFIRM_CFG_SET_OPTION_TEXT_ID,
-                        0,
-                        MESSAGE + ERR_DATA_CODE,
-                        ERR_CODE_CDEV,
-                    ),
-                }
-            },
-        );
+        fakes::boundary(net_fe_state_show_net_error_popup_a, 24, &|c, seed| {
+            let code = [0x6175_7468, ERR_CODE_DNSF, 0x7a7a_7a7a][(seed / 4 % 3) as usize];
+            fixture(c, seed, code);
+            match seed % 4 {
+                0 => c.g[A1][0] = wide(seed, MESSAGE + ERR_DATA_CODE),
+                1 => c.g[A1][0] = wide(seed, POPUP + ERR_POPUP_CFG),
+                2 => c.g[A1][0] = wide(seed, POPUP + ERR_POPUP_RESULT),
+                _ => effect(
+                    c,
+                    C_FE_POPUP_CONFIRM_CFG_SET_OPTION_TEXT_ID,
+                    0,
+                    MESSAGE + ERR_DATA_CODE,
+                    ERR_CODE_CDEV,
+                ),
+            }
+        });
     }
 
     // The reconnecting codes ("dnsf", two unknown codes) and "cdev" with the session clean-up in all
@@ -7351,31 +7100,26 @@ mod t3 {
     // leaves it missing, present or replaced, a create that makes it appear.
     #[test]
     fn net_fe_state_show_net_error_popup_session_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9cc0__generated,
-            net_fe_state_show_net_error_popup_a,
-            288,
-            &|c, seed| {
-                let code = [ERR_CODE_DNSF, 0x1234_5678, ERR_CODE_CDEV, 0][(seed % 4) as usize];
-                fixture(c, seed, code);
-                let connected = [0u64, 1, 1 << 32][(seed / 8 % 3) as usize];
-                session_fixture(c, seed / 4 % 2 == 1, connected, seed / 24 % 2 == 1);
-                match seed / 48 % 3 {
-                    1 => effect(c, BUDDY_MAN_RECONNECT, 0, gp_word(ERR_BUDDY_MAN_GP), 0),
-                    2 => effect(
-                        c,
-                        BUDDY_MAN_RECONNECT,
-                        0,
-                        gp_word(ERR_BUDDY_MAN_GP),
-                        BUDDY_B,
-                    ),
-                    _ => {}
-                }
-                if seed / 144 % 2 == 1 {
-                    effect(c, BUDDY_MAN_CREATE, 0, gp_word(ERR_BUDDY_MAN_GP), BUDDY);
-                }
-            },
-        );
+        fakes::boundary(net_fe_state_show_net_error_popup_a, 288, &|c, seed| {
+            let code = [ERR_CODE_DNSF, 0x1234_5678, ERR_CODE_CDEV, 0][(seed % 4) as usize];
+            fixture(c, seed, code);
+            let connected = [0u64, 1, 1 << 32][(seed / 8 % 3) as usize];
+            session_fixture(c, seed / 4 % 2 == 1, connected, seed / 24 % 2 == 1);
+            match seed / 48 % 3 {
+                1 => effect(c, BUDDY_MAN_RECONNECT, 0, gp_word(ERR_BUDDY_MAN_GP), 0),
+                2 => effect(
+                    c,
+                    BUDDY_MAN_RECONNECT,
+                    0,
+                    gp_word(ERR_BUDDY_MAN_GP),
+                    BUDDY_B,
+                ),
+                _ => {}
+            }
+            if seed / 144 % 2 == 1 {
+                effect(c, BUDDY_MAN_CREATE, 0, gp_word(ERR_BUDDY_MAN_GP), BUDDY);
+            }
+        });
     }
 
     // The "lock" message in all its variants: the lookup slot's delta (zero, positive, negative,
@@ -7384,12 +7128,9 @@ mod t3 {
     // buffer word, and a title hash that changes the slot (function read after, delta before).
     #[test]
     fn net_fe_state_show_net_error_popup_lock_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9cc0__generated,
-            net_fe_state_show_net_error_popup_a,
-            256,
-            &|c, seed| lock_fixture(c, seed, seed),
-        );
+        fakes::boundary(net_fe_state_show_net_error_popup_a, 256, &|c, seed| {
+            lock_fixture(c, seed, seed)
+        });
     }
 
     // The "down" message with the string library and allocator running for real on both sides:
@@ -7400,7 +7141,6 @@ mod t3 {
     #[test]
     fn net_fe_state_show_net_error_popup_download_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a9cc0__generated,
             net_fe_state_show_net_error_popup_a,
             28,
             &|c, seed| download_fixture(c, seed, seed % 7),
@@ -7413,7 +7153,6 @@ mod t3 {
     #[test]
     fn net_fe_state_show_net_error_popup_download_unwind_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001a9cc0__generated,
             net_fe_state_show_net_error_popup_a,
             28,
             &|c, seed| {
@@ -7430,25 +7169,20 @@ mod t3 {
     // manager, "lock" with an old buffer to free ("down" has its own unwind test).
     #[test]
     fn net_fe_state_show_net_error_popup_unwind_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001a9cc0__generated,
-            net_fe_state_show_net_error_popup_a,
-            48,
-            &|c, seed| {
-                match seed / 16 {
-                    0 => {
-                        fixture(c, seed, ERR_CODE_DNSF);
-                        session_fixture(c, true, 0, false);
-                    }
-                    1 => {
-                        fixture(c, seed, ERR_CODE_CDEV);
-                        session_fixture(c, false, 1, false);
-                    }
-                    _ => lock_fixture(c, seed, 16),
+        fakes::boundary(net_fe_state_show_net_error_popup_a, 48, &|c, seed| {
+            match seed / 16 {
+                0 => {
+                    fixture(c, seed, ERR_CODE_DNSF);
+                    session_fixture(c, true, 0, false);
                 }
-                c.bus.write32(UNWIND_AT, seed % 16);
-            },
-        );
+                1 => {
+                    fixture(c, seed, ERR_CODE_CDEV);
+                    session_fixture(c, false, 1, false);
+                }
+                _ => lock_fixture(c, seed, 16),
+            }
+            c.bus.write32(UNWIND_AT, seed % 16);
+        });
     }
 }
 
@@ -7656,12 +7390,9 @@ mod t4 {
     // popup pointer, and an unwind at any of the five calls (80 seeds: 16 codes x 5 unwind cases).
     #[test]
     fn net_fe_state_show_challenge_error_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001ab178__generated,
-            net_fe_state_show_challenge_error_popup_a,
-            80,
-            &|c, seed| error_fixture(c, seed, 0x001a_b178, &CHALLENGE_ERRORS),
-        );
+        fakes::boundary(net_fe_state_show_challenge_error_popup_a, 80, &|c, seed| {
+            error_fixture(c, seed, 0x001a_b178, &CHALLENGE_ERRORS)
+        });
     }
 
     // The session-lost table: 0xee, 0xf8 (one text), 0xf1, 0xfa, 0x10c, 0x113 (another), 0x112; codes
@@ -7669,27 +7400,19 @@ mod t4 {
     // inside but unmapped), garbage upper bits, wide popup pointer, unwind at any call.
     #[test]
     fn net_fe_state_show_session_lost_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001ab288__generated,
-            net_fe_state_show_session_lost_popup_a,
-            80,
-            &|c, seed| error_fixture(c, seed, 0x001a_b288, &SESSION_ERRORS),
-        );
+        fakes::boundary(net_fe_state_show_session_lost_popup_a, 80, &|c, seed| {
+            error_fixture(c, seed, 0x001a_b288, &SESSION_ERRORS)
+        });
     }
 
     // The buddy list full popup: straight line; wide popup pointer; unwind at each of the five calls.
     #[test]
     fn net_fe_state_show_max_buddies_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001abed8__generated,
-            net_fe_state_show_max_buddies_popup_a,
-            40,
-            &|c, seed| {
-                base(c, seed, 0x001a_bed8);
-                answer(c, NET_FE_STATE_GET_POPUP, u32::MAX, wide(seed / 5, POPUP));
-                unwind_some(c, seed, 5);
-            },
-        );
+        fakes::boundary(net_fe_state_show_max_buddies_popup_a, 40, &|c, seed| {
+            base(c, seed, 0x001a_bed8);
+            answer(c, NET_FE_STATE_GET_POPUP, u32::MAX, wide(seed / 5, POPUP));
+            unwind_some(c, seed, 5);
+        });
     }
 
     // ---- buddy action popup ----
@@ -7699,18 +7422,13 @@ mod t4 {
     // calls.
     #[test]
     fn net_fe_state_show_buddy_action_popup_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001ab370__generated,
-            net_fe_state_show_buddy_action_popup_a,
-            40,
-            &|c, seed| {
-                base(c, seed, 0x001a_b370);
-                c.g[A1][0] = wide(seed + 1, 0x00ab_0001);
-                c.g[A2][0] = wide(seed + 2, 0x00cd_0002);
-                answer(c, NET_FE_STATE_GET_POPUP, u32::MAX, wide(seed / 3, POPUP));
-                unwind_some(c, seed, 2);
-            },
-        );
+        fakes::boundary(net_fe_state_show_buddy_action_popup_a, 40, &|c, seed| {
+            base(c, seed, 0x001a_b370);
+            c.g[A1][0] = wide(seed + 1, 0x00ab_0001);
+            c.g[A2][0] = wide(seed + 2, 0x00cd_0002);
+            answer(c, NET_FE_STATE_GET_POPUP, u32::MAX, wide(seed / 3, POPUP));
+            unwind_some(c, seed, 2);
+        });
     }
 
     // Twelve cases: no state bit set (0 and bit 0 only: no refresh), no popup, no action flag,
@@ -7721,7 +7439,6 @@ mod t4 {
     #[test]
     fn net_fe_state_refresh_buddy_action_popup_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001ab3d0__generated,
             net_fe_state_refresh_buddy_action_popup_a,
             120,
             &|c, seed| {
@@ -7782,23 +7499,17 @@ mod t4 {
     // and flag go to the roster call whole, with kind 1.
     #[test]
     fn net_fe_state_toggle_block_user_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001abc50__generated,
-            net_fe_state_toggle_block_user_a,
-            80,
-            &|c, seed| roster_fixture(c, seed, 0x001a_bc50),
-        );
+        fakes::boundary(net_fe_state_toggle_block_user_a, 80, &|c, seed| {
+            roster_fixture(c, seed, 0x001a_bc50)
+        });
     }
 
     // The same with kind 0.
     #[test]
     fn net_fe_state_toggle_messenger_buddy_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001abe58__generated,
-            net_fe_state_toggle_messenger_buddy_a,
-            80,
-            &|c, seed| roster_fixture(c, seed, 0x001a_be58),
-        );
+        fakes::boundary(net_fe_state_toggle_messenger_buddy_a, 80, &|c, seed| {
+            roster_fixture(c, seed, 0x001a_be58)
+        });
     }
 
     // `seed % 16`: the session accessor cases; bit 4: a message is waiting (the message popup is built
@@ -7809,63 +7520,58 @@ mod t4 {
     // unwind at any call.
     #[test]
     fn net_fe_state_read_or_send_message_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001abb30__generated,
-            net_fe_state_read_or_send_message_a,
-            160,
-            &|c, seed| {
-                base(c, seed, 0x001a_bb30);
-                session_case(c, seed);
-                let message = (seed / 16) % 2 == 1;
-                let group = seed / 32;
-                c.g[A1][0] = wide(seed + 1, 0x00ab_0001);
-                answer(
-                    c,
-                    BUDDY_MAN_HAS_MESSAGE_FROM,
-                    u32::MAX,
-                    truth(seed, message),
-                );
-                answer(c, EA_MEM_ALLOC_NAMED, u32::MAX, wide(seed, ALLOCATION));
-                answer(
-                    c,
-                    C_FE_STATE_READ_MESSAGE_POPUP_CTOR,
-                    u32::MAX,
-                    wide(seed / 7, NEW_POPUP),
-                );
-                if message {
-                    if group % 2 == 1 {
-                        effect(
-                            c,
-                            EA_MEM_ALLOC_NAMED,
-                            u32::MAX,
-                            THIS + NETFE_ENGINE,
-                            0x00e0_9999,
-                        );
-                    }
-                } else {
-                    if group % 2 == 1 {
-                        effect(
-                            c,
-                            C_KEYBOARD_POPUP_SET_KEY_ENABLED,
-                            u32::MAX,
-                            THIS + NETFE_KEYBOARD,
-                            KEYBOARD2,
-                        );
-                    }
-                    if group >= 2 {
-                        c.bus.write32(THIS + NETFE_KEYBOARD, THIS + 0x260);
-                        effect(
-                            c,
-                            C_KEYBOARD_POPUP_SET_KEY_ENABLED,
-                            u32::MAX,
-                            THIS + NETFE_KEYBOARD,
-                            KEYBOARD,
-                        );
-                    }
+        fakes::boundary(net_fe_state_read_or_send_message_a, 160, &|c, seed| {
+            base(c, seed, 0x001a_bb30);
+            session_case(c, seed);
+            let message = (seed / 16) % 2 == 1;
+            let group = seed / 32;
+            c.g[A1][0] = wide(seed + 1, 0x00ab_0001);
+            answer(
+                c,
+                BUDDY_MAN_HAS_MESSAGE_FROM,
+                u32::MAX,
+                truth(seed, message),
+            );
+            answer(c, EA_MEM_ALLOC_NAMED, u32::MAX, wide(seed, ALLOCATION));
+            answer(
+                c,
+                C_FE_STATE_READ_MESSAGE_POPUP_CTOR,
+                u32::MAX,
+                wide(seed / 7, NEW_POPUP),
+            );
+            if message {
+                if group % 2 == 1 {
+                    effect(
+                        c,
+                        EA_MEM_ALLOC_NAMED,
+                        u32::MAX,
+                        THIS + NETFE_ENGINE,
+                        0x00e0_9999,
+                    );
                 }
-                unwind_some(c, seed, 8);
-            },
-        );
+            } else {
+                if group % 2 == 1 {
+                    effect(
+                        c,
+                        C_KEYBOARD_POPUP_SET_KEY_ENABLED,
+                        u32::MAX,
+                        THIS + NETFE_KEYBOARD,
+                        KEYBOARD2,
+                    );
+                }
+                if group >= 2 {
+                    c.bus.write32(THIS + NETFE_KEYBOARD, THIS + 0x260);
+                    effect(
+                        c,
+                        C_KEYBOARD_POPUP_SET_KEY_ENABLED,
+                        u32::MAX,
+                        THIS + NETFE_KEYBOARD,
+                        KEYBOARD,
+                    );
+                }
+            }
+            unwind_some(c, seed, 8);
+        });
     }
 
     // `seed % 16`: the session accessor cases; bit 4: a challenge from the buddy is pending (the
@@ -7876,7 +7582,6 @@ mod t4 {
     #[test]
     fn net_fe_state_open_challenge_popup_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001abcd0__generated,
             net_fe_state_open_challenge_popup_a,
             128,
             &|c, seed| {
@@ -8074,7 +7779,6 @@ mod t4 {
     #[test]
     fn net_fe_state_setup_buddy_action_popup_null_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             8,
             &|c, seed| {
@@ -8098,7 +7802,6 @@ mod t4 {
     #[test]
     fn net_fe_state_setup_buddy_action_popup_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             128,
             &|c, seed| {
@@ -8122,7 +7825,6 @@ mod t4 {
     #[test]
     fn net_fe_state_setup_buddy_action_popup_unwind_flag_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             60,
             &|c, seed| {
@@ -8150,7 +7852,6 @@ mod t4 {
     #[test]
     fn net_fe_state_setup_buddy_action_popup_unwind_plain_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001ab478__generated,
             net_fe_state_setup_buddy_action_popup_a,
             60,
             &|c, seed| {
@@ -8212,18 +7913,13 @@ mod t5 {
         }
     }
 
-    result_pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s03::f_001c03d0__generated,
-        cfe_state_online_agreement_ctor_2_a
-    );
+    result_pair!(new_ctor_2, cfe_state_online_agreement_ctor_2_a);
 
     // `this`, the engine and the parent travel whole (wide upper words) to the base constructor,
     // which is the only call; the fields it leaves are overwritten and the call can unwind.
     #[test]
     fn cfe_state_online_agreement_ctor_2_boundary() {
-        fakes::boundary(old_ctor_2, new_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_ctor_2, 24, &|c, seed| {
             machine(c, seed, 0x001c_03d0);
             object(c, OBJ, 0x1c0);
             c.g[A0][0] = wide(seed, OBJ);
@@ -8233,17 +7929,12 @@ mod t5 {
         });
     }
 
-    result_pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s03::f_001c0418__generated,
-        c_fe_state_online_agreement_ctor_a
-    );
+    result_pair!(new_ctor, c_fe_state_online_agreement_ctor_a);
 
     // As the first constructor, the parent is a zero argument.
     #[test]
     fn c_fe_state_online_agreement_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 24, &|c, seed| {
+        fakes::boundary(new_ctor, 24, &|c, seed| {
             machine(c, seed, 0x001c_0418);
             object(c, OBJ, 0x1c0);
             c.g[A0][0] = wide(seed, OBJ);
@@ -8253,17 +7944,12 @@ mod t5 {
         });
     }
 
-    result_pair!(
-        old_ctor_3,
-        new_ctor_3,
-        ssx3_ee::s03::f_001c0460__generated,
-        cfe_online_agreement_ctor_3_a
-    );
+    result_pair!(new_ctor_3, cfe_online_agreement_ctor_3_a);
 
     // No engine and no parent; the kind word stays what the filler left (it is not written).
     #[test]
     fn cfe_online_agreement_ctor_3_boundary() {
-        fakes::boundary(old_ctor_3, new_ctor_3, 24, &|c, seed| {
+        fakes::boundary(new_ctor_3, 24, &|c, seed| {
             machine(c, seed, 0x001c_0460);
             object(c, OBJ, 0x1c0);
             c.g[A0][0] = wide(seed, OBJ);
@@ -8280,43 +7966,37 @@ mod t5 {
     // reads only `this` (mask override), and every call unwinds in turn.
     #[test]
     fn fe_state_online_agreement_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001c04a8__generated,
-            fe_state_online_agreement_init_a,
-            48,
-            &|c, seed| {
-                machine(c, seed, 0x001c_04a8);
-                object(c, OBJ, 0x1c0);
-                object(c, TEXT, 0x60);
-                c.bus.write32(
-                    OBJ + AGREEMENT_ENGINE,
-                    [ENGINE, 0x8040_1230, 0, ENGINE + 4][seed as usize % 4],
-                );
-                c.g[A0][0] = wide(seed, OBJ);
-                let screen =
-                    [0, u64::from(SCREEN_A), 1u64 << 32, wide(1, SCREEN_A)][seed as usize % 4];
-                answer(c, UI_ENGINE_CREATE_SCREEN, 0, screen);
-                let menu = [0, u64::from(TEXT), wide(2, TEXT)][(seed / 4) as usize % 3];
-                answer(c, UI_SCREEN_FIND_OBJECT, 0, menu);
-                c.bus.write32(
-                    TEXT + AGREEMENT_TEXT_FLAGS,
-                    [0, 8, 0x8000_0001, 0x1234_5670][(seed / 12) as usize % 4],
-                );
-                effect(c, STR_HASH, 0, OBJ + AGREEMENT_ENGINE, 0x00c0_ffee);
-                effect(
-                    c,
-                    C_FE_STATE_ONLINE_AGREEMENT_LOAD_TERMS_TEXT,
-                    0,
-                    OBJ + AGREEMENT_SCREEN,
-                    SCREEN_B,
-                );
-                if seed / 2 % 2 == 0 {
-                    effect(c, STR_HASH, 1, OBJ + AGREEMENT_SCREEN, SCREEN_C);
-                }
-                read_mask(c, C_FE_STATE_ONLINE_AGREEMENT_LOAD_TERMS_TEXT, 0x01);
-                unwind_some(c, seed, 6);
-            },
-        );
+        fakes::boundary(fe_state_online_agreement_init_a, 48, &|c, seed| {
+            machine(c, seed, 0x001c_04a8);
+            object(c, OBJ, 0x1c0);
+            object(c, TEXT, 0x60);
+            c.bus.write32(
+                OBJ + AGREEMENT_ENGINE,
+                [ENGINE, 0x8040_1230, 0, ENGINE + 4][seed as usize % 4],
+            );
+            c.g[A0][0] = wide(seed, OBJ);
+            let screen = [0, u64::from(SCREEN_A), 1u64 << 32, wide(1, SCREEN_A)][seed as usize % 4];
+            answer(c, UI_ENGINE_CREATE_SCREEN, 0, screen);
+            let menu = [0, u64::from(TEXT), wide(2, TEXT)][(seed / 4) as usize % 3];
+            answer(c, UI_SCREEN_FIND_OBJECT, 0, menu);
+            c.bus.write32(
+                TEXT + AGREEMENT_TEXT_FLAGS,
+                [0, 8, 0x8000_0001, 0x1234_5670][(seed / 12) as usize % 4],
+            );
+            effect(c, STR_HASH, 0, OBJ + AGREEMENT_ENGINE, 0x00c0_ffee);
+            effect(
+                c,
+                C_FE_STATE_ONLINE_AGREEMENT_LOAD_TERMS_TEXT,
+                0,
+                OBJ + AGREEMENT_SCREEN,
+                SCREEN_B,
+            );
+            if seed / 2 % 2 == 0 {
+                effect(c, STR_HASH, 1, OBJ + AGREEMENT_SCREEN, SCREEN_C);
+            }
+            read_mask(c, C_FE_STATE_ONLINE_AGREEMENT_LOAD_TERMS_TEXT, 0x01);
+            unwind_some(c, seed, 6);
+        });
     }
 
     // The two private strings the old body formats and hashes natively now: the old side runs the
@@ -8345,28 +8025,28 @@ mod t5 {
     /// The libc leaves the real `sprintf` chain calls (the unit's fakes would log them).
     fn terms_strlen(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_STRLEN, ssx3_ee::s15::f_00416810__generated);
+            return fakes::fall_back(c, &PREV_TERMS_STRLEN);
         }
         ssx3_ee::s15::f_00416810__generated(c)
     }
 
     fn terms_copy(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_COPY, ssx3_ee::s15::f_004166f4__generated);
+            return fakes::fall_back(c, &PREV_TERMS_COPY);
         }
         ssx3_ee::s15::f_004166f4__generated(c)
     }
 
     fn terms_hash(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_HASH, ssx3_ee::s10::f_00317670__generated);
+            return fakes::fall_back(c, &PREV_TERMS_HASH);
         }
         fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
     }
 
     fn terms_sprintf(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
-            return fakes::fall_back(c, &PREV_TERMS_SPRINTF, ssx3_ee::s15::f_00417828__generated);
+            return fakes::fall_back(c, &PREV_TERMS_SPRINTF);
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
@@ -8427,7 +8107,6 @@ mod t5 {
     #[test]
     fn c_fe_state_online_agreement_load_terms_text_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s03::f_001c0540__generated,
             c_fe_state_online_agreement_load_terms_text_a,
             49,
             &|c, seed| {
@@ -8461,23 +8140,18 @@ mod t5 {
     // replaced first; the deletion flags reach the base destructor whole; every call unwinds in turn.
     #[test]
     fn cfe_state_online_agreement_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001c0a28__generated,
-            cfe_state_online_agreement_dtor_a,
-            40,
-            &|c, seed| {
-                machine(c, seed, 0x001c_0a28);
-                object(c, OBJ, 0x1c0);
-                c.bus.write32(OBJ + AGREEMENT_VTABLE, 0xfeed_beef);
-                c.bus.write32(
-                    OBJ + AGREEMENT_TEXT_LIST,
-                    [0, LIST_OLD, 0x8000_1000, 0xffff_fff0][seed as usize % 4],
-                );
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, [0, 1, 3, u32::MAX][(seed / 4) as usize % 4]);
-                unwind_some(c, seed, 2);
-            },
-        );
+        fakes::boundary(cfe_state_online_agreement_dtor_a, 40, &|c, seed| {
+            machine(c, seed, 0x001c_0a28);
+            object(c, OBJ, 0x1c0);
+            c.bus.write32(OBJ + AGREEMENT_VTABLE, 0xfeed_beef);
+            c.bus.write32(
+                OBJ + AGREEMENT_TEXT_LIST,
+                [0, LIST_OLD, 0x8000_1000, 0xffff_fff0][seed as usize % 4],
+            );
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, [0, 1, 3, u32::MAX][(seed / 4) as usize % 4]);
+            unwind_some(c, seed, 2);
+        });
     }
 
     // Update: nothing to show (next equal to, above, or negative -- huge as an unsigned compare --
@@ -8487,80 +8161,73 @@ mod t5 {
     // are read again afterwards). The base update runs in every case; every call unwinds in turn.
     #[test]
     fn c_fe_state_online_agreement_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001c0a80__generated,
-            c_fe_state_online_agreement_update_a,
-            96,
-            &|c, seed| {
-                machine(c, seed, 0x001c_0a80);
-                object(c, OBJ, 0x1c0);
-                object(c, TEXT, 0x60);
-                for (index, id) in [
-                    0x8000_0011u32,
-                    0x22,
-                    0xffff_fff0,
-                    0x1234_5678,
-                    0x7fff_ffff,
-                    0x9,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    c.bus.write32(LIST_IDS + 4 * index as u32, id);
-                    c.bus.write32(LIST_IDS_2 + 4 * index as u32, id ^ 0x100);
-                }
-                c.g[A0][0] = wide(seed, OBJ);
-                c.bus.write32(OBJ + AGREEMENT_SCREEN, SCREEN_A);
-                let case = seed % 6;
-                let variant = seed / 6 % 4;
-                let (next, count) = match case {
-                    0 => (4, 4),
-                    1 => (9, 4),
-                    2 => (0xffff_fff0, 5),
-                    _ => (2, 5),
-                };
-                c.bus.write32(OBJ + AGREEMENT_TEXT_NEXT, next);
-                c.bus.write32(OBJ + AGREEMENT_TEXT_COUNT, count);
-                c.bus.write32(
+        fakes::boundary(c_fe_state_online_agreement_update_a, 96, &|c, seed| {
+            machine(c, seed, 0x001c_0a80);
+            object(c, OBJ, 0x1c0);
+            object(c, TEXT, 0x60);
+            for (index, id) in [
+                0x8000_0011u32,
+                0x22,
+                0xffff_fff0,
+                0x1234_5678,
+                0x7fff_ffff,
+                0x9,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                c.bus.write32(LIST_IDS + 4 * index as u32, id);
+                c.bus.write32(LIST_IDS_2 + 4 * index as u32, id ^ 0x100);
+            }
+            c.g[A0][0] = wide(seed, OBJ);
+            c.bus.write32(OBJ + AGREEMENT_SCREEN, SCREEN_A);
+            let case = seed % 6;
+            let variant = seed / 6 % 4;
+            let (next, count) = match case {
+                0 => (4, 4),
+                1 => (9, 4),
+                2 => (0xffff_fff0, 5),
+                _ => (2, 5),
+            };
+            c.bus.write32(OBJ + AGREEMENT_TEXT_NEXT, next);
+            c.bus.write32(OBJ + AGREEMENT_TEXT_COUNT, count);
+            c.bus.write32(
+                OBJ + AGREEMENT_TEXT_LIST,
+                if case == 3 { 0 } else { LIST_IDS },
+            );
+            if variant == 3 && case >= 4 {
+                // The table starts at the word before the table pointer: entry 3 is the index.
+                c.bus
+                    .write32(OBJ + AGREEMENT_TEXT_LIST, OBJ + AGREEMENT_TEXT_LIST - 4);
+                c.bus.write32(OBJ + AGREEMENT_TEXT_NEXT, 3);
+                c.bus.write32(OBJ + AGREEMENT_TEXT_COUNT, 10);
+            }
+            let text = if case == 4 {
+                0
+            } else if variant == 2 {
+                wide(1, TEXT)
+            } else {
+                u64::from(TEXT)
+            };
+            answer(c, UI_SCREEN_FIND_OBJECT, 0, text);
+            if variant == 1 {
+                effect(c, UI_SCREEN_FIND_OBJECT, 0, OBJ + AGREEMENT_TEXT_NEXT, 1);
+            }
+            if variant == 2 {
+                effect(
+                    c,
+                    UI_SCREEN_FIND_OBJECT,
+                    0,
                     OBJ + AGREEMENT_TEXT_LIST,
-                    if case == 3 { 0 } else { LIST_IDS },
+                    LIST_IDS_2,
                 );
-                if variant == 3 && case >= 4 {
-                    // The table starts at the word before the table pointer: entry 3 is the index.
-                    c.bus
-                        .write32(OBJ + AGREEMENT_TEXT_LIST, OBJ + AGREEMENT_TEXT_LIST - 4);
-                    c.bus.write32(OBJ + AGREEMENT_TEXT_NEXT, 3);
-                    c.bus.write32(OBJ + AGREEMENT_TEXT_COUNT, 10);
-                }
-                let text = if case == 4 {
-                    0
-                } else if variant == 2 {
-                    wide(1, TEXT)
-                } else {
-                    u64::from(TEXT)
-                };
-                answer(c, UI_SCREEN_FIND_OBJECT, 0, text);
-                if variant == 1 {
-                    effect(c, UI_SCREEN_FIND_OBJECT, 0, OBJ + AGREEMENT_TEXT_NEXT, 1);
-                }
-                if variant == 2 {
-                    effect(
-                        c,
-                        UI_SCREEN_FIND_OBJECT,
-                        0,
-                        OBJ + AGREEMENT_TEXT_LIST,
-                        LIST_IDS_2,
-                    );
-                }
-                unwind_some(c, seed, 4);
-            },
-        );
+            }
+            unwind_some(c, seed, 4);
+        });
     }
 
     result_pair!(
-        old_on_widget_notify,
         new_on_widget_notify,
-        ssx3_ee::s03::f_001c0b08__generated,
         fe_state_online_agreement_on_widget_notify_a
     );
 
@@ -8568,7 +8235,6 @@ mod t5 {
     #[test]
     fn fe_state_online_agreement_on_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_on_widget_notify,
             new_on_widget_notify,
             24,
             &|c, seed| {
@@ -8591,12 +8257,7 @@ mod t5 {
         );
     }
 
-    result_pair!(
-        old_transition_in,
-        new_transition_in,
-        ssx3_ee::s03::f_001c0b20__generated,
-        cfe_online_agreement_transition_in_a
-    );
+    result_pair!(new_transition_in, cfe_online_agreement_transition_in_a);
 
     // The state's setup slot (delta zero, positive, negative) runs first; the slider lookup answers
     // a pointer, null (the stores land in low memory and no visibility call is made) or a wide
@@ -8605,7 +8266,7 @@ mod t5 {
     // Every call unwinds in turn.
     #[test]
     fn cfe_online_agreement_transition_in_boundary() {
-        fakes::boundary(old_transition_in, new_transition_in, 98, &|c, seed| {
+        fakes::boundary(new_transition_in, 98, &|c, seed| {
             machine(c, seed, 0x001c_0b20);
             object(c, OBJ, 0x1c0);
             object(c, SLIDER, 0x60);
@@ -8664,7 +8325,6 @@ mod t5 {
     #[test]
     fn c_fe_state_online_agreement_on_widget_created_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001c0ce0__generated,
             c_fe_state_online_agreement_on_widget_created_a,
             36,
             &|c, seed| {
@@ -8703,7 +8363,6 @@ mod t5 {
     #[test]
     fn c_fe_state_online_agreement_on_widget_action_boundary() {
         fakes::boundary(
-            ssx3_ee::s03::f_001c0d28__generated,
             c_fe_state_online_agreement_on_widget_action_a,
             136,
             &|c, seed| {
@@ -8755,18 +8414,13 @@ mod t5 {
         );
     }
 
-    result_pair!(
-        old_v31,
-        new_v31,
-        ssx3_ee::s03::f_001c0e88__generated,
-        cfe_online_agreement_v31_a
-    );
+    result_pair!(new_v31, cfe_online_agreement_v31_a);
 
     // The whole call is forwarded (all four argument registers wide) and the answer comes back
     // unchanged (a pointer, a negative word, a wide value, zero); the call can unwind.
     #[test]
     fn cfe_online_agreement_v31_boundary() {
-        fakes::boundary(old_v31, new_v31, 24, &|c, seed| {
+        fakes::boundary(new_v31, 24, &|c, seed| {
             machine(c, seed, 0x001c_0e88);
             c.g[A0][0] = wide(seed, OBJ);
             c.g[A1][0] = wide(seed + 1, 0xdc);
@@ -8787,21 +8441,16 @@ mod t5 {
     // call that unwinds at each of the eight calls. One fixed sequence of calls and arguments.
     #[test]
     fn fe_state_online_agreement_v25_boundary() {
-        fakes::boundary(
-            ssx3_ee::s03::f_001c0ea8__generated,
-            fe_state_online_agreement_v25_a,
-            32,
-            &|c, seed| {
-                machine(c, seed, 0x001c_0ea8);
-                object(c, OBJ, 0x1c0);
-                object(c, POPUP, 0x60);
-                c.g[A0][0] = wide(seed, OBJ);
-                c.g[A1][0] = wide(seed + 1, POPUP);
-                answer(c, STR_HASH, 0, 0x1234_5678_9abc_def0);
-                answer(c, STR_HASH, 1, 0xffff_ffff_8000_0001);
-                unwind_some(c, seed, 8);
-            },
-        );
+        fakes::boundary(fe_state_online_agreement_v25_a, 32, &|c, seed| {
+            machine(c, seed, 0x001c_0ea8);
+            object(c, OBJ, 0x1c0);
+            object(c, POPUP, 0x60);
+            c.g[A0][0] = wide(seed, OBJ);
+            c.g[A1][0] = wide(seed + 1, POPUP);
+            answer(c, STR_HASH, 0, 0x1234_5678_9abc_def0);
+            answer(c, STR_HASH, 1, 0xffff_ffff_8000_0001);
+            unwind_some(c, seed, 8);
+        });
     }
 }
 
@@ -8836,11 +8485,7 @@ mod t6 {
         if c.bus.read32(REAL_GATE) == MAGIC {
             ssx3_ee::s13::f_003b5b68__generated(c)
         } else {
-            fakes::fall_back(
-                c,
-                fakes::prev_cell(real_get_free),
-                ssx3_ee::s13::f_003b5b68__generated,
-            )
+            fakes::fall_back(c, fakes::prev_cell(real_get_free))
         }
     }
 
@@ -8919,13 +8564,6 @@ mod t6 {
     // gated calls. Not reached: a free list that wraps past the 16-bit limits.
     #[test]
     fn ps2_sound_manager_init_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s08::f_002a8cb0__generated,
-            ps2_sound_manager_init_a,
-            160,
-            &init_fixture,
-            init_map,
-            &[],
-        );
+        fakes::boundary_mapped(ps2_sound_manager_init_a, 160, &init_fixture, init_map, &[]);
     }
 }

@@ -614,7 +614,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -696,7 +695,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                     $c.pc = $c.g[RA][0] as u32;
@@ -828,12 +827,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -843,10 +837,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -916,23 +907,13 @@ mod tests {
         c.g[A0][0] = high_bits(&mut r, seed) | list as u64;
     }
 
-    pair_void!(
-        old_ui_list_box_clear,
-        new_ui_list_box_clear,
-        ssx3_ee::s13::f_0039a670__generated,
-        a_ui_list_box_clear
-    );
+    pair_void!(new_ui_list_box_clear, a_ui_list_box_clear);
 
     #[test]
     fn ui_list_box_clear_boundary() {
-        fakes::boundary(
-            old_ui_list_box_clear,
-            new_ui_list_box_clear,
-            64,
-            &|c, seed| {
-                setup_clear(c, seed);
-            },
-        );
+        fakes::boundary(new_ui_list_box_clear, 64, &|c, seed| {
+            setup_clear(c, seed);
+        });
     }
 
     // --- UIListBox_GetSelectedData / GetSelectedValue. ----------------------------------------
@@ -966,16 +947,13 @@ mod tests {
     }
 
     pair!(
-        old_uilistbox_get_selected_data,
         new_uilistbox_get_selected_data,
-        ssx3_ee::s13::f_0039a708__generated,
         a_uilistbox_get_selected_data
     );
 
     #[test]
     fn uilistbox_get_selected_data_boundary() {
         fakes::boundary_mapped(
-            old_uilistbox_get_selected_data,
             new_uilistbox_get_selected_data,
             48,
             &|c, seed| {
@@ -987,16 +965,13 @@ mod tests {
     }
 
     pair!(
-        old_uilistbox_get_selected_value,
         new_uilistbox_get_selected_value,
-        ssx3_ee::s13::f_0039a738__generated,
         a_uilistbox_get_selected_value
     );
 
     #[test]
     fn uilistbox_get_selected_value_boundary() {
         fakes::boundary_mapped(
-            old_uilistbox_get_selected_value,
             new_uilistbox_get_selected_value,
             48,
             &|c, seed| {
@@ -1058,16 +1033,13 @@ mod tests {
     }
 
     pair!(
-        old_ui_list_box_find_item_by_value,
         new_ui_list_box_find_item_by_value,
-        ssx3_ee::s13::f_0039a768__generated,
         a_ui_list_box_find_item_by_value
     );
 
     #[test]
     fn ui_list_box_find_item_by_value_boundary() {
         fakes::boundary_mapped(
-            old_ui_list_box_find_item_by_value,
             new_ui_list_box_find_item_by_value,
             48,
             &|c, seed| {
@@ -1105,17 +1077,11 @@ mod tests {
         c.g[A1][0] = index;
     }
 
-    pair_void!(
-        old_uilistbox_set_selection,
-        new_uilistbox_set_selection,
-        ssx3_ee::s13::f_0039a7a8__generated,
-        a_uilistbox_set_selection
-    );
+    pair_void!(new_uilistbox_set_selection, a_uilistbox_set_selection);
 
     #[test]
     fn uilistbox_set_selection_boundary() {
         fakes::boundary_mapped(
-            old_uilistbox_set_selection,
             new_uilistbox_set_selection,
             48,
             &|c, seed| {
@@ -1190,23 +1156,13 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_ui_list_box_set_item_text,
-        new_ui_list_box_set_item_text,
-        ssx3_ee::s13::f_0039a7f0__generated,
-        a_ui_list_box_set_item_text
-    );
+    pair_void!(new_ui_list_box_set_item_text, a_ui_list_box_set_item_text);
 
     #[test]
     fn ui_list_box_set_item_text_boundary() {
-        fakes::boundary(
-            old_ui_list_box_set_item_text,
-            new_ui_list_box_set_item_text,
-            80,
-            &|c, seed| {
-                setup_set_item_text(c, seed);
-            },
-        );
+        fakes::boundary(new_ui_list_box_set_item_text, 80, &|c, seed| {
+            setup_set_item_text(c, seed);
+        });
     }
 
     // --- UIListBox_SetMode. -------------------------------------------------------------------
@@ -1236,23 +1192,13 @@ mod tests {
         c.g[A1][0] = high_bits(&mut r, seed / 2) | (seed % 7) as u64;
     }
 
-    pair_void!(
-        old_uilistbox_set_mode,
-        new_uilistbox_set_mode,
-        ssx3_ee::s13::f_0039a8d8__generated,
-        a_uilistbox_set_mode
-    );
+    pair_void!(new_uilistbox_set_mode, a_uilistbox_set_mode);
 
     #[test]
     fn uilistbox_set_mode_boundary() {
-        fakes::boundary(
-            old_uilistbox_set_mode,
-            new_uilistbox_set_mode,
-            64,
-            &|c, seed| {
-                setup_set_mode(c, seed);
-            },
-        );
+        fakes::boundary(new_uilistbox_set_mode, 64, &|c, seed| {
+            setup_set_mode(c, seed);
+        });
     }
 
     // --- UIMenu_Load. -------------------------------------------------------------------------
@@ -1298,16 +1244,11 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_uimenu_load,
-        new_uimenu_load,
-        ssx3_ee::s13::f_0039aac0__generated,
-        a_uimenu_load
-    );
+    pair_void!(new_uimenu_load, a_uimenu_load);
 
     #[test]
     fn uimenu_load_boundary() {
-        fakes::boundary(old_uimenu_load, new_uimenu_load, 48, &|c, seed| {
+        fakes::boundary(new_uimenu_load, 48, &|c, seed| {
             setup_load(c, seed);
         });
     }
@@ -1334,17 +1275,11 @@ mod tests {
         c.g[A1][0] = enabled;
     }
 
-    pair_void!(
-        old_uimenu_set_nav_buttons,
-        new_uimenu_set_nav_buttons,
-        ssx3_ee::s13::f_0039ab00__generated,
-        a_uimenu_set_nav_buttons
-    );
+    pair_void!(new_uimenu_set_nav_buttons, a_uimenu_set_nav_buttons);
 
     #[test]
     fn uimenu_set_nav_buttons_boundary() {
         fakes::boundary_mapped(
-            old_uimenu_set_nav_buttons,
             new_uimenu_set_nav_buttons,
             48,
             &|c, seed| {
@@ -1498,23 +1433,13 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_ui_menu_set_focus,
-        new_ui_menu_set_focus,
-        ssx3_ee::s13::f_0039a928__generated,
-        a_ui_menu_set_focus
-    );
+    pair_void!(new_ui_menu_set_focus, a_ui_menu_set_focus);
 
     #[test]
     fn ui_menu_set_focus_boundary() {
-        fakes::boundary(
-            old_ui_menu_set_focus,
-            new_ui_menu_set_focus,
-            96,
-            &|c, seed| {
-                setup_set_focus(c, seed);
-            },
-        );
+        fakes::boundary(new_ui_menu_set_focus, 96, &|c, seed| {
+            setup_set_focus(c, seed);
+        });
     }
 
     // --- UIListBox_AddItemAscii / AddItemWide. ------------------------------------------------
@@ -1560,41 +1485,21 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair!(
-        old_ui_list_box_add_item_ascii,
-        new_ui_list_box_add_item_ascii,
-        ssx3_ee::s13::f_0039a3f8__generated,
-        a_ui_list_box_add_item_ascii
-    );
+    pair!(new_ui_list_box_add_item_ascii, a_ui_list_box_add_item_ascii);
 
     #[test]
     fn ui_list_box_add_item_ascii_boundary() {
-        fakes::boundary(
-            old_ui_list_box_add_item_ascii,
-            new_ui_list_box_add_item_ascii,
-            64,
-            &|c, seed| {
-                setup_add_item(c, seed, 0x0039_a3f8);
-            },
-        );
+        fakes::boundary(new_ui_list_box_add_item_ascii, 64, &|c, seed| {
+            setup_add_item(c, seed, 0x0039_a3f8);
+        });
     }
 
-    pair!(
-        old_ui_list_box_add_item_wide,
-        new_ui_list_box_add_item_wide,
-        ssx3_ee::s13::f_0039a4b0__generated,
-        a_ui_list_box_add_item_wide
-    );
+    pair!(new_ui_list_box_add_item_wide, a_ui_list_box_add_item_wide);
 
     #[test]
     fn ui_list_box_add_item_wide_boundary() {
-        fakes::boundary(
-            old_ui_list_box_add_item_wide,
-            new_ui_list_box_add_item_wide,
-            64,
-            &|c, seed| {
-                setup_add_item(c, seed, 0x0039_a4b0);
-            },
-        );
+        fakes::boundary(new_ui_list_box_add_item_wide, 64, &|c, seed| {
+            setup_add_item(c, seed, 0x0039_a4b0);
+        });
     }
 }

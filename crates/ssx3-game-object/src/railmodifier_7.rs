@@ -459,7 +459,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -536,11 +535,7 @@ mod tests {
 
     fn fake_reset_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_frame),
-                ssx3_ee::s12::f_00362cc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_frame));
         }
         let vals = [c.g[A0][0]];
         journal(c, J_DEFER, &vals);
@@ -554,11 +549,7 @@ mod tests {
 
     fn fake_link_free_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_link_free_block),
-                ssx3_ee::s12::f_003660a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_link_free_block));
         }
         let vals = [c.g[A0][0]];
         journal(c, J_HEAP, &vals);
@@ -572,11 +563,7 @@ mod tests {
 
     fn fake_operator_new_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new_named),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new_named));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];
         journal(c, J_ALLOC, &vals);
@@ -590,11 +577,7 @@ mod tests {
 
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         let vals = [c.g[A0][0]];
         journal(c, J_FREE, &vals);
@@ -604,11 +587,7 @@ mod tests {
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_copy));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0]];
         journal(c, J_COPY, &vals);
@@ -618,11 +597,7 @@ mod tests {
 
     fn fake_tex_man_swizzle_t8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tex_man_swizzle_t8),
-                ssx3_ee::s12::f_00390198__generated,
-            );
+            return fall_back(c, prev_cell(fake_tex_man_swizzle_t8));
         }
         let vals = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0], c.g[T0][0]];
         journal(c, J_SWIZZLE, &vals);
@@ -678,11 +653,6 @@ mod tests {
     // starting at 0..7 or 0xffffffff (wrapping slot arithmetic), baseStates pointers and final
     // base count. Some seeds unwind at ResetFrame; no post-call writes then.
 
-    fn old_defer_man_init(c: &mut Cpu) {
-        ssx3_ee::s12::f_003629b8__generated(c);
-        record_v0(c);
-    }
-
     fn new_defer_man_init(c: &mut Cpu) {
         a_defer_man_init(c);
         record_v0(c);
@@ -690,7 +660,7 @@ mod tests {
 
     #[test]
     fn defer_man_init_boundary() {
-        fakes::boundary(old_defer_man_init, new_defer_man_init, 64, &|c, seed| {
+        fakes::boundary(new_defer_man_init, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_29b8);
             fill(c, &mut r, DEFER.wrapping_add(0x5_1460), 0x1a0 / 4);
             fill(c, &mut r, DEFER.wrapping_add(0x5_7480), 0x20 / 4);
@@ -724,11 +694,6 @@ mod tests {
     // heads, one LinkFreeBlock call with the whole noncanonical heap lane (journaled), then the
     // pool and spare heads. Some seeds unwind at LinkFreeBlock; post-call stores are skipped.
 
-    fn old_vram_heap_init(c: &mut Cpu) {
-        ssx3_ee::s12::f_00365e40__generated(c);
-        record_v0(c);
-    }
-
     fn new_vram_heap_init(c: &mut Cpu) {
         a_vram_heap_init(c);
         record_v0(c);
@@ -736,7 +701,7 @@ mod tests {
 
     #[test]
     fn vram_heap_init_boundary() {
-        fakes::boundary(old_vram_heap_init, new_vram_heap_init, 64, &|c, seed| {
+        fakes::boundary(new_vram_heap_init, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_5e40);
             fill(c, &mut r, HEAP, 0x2400 / 4);
             fill(c, &mut r, LINKS, 0x2000 / 4);
@@ -757,11 +722,6 @@ mod tests {
     // counter-pair writes at +0x80..+0x98; fixtures randomise the rest of the table and the
     // incoming pointer's upper bits, and compare the final `-1` in `v0`.
 
-    fn old_intc_table_clear_slots(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361f60__generated(c);
-        record_v0(c);
-    }
-
     fn new_intc_table_clear_slots(c: &mut Cpu) {
         a_intc_table_clear_slots(c);
         record_v0(c);
@@ -770,7 +730,6 @@ mod tests {
     #[test]
     fn intc_table_clear_slots_boundary() {
         fakes::boundary_mapped(
-            old_intc_table_clear_slots,
             new_intc_table_clear_slots,
             32,
             &|c, seed| {
@@ -791,11 +750,6 @@ mod tests {
     // low word at +0x1f58; incoming v0 is preserved and compared, and the upper address/flag
     // words are randomised.
 
-    fn old_tex_man_set_alloc_flags(c: &mut Cpu) {
-        ssx3_ee::s12::f_00366fe0__generated(c);
-        record_v0(c);
-    }
-
     fn new_tex_man_set_alloc_flags(c: &mut Cpu) {
         a_tex_man_set_alloc_flags(c);
         record_v0(c);
@@ -804,7 +758,6 @@ mod tests {
     #[test]
     fn tex_man_set_alloc_flags_boundary() {
         fakes::boundary_mapped(
-            old_tex_man_set_alloc_flags,
             new_tex_man_set_alloc_flags,
             32,
             &|c, seed| {
@@ -829,11 +782,6 @@ mod tests {
     // pointers; mipCount mutated by the swizzle fake on selected seeds (reloaded each round).
     // The 60 Hz fixtures never make a loop event due.
 
-    fn old_tex_man_copy_to_temp_tex(c: &mut Cpu) {
-        ssx3_ee::s12::f_00366e90__generated(c);
-        record_v0(c);
-    }
-
     fn new_tex_man_copy_to_temp_tex(c: &mut Cpu) {
         a_tex_man_copy_to_temp_tex(c);
         record_v0(c);
@@ -841,92 +789,87 @@ mod tests {
 
     #[test]
     fn tex_man_copy_to_temp_tex_boundary() {
-        fakes::boundary(
-            old_tex_man_copy_to_temp_tex,
-            new_tex_man_copy_to_temp_tex,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0036_6e90);
-                fill(c, &mut r, TEXMAN_SELF.wrapping_add(0x1f40), 0x40 / 4);
-                let mem_type = match seed % 5 {
-                    0 => 0x8000_0000,
-                    1 => 0xffff_ffff,
-                    2 => 0,
-                    _ => r.next_u32(),
-                };
-                put32(c, TEXMAN_SELF.wrapping_add(TEX_MAN_MEM_TYPE), mem_type);
+        fakes::boundary(new_tex_man_copy_to_temp_tex, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0036_6e90);
+            fill(c, &mut r, TEXMAN_SELF.wrapping_add(0x1f40), 0x40 / 4);
+            let mem_type = match seed % 5 {
+                0 => 0x8000_0000,
+                1 => 0xffff_ffff,
+                2 => 0,
+                _ => r.next_u32(),
+            };
+            put32(c, TEXMAN_SELF.wrapping_add(TEX_MAN_MEM_TYPE), mem_type);
 
-                fill(c, &mut r, TEX, 0x40 / 4);
-                fill(c, &mut r, TEXDATA, 0x100 / 4);
-                let size = match seed % 5 {
-                    0 => 0,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 0x100,
-                    _ => r.next_u32(),
-                };
-                put32(c, TEX.wrapping_add(TEX_SIZE), size);
-                let src = match seed % 6 {
-                    0 => TEXDATA,
-                    1 => 0x8000_0000 | TEXDATA,
-                    2 => 0xffff_ffff,
-                    3 => 0,
-                    4 => 0x7fff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, TEX.wrapping_add(TEX_DATA), src);
+            fill(c, &mut r, TEX, 0x40 / 4);
+            fill(c, &mut r, TEXDATA, 0x100 / 4);
+            let size = match seed % 5 {
+                0 => 0,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                3 => 0x100,
+                _ => r.next_u32(),
+            };
+            put32(c, TEX.wrapping_add(TEX_SIZE), size);
+            let src = match seed % 6 {
+                0 => TEXDATA,
+                1 => 0x8000_0000 | TEXDATA,
+                2 => 0xffff_ffff,
+                3 => 0,
+                4 => 0x7fff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, TEX.wrapping_add(TEX_DATA), src);
 
-                let case = seed % 12;
-                let (bpp, tw, th, mips): (u32, u64, u64, i32) = match case {
-                    0 => (32, 4, 4, 3),
-                    1 => (1, 0, 0, 0),
-                    2 => (0xffff_fff8, 1, 1, 1),
-                    3 => (0x1000, 0, 0, 2),
-                    4 => (32, 3, 2, 0),
-                    5 => (8, 4, 2, 1),
-                    6 => (0x4000, 0, 0, 0),
-                    7 => (4, 2, 2, -1),
-                    8 => (16, 3, 1, i32::MIN),
-                    9 => (0, 2, 3, 2),
-                    10 => (0xffff_ffff, 1, 0, 1),
-                    _ => (
-                        r.next_u32() & 0x1f,
-                        (r.next_u32() % 5) as u64,
-                        (r.next_u32() % 5) as u64,
-                        (r.next_u32() % 4) as i32,
-                    ),
-                };
-                put32(c, TEX.wrapping_add(TEX_BPP), bpp);
-                put32(c, TEX.wrapping_add(TEX_NUM_MIPS), mips as u32);
-                let raw = full64(&mut r);
-                let tex0 = (raw & !((0xfu64 << 30) | (0xfu64 << 26))) | (th << 30) | (tw << 26);
-                c.bus.write64(TEX.wrapping_add(TEX_TEX0), tex0);
+            let case = seed % 12;
+            let (bpp, tw, th, mips): (u32, u64, u64, i32) = match case {
+                0 => (32, 4, 4, 3),
+                1 => (1, 0, 0, 0),
+                2 => (0xffff_fff8, 1, 1, 1),
+                3 => (0x1000, 0, 0, 2),
+                4 => (32, 3, 2, 0),
+                5 => (8, 4, 2, 1),
+                6 => (0x4000, 0, 0, 0),
+                7 => (4, 2, 2, -1),
+                8 => (16, 3, 1, i32::MIN),
+                9 => (0, 2, 3, 2),
+                10 => (0xffff_ffff, 1, 0, 1),
+                _ => (
+                    r.next_u32() & 0x1f,
+                    (r.next_u32() % 5) as u64,
+                    (r.next_u32() % 5) as u64,
+                    (r.next_u32() % 4) as i32,
+                ),
+            };
+            put32(c, TEX.wrapping_add(TEX_BPP), bpp);
+            put32(c, TEX.wrapping_add(TEX_NUM_MIPS), mips as u32);
+            let raw = full64(&mut r);
+            let tex0 = (raw & !((0xfu64 << 30) | (0xfu64 << 26))) | (th << 30) | (tw << 26);
+            c.bus.write64(TEX.wrapping_add(TEX_TEX0), tex0);
 
-                let buf = match seed % 8 {
-                    0 => 0u64,
-                    1 => 0x0000_0001_0000_0000,
-                    2 => high_bits(&mut r, seed) | TEXDATA as u64,
-                    3 => 0xdead_beef_0000_1000,
-                    4 => 0x8000_0000_1234_0000,
-                    5 => u64::MAX,
-                    6 => 1,
-                    _ => full64(&mut r),
-                };
-                c.bus.write64(CFG + CFG_BUFFER, buf);
-                if seed % 29 == 0 {
-                    put32(c, CFG + CFG_UNWIND_ALLOC, 1);
-                }
-                if seed % 23 == 0 && mips >= 1 {
-                    put32(c, CFG + CFG_MUTATE_MIPS, 1);
-                    put32(c, CFG + CFG_TEX, TEX);
-                    put32(c, CFG + CFG_MIP_AFTER, 0);
-                }
+            let buf = match seed % 8 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_0000,
+                2 => high_bits(&mut r, seed) | TEXDATA as u64,
+                3 => 0xdead_beef_0000_1000,
+                4 => 0x8000_0000_1234_0000,
+                5 => u64::MAX,
+                6 => 1,
+                _ => full64(&mut r),
+            };
+            c.bus.write64(CFG + CFG_BUFFER, buf);
+            if seed % 29 == 0 {
+                put32(c, CFG + CFG_UNWIND_ALLOC, 1);
+            }
+            if seed % 23 == 0 && mips >= 1 {
+                put32(c, CFG + CFG_MUTATE_MIPS, 1);
+                put32(c, CFG + CFG_TEX, TEX);
+                put32(c, CFG + CFG_MIP_AFTER, 0);
+            }
 
-                c.g[A0][0] = high_bits(&mut r, seed) | TEXMAN_SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | TEX as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            c.g[A0][0] = high_bits(&mut r, seed) | TEXMAN_SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | TEX as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

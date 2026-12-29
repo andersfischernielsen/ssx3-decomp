@@ -270,7 +270,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -333,7 +332,7 @@ mod tests {
         ($fake:ident, $target:expr, $generated:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -402,11 +401,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -420,17 +415,12 @@ mod tests {
     // slot-2 read at self+0x20 with signed delta extremes and whole stream pointer, vertex
     // update, whole incoming self returned.
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s11::f_003464e0__generated,
-        a_flex_bridge_ctor_2
-    );
+    pair!(new_ctor_2, a_flex_bridge_ctor_2);
 
     #[test]
     fn flex_bridge_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_64e0;
-        fakes::boundary(old_ctor_2, new_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);
@@ -448,18 +438,12 @@ mod tests {
     // Leaf, straight line (no branches, no calls): stores 1 at self+0x14 (a plain 32-bit store;
     // the fixture pointer is aligned) and leaves 1 in v0.
 
-    pair!(
-        old_on_transfer,
-        new_on_transfer,
-        ssx3_ee::s11::f_00346060__generated,
-        a_dynamic_particle_modifier_on_transfer
-    );
+    pair!(new_on_transfer, a_dynamic_particle_modifier_on_transfer);
 
     #[test]
     fn dynamic_particle_modifier_on_transfer_boundary() {
         const ENTRY: u32 = 0x0034_6060;
         fakes::boundary_mapped(
-            old_on_transfer,
             new_on_transfer,
             48,
             &|c, seed| {
@@ -488,17 +472,12 @@ mod tests {
     const INST: u32 = DATA + 0x7_7600;
     const T_QUAD: u32 = fakes::FAKE + 0x160;
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s11::f_00346350__generated,
-        a_flex_bridge_ctor
-    );
+    pair!(new_ctor, a_flex_bridge_ctor);
 
     #[test]
     fn flex_bridge_ctor_boundary() {
         const ENTRY: u32 = 0x0034_6350;
-        fakes::boundary(old_ctor, new_ctor, 96, &|c, seed| {
+        fakes::boundary(new_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, GFX, 0x1100 / 4);

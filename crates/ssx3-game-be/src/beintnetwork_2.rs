@@ -390,7 +390,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -459,11 +458,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_be),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_be));
         }
         if next_call_unwind(c) {
             return;
@@ -474,11 +469,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_interface));
         }
         if next_call_unwind(c) {
             return;
@@ -489,11 +480,7 @@ mod tests {
 
     fn fake_init_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_profile),
-                ssx3_ee::s01::f_00151600__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_profile));
         }
         if next_call_unwind(c) {
             return;
@@ -504,11 +491,7 @@ mod tests {
 
     fn fake_reset_rivalries(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_rivalries),
-                ssx3_ee::s01::f_00156810__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_rivalries));
         }
         if next_call_unwind(c) {
             return;
@@ -519,11 +502,7 @@ mod tests {
 
     fn fake_discard(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_discard),
-                ssx3_ee::s01::f_0015bb08__generated,
-            );
+            return fall_back(c, prev_cell(fake_discard));
         }
         if next_call_unwind(c) {
             return;
@@ -576,61 +555,56 @@ mod tests {
     // the native copy loops; the 60 Hz fixture never makes an event due in the old body).
     #[test]
     fn be_network_int_unpack_player_data_boundary() {
-        fakes::boundary(
-            ssx3_ee::s01::f_0014e5c8__generated,
-            a_be_network_int_unpack_player_data,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
-                let h = fakes::mix(seed as u64 ^ 0x9e37_79b9_7f4a_7c15);
-                let off = (h & 1) as u32 * 4;
-                let host = ((h >> 1) & 1) as u32;
-                let player = ((h >> 2) % 6) as u32;
-                let data = PACKET + off;
-                for i in 0..PACKET_BYTES / 4 {
-                    put32(c, PACKET + 4 * i, r.next_u32());
-                }
-                let char_id = match (h >> 8) % 8 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xff,
-                    5 => 0xfe,
-                    6 => 0x80,
-                    _ => r.next_u32() as u8,
-                };
-                c.bus.write8(data.wrapping_add(IN_CHAR_ID), char_id);
-                put32(c, NETWORK_OPT + NETWORK_HOST, host);
+        fakes::boundary(a_be_network_int_unpack_player_data, 192, &|c, seed| {
+            let mut r = prepare(c, seed);
+            let h = fakes::mix(seed as u64 ^ 0x9e37_79b9_7f4a_7c15);
+            let off = (h & 1) as u32 * 4;
+            let host = ((h >> 1) & 1) as u32;
+            let player = ((h >> 2) % 6) as u32;
+            let data = PACKET + off;
+            for i in 0..PACKET_BYTES / 4 {
+                put32(c, PACKET + 4 * i, r.next_u32());
+            }
+            let char_id = match (h >> 8) % 8 {
+                0 => 0u8,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xff,
+                5 => 0xfe,
+                6 => 0x80,
+                _ => r.next_u32() as u8,
+            };
+            c.bus.write8(data.wrapping_add(IN_CHAR_ID), char_id);
+            put32(c, NETWORK_OPT + NETWORK_HOST, host);
 
-                let delta = match (seed / 4) % 5 {
-                    0 => 0u16,
-                    1 => 4,
-                    2 => (-4i32) as u16,
-                    3 => 0x7ffc,
-                    _ => (r.next_u32() as i16 as i32 & !3) as u16,
-                };
-                let discard_off = IFACE_DISCARD_SLOT * 8;
-                put32(c, IFACE + IFACE_VTABLE, VTABLE);
-                put16(c, VTABLE + discard_off, delta);
-                put32(c, VTABLE + discard_off + 4, BE_INTERFACE_DISCARD);
-                put64(c, CFG_BE, high_bits(&mut r, seed) | (F + 0x4200) as u64);
-                put64(
-                    c,
-                    CFG_IFACE,
-                    high_bits(&mut r, seed.wrapping_add(1)) | IFACE as u64,
-                );
-                let unwind = if seed % 4 == 3 {
-                    (seed / 4) % 12
-                } else {
-                    u32::MAX
-                };
-                put32(c, CFG_UNWIND, unwind);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed.wrapping_add(2)) | player as u64;
-                c.g[A2][0] = data as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            let delta = match (seed / 4) % 5 {
+                0 => 0u16,
+                1 => 4,
+                2 => (-4i32) as u16,
+                3 => 0x7ffc,
+                _ => (r.next_u32() as i16 as i32 & !3) as u16,
+            };
+            let discard_off = IFACE_DISCARD_SLOT * 8;
+            put32(c, IFACE + IFACE_VTABLE, VTABLE);
+            put16(c, VTABLE + discard_off, delta);
+            put32(c, VTABLE + discard_off + 4, BE_INTERFACE_DISCARD);
+            put64(c, CFG_BE, high_bits(&mut r, seed) | (F + 0x4200) as u64);
+            put64(
+                c,
+                CFG_IFACE,
+                high_bits(&mut r, seed.wrapping_add(1)) | IFACE as u64,
+            );
+            let unwind = if seed % 4 == 3 {
+                (seed / 4) % 12
+            } else {
+                u32::MAX
+            };
+            put32(c, CFG_UNWIND, unwind);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed.wrapping_add(2)) | player as u64;
+            c.g[A2][0] = data as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

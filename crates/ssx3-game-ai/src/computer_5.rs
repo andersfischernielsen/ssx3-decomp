@@ -832,15 +832,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1011,7 +1004,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1117,52 +1110,46 @@ mod tests {
     /// out of range), the rivalry level below 2 and from 2 up.
     #[test]
     fn ai_update_rider_relations_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f560__generated,
-            a_ai_update_rider_relations,
-            0x0010_f560,
-            600,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, AI, 0x40);
-                let frame = pick(r, &[0, 6, 12, 1, 5, 18, 0xffff_fffa, 7]);
-                put32(c, AI + AI_FRAME, frame);
-                let count = pick(r, &[2, 3, 4, 5, 6, 6]);
-                put32(c, AI + AI_COUNT, count);
-                let skip = pick(r, &[0, 0, 0, 1, 2, 5]);
-                put32(c, AI + AI_SKIP, skip);
+        run(a_ai_update_rider_relations, 0x0010_f560, 600, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, AI, 0x40);
+            let frame = pick(r, &[0, 6, 12, 1, 5, 18, 0xffff_fffa, 7]);
+            put32(c, AI + AI_FRAME, frame);
+            let count = pick(r, &[2, 3, 4, 5, 6, 6]);
+            put32(c, AI + AI_COUNT, count);
+            let skip = pick(r, &[0, 0, 0, 1, 2, 5]);
+            put32(c, AI + AI_SKIP, skip);
+            for i in 0..8 {
+                let rider = RIDERS + RIDER_SIZE * i;
+                put32(c, AI + AI_RIDERS + 4 * i, rider);
+                fill(c, r, rider, 0x100);
+                for j in 0..8 {
+                    let v = pick(r, &[1, 1, 0, 2]);
+                    put32(c, rider + REL_SIZE * j + REL_VALID, v);
+                }
+                put32(c, rider + R_POS_OBJ, VT);
+            }
+            let delta = pick(r, &[0, 0, 4, 8]);
+            put32(c, VT + 0x28, delta);
+            put32(c, VT + 0x2c, FN_POS);
+            // Modes 1 and 2: `getPosition` answers each rider's own `position` (the read
+            // of the typed field); odd modes adopt the riders as live typed objects with
+            // wrong bytes behind them (after every raw write).
+            let mode = r.next_u32() % 4;
+            if matches!(mode, 1 | 2) {
+                put32(c, A_POS_OWN, 1);
                 for i in 0..8 {
-                    let rider = RIDERS + RIDER_SIZE * i;
-                    put32(c, AI + AI_RIDERS + 4 * i, rider);
-                    fill(c, r, rider, 0x100);
-                    for j in 0..8 {
-                        let v = pick(r, &[1, 1, 0, 2]);
-                        put32(c, rider + REL_SIZE * j + REL_VALID, v);
-                    }
-                    put32(c, rider + R_POS_OBJ, VT);
+                    rq(c, r, RIDERS + RIDER_SIZE * i + R_POS);
                 }
-                let delta = pick(r, &[0, 0, 4, 8]);
-                put32(c, VT + 0x28, delta);
-                put32(c, VT + 0x2c, FN_POS);
-                // Modes 1 and 2: `getPosition` answers each rider's own `position` (the read
-                // of the typed field); odd modes adopt the riders as live typed objects with
-                // wrong bytes behind them (after every raw write).
-                let mode = r.next_u32() % 4;
-                if matches!(mode, 1 | 2) {
-                    put32(c, A_POS_OWN, 1);
-                    for i in 0..8 {
-                        rq(c, r, RIDERS + RIDER_SIZE * i + R_POS);
-                    }
+            }
+            if mode % 2 == 1 {
+                for i in 0..8 {
+                    crate::difftest::adopt_stale::<Rider>(c, RIDERS + RIDER_SIZE * i);
                 }
-                if mode % 2 == 1 {
-                    for i in 0..8 {
-                        crate::difftest::adopt_stale::<Rider>(c, RIDERS + RIDER_SIZE * i);
-                    }
-                }
-                args(c, &[AI]);
-            },
-        );
+            }
+            args(c, &[AI]);
+        });
     }
 
     // --- AI_UpdateRacePositions. -------------------------------------------------------------------
@@ -1174,37 +1161,31 @@ mod tests {
     /// behind) and a single rider.
     #[test]
     fn ai_update_race_positions_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f998__generated,
-            a_ai_update_race_positions,
-            0x0010_f998,
-            600,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, AI, 0x40);
-                let mode = pick(r, &[1, 1, 2, 2, 0, 3, 1, 2]);
-                put32(c, AI + AI_RANK_MODE, mode);
-                let loaded = pick(r, &[1, 1, 1, 0]);
-                put32(c, A_LOADED, loaded);
-                let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 3, 4]);
-                put32(c, AI + AI_COUNT, count);
-                for i in 0..8 {
-                    let rider = RIDERS + RIDER_SIZE * i;
-                    put32(c, AI + AI_RIDERS + 4 * i, rider);
-                    fill(c, r, rider, 0x300);
-                    let finished = pick(r, &[0, 0, 1, 0]);
-                    put32(c, rider + R_FINISHED, finished);
-                    let pos = pick(r, &[i, i, 0, 1, 2, 3, 7, 0xffff_ffff, 100]);
-                    put32(c, rider + R_POSITION, pos);
-                    let score = SCORE + SCORE_SIZE * i;
-                    put32(c, rider + R_SCORE_OBJ, score);
-                    let points = pick(r, &[0, 5, 0xffff_fff0, 100, 7, 7, 3, 1000]);
-                    put32(c, score + SCORE_POINTS, points);
-                }
-                args(c, &[AI]);
-            },
-        );
+        run(a_ai_update_race_positions, 0x0010_f998, 600, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, AI, 0x40);
+            let mode = pick(r, &[1, 1, 2, 2, 0, 3, 1, 2]);
+            put32(c, AI + AI_RANK_MODE, mode);
+            let loaded = pick(r, &[1, 1, 1, 0]);
+            put32(c, A_LOADED, loaded);
+            let count = pick(r, &[0, 1, 2, 3, 4, 5, 6, 3, 4]);
+            put32(c, AI + AI_COUNT, count);
+            for i in 0..8 {
+                let rider = RIDERS + RIDER_SIZE * i;
+                put32(c, AI + AI_RIDERS + 4 * i, rider);
+                fill(c, r, rider, 0x300);
+                let finished = pick(r, &[0, 0, 1, 0]);
+                put32(c, rider + R_FINISHED, finished);
+                let pos = pick(r, &[i, i, 0, 1, 2, 3, 7, 0xffff_ffff, 100]);
+                put32(c, rider + R_POSITION, pos);
+                let score = SCORE + SCORE_SIZE * i;
+                put32(c, rider + R_SCORE_OBJ, score);
+                let points = pick(r, &[0, 5, 0xffff_fff0, 100, 7, 7, 3, 1000]);
+                put32(c, score + SCORE_POINTS, points);
+            }
+            args(c, &[AI]);
+        });
     }
 
     // --- RiderBase_SaveState. ----------------------------------------------------------------------
@@ -1215,51 +1196,42 @@ mod tests {
     /// and the path indices in the scratch frame are checked as well as the call arguments.
     #[test]
     fn rider_base_save_state_boundary() {
-        run(
-            ssx3_ee::s00::f_00111ac0__generated,
-            a_rider_base_save_state,
-            0x0011_1ac0,
-            400,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, BASE, 0x400);
-                fill(c, r, RIDER, 0x700);
-                put32(c, BASE + RB_RIDER, RIDER);
-                for (k, field) in [R_ANIM, R_MODEL, R_AIR_PREDICTOR, R_METRIX]
-                    .into_iter()
-                    .enumerate()
-                {
-                    put32(c, RIDER + field, PARTS + 0x10 * k as u32);
-                }
-                for (k, field) in [R_TARGET0, R_TARGET1].into_iter().enumerate() {
-                    let record = RECORDS + 0x20 * k as u32;
-                    put32(c, RIDER + field, record);
-                    fill(c, r, record, 4);
-                    let target = TARGETS + 0x200 * k as u32;
-                    fill(c, r, target, 0x80);
-                    let t = pick(r, &[target, 0, target]);
-                    put32(c, record, t);
-                }
-                put32(c, RIDER + R_BLOCK0, BLOCKS);
-                put32(c, RIDER + R_BLOCK1, BLOCKS + 0x40);
-                fill(c, r, BLOCKS, 0x20);
-                put32(c, STREAM, STREAM_VT);
-                let delta = pick(r, &[0, 0, 4, 0x10]);
-                put32(c, STREAM_VT + 8, delta);
-                put32(c, STREAM_VT + 0xc, FN_WRITE);
-                // Half of the runs: the `_vb$6cRider` word and the rider it names are live typed
-                // objects with wrong bytes behind them (after every raw write).
-                if r.next_u32() % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
-                        c,
-                        BASE + RB_RIDER,
-                    );
-                    crate::difftest::adopt_stale::<Rider>(c, RIDER);
-                }
-                args(c, &[BASE, STREAM]);
-            },
-        );
+        run(a_rider_base_save_state, 0x0011_1ac0, 400, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, BASE, 0x400);
+            fill(c, r, RIDER, 0x700);
+            put32(c, BASE + RB_RIDER, RIDER);
+            for (k, field) in [R_ANIM, R_MODEL, R_AIR_PREDICTOR, R_METRIX]
+                .into_iter()
+                .enumerate()
+            {
+                put32(c, RIDER + field, PARTS + 0x10 * k as u32);
+            }
+            for (k, field) in [R_TARGET0, R_TARGET1].into_iter().enumerate() {
+                let record = RECORDS + 0x20 * k as u32;
+                put32(c, RIDER + field, record);
+                fill(c, r, record, 4);
+                let target = TARGETS + 0x200 * k as u32;
+                fill(c, r, target, 0x80);
+                let t = pick(r, &[target, 0, target]);
+                put32(c, record, t);
+            }
+            put32(c, RIDER + R_BLOCK0, BLOCKS);
+            put32(c, RIDER + R_BLOCK1, BLOCKS + 0x40);
+            fill(c, r, BLOCKS, 0x20);
+            put32(c, STREAM, STREAM_VT);
+            let delta = pick(r, &[0, 0, 4, 0x10]);
+            put32(c, STREAM_VT + 8, delta);
+            put32(c, STREAM_VT + 0xc, FN_WRITE);
+            // Half of the runs: the `_vb$6cRider` word and the rider it names are live typed
+            // objects with wrong bytes behind them (after every raw write).
+            if r.next_u32() % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, BASE + RB_RIDER);
+                crate::difftest::adopt_stale::<Rider>(c, RIDER);
+            }
+            args(c, &[BASE, STREAM]);
+        });
     }
 
     // --- Rider_SelectRacePath. ---------------------------------------------------------------------
@@ -1270,43 +1242,37 @@ mod tests {
     /// reset) or not; a path closer than the best and one that is not.
     #[test]
     fn rider_select_race_path_boundary() {
-        run(
-            ssx3_ee::s00::f_001127f0__generated,
-            a_rider_select_race_path,
-            0x0011_27f0,
-            800,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, RIDER, 0x400);
-                let moving = pick(r, &[0, 1, 1, 1]);
-                if moving == 0 {
-                    for k in 0..4 {
-                        put32(c, RIDER + R_VEL + 4 * k, 0);
-                    }
-                } else {
-                    rq(c, r, RIDER + R_VEL);
-                }
-                rq(c, r, RIDER + R_POS);
-                let t = rf(r);
-                put32(c, RIDER + R_TRACK_DIST, t);
-                put32(c, RIDER + R_AI_STATE, AISTATE);
-                put32(c, AISTATE + AI_STATE_RESET, 0x1234);
-                let current = pick(r, &[PATHS, PATHS + 0x40, PATHS + 0x80, PATHS + 0xc0, 0]);
-                put32(c, RIDER + R_CURRENT_PATH, current);
+        run(a_rider_select_race_path, 0x0011_27f0, 800, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, RIDER, 0x400);
+            let moving = pick(r, &[0, 1, 1, 1]);
+            if moving == 0 {
                 for k in 0..4 {
-                    let path = PATHS + 0x40 * k;
-                    fill(c, r, path, 0x10);
-                    let d = pick(r, &[0x4000_0000, 0x4500_0000, 0x4460_0000, 0, 0xc500_0000]);
-                    put32(c, path + PATH_DIST, d);
+                    put32(c, RIDER + R_VEL + 4 * k, 0);
                 }
-                let near = pick(r, &[0, 1, 2, 3, 3, 2, 1]);
-                put32(c, A_NEAR, near);
-                let look = pick(r, &[0x4120_0000, 0x42c8_0000, 0, 0xc120_0000, 0x4447_0000]);
-                put32(c, A_LOOK, look);
-                let skip = pick(r, &[0, 1, 1, 0]);
-                args(c, &[RIDER, skip]);
-            },
-        );
+            } else {
+                rq(c, r, RIDER + R_VEL);
+            }
+            rq(c, r, RIDER + R_POS);
+            let t = rf(r);
+            put32(c, RIDER + R_TRACK_DIST, t);
+            put32(c, RIDER + R_AI_STATE, AISTATE);
+            put32(c, AISTATE + AI_STATE_RESET, 0x1234);
+            let current = pick(r, &[PATHS, PATHS + 0x40, PATHS + 0x80, PATHS + 0xc0, 0]);
+            put32(c, RIDER + R_CURRENT_PATH, current);
+            for k in 0..4 {
+                let path = PATHS + 0x40 * k;
+                fill(c, r, path, 0x10);
+                let d = pick(r, &[0x4000_0000, 0x4500_0000, 0x4460_0000, 0, 0xc500_0000]);
+                put32(c, path + PATH_DIST, d);
+            }
+            let near = pick(r, &[0, 1, 2, 3, 3, 2, 1]);
+            put32(c, A_NEAR, near);
+            let look = pick(r, &[0x4120_0000, 0x42c8_0000, 0, 0xc120_0000, 0x4447_0000]);
+            put32(c, A_LOOK, look);
+            let skip = pick(r, &[0, 1, 1, 0]);
+            args(c, &[RIDER, skip]);
+        });
     }
 }

@@ -4604,7 +4604,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -5668,14 +5668,13 @@ mod tests {
 
     type Setup = fn(&mut Cpu, u32, u32);
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, setup: Setup) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+    fn run(entry: u32, typed: GuestFn, seeds: u32, setup: Setup) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     // Functions that call nothing (the oracle demands fake calls from the others).
-    fn run_leaf(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, setup: Setup) {
+    fn run_leaf(entry: u32, typed: GuestFn, seeds: u32, setup: Setup) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -5688,21 +5687,17 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, $setup:path) => {
             #[test]
             fn $name() {
-                run($entry, $old, $adapter, $seeds, $setup);
+                run($entry, $adapter, $seeds, $setup);
             }
         };
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, $setup:path, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds, $setup);
+                run($entry, typed, $seeds, $setup);
             }
         };
     }
@@ -5717,15 +5712,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, $setup:path, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run_leaf($entry, old, typed, $seeds, $setup);
+                run_leaf($entry, typed, $seeds, $setup);
             }
         };
     }
@@ -5752,9 +5743,8 @@ mod tests {
         }
     }
 
-    fn run_bolt(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run_bolt(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| bolt_setup(c, seed, entry),
@@ -5767,15 +5757,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run_bolt($entry, old, typed, $seeds);
+                run_bolt($entry, typed, $seeds);
             }
         };
     }
@@ -6382,10 +6368,6 @@ mod tests {
     // typed body builds the five-byte text itself.
     #[test]
     fn toys_get_icon_id_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001d1808__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             toys_get_icon_id_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -6406,7 +6388,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            old,
             typed,
             32,
             &|c, seed| toys_setup(c, seed, 0x001d_1808),
@@ -6897,10 +6878,6 @@ mod tests {
     // body's call log (whether the gated fakes or the real callees ran them).
     #[test]
     fn save_replay_init_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_001fdc30__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             save_replay_init_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -6914,7 +6891,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            old,
             typed,
             48,
             &|c, seed| save_setup(c, seed, 0x001f_dc30),
@@ -7141,7 +7117,6 @@ mod tests {
     fn options_sound_refresh_controls_boundary() {
         run(
             0x0018_b380,
-            ssx3_ee::s02::f_0018b380__generated,
             options_sound_refresh_controls_a,
             160,
             refresh_setup,
@@ -7335,9 +7310,6 @@ mod tests {
     #[test]
     fn save_replay_v26_boundary() {
         // A `void` function: `v0` is the last call's on the old side and not compared.
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_001fdf40__generated(c);
-        }
         fn typed(c: &mut Cpu) {
             save_replay_v26_a(c);
         }
@@ -7356,7 +7328,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            old,
             typed,
             192,
             &|c, seed| save_replay_v26_setup(c, seed, PAUSE_SR_V26),

@@ -1004,7 +1004,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr, $c.g[A1][0] as u32);
                     $body
@@ -1151,7 +1151,6 @@ mod tests {
     fn rider_railslide_state_post_update_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013bfa8__generated,
             a_rider_railslide_state_post_update,
             SEEDS,
             &rail_setup,
@@ -1188,7 +1187,6 @@ mod tests {
         const IFACE: u32 = DATA + 0x1_d000;
         const IVT: u32 = DATA + 0x1_d100;
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013c618__generated,
             a_rider_railslide_state_load_state,
             60,
             &|c, seed| {
@@ -1271,7 +1269,6 @@ mod tests {
     #[test]
     fn rider_ground_state_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013c7a8__generated,
             a_rider_ground_state_enter,
             SEEDS,
             &enter_setup,
@@ -1311,14 +1308,6 @@ mod tests {
     }
 
     // --- ComputeFrictionAccel. ------------------------------------------------------------
-
-    fn old_friction(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013c878__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.f[0]);
-        }
-    }
 
     fn typed_friction(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1365,7 +1354,6 @@ mod tests {
     #[test]
     fn rider_ground_state_compute_friction_accel_boundary() {
         fakes::boundary_mapped(
-            old_friction,
             typed_friction,
             SEEDS,
             &friction_setup,
@@ -1375,14 +1363,6 @@ mod tests {
     }
 
     // --- ComputeCarveAccel. ---------------------------------------------------------------
-
-    fn old_carve(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013d028__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.f[0]);
-        }
-    }
 
     fn typed_carve(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1435,14 +1415,7 @@ mod tests {
     #[test]
     fn rider_ground_state_compute_carve_accel_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_carve,
-            typed_carve,
-            SEEDS,
-            &carve_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(typed_carve, SEEDS, &carve_setup, fakes::kernel_map, &[]);
         if !full_run() {
             return;
         }
@@ -1455,14 +1428,6 @@ mod tests {
     }
 
     // --- ProbeGround. ---------------------------------------------------------------------
-
-    fn old_probe(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013d1b8__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.g[V0][0] as u32);
-        }
-    }
 
     fn typed_probe(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1605,7 +1570,6 @@ mod tests {
     fn rider_ground_state_probe_ground_boundary() {
         let sp = crate::difftest::SP;
         fakes::boundary_mapped(
-            old_probe,
             typed_probe,
             SEEDS,
             &probe_setup,

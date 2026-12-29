@@ -979,7 +979,7 @@ mod message_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1249,7 +1249,6 @@ mod message_tests {
     #[test]
     fn lobby_man_on_message_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00259b10__generated,
             a_lobby_man_on_message,
             1500,
             &fixture,
@@ -1261,7 +1260,6 @@ mod message_tests {
         );
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            ssx3_ee::s06::f_00259b10__generated,
             a_lobby_man_on_message,
             3700,
             37,

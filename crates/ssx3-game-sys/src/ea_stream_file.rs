@@ -457,7 +457,7 @@ fn a_get_ticks(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fresh, ram_diff_skipping};
+    use crate::difftest::{DATA, Rng, fresh};
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x62_8000` ..
@@ -529,15 +529,9 @@ mod tests {
     /// `depth` to the mutex's depth word behind `a0`, as the real lock does; stores the fixture's
     /// change at the chosen call; clobbers the caller-saved registers; answers `ANSWERS[n]`; and
     /// returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
-    fn fake_common(
-        c: &mut Cpu,
-        generated: fn(&mut Cpu),
-        prev: &'static AtomicUsize,
-        lanes: &[(usize, bool)],
-        depth: u32,
-    ) {
+    fn fake_common(c: &mut Cpu, prev: &'static AtomicUsize, lanes: &[(usize, bool)], depth: u32) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev, generated);
+            return fall_back(c, prev);
         }
         let n = c.bus.read32(FAKE_N);
         put32(c, FAKE_N, n + 1);
@@ -577,7 +571,7 @@ mod tests {
         ($(($fake:ident, $generated:ident, $slot:ident, $lanes:expr, $depth:expr)),* $(,)?) => {
             $(
                 fn $fake(c: &mut Cpu) {
-                    fake_common(c, ssx3_ee::s14::$generated, prev_cell($fake), $lanes, $depth);
+                    fake_common(c, prev_cell($fake), $lanes, $depth);
                 }
             )*
             fn arm(c: &mut Cpu) {
@@ -685,14 +679,13 @@ mod tests {
     }
 
     /// The boundary comparison of a function that makes calls.
-    fn calls(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, fix: &Fix) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry, fix));
+    fn calls(entry: u32, typed: fn(&mut Cpu), seeds: u32, fix: &Fix) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry, fix));
     }
 
     /// The boundary comparison of a function that makes none.
-    fn leaf(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, fix: &Fix) {
+    fn leaf(entry: u32, typed: fn(&mut Cpu), seeds: u32, fix: &Fix) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, fix),
@@ -731,14 +724,7 @@ mod tests {
     /// before the call and the final `v0`. Every index must be reached. In a replay the typed side
     /// runs alone, and its RAM outside the stack, its call count and `pc` are its recorded
     /// outcome.
-    fn unwinds(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &Fix,
-        calls: u32,
-    ) {
+    fn unwinds(entry: u32, typed: fn(&mut Cpu), seeds: u32, fix: &Fix, calls: u32) {
         let stack = crate::difftest::SP - 0x1000..crate::difftest::SP;
         for n in 0..calls {
             let mut reached = 0;
@@ -751,32 +737,18 @@ mod tests {
                     c
                 };
                 let at = format!("seed {seed} unwind at call {n}");
-                if crate::difftest::vectors::replay() {
-                    use crate::difftest::vectors::{Digest, check_outcome};
-                    let mut b = run(typed);
-                    let made = b.bus.read32(FAKE_N);
-                    let mut d = Digest::default();
-                    d.ram(&b, std::slice::from_ref(&stack));
-                    d.u64(made as u64);
-                    d.u64(b.pc as u64);
-                    check_outcome(n * seeds + seed, &d);
-                    if made > n {
-                        assert_eq!(made, n + 1, "{at}: typed calls after the unwind");
-                        assert_eq!(b.pc, 0xdead_0000 | n << 4, "{at}: typed pc");
-                        reached += 1;
-                    }
-                    continue;
-                }
-                let (mut a, mut b) = (run(old), run(typed));
-                let d = ram_diff_skipping(&a, &b, std::slice::from_ref(&stack));
-                assert!(d.is_empty(), "{at}: {d:#?}");
-                for (side, c) in [("old", &mut a), ("typed", &mut b)] {
-                    let made = c.bus.read32(FAKE_N);
-                    if made > n {
-                        assert_eq!(made, n + 1, "{at}: {side} calls after the unwind");
-                        assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: {side} pc");
-                        reached += 1;
-                    }
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut b = run(typed);
+                let made = b.bus.read32(FAKE_N);
+                let mut d = Digest::default();
+                d.ram(&b, std::slice::from_ref(&stack));
+                d.u64(made as u64);
+                d.u64(b.pc as u64);
+                check_outcome(n * seeds + seed, &d);
+                if made > n {
+                    assert_eq!(made, n + 1, "{at}: typed calls after the unwind");
+                    assert_eq!(b.pc, 0xdead_0000 | n << 4, "{at}: typed pc");
+                    reached += 1;
                 }
             }
             assert!(reached > 0, "call {n} never reached");
@@ -861,7 +833,6 @@ mod tests {
     fn async_file_from_handle_boundary() {
         leaf(
             0x003d_ef70,
-            |c| observed(c, ssx3_ee::s14::f_003def70__generated),
             |c| observed(c, a_from_handle),
             720,
             &from_handle_fix,
@@ -922,11 +893,10 @@ mod tests {
 
     #[test]
     fn async_file_is_done_boundary() {
-        let old: fn(&mut Cpu) = |c| observed(c, ssx3_ee::s14::f_003df980__generated);
         let typed: fn(&mut Cpu) = |c| observed(c, a_is_done);
-        calls(0x003d_f980, old, typed, 400, &is_done_fix);
+        calls(0x003d_f980, typed, 400, &is_done_fix);
         reaches(0x003d_f980, 400, &is_done_fix, &is_done_decisions);
-        unwinds(0x003d_f980, old, typed, 50, &is_done_fix, 3);
+        unwinds(0x003d_f980, typed, 50, &is_done_fix, 3);
     }
 
     /// Calls: 0 lock, 1 lookup, 2 unlock, then none to two waits, then the free. Digits: the
@@ -995,27 +965,21 @@ mod tests {
 
     #[test]
     fn async_file_get_result_boundary() {
-        let old: fn(&mut Cpu) = |c| observed(c, ssx3_ee::s14::f_003df9d8__generated);
         let typed: fn(&mut Cpu) = |c| observed(c, a_get_result);
-        calls(0x003d_f9d8, old, typed, GET_RESULT_SEEDS, &get_result_fix);
+        calls(0x003d_f9d8, typed, GET_RESULT_SEEDS, &get_result_fix);
         reaches(
             0x003d_f9d8,
             GET_RESULT_SEEDS,
             &get_result_fix,
             &get_result_decisions,
         );
-        unwinds(0x003d_f9d8, old, typed, 120, &get_result_fix, 6);
+        unwinds(0x003d_f9d8, typed, 120, &get_result_fix, 6);
     }
 
     /// The value form against the pointer form, whose two words start out nonzero: the same
     /// calls, code and words, and `None` exactly where the pointer form leaves both alone.
     #[test]
     fn async_file_get_result_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let handle = arg64(c, 0);
-            let code = async_file_get_result(c, handle, OUT_A as u64, OUT_B as u64).unwrap();
-            put32(c, RESULT, code as u32);
-        }
         fn owned(c: &mut Cpu) {
             let handle = arg64(c, 0);
             let result = async_file_get_result_value(c, handle).unwrap();
@@ -1025,7 +989,7 @@ mod tests {
             }
             put32(c, RESULT, result.code as u32);
         }
-        calls(0x003d_f9d8, pointer, owned, 4 * 5 * 3, &|c, r, seed| {
+        calls(0x003d_f9d8, owned, 4 * 5 * 3, &|c, r, seed| {
             fakes::may_not_return();
             get_result_fix(c, r, seed)
         });
@@ -1083,13 +1047,7 @@ mod tests {
 
     #[test]
     fn stream_file_validate_boundary() {
-        leaf(
-            0x003d_fbd0,
-            |c| observed(c, ssx3_ee::s14::f_003dfbd0__generated),
-            |c| observed(c, a_validate),
-            768,
-            &validate_fix,
-        );
+        leaf(0x003d_fbd0, |c| observed(c, a_validate), 768, &validate_fix);
         reaches(0x003d_fbd0, 768, &validate_fix, &validate_decisions);
     }
 
@@ -1129,7 +1087,6 @@ mod tests {
     fn stream_file_ring_in_range_boundary() {
         leaf(
             0x003d_fc08,
-            |c| observed(c, ssx3_ee::s14::f_003dfc08__generated),
             |c| observed(c, a_ring_in_range),
             216,
             &ring_fix,
@@ -1182,11 +1139,10 @@ mod tests {
 
     #[test]
     fn stream_file_on_open_boundary() {
-        let old: fn(&mut Cpu) = |c| observed(c, ssx3_ee::s14::f_003e00d8__generated);
         let typed: fn(&mut Cpu) = |c| observed(c, a_on_open);
-        calls(0x003e_00d8, old, typed, 400, &on_open_fix);
+        calls(0x003e_00d8, typed, 400, &on_open_fix);
         reaches(0x003e_00d8, 400, &on_open_fix, &on_open_decisions);
-        unwinds(0x003e_00d8, old, typed, 50, &on_open_fix, 2);
+        unwinds(0x003e_00d8, typed, 50, &on_open_fix, 2);
     }
 
     // --- Archive headers. ----------------------------------------------------------------------
@@ -1246,13 +1202,7 @@ mod tests {
 
     #[test]
     fn big_file_get_type_boundary() {
-        leaf(
-            0x003e_2500,
-            |c| observed(c, ssx3_ee::s14::f_003e2500__generated),
-            |c| observed(c, a_get_type),
-            240,
-            &get_type_fix,
-        );
+        leaf(0x003e_2500, |c| observed(c, a_get_type), 240, &get_type_fix);
         reaches(0x003e_2500, 240, &get_type_fix, &get_type_decisions);
     }
 
@@ -1288,16 +1238,15 @@ mod tests {
 
     #[test]
     fn ea_file_platform_read_boundary() {
-        let old: fn(&mut Cpu) = |c| observed(c, ssx3_ee::s14::f_003e3350__generated);
         let typed: fn(&mut Cpu) = |c| observed(c, platform_read_adapter);
-        calls(0x003e_3350, old, typed, 400, &platform_read_fix);
+        calls(0x003e_3350, typed, 400, &platform_read_fix);
         reaches(
             0x003e_3350,
             400,
             &platform_read_fix,
             &platform_read_decisions,
         );
-        unwinds(0x003e_3350, old, typed, 64, &platform_read_fix, 1);
+        unwinds(0x003e_3350, typed, 64, &platform_read_fix, 1);
     }
 
     /// The adapter as a plain function, the way another reader falls back to it: `pc` is somewhere
@@ -1356,7 +1305,6 @@ mod tests {
     fn ea_timer_get_ticks_boundary() {
         leaf(
             0x003e_4e98,
-            |c| observed(c, ssx3_ee::s14::f_003e4e98__generated),
             |c| observed(c, a_get_ticks),
             32,
             &get_ticks_fix,

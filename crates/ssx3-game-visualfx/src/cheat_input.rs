@@ -43,7 +43,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes, fill};
-    use crate::ssx3_ee::s09;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
 
     const DETECTOR: u32 = DATA + 0x5000;
@@ -62,7 +61,6 @@ mod tests {
     #[test]
     fn rider_base_record_cheat_code_input_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s09::f_002f6ac8__generated),
             |c| run(c, a_record),
             40,
             &|c, seed| {

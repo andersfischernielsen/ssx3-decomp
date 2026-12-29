@@ -288,7 +288,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, T9, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -354,14 +353,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -376,11 +368,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let a0 = c.g[A0][0];
         // The callee overwrites the singleton slot after the body loaded it; the body must clear
@@ -407,9 +395,7 @@ mod tests {
     }
 
     pair!(
-        old_be_score_int_destroy_instance,
         new_be_score_int_destroy_instance,
-        ssx3_ee::s01::f_0015c738__generated,
         a_be_score_int_destroy_instance
     );
 
@@ -419,41 +405,34 @@ mod tests {
     // the following word stays intact); the callee's whole 64-bit v0 is left in v0.
     #[test]
     fn be_score_int_destroy_instance_boundary() {
-        fakes::boundary(
-            old_be_score_int_destroy_instance,
-            new_be_score_int_destroy_instance,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_c738);
-                arm(c);
-                let gp_hi = if seed % 5 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[GP][0] = gp_hi | GAME_GP as u64;
-                let slot = GAME_GP.wrapping_sub(GP_BE_SCORE_INTERFACE);
-                let instance = match seed % 4 {
-                    0 => 0,
-                    1 => SCORE_OBJ,
-                    2 => 0x8000_0000u32 | SCORE_OBJ,
-                    _ => r.next_u32(),
-                };
-                put32(c, slot, instance);
-                put32(c, slot + 4, 0xa5a5_a5a5);
-                if seed % 6 == 0 {
-                    c.g[A0][0] = 0xdead_beef_0000_0000;
-                }
-            },
-        );
+        fakes::boundary(new_be_score_int_destroy_instance, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_c738);
+            arm(c);
+            let gp_hi = if seed % 5 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[GP][0] = gp_hi | GAME_GP as u64;
+            let slot = GAME_GP.wrapping_sub(GP_BE_SCORE_INTERFACE);
+            let instance = match seed % 4 {
+                0 => 0,
+                1 => SCORE_OBJ,
+                2 => 0x8000_0000u32 | SCORE_OBJ,
+                _ => r.next_u32(),
+            };
+            put32(c, slot, instance);
+            put32(c, slot + 4, 0xa5a5_a5a5);
+            if seed % 6 == 0 {
+                c.g[A0][0] = 0xdead_beef_0000_0000;
+            }
+        });
     }
 
     // --- BERewardInt_GetRewardTypeText. -------------------------------------------------------
 
     pair!(
-        old_be_reward_int_get_reward_type_text,
         new_be_reward_int_get_reward_type_text,
-        ssx3_ee::s01::f_0015af40__generated,
         a_be_reward_int_get_reward_type_text
     );
 
@@ -466,7 +445,6 @@ mod tests {
     #[test]
     fn be_reward_int_get_reward_type_text_boundary() {
         fakes::boundary_mapped(
-            old_be_reward_int_get_reward_type_text,
             new_be_reward_int_get_reward_type_text,
             96,
             &|c, seed| {
@@ -522,12 +500,7 @@ mod tests {
 
     // --- DebugPrintf_Stub_afe8. ---------------------------------------------------------------
 
-    pair!(
-        old_debug_printf_stub_afe8,
-        new_debug_printf_stub_afe8,
-        ssx3_ee::s01::f_0015afe8__generated,
-        a_debug_printf_stub_afe8
-    );
+    pair!(new_debug_printf_stub_afe8, a_debug_printf_stub_afe8);
 
     // Branches: none (straight-line). All eight integer vararg lanes get edge values (0, 1, -1,
     // sign-extended/unsigned words, high-word values) and f12/f14/f16/f18 edge floats; the old
@@ -536,7 +509,6 @@ mod tests {
     #[test]
     fn debug_printf_stub_afe8_boundary() {
         fakes::boundary_mapped(
-            old_debug_printf_stub_afe8,
             new_debug_printf_stub_afe8,
             48,
             &|c, seed| {
@@ -564,15 +536,12 @@ mod tests {
     // through RESULT/RESULT_PC.
 
     pair!(
-        old_be_interface_commit_0015bb00,
         new_be_interface_commit_0015bb00,
-        ssx3_ee::s01::f_0015bb00__generated,
         a_be_interface_commit_0015bb00
     );
     #[test]
     fn be_interface_commit_0015bb00_boundary() {
         fakes::boundary_mapped(
-            old_be_interface_commit_0015bb00,
             new_be_interface_commit_0015bb00,
             16,
             &|c, seed| {
@@ -584,15 +553,12 @@ mod tests {
     }
 
     pair!(
-        old_be_interface_reset_0015bb08,
         new_be_interface_reset_0015bb08,
-        ssx3_ee::s01::f_0015bb08__generated,
         a_be_interface_reset_0015bb08
     );
     #[test]
     fn be_interface_reset_0015bb08_boundary() {
         fakes::boundary_mapped(
-            old_be_interface_reset_0015bb08,
             new_be_interface_reset_0015bb08,
             16,
             &|c, seed| {
@@ -604,15 +570,12 @@ mod tests {
     }
 
     pair!(
-        old_be_interface_save_state_0015bb10,
         new_be_interface_save_state_0015bb10,
-        ssx3_ee::s01::f_0015bb10__generated,
         a_be_interface_save_state_0015bb10
     );
     #[test]
     fn be_interface_save_state_0015bb10_boundary() {
         fakes::boundary_mapped(
-            old_be_interface_save_state_0015bb10,
             new_be_interface_save_state_0015bb10,
             16,
             &|c, seed| {
@@ -624,15 +587,12 @@ mod tests {
     }
 
     pair!(
-        old_be_interface_load_state_0015bb18,
         new_be_interface_load_state_0015bb18,
-        ssx3_ee::s01::f_0015bb18__generated,
         a_be_interface_load_state_0015bb18
     );
     #[test]
     fn be_interface_load_state_0015bb18_boundary() {
         fakes::boundary_mapped(
-            old_be_interface_load_state_0015bb18,
             new_be_interface_load_state_0015bb18,
             16,
             &|c, seed| {
@@ -644,15 +604,12 @@ mod tests {
     }
 
     pair!(
-        old_be_mission_int_commit_0015bcc0,
         new_be_mission_int_commit_0015bcc0,
-        ssx3_ee::s01::f_0015bcc0__generated,
         a_be_mission_int_commit_0015bcc0
     );
     #[test]
     fn be_mission_int_commit_0015bcc0_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_commit_0015bcc0,
             new_be_mission_int_commit_0015bcc0,
             16,
             &|c, seed| {
@@ -664,15 +621,12 @@ mod tests {
     }
 
     pair!(
-        old_be_mission_int_reset_0015bcc8,
         new_be_mission_int_reset_0015bcc8,
-        ssx3_ee::s01::f_0015bcc8__generated,
         a_be_mission_int_reset_0015bcc8
     );
     #[test]
     fn be_mission_int_reset_0015bcc8_boundary() {
         fakes::boundary_mapped(
-            old_be_mission_int_reset_0015bcc8,
             new_be_mission_int_reset_0015bcc8,
             16,
             &|c, seed| {
@@ -684,15 +638,12 @@ mod tests {
     }
 
     pair!(
-        old_be_char_db_int_commit_0015c6c8,
         new_be_char_db_int_commit_0015c6c8,
-        ssx3_ee::s01::f_0015c6c8__generated,
         a_be_char_db_int_commit_0015c6c8
     );
     #[test]
     fn be_char_db_int_commit_0015c6c8_boundary() {
         fakes::boundary_mapped(
-            old_be_char_db_int_commit_0015c6c8,
             new_be_char_db_int_commit_0015c6c8,
             16,
             &|c, seed| {
@@ -704,15 +655,12 @@ mod tests {
     }
 
     pair!(
-        old_be_char_db_int_reset_0015c6d0,
         new_be_char_db_int_reset_0015c6d0,
-        ssx3_ee::s01::f_0015c6d0__generated,
         a_be_char_db_int_reset_0015c6d0
     );
     #[test]
     fn be_char_db_int_reset_0015c6d0_boundary() {
         fakes::boundary_mapped(
-            old_be_char_db_int_reset_0015c6d0,
             new_be_char_db_int_reset_0015c6d0,
             16,
             &|c, seed| {
@@ -724,15 +672,12 @@ mod tests {
     }
 
     pair!(
-        old_be_save_int_commit_0015c6d8,
         new_be_save_int_commit_0015c6d8,
-        ssx3_ee::s01::f_0015c6d8__generated,
         a_be_save_int_commit_0015c6d8
     );
     #[test]
     fn be_save_int_commit_0015c6d8_boundary() {
         fakes::boundary_mapped(
-            old_be_save_int_commit_0015c6d8,
             new_be_save_int_commit_0015c6d8,
             16,
             &|c, seed| {
@@ -743,16 +688,10 @@ mod tests {
         );
     }
 
-    pair!(
-        old_be_save_int_reset_0015c6e0,
-        new_be_save_int_reset_0015c6e0,
-        ssx3_ee::s01::f_0015c6e0__generated,
-        a_be_save_int_reset_0015c6e0
-    );
+    pair!(new_be_save_int_reset_0015c6e0, a_be_save_int_reset_0015c6e0);
     #[test]
     fn be_save_int_reset_0015c6e0_boundary() {
         fakes::boundary_mapped(
-            old_be_save_int_reset_0015c6e0,
             new_be_save_int_reset_0015c6e0,
             16,
             &|c, seed| {
@@ -764,15 +703,12 @@ mod tests {
     }
 
     pair!(
-        old_be_econ_int_commit_0015c7d0,
         new_be_econ_int_commit_0015c7d0,
-        ssx3_ee::s01::f_0015c7d0__generated,
         a_be_econ_int_commit_0015c7d0
     );
     #[test]
     fn be_econ_int_commit_0015c7d0_boundary() {
         fakes::boundary_mapped(
-            old_be_econ_int_commit_0015c7d0,
             new_be_econ_int_commit_0015c7d0,
             16,
             &|c, seed| {
@@ -783,16 +719,10 @@ mod tests {
         );
     }
 
-    pair!(
-        old_be_econ_int_reset_0015c7d8,
-        new_be_econ_int_reset_0015c7d8,
-        ssx3_ee::s01::f_0015c7d8__generated,
-        a_be_econ_int_reset_0015c7d8
-    );
+    pair!(new_be_econ_int_reset_0015c7d8, a_be_econ_int_reset_0015c7d8);
     #[test]
     fn be_econ_int_reset_0015c7d8_boundary() {
         fakes::boundary_mapped(
-            old_be_econ_int_reset_0015c7d8,
             new_be_econ_int_reset_0015c7d8,
             16,
             &|c, seed| {

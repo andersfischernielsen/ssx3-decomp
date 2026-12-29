@@ -678,10 +678,8 @@ mod tests {
     /// (only the low byte is stored), over random bytes. The result is `dst`.
     #[test]
     fn memset_boundary() {
-        store_v0!(old, ssx3_ee::s15::f_00416210__generated);
         store_v0!(typed, a_memset);
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -702,7 +700,6 @@ mod tests {
     #[test]
     fn ea_mem_set_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003e6448__generated,
             a_ea_mem_set,
             SEEDS,
             &|c, seed| {
@@ -724,7 +721,6 @@ mod tests {
     #[test]
     fn ea_mem_copy_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003e6574__generated,
             a_ea_mem_copy,
             SEEDS,
             &|c, seed| {
@@ -768,10 +764,8 @@ mod tests {
     /// the source, through the aliases (not overlapping). The result is `dst`.
     #[test]
     fn strcpy_boundary() {
-        store_v0!(old, ssx3_ee::s15::f_004166f4__generated);
         store_v0!(typed, a_strcpy);
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -799,10 +793,8 @@ mod tests {
     /// at every alignment (16-byte, 8-byte and byte paths), through the aliases.
     #[test]
     fn strcmp_boundary() {
-        store_v0!(old, ssx3_ee::s15::f_004165a8__generated);
         store_v0!(typed, a_strcmp);
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -846,7 +838,6 @@ mod tests {
     #[test]
     fn ea_shell_sort_pairs_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003e6328__generated,
             a_ea_shell_sort_pairs,
             SEEDS,
             &|c, seed| {
@@ -880,7 +871,6 @@ mod tests {
     #[test]
     fn irradiance_clear_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00389260__generated,
             a_irradiance_clear,
             SEEDS,
             &|c, seed| {
@@ -907,10 +897,8 @@ mod tests {
     /// sequence (its flag random) and without one (the flag word read at `0xc0`).
     #[test]
     fn anim_controller_is_layer_anim_finished_boundary() {
-        store_v0!(old, ssx3_ee::s10::f_00312ae8__generated);
         store_v0!(typed, a_anim_controller_is_layer_anim_finished);
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -953,11 +941,7 @@ mod tests {
     /// (`REC + 4`, when set): the lists pointer is read again for each layer.
     fn fake_collect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_collect),
-                ssx3_ee::s10::f_00314418__generated,
-            );
+            return fall_back(c, prev_cell(fake_collect));
         }
         let list = c.g[A0][0] as u32;
         let room = c.g[A2][0] as u32;
@@ -978,11 +962,7 @@ mod tests {
 
     fn fake_blend(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_blend),
-                ssx3_ee::s10::f_0030f2b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_blend));
         }
         answer(c, 0);
     }
@@ -990,11 +970,7 @@ mod tests {
     /// `Irradiance_AddCameraRelativeLight` records its arguments and the scale.
     fn fake_light(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light),
-                ssx3_ee::s12::f_00389cb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_light));
         }
         let n = c.bus.read32(REC);
         let at = REC + 0x10 + 0x10 * n;
@@ -1012,7 +988,6 @@ mod tests {
     #[test]
     fn anim_controller_evaluate_pose_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s10::f_00312598__generated,
             a_anim_controller_evaluate_pose,
             SEEDS,
             &|c, seed| {
@@ -1046,7 +1021,6 @@ mod tests {
     #[test]
     fn irradiance_build_sh_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00389c38__generated,
             a_irradiance_build_sh,
             SEEDS,
             &|c, seed| {

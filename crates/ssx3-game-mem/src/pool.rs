@@ -271,7 +271,7 @@ mod tests {
         ($name:ident, $target:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CALLS);
                 c.bus.write32(CALLS, n + 1);
@@ -476,11 +476,6 @@ mod tests {
         );
     }
 
-    fn old_pool_free(c: &mut Cpu) {
-        ssx3_ee::s10::f_00319f68__generated(c);
-        record_exit(c);
-    }
-
     fn new_pool_free(c: &mut Cpu) {
         mem_pool_free_a(c);
         record_exit(c);
@@ -497,14 +492,14 @@ mod tests {
     // where each side returned and the registers a normal return preserves.
     #[test]
     fn mem_pool_free_boundary() {
-        fakes::boundary(old_pool_free, new_pool_free, 2 * CASES, &fake_setup);
+        fakes::boundary(new_pool_free, 2 * CASES, &fake_setup);
     }
 
     // The same function with the real pushes on both sides: the free-list words they write
     // (block link and head) must agree in RAM, whatever upper half the block register has.
     #[test]
     fn mem_pool_free_real_pushes_boundary() {
-        fakes::boundary(old_pool_free, new_pool_free, 160, &real_setup);
+        fakes::boundary(new_pool_free, 160, &real_setup);
     }
 
     /// Runs the typed adapter on a machine with the fakes armed; checks how it returned.
@@ -706,16 +701,11 @@ mod tests {
         ($name:ident, $old:path, $adapter:ident, $entry:expr, $size:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    record_exit(c);
-                }
                 fn new(c: &mut Cpu) {
                     $adapter(c);
                     record_exit(c);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     LEAF_SEEDS,
                     &|c, seed| leaf_setup(c, seed, $entry, $size),

@@ -1118,7 +1118,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     const GATE: u32 = DATA + 0x2aa0;
@@ -1172,7 +1171,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1224,14 +1223,8 @@ mod tests {
         fake_disconnect s07 OVERRIDE_002636F0 f_002636f0__generated |c| answer_cfg(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1245,14 +1238,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1325,13 +1316,12 @@ mod tests {
     // the allocator answer, random field words and both ctor calls' arguments.
 
     macro_rules! clone_boundary {
-        ($old:ident, $new:ident, $oldf:path, $newf:expr, $test:ident, $entry:expr) => {
-            wrapped!($old, $oldf);
+        ($new:ident, $newf:expr, $test:ident, $entry:expr) => {
             wrapped!($new, $newf);
 
             #[test]
             fn $test() {
-                run($old, $new, $entry, 120, &|c, r, seed| {
+                run($new, $entry, 120, &|c, r, seed| {
                     setup_clone(c, r, seed);
                 });
             }
@@ -1339,65 +1329,49 @@ mod tests {
     }
 
     clone_boundary!(
-        old_e2_clone,
         new_e2_clone,
-        ssx3_ee::s07::f_002681b0__generated,
         a_net_event_e2_clone,
         net_event_e2_clone_boundary,
         0x0026_81b0
     );
     clone_boundary!(
-        old_tooy_clone,
         new_tooy_clone,
-        ssx3_ee::s07::f_00268240__generated,
         a_net_event102_tooy_clone,
         net_event102_tooy_clone_boundary,
         0x0026_8240
     );
     clone_boundary!(
-        old_lock_clone,
         new_lock_clone,
-        ssx3_ee::s07::f_00268308__generated,
         a_net_event102_lock_clone,
         net_event102_lock_clone_boundary,
         0x0026_8308
     );
     clone_boundary!(
-        old_down_clone,
         new_down_clone,
-        ssx3_ee::s07::f_002683f0__generated,
         a_net_event102_down_clone,
         net_event102_down_clone_boundary,
         0x0026_83f0
     );
     clone_boundary!(
-        old_e3_clone,
         new_e3_clone,
-        ssx3_ee::s07::f_002684c0__generated,
         a_net_event_e3_clone,
         net_event_e3_clone_boundary,
         0x0026_84c0
     );
     clone_boundary!(
-        old_e5_clone,
         new_e5_clone,
-        ssx3_ee::s07::f_002685e0__generated,
         a_net_event_e5_clone,
         net_event_e5_clone_boundary,
         0x0026_85e0
     );
     clone_boundary!(
-        old_fb_clone,
         new_fb_clone,
-        ssx3_ee::s07::f_00268688__generated,
         a_net_event_fb_clone,
         net_event_fb_clone_boundary,
         0x0026_8688
     );
     clone_boundary!(
-        old_fc_clone,
         new_fc_clone,
-        ssx3_ee::s07::f_00268720__generated,
         a_net_event_fc_clone,
         net_event_fc_clone_boundary,
         0x0026_8720
@@ -1409,10 +1383,10 @@ mod tests {
     // exercised by the clone fixture.
 
     macro_rules! dtor_boundary {
-        ($old:ident, $new:ident, $oldf:path, $newf:expr, $test:ident, $entry:expr) => {
+        ($new:ident, $newf:expr, $test:ident, $entry:expr) => {
             #[test]
             fn $test() {
-                run($oldf, $newf, $entry, 120, &|c, r, seed| {
+                run($newf, $entry, 120, &|c, r, seed| {
                     setup_dtor(c, r, seed);
                 });
             }
@@ -1420,65 +1394,49 @@ mod tests {
     }
 
     dtor_boundary!(
-        old_tooy_dtor,
         new_tooy_dtor,
-        ssx3_ee::s07::f_00268210__generated,
         a_net_event102_tooy_dtor,
         net_event102_tooy_dtor_boundary,
         0x0026_8210
     );
     dtor_boundary!(
-        old_lock_dtor,
         new_lock_dtor,
-        ssx3_ee::s07::f_002682a8__generated,
         a_net_event102_lock_dtor,
         net_event102_lock_dtor_boundary,
         0x0026_82a8
     );
     dtor_boundary!(
-        old_down_dtor,
         new_down_dtor,
-        ssx3_ee::s07::f_00268398__generated,
         a_net_event102_down_dtor,
         net_event102_down_dtor_boundary,
         0x0026_8398
     );
     dtor_boundary!(
-        old_e3_dtor,
         new_e3_dtor,
-        ssx3_ee::s07::f_00268460__generated,
         a_net_event_e3_dtor,
         net_event_e3_dtor_boundary,
         0x0026_8460
     );
     dtor_boundary!(
-        old_e5_dtor,
         new_e5_dtor,
-        ssx3_ee::s07::f_00268588__generated,
         a_net_event_e5_dtor,
         net_event_e5_dtor_boundary,
         0x0026_8588
     );
     dtor_boundary!(
-        old_fb_dtor,
         new_fb_dtor,
-        ssx3_ee::s07::f_00268658__generated,
         a_net_event_fb_dtor,
         net_event_fb_dtor_boundary,
         0x0026_8658
     );
     dtor_boundary!(
-        old_fc_dtor,
         new_fc_dtor,
-        ssx3_ee::s07::f_002686f0__generated,
         a_net_event_fc_dtor,
         net_event_fc_dtor_boundary,
         0x0026_86f0
     );
     dtor_boundary!(
-        old_10d_dtor,
         new_10d_dtor,
-        ssx3_ee::s07::f_00268790__generated,
         a_net_event10d_dtor,
         net_event10d_dtor_boundary,
         0x0026_8790
@@ -1488,430 +1446,303 @@ mod tests {
     // Compare*: the two string arguments at field offsets +0x1c/+8, random 64-bit answers.
     // OnRecvDebug: API pointer at self+0x54 and the forwarded message argument.
 
-    wrapped!(old_compare_user_names, ssx3_ee::s06::f_00259398__generated);
     wrapped!(new_compare_user_names, a_lobby_man_compare_user_names);
 
     #[test]
     fn lobby_man_compare_user_names_boundary() {
-        run(
-            old_compare_user_names,
-            new_compare_user_names,
-            0x0025_9398,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x20);
-                fill(c, r, BUF, 0x20);
-                c.g[A0][0] = r.next_u32() as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = sx(SELF);
-                c.g[A3][0] = sx(BUF);
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_compare_user_names, 0x0025_9398, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x20);
+            fill(c, r, BUF, 0x20);
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = sx(SELF);
+            c.g[A3][0] = sx(BUF);
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_compare_room_names, ssx3_ee::s06::f_002593b8__generated);
     wrapped!(new_compare_room_names, a_lobby_man_compare_room_names);
 
     #[test]
     fn lobby_man_compare_room_names_boundary() {
-        run(
-            old_compare_room_names,
-            new_compare_room_names,
-            0x0025_93b8,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x20);
-                fill(c, r, BUF, 0x20);
-                c.g[A0][0] = r.next_u32() as u64;
-                c.g[A1][0] = r.next_u32() as u64;
-                c.g[A2][0] = sx(SELF);
-                c.g[A3][0] = sx(BUF);
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_compare_room_names, 0x0025_93b8, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x20);
+            fill(c, r, BUF, 0x20);
+            c.g[A0][0] = r.next_u32() as u64;
+            c.g[A1][0] = r.next_u32() as u64;
+            c.g[A2][0] = sx(SELF);
+            c.g[A3][0] = sx(BUF);
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_on_recv_debug, ssx3_ee::s06::f_002598a8__generated);
     wrapped!(new_on_recv_debug, a_lobby_man_on_recv_debug);
 
     #[test]
     fn lobby_man_on_recv_debug_boundary() {
-        run(
-            old_on_recv_debug,
-            new_on_recv_debug,
-            0x0025_98a8,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x40);
-                fill(c, r, BUF, 0x40);
-                let api = SELF + 0x54;
-                put32(c, api, BUF + 4 * (r.next_u32() % 8));
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(BUF + 0x20);
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_on_recv_debug, 0x0025_98a8, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x40);
+            fill(c, r, BUF, 0x40);
+            let api = SELF + 0x54;
+            put32(c, api, BUF + 4 * (r.next_u32() % 8));
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(BUF + 0x20);
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // LobbyMan_Create: allocates 0x300 bytes, runs the ctor, stores the low word in gp-0xc8 and
     // returns the ctor's whole v0 (high word varied).
-    wrapped!(old_lobby_create, ssx3_ee::s06::f_0025b650__generated);
     wrapped!(new_lobby_create, a_lobby_man_create);
 
     #[test]
     fn lobby_man_create_boundary() {
-        run(
-            old_lobby_create,
-            new_lobby_create,
-            0x0025_b650,
-            120,
-            &|c, r, seed| {
-                fill(c, r, BUF, 0x80);
-                put32(c, GAME_GP.wrapping_sub(0xc8), 0xdead_beef);
-                set_alloc(c, BUF, r.next_u32());
-                set_answer(
-                    c,
-                    BUF + 4 * (seed % 4),
-                    if seed % 3 == 0 { r.next_u32() } else { 0 },
-                );
-            },
-        );
+        run(new_lobby_create, 0x0025_b650, 120, &|c, r, seed| {
+            fill(c, r, BUF, 0x80);
+            put32(c, GAME_GP.wrapping_sub(0xc8), 0xdead_beef);
+            set_alloc(c, BUF, r.next_u32());
+            set_answer(
+                c,
+                BUF + 4 * (seed % 4),
+                if seed % 3 == 0 { r.next_u32() } else { 0 },
+            );
+        });
     }
 
     // LobbyMan_CancelLogin: state != 8 returns the sign-extended state (0/1/9/negative cases);
     // state == 8 cancels callbacks with (mpLobbyApi, mRequestId) and returns the callee's v0.
-    wrapped!(old_lobby_cancel_login, ssx3_ee::s06::f_0025c878__generated);
     wrapped!(new_lobby_cancel_login, a_lobby_man_cancel_login);
 
     #[test]
     fn lobby_man_cancel_login_boundary() {
-        run(
-            old_lobby_cancel_login,
-            new_lobby_cancel_login,
-            0x0025_c878,
-            150,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x60);
-                let state = match seed % 6 {
-                    0 | 1 | 2 => 8u32,
-                    3 => 0,
-                    4 => 9,
-                    _ => 0x8000_0000,
-                };
-                put32(c, SELF, state);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_lobby_cancel_login, 0x0025_c878, 150, &|c, r, seed| {
+            fill(c, r, SELF, 0x60);
+            let state = match seed % 6 {
+                0 | 1 | 2 => 8u32,
+                3 => 0,
+                4 => 9,
+                _ => 0x8000_0000,
+            };
+            put32(c, SELF, state);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // LobbyMan_SelectPersonaIndex: loads the persona word at self + index*4 + 0x70 and forwards
     // it with self; returns the callee's whole v0.
-    wrapped!(old_select_persona, ssx3_ee::s06::f_0025cd28__generated);
     wrapped!(new_select_persona, a_lobby_man_select_persona_index);
 
     #[test]
     fn lobby_man_select_persona_index_boundary() {
-        run(
-            old_select_persona,
-            new_select_persona,
-            0x0025_cd28,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x80);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32() % 4);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_select_persona, 0x0025_cd28, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x80);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32() % 4);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // The two empty reply stubs make no calls and write nothing; only pc returns to ra.
-    wrapped!(old_on_mesg_reply, ssx3_ee::s06::f_0025fc20__generated);
     wrapped!(new_on_mesg_reply, a_lobby_man_on_mesg_reply);
 
     #[test]
     fn lobby_man_on_mesg_reply_boundary() {
-        run_leaf(
-            old_on_mesg_reply,
-            new_on_mesg_reply,
-            0x0025_fc20,
-            40,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(new_on_mesg_reply, 0x0025_fc20, 40, &|c, r, _seed| {
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
-    wrapped!(old_send_decline, ssx3_ee::s06::f_0025fc28__generated);
     wrapped!(new_send_decline, a_lobby_man_send_decline);
 
     #[test]
     fn lobby_man_send_decline_boundary() {
-        run(
-            old_send_decline,
-            new_send_decline,
-            0x0025_fc28,
-            120,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(BUF);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_send_decline, 0x0025_fc28, 120, &|c, r, _seed| {
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(BUF);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_send_abort, ssx3_ee::s06::f_0025fc48__generated);
     wrapped!(new_send_abort, a_lobby_man_send_abort_chal);
 
     #[test]
     fn lobby_man_send_abort_chal_boundary() {
-        run(
-            old_send_abort,
-            new_send_abort,
-            0x0025_fc48,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x40);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_send_abort, 0x0025_fc48, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x40);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_on_send_reply, ssx3_ee::s06::f_00261a20__generated);
     wrapped!(new_on_send_reply, a_buddy_man_on_send_message_reply);
 
     #[test]
     fn buddy_man_on_send_message_reply_boundary() {
-        run_leaf(
-            old_on_send_reply,
-            new_on_send_reply,
-            0x0026_1a20,
-            40,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(new_on_send_reply, 0x0026_1a20, 40, &|c, r, _seed| {
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
     // BuddyMan_IsBuddyAt/IsBlockedAt: compare the full 64-bit callee answer against zero (null,
     // low-word nonzero, high-word-only nonzero, sign-extended random).
-    wrapped!(old_is_buddy_at, ssx3_ee::s07::f_00262390__generated);
     wrapped!(new_is_buddy_at, a_buddy_man_is_buddy_at);
 
     #[test]
     fn buddy_man_is_buddy_at_boundary() {
-        run(
-            old_is_buddy_at,
-            new_is_buddy_at,
-            0x0026_2390,
-            120,
-            &|c, r, seed| {
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32() % 8);
-                let (lo, hi) = match seed % 6 {
-                    0 => (0, 0),
-                    1 => (r.next_u32() | 1, 0),
-                    2 => (0, 1),
-                    3 => (0xffff_ffff, 0xffff_ffff),
-                    4 => (r.next_u32(), r.next_u32()),
-                    _ => (0, 0),
-                };
-                set_answer(c, lo, hi);
-            },
-        );
+        run(new_is_buddy_at, 0x0026_2390, 120, &|c, r, seed| {
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32() % 8);
+            let (lo, hi) = match seed % 6 {
+                0 => (0, 0),
+                1 => (r.next_u32() | 1, 0),
+                2 => (0, 1),
+                3 => (0xffff_ffff, 0xffff_ffff),
+                4 => (r.next_u32(), r.next_u32()),
+                _ => (0, 0),
+            };
+            set_answer(c, lo, hi);
+        });
     }
 
-    wrapped!(old_is_blocked_at, ssx3_ee::s07::f_002623e0__generated);
     wrapped!(new_is_blocked_at, a_buddy_man_is_blocked_at);
 
     #[test]
     fn buddy_man_is_blocked_at_boundary() {
-        run(
-            old_is_blocked_at,
-            new_is_blocked_at,
-            0x0026_23e0,
-            120,
-            &|c, r, seed| {
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32() % 8);
-                let (lo, hi) = match seed % 6 {
-                    0 => (0, 0),
-                    1 => (r.next_u32() | 1, 0),
-                    2 => (0, 1),
-                    3 => (0xffff_ffff, 0xffff_ffff),
-                    4 => (r.next_u32(), r.next_u32()),
-                    _ => (0, 0),
-                };
-                set_answer(c, lo, hi);
-            },
-        );
+        run(new_is_blocked_at, 0x0026_23e0, 120, &|c, r, seed| {
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32() % 8);
+            let (lo, hi) = match seed % 6 {
+                0 => (0, 0),
+                1 => (r.next_u32() | 1, 0),
+                2 => (0, 1),
+                3 => (0xffff_ffff, 0xffff_ffff),
+                4 => (r.next_u32(), r.next_u32()),
+                _ => (0, 0),
+            };
+            set_answer(c, lo, hi);
+        });
     }
 
     // BuddyMan_GetBuddyAt/GetBlockedAt: call the roster entry getter; null entry, flag clear,
     // flag set with low-only and non-canonical high words preserved on return.
-    wrapped!(old_get_buddy_at, ssx3_ee::s07::f_00262620__generated);
     wrapped!(new_get_buddy_at, a_buddy_man_get_buddy_at);
 
     #[test]
     fn buddy_man_get_buddy_at_boundary() {
-        run(
-            old_get_buddy_at,
-            new_get_buddy_at,
-            0x0026_2620,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x60);
-                c.g[A0][0] = sx(BUF);
-                c.g[A1][0] = sx(r.next_u32() % 6);
-                if seed % 5 == 0 {
-                    set_answer(c, 0, 0);
+        run(new_get_buddy_at, 0x0026_2620, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x60);
+            c.g[A0][0] = sx(BUF);
+            c.g[A1][0] = sx(r.next_u32() % 6);
+            if seed % 5 == 0 {
+                set_answer(c, 0, 0);
+            } else {
+                let hi = if seed % 3 == 0 { r.next_u32() } else { 0 };
+                set_answer(c, SELF, hi);
+                let flags = if seed % 3 == 1 {
+                    ROSTER_BUDDY_FLAG
                 } else {
-                    let hi = if seed % 3 == 0 { r.next_u32() } else { 0 };
-                    set_answer(c, SELF, hi);
-                    let flags = if seed % 3 == 1 {
-                        ROSTER_BUDDY_FLAG
-                    } else {
-                        r.next_u32() & !ROSTER_BUDDY_FLAG
-                    };
-                    put32(c, SELF + ROSTER_ENTRY_FLAGS, flags);
-                }
-            },
-        );
+                    r.next_u32() & !ROSTER_BUDDY_FLAG
+                };
+                put32(c, SELF + ROSTER_ENTRY_FLAGS, flags);
+            }
+        });
     }
 
-    wrapped!(old_get_blocked_at, ssx3_ee::s07::f_00262658__generated);
     wrapped!(new_get_blocked_at, a_buddy_man_get_blocked_at);
 
     #[test]
     fn buddy_man_get_blocked_at_boundary() {
-        run(
-            old_get_blocked_at,
-            new_get_blocked_at,
-            0x0026_2658,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x60);
-                c.g[A0][0] = sx(BUF);
-                c.g[A1][0] = sx(r.next_u32() % 6);
-                if seed % 5 == 0 {
-                    set_answer(c, 0, 0);
+        run(new_get_blocked_at, 0x0026_2658, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x60);
+            c.g[A0][0] = sx(BUF);
+            c.g[A1][0] = sx(r.next_u32() % 6);
+            if seed % 5 == 0 {
+                set_answer(c, 0, 0);
+            } else {
+                let hi = if seed % 3 == 0 { r.next_u32() } else { 0 };
+                set_answer(c, SELF, hi);
+                let flags = if seed % 3 == 1 {
+                    ROSTER_BLOCKED_FLAG
                 } else {
-                    let hi = if seed % 3 == 0 { r.next_u32() } else { 0 };
-                    set_answer(c, SELF, hi);
-                    let flags = if seed % 3 == 1 {
-                        ROSTER_BLOCKED_FLAG
-                    } else {
-                        r.next_u32() & !ROSTER_BLOCKED_FLAG
-                    };
-                    put32(c, SELF + ROSTER_ENTRY_FLAGS, flags);
-                }
-            },
-        );
+                    r.next_u32() & !ROSTER_BLOCKED_FLAG
+                };
+                put32(c, SELF + ROSTER_ENTRY_FLAGS, flags);
+            }
+        });
     }
 
     // --- Front-end/shared-login/USB/VOIP/socket wrappers. --------------------------------------
 
-    wrapped!(old_fe_hook_ctor, ssx3_ee::s07::f_00263660__generated);
     wrapped!(new_fe_hook_ctor, a_fe_net_hook_ctor);
 
     #[test]
     fn fe_net_hook_ctor_boundary() {
-        run_leaf(
-            old_fe_hook_ctor,
-            new_fe_hook_ctor,
-            0x0026_3660,
-            60,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x40);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(new_fe_hook_ctor, 0x0026_3660, 60, &|c, r, _seed| {
+            fill(c, r, SELF, 0x40);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
-    wrapped!(old_fe_hook2_ctor, ssx3_ee::s07::f_00263998__generated);
     wrapped!(new_fe_hook2_ctor, a_fe_net_hook2_ctor);
 
     #[test]
     fn fe_net_hook2_ctor_boundary() {
-        run_leaf(
-            old_fe_hook2_ctor,
-            new_fe_hook2_ctor,
-            0x0026_3998,
-            60,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x40);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(new_fe_hook2_ctor, 0x0026_3998, 60, &|c, r, _seed| {
+            fill(c, r, SELF, 0x40);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
-    wrapped!(old_shared_login_create, ssx3_ee::s07::f_00265880__generated);
     wrapped!(new_shared_login_create, a_c_shared_login_man_create);
 
     #[test]
     fn c_shared_login_man_create_boundary() {
-        run(
-            old_shared_login_create,
-            new_shared_login_create,
-            0x0026_5880,
-            120,
-            &|c, r, seed| {
-                fill(c, r, BUF, 0x40);
-                put32(c, GAME_GP.wrapping_add(0x2e0), 0xdead_beef);
-                set_alloc(c, BUF, r.next_u32());
-                set_answer(
-                    c,
-                    BUF + 4 * (seed % 4),
-                    if seed % 3 == 0 { r.next_u32() } else { 0 },
-                );
-            },
-        );
+        run(new_shared_login_create, 0x0026_5880, 120, &|c, r, seed| {
+            fill(c, r, BUF, 0x40);
+            put32(c, GAME_GP.wrapping_add(0x2e0), 0xdead_beef);
+            set_alloc(c, BUF, r.next_u32());
+            set_answer(
+                c,
+                BUF + 4 * (seed % 4),
+                if seed % 3 == 0 { r.next_u32() } else { 0 },
+            );
+        });
     }
 
-    wrapped!(old_shared_login_ctor, ssx3_ee::s07::f_002658e0__generated);
     wrapped!(new_shared_login_ctor, a_c_shared_login_man_ctor);
 
     #[test]
     fn c_shared_login_man_ctor_boundary() {
-        run(
-            old_shared_login_ctor,
-            new_shared_login_ctor,
-            0x0026_58e0,
-            120,
-            &|c, r, _seed| {
-                fill(c, r, SELF, 0x40);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_shared_login_ctor, 0x0026_58e0, 120, &|c, r, _seed| {
+            fill(c, r, SELF, 0x40);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     macro_rules! request_boundary {
-        ($old:ident, $new:ident, $oldf:path, $newf:expr, $test:ident, $entry:expr) => {
-            wrapped!($old, $oldf);
+        ($new:ident, $newf:expr, $test:ident, $entry:expr) => {
             wrapped!($new, $newf);
 
             #[test]
             fn $test() {
-                run_leaf($old, $new, $entry, 60, &|c, r, seed| {
+                run_leaf($new, $entry, 60, &|c, r, seed| {
                     fill(c, r, SELF, 0x20);
                     c.g[A0][0] = sx(SELF + 4 * (seed % 4));
                     c.g[A1][0] = sx(r.next_u32());
@@ -1921,41 +1752,31 @@ mod tests {
     }
 
     request_boundary!(
-        old_request_load,
         new_request_load,
-        ssx3_ee::s07::f_00265df0__generated,
         a_c_shared_login_man_request_load,
         c_shared_login_man_request_load_boundary,
         0x0026_5df0
     );
     request_boundary!(
-        old_request_update,
         new_request_update,
-        ssx3_ee::s07::f_00265e00__generated,
         a_c_shared_login_man_request_update,
         c_shared_login_man_request_update_boundary,
         0x0026_5e00
     );
     request_boundary!(
-        old_request_create,
         new_request_create,
-        ssx3_ee::s07::f_00265e10__generated,
         a_c_shared_login_man_request_create,
         c_shared_login_man_request_create_boundary,
         0x0026_5e10
     );
     request_boundary!(
-        old_request_delete,
         new_request_delete,
-        ssx3_ee::s07::f_00265e20__generated,
         a_c_shared_login_man_request_delete,
         c_shared_login_man_request_delete_boundary,
         0x0026_5e20
     );
     request_boundary!(
-        old_request_finish,
         new_request_finish,
-        ssx3_ee::s07::f_00265e30__generated,
         a_c_shared_login_man_request_finish,
         c_shared_login_man_request_finish_boundary,
         0x0026_5e30
@@ -1963,12 +1784,11 @@ mod tests {
 
     // cSharedLoginMan_McSeek: origin 0, 1, 2, all-ones, high-word-only nonzero with low 1 and 0,
     // random 64-bit; the callee receives (memCard, offset, mcOrigin) and cardOp becomes 5.
-    wrapped!(old_mc_seek, ssx3_ee::s07::f_002662e8__generated);
     wrapped!(new_mc_seek, a_c_shared_login_man_mc_seek);
 
     #[test]
     fn c_shared_login_man_mc_seek_boundary() {
-        run(old_mc_seek, new_mc_seek, 0x0026_62e8, 180, &|c, r, seed| {
+        run(new_mc_seek, 0x0026_62e8, 180, &|c, r, seed| {
             put32(c, GAME_GP.wrapping_add(0x2e8), BUF + 4 * (seed % 4));
             put32(c, GAME_GP.wrapping_add(0x2e4), 0xdead_beef);
             let origin: u64 = match seed % 8 {
@@ -1989,140 +1809,99 @@ mod tests {
         });
     }
 
-    wrapped!(old_usb_create, ssx3_ee::s07::f_00266788__generated);
     wrapped!(new_usb_create, a_c_usb_keyboard_create);
 
     #[test]
     fn c_usb_keyboard_create_boundary() {
-        run(
-            old_usb_create,
-            new_usb_create,
-            0x0026_6788,
-            120,
-            &|c, r, seed| {
-                fill(c, r, BUF, 0x80);
-                put32(c, GAME_GP.wrapping_add(0x300), 0xdead_beef);
-                set_alloc(c, BUF, r.next_u32());
-                set_answer(
-                    c,
-                    BUF + 4 * (seed % 4),
-                    if seed % 3 == 0 { r.next_u32() } else { 0 },
-                );
-            },
-        );
+        run(new_usb_create, 0x0026_6788, 120, &|c, r, seed| {
+            fill(c, r, BUF, 0x80);
+            put32(c, GAME_GP.wrapping_add(0x300), 0xdead_beef);
+            set_alloc(c, BUF, r.next_u32());
+            set_answer(
+                c,
+                BUF + 4 * (seed % 4),
+                if seed % 3 == 0 { r.next_u32() } else { 0 },
+            );
+        });
     }
 
     // cUsbKeyboard_Destroy: absent global (no call), present global (dtor with flags 3, clear).
     #[test]
     fn c_usb_keyboard_destroy_boundary() {
-        run(
-            ssx3_ee::s07::f_002667c0__generated,
-            a_c_usb_keyboard_destroy,
-            0x0026_67c0,
-            120,
-            &|c, r, seed| {
-                let present = seed % 3 != 0;
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(0x300),
-                    if present { BUF + 4 * (seed % 4) } else { 0 },
-                );
-                c.g[A0][0] = sx(r.next_u32());
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(a_c_usb_keyboard_destroy, 0x0026_67c0, 120, &|c, r, seed| {
+            let present = seed % 3 != 0;
+            put32(
+                c,
+                GAME_GP.wrapping_add(0x300),
+                if present { BUF + 4 * (seed % 4) } else { 0 },
+            );
+            c.g[A0][0] = sx(r.next_u32());
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // cVoipMan_ToggleActive: active word zero (activate) and nonzero (deactivate); returns the
     // callee's whole v0.
-    wrapped!(old_voip_toggle, ssx3_ee::s07::f_00266ed0__generated);
     wrapped!(new_voip_toggle, a_c_voip_man_toggle_active);
 
     #[test]
     fn c_voip_man_toggle_active_boundary() {
-        run(
-            old_voip_toggle,
-            new_voip_toggle,
-            0x0026_6ed0,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x20);
-                let active = match seed % 3 {
-                    0 => 0,
-                    1 => 1,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, SELF + VOIP_MAN_ACTIVE, active);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_voip_toggle, 0x0026_6ed0, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x20);
+            let active = match seed % 3 {
+                0 => 0,
+                1 => 1,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, SELF + VOIP_MAN_ACTIVE, active);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // cVoipMan_QueryState: object pointer zero (returns 0, no call) and nonzero (calls the RPC
     // status bit and returns its whole v0).
-    wrapped!(old_voip_query, ssx3_ee::s07::f_00266f08__generated);
     wrapped!(new_voip_query, a_c_voip_man_query_state);
 
     #[test]
     fn c_voip_man_query_state_boundary() {
-        run(
-            old_voip_query,
-            new_voip_query,
-            0x0026_6f08,
-            120,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x20);
-                let ptr = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, SELF, ptr);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_voip_query, 0x0026_6f08, 120, &|c, r, seed| {
+            fill(c, r, SELF, 0x20);
+            let ptr = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, SELF, ptr);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_voip_shared_status, ssx3_ee::s07::f_00266f38__generated);
     wrapped!(new_voip_shared_status, a_c_voip_man_get_shared_status);
 
     #[test]
     fn c_voip_man_get_shared_status_boundary() {
-        run(
-            old_voip_shared_status,
-            new_voip_shared_status,
-            0x0026_6f38,
-            120,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(SELF + 4 * (r.next_u32() % 4));
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_voip_shared_status, 0x0026_6f38, 120, &|c, r, _seed| {
+            c.g[A0][0] = sx(SELF + 4 * (r.next_u32() % 4));
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
-    wrapped!(old_dsock_disconnect, ssx3_ee::s07::f_00267da8__generated);
     wrapped!(new_dsock_disconnect, a_c_dsock_channel_base_disconnect);
 
     #[test]
     fn c_dsock_channel_base_disconnect_boundary() {
-        run(
-            old_dsock_disconnect,
-            new_dsock_disconnect,
-            0x0026_7da8,
-            120,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(SELF + 4 * (r.next_u32() % 4));
-                c.g[A1][0] = sx(r.next_u32());
-                set_answer(c, r.next_u32(), r.next_u32());
-            },
-        );
+        run(new_dsock_disconnect, 0x0026_7da8, 120, &|c, r, _seed| {
+            c.g[A0][0] = sx(SELF + 4 * (r.next_u32() % 4));
+            c.g[A1][0] = sx(r.next_u32());
+            set_answer(c, r.next_u32(), r.next_u32());
+        });
     }
 
     // --- Net_UpdateConnect. --------------------------------------------------------------------
@@ -2136,57 +1915,51 @@ mod tests {
 
     #[test]
     fn net_update_connect_boundary() {
-        run(
-            ssx3_ee::s07::f_00263828__generated,
-            a_net_update_connect,
-            0x0026_3828,
-            240,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x20);
-                fill(c, r, MSG_BUF, 0x20);
-                fill(c, r, NODE_BUF, 0x20);
-                fill(c, r, LOBBY, 0x60);
-                fill(c, r, HEAD, 0x20);
-                fill(c, r, COMM, 0x20);
-                fill(c, r, APP, 0x20);
-                put32(c, GAME_GP.wrapping_sub(0x238), COMM);
-                put32(c, GAME_GP.wrapping_sub(0xc8), LOBBY);
-                put32(c, GAME_GP.wrapping_sub(0x848), APP);
-                put32(c, HEAD, HEAD);
-                put32(c, HEAD.wrapping_add(4), HEAD);
-                put32(c, LOBBY + LOBBY_MAN_EVENT_HEAD, HEAD);
-                put32(c, CFG + CFG_ALLOC8, MSG_BUF);
-                put32(c, CFG + CFG_ALLOC_NODE, NODE_BUF);
-                put32(c, CFG + CFG_ALLOC_HI, if seed % 5 == 0 { 1 } else { 0 });
-                set_answer(c, r.next_u32(), r.next_u32());
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                let variant = seed % 10;
-                let (state, comm_state): (u32, u32) = match variant {
-                    0 => (0, r.next_u32()),
-                    1 => (1, 3),
-                    2 => (2, 6),
-                    3 => (2, 3),
-                    4 => (1, 6),
-                    5 => (1, 5),
-                    6 => (1, 3),
-                    7 => (1, 4),
-                    8 => (0xffff_ffff, r.next_u32()),
-                    _ => (3, r.next_u32()),
-                };
-                put32(c, SELF, state);
-                put32(c, COMM + COMM_SYSTEM_STATE, comm_state);
-                put32(c, COMM + COMM_SYSTEM_ERROR, r.next_u32());
-                let timer_bits: u32 = match variant {
-                    6 => 0xbf80_0000,                // -1.0 (expired)
-                    7 => r.edge_f32() & 0x7fff_ffff, // non-negative edge value
-                    _ => r.edge_f32(),
-                };
-                put32(c, SELF + 4, timer_bits);
-                put32(c, APP + APP_TIMER_PERIOD, r.edge_f32());
-            },
-        );
+        run(a_net_update_connect, 0x0026_3828, 240, &|c, r, seed| {
+            fill(c, r, SELF, 0x20);
+            fill(c, r, MSG_BUF, 0x20);
+            fill(c, r, NODE_BUF, 0x20);
+            fill(c, r, LOBBY, 0x60);
+            fill(c, r, HEAD, 0x20);
+            fill(c, r, COMM, 0x20);
+            fill(c, r, APP, 0x20);
+            put32(c, GAME_GP.wrapping_sub(0x238), COMM);
+            put32(c, GAME_GP.wrapping_sub(0xc8), LOBBY);
+            put32(c, GAME_GP.wrapping_sub(0x848), APP);
+            put32(c, HEAD, HEAD);
+            put32(c, HEAD.wrapping_add(4), HEAD);
+            put32(c, LOBBY + LOBBY_MAN_EVENT_HEAD, HEAD);
+            put32(c, CFG + CFG_ALLOC8, MSG_BUF);
+            put32(c, CFG + CFG_ALLOC_NODE, NODE_BUF);
+            put32(c, CFG + CFG_ALLOC_HI, if seed % 5 == 0 { 1 } else { 0 });
+            set_answer(c, r.next_u32(), r.next_u32());
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            let variant = seed % 10;
+            let (state, comm_state): (u32, u32) = match variant {
+                0 => (0, r.next_u32()),
+                1 => (1, 3),
+                2 => (2, 6),
+                3 => (2, 3),
+                4 => (1, 6),
+                5 => (1, 5),
+                6 => (1, 3),
+                7 => (1, 4),
+                8 => (0xffff_ffff, r.next_u32()),
+                _ => (3, r.next_u32()),
+            };
+            put32(c, SELF, state);
+            put32(c, COMM + COMM_SYSTEM_STATE, comm_state);
+            put32(c, COMM + COMM_SYSTEM_ERROR, r.next_u32());
+            let timer_bits: u32 = match variant {
+                6 => 0xbf80_0000,                // -1.0 (expired)
+                7 => r.edge_f32() & 0x7fff_ffff, // non-negative edge value
+                _ => r.edge_f32(),
+            };
+            put32(c, SELF + 4, timer_bits);
+            put32(c, APP + APP_TIMER_PERIOD, r.edge_f32());
+        });
     }
 }

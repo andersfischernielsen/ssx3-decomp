@@ -180,7 +180,6 @@ mod tests {
     use super::*;
     use crate::camera_dispatch::tests::{run, setup};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fakes, fill, put_words};
-    use crate::ssx3_ee::s01;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
 
@@ -201,7 +200,6 @@ mod tests {
     #[test]
     fn game_camera_init_shake_presets_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015e2a8__generated),
             |c| run(c, a_init_presets),
             6,
             &|c, seed| {
@@ -286,7 +284,6 @@ mod tests {
         ];
         const N: u32 = 8 * 9 * 16;
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015e360__generated),
             |c| run(c, a_add_shake),
             N,
             &|c, seed| {
@@ -327,7 +324,6 @@ mod tests {
     #[test]
     fn game_camera_add_shake_tie_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015e360__generated),
             |c| run(c, a_add_shake),
             9,
             &|c, seed| {
@@ -368,7 +364,6 @@ mod tests {
     #[test]
     fn camera_wobble_get_angle_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_001603f0__generated),
             |c| run(c, a_wobble_angle),
             60,
             &|c, seed| {

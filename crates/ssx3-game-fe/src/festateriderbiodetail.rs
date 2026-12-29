@@ -488,11 +488,7 @@ mod tests {
     }
 
     macro_rules! composed_pair {
-        ($(($old:ident, $new:ident, $generated:path, $adapter:ident)),* $(,)?) => {$(
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                finish_trace(c);
-            }
+        ($(($new:ident, $adapter:ident)),* $(,)?) => {$(
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 finish_trace(c);
@@ -501,26 +497,11 @@ mod tests {
     }
 
     composed_pair!(
-        (
-            old_bio,
-            new_bio,
-            ee::s02::f_00191228__generated,
-            fill_bio_info_a
-        ),
-        (
-            old_image,
-            new_image,
-            ee::s02::f_00190cd8__generated,
-            show_rider_image_a
-        ),
-        (old_dna, new_dna, ee::s02::f_00190de0__generated, fill_dna_a),
-        (
-            old_faves,
-            new_faves,
-            ee::s02::f_00190f48__generated,
-            fill_faves_a
-        ),
-        (old_qna, new_qna, ee::s02::f_001910c0__generated, fill_qna_a),
+        (new_bio, fill_bio_info_a),
+        (new_image, show_rider_image_a),
+        (new_dna, fill_dna_a),
+        (new_faves, fill_faves_a),
+        (new_qna, fill_qna_a),
     );
 
     fn wide(seed: u32, value: u32) -> u64 {
@@ -746,7 +727,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -1051,7 +1032,6 @@ mod tests {
     #[test]
     fn fill_bio_info_boundary() {
         fakes::boundary_mapped(
-            old_bio,
             new_bio,
             24,
             &|c, seed| {
@@ -1069,23 +1049,13 @@ mod tests {
     // positive/negative this adjustments and an engine replaced by the virtual callback.
     #[test]
     fn on_widget_action_boundary() {
-        fakes::boundary(
-            ee::s02::f_001912d0__generated,
-            on_widget_action_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x0019_12d0);
-                c.g[A2][0] = [6, 9, 0, 0x1234_5678_0000_0006][(seed % 4) as usize];
-                if seed % 7 == 0 {
-                    c.g[A1][0] = 0;
-                }
-            },
-        );
-    }
-
-    fn old_ctor(c: &mut Cpu) {
-        ee::s02::f_00191360__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(on_widget_action_a, 48, &|c, seed| {
+            setup(c, seed, 0x0019_12d0);
+            c.g[A2][0] = [6, 9, 0, 0x1234_5678_0000_0006][(seed % 4) as usize];
+            if seed % 7 == 0 {
+                c.g[A1][0] = 0;
+            }
+        });
     }
 
     fn new_ctor(c: &mut Cpu) {
@@ -1097,7 +1067,7 @@ mod tests {
     // truncation and the derived writes visible before querying that mask.
     #[test]
     fn rule_select_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 24, &|c, seed| {
+        fakes::boundary(new_ctor, 24, &|c, seed| {
             setup(c, seed, 0x0019_1360);
             c.g[A1][0] = wide(seed + 1, ENGINE);
         });
@@ -1107,7 +1077,7 @@ mod tests {
     // engine cached before hashing, live screen reads and a vtable replaced by lookup.
     #[test]
     fn init_boundary() {
-        fakes::boundary(ee::s02::f_001908c0__generated, init_a, 24, &|c, seed| {
+        fakes::boundary(init_a, 24, &|c, seed| {
             setup(c, seed, 0x0019_08c0);
             // The screen, list and page-label names both sides hash.
             put_string(c, BIO_SCREEN_NAME, b"14rid_prof");
@@ -1122,16 +1092,11 @@ mod tests {
     // checks the complete ordered nine-object visibility journal and its fill call.
     #[test]
     fn show_page_boundary() {
-        fakes::boundary(
-            ee::s02::f_00190a08__generated,
-            show_page_a,
-            28,
-            &|c, seed| {
-                setup(c, seed, SHOW_PAGE);
-                let pages = [0, 1, 2, 3, 4, u32::MAX, 0x8000_0000];
-                c.bus.write32(STATE + BIO_PAGE, pages[(seed % 7) as usize]);
-            },
-        );
+        fakes::boundary(show_page_a, 28, &|c, seed| {
+            setup(c, seed, SHOW_PAGE);
+            let pages = [0, 1, 2, 3, 4, u32::MAX, 0x8000_0000];
+            c.bus.write32(STATE + BIO_PAGE, pages[(seed % 7) as usize]);
+        });
     }
 
     // Both visibility arms, all ten names and empty/missing/found screen walks.
@@ -1139,7 +1104,6 @@ mod tests {
     #[test]
     fn show_rider_image_boundary() {
         fakes::boundary_mapped(
-            old_image,
             new_image,
             40,
             &|c, seed| {
@@ -1207,7 +1171,6 @@ mod tests {
     #[test]
     fn fill_dna_boundary() {
         fakes::boundary_mapped(
-            old_dna,
             new_dna,
             20,
             &|c, seed| {
@@ -1223,7 +1186,6 @@ mod tests {
     #[test]
     fn fill_faves_boundary() {
         fakes::boundary_mapped(
-            old_faves,
             new_faves,
             20,
             &|c, seed| {
@@ -1239,7 +1201,6 @@ mod tests {
     #[test]
     fn fill_qna_boundary() {
         fakes::boundary_mapped(
-            old_qna,
             new_qna,
             20,
             &|c, seed| {

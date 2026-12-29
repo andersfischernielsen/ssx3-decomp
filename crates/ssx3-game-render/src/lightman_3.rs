@@ -456,11 +456,7 @@ mod tests {
     /// post-call unwind check is exercised.
     fn fake_draw_prims(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_prims),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_prims));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -535,11 +531,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                finish(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 finish(c);
@@ -553,16 +545,11 @@ mod tests {
     // Overlapping/aliased vertex, rect and uv buffers exercise the per-corner load/store order;
     // nonzero high argument halves exercise the low-word address lanes.
 
-    pair!(
-        old_draw_quad,
-        new_draw_quad,
-        ssx3_ee::s12::f_0038e118__generated,
-        a_render2d_draw_quad
-    );
+    pair!(new_draw_quad, a_render2d_draw_quad);
 
     #[test]
     fn render2d_draw_quad_boundary() {
-        fakes::boundary(old_draw_quad, new_draw_quad, 96, &|c, seed| {
+        fakes::boundary(new_draw_quad, 96, &|c, seed| {
             c.pc = 0x0038_e118;
             let (mut r, rect, _) = fixture(c, seed, 0x0038_e118);
             c.g[A0][0] = full64(&mut r);
@@ -576,16 +563,11 @@ mod tests {
     // Branches: as `render2d_draw_quad` (straight-line fill at the rotated vertex order then one
     // DrawPrims call; unwind on `seed % 4 == 0`, normal return otherwise).
 
-    pair!(
-        old_draw_quad_rot90,
-        new_draw_quad_rot90,
-        ssx3_ee::s12::f_0038e200__generated,
-        a_render2d_draw_quad_rot90
-    );
+    pair!(new_draw_quad_rot90, a_render2d_draw_quad_rot90);
 
     #[test]
     fn render2d_draw_quad_rot90_boundary() {
-        fakes::boundary(old_draw_quad_rot90, new_draw_quad_rot90, 96, &|c, seed| {
+        fakes::boundary(new_draw_quad_rot90, 96, &|c, seed| {
             c.pc = 0x0038_e200;
             let (mut r, rect, _) = fixture(c, seed, 0x0038_e200);
             c.g[A0][0] = full64(&mut r);
@@ -600,16 +582,11 @@ mod tests {
     // `seed % 4 == 0`, normal return otherwise. Aliased rect/uv/vertex buffers and edge floats
     // exercise the textured load/store order and s/t additions.
 
-    pair!(
-        old_draw_quad_uv,
-        new_draw_quad_uv,
-        ssx3_ee::s12::f_0038e5e8__generated,
-        a_render2d_draw_quad_uv
-    );
+    pair!(new_draw_quad_uv, a_render2d_draw_quad_uv);
 
     #[test]
     fn render2d_draw_quad_uv_boundary() {
-        fakes::boundary(old_draw_quad_uv, new_draw_quad_uv, 96, &|c, seed| {
+        fakes::boundary(new_draw_quad_uv, 96, &|c, seed| {
             c.pc = 0x0038_e5e8;
             let (mut r, rect, uv) = fixture(c, seed, 0x0038_e5e8);
             c.g[A0][0] = full64(&mut r);
@@ -623,28 +600,18 @@ mod tests {
     // Branches: as `render2d_draw_quad_uv` with the texture corners turned a quarter; unwind on
     // `seed % 4 == 0`, normal return otherwise.
 
-    pair!(
-        old_draw_quad_uv_rot90,
-        new_draw_quad_uv_rot90,
-        ssx3_ee::s12::f_0038e738__generated,
-        a_render2d_draw_quad_uv_rot90
-    );
+    pair!(new_draw_quad_uv_rot90, a_render2d_draw_quad_uv_rot90);
 
     #[test]
     fn render2d_draw_quad_uv_rot90_boundary() {
-        fakes::boundary(
-            old_draw_quad_uv_rot90,
-            new_draw_quad_uv_rot90,
-            96,
-            &|c, seed| {
-                c.pc = 0x0038_e738;
-                let (mut r, rect, uv) = fixture(c, seed, 0x0038_e738);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
-            },
-        );
+        fakes::boundary(new_draw_quad_uv_rot90, 96, &|c, seed| {
+            c.pc = 0x0038_e738;
+            let (mut r, rect, uv) = fixture(c, seed, 0x0038_e738);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+        });
     }
 
     // --- The transformed quads. -----------------------------------------------------------------
@@ -658,11 +625,7 @@ mod tests {
 
     fn fake_transform_point(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_transform_point),
-                ssx3_ee::s12::f_0038e0a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_transform_point));
         }
         fakes::fold(c, ssx3_ee::s12::f_0038e0a8__generated)
     }
@@ -689,16 +652,11 @@ mod tests {
         (r, rect, uv, mat)
     }
 
-    pair!(
-        old_draw_quad_xform,
-        new_draw_quad_xform,
-        ssx3_ee::s12::f_0038e2e8__generated,
-        a_render2d_draw_quad_xform
-    );
+    pair!(new_draw_quad_xform, a_render2d_draw_quad_xform);
 
     #[test]
     fn render2d_draw_quad_xform_boundary() {
-        fakes::boundary(old_draw_quad_xform, new_draw_quad_xform, 120, &|c, seed| {
+        fakes::boundary(new_draw_quad_xform, 120, &|c, seed| {
             c.pc = 0x0038_e2e8;
             let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e2e8);
             c.g[A0][0] = full64(&mut r);
@@ -708,77 +666,50 @@ mod tests {
         });
     }
 
-    pair!(
-        old_draw_quad_rot90_xform,
-        new_draw_quad_rot90_xform,
-        ssx3_ee::s12::f_0038e468__generated,
-        a_render2d_draw_quad_rot90_xform
-    );
+    pair!(new_draw_quad_rot90_xform, a_render2d_draw_quad_rot90_xform);
 
     #[test]
     fn render2d_draw_quad_rot90_xform_boundary() {
-        fakes::boundary(
-            old_draw_quad_rot90_xform,
-            new_draw_quad_rot90_xform,
-            120,
-            &|c, seed| {
-                c.pc = 0x0038_e468;
-                let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e468);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 3) | mat as u64;
-            },
-        );
+        fakes::boundary(new_draw_quad_rot90_xform, 120, &|c, seed| {
+            c.pc = 0x0038_e468;
+            let (mut r, rect, _, mat) = xform_fixture(c, seed, 0x0038_e468);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 3) | mat as u64;
+        });
     }
 
-    pair!(
-        old_draw_quad_uv_xform,
-        new_draw_quad_uv_xform,
-        ssx3_ee::s12::f_0038e880__generated,
-        a_render2d_draw_quad_uv_xform
-    );
+    pair!(new_draw_quad_uv_xform, a_render2d_draw_quad_uv_xform);
 
     #[test]
     fn render2d_draw_quad_uv_xform_boundary() {
-        fakes::boundary(
-            old_draw_quad_uv_xform,
-            new_draw_quad_uv_xform,
-            120,
-            &|c, seed| {
-                c.pc = 0x0038_e880;
-                let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_e880);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
-                c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
-            },
-        );
+        fakes::boundary(new_draw_quad_uv_xform, 120, &|c, seed| {
+            c.pc = 0x0038_e880;
+            let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_e880);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+            c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
+        });
     }
 
     pair!(
-        old_draw_quad_uv_rot90_xform,
         new_draw_quad_uv_rot90_xform,
-        ssx3_ee::s12::f_0038ea60__generated,
         a_render2d_draw_quad_uv_rot90_xform
     );
 
     #[test]
     fn render2d_draw_quad_uv_rot90_xform_boundary() {
-        fakes::boundary(
-            old_draw_quad_uv_rot90_xform,
-            new_draw_quad_uv_rot90_xform,
-            120,
-            &|c, seed| {
-                c.pc = 0x0038_ea60;
-                let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_ea60);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
-                c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
-            },
-        );
+        fakes::boundary(new_draw_quad_uv_rot90_xform, 120, &|c, seed| {
+            c.pc = 0x0038_ea60;
+            let (mut r, rect, uv, mat) = xform_fixture(c, seed, 0x0038_ea60);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | VERTS as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | rect as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 3) | uv as u64;
+            c.g[T0][0] = high_bits(&mut r, seed / 5) | mat as u64;
+        });
     }
 }

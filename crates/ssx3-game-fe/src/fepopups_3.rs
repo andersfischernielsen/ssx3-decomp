@@ -2742,7 +2742,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -3782,8 +3782,8 @@ mod tests {
         }
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     /// The old `GetLocalAddr` / `GetErrorString` calls ran as real bodies (see `fake`): their
@@ -3796,9 +3796,8 @@ mod tests {
         }
     }
 
-    fn boundary_owned(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_owned(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -3808,11 +3807,7 @@ mod tests {
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -3820,104 +3815,28 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_0017d200,
-        new_0017d200,
-        ssx3_ee::s02::f_0017d200__generated,
-        lobby_menu_init_message_page_a
-    );
-    return_pair!(
-        old_0017d298,
-        new_0017d298,
-        ssx3_ee::s02::f_0017d298__generated,
-        lobby_menu_ctor_a
-    );
-    return_pair!(
-        old_001db148,
-        new_001db148,
-        ssx3_ee::s04::f_001db148__generated,
-        lobby_menu_init_challenge_page_a
-    );
-    return_pair!(
-        old_001db2b0,
-        new_001db2b0,
-        ssx3_ee::s04::f_001db2b0__generated,
-        lobby_menu_init_abort_page_a
-    );
-    return_pair!(
-        old_001dbab8,
-        new_001dbab8,
-        ssx3_ee::s04::f_001dbab8__generated,
-        lobby_menu_on_abort_page_action_a
-    );
-    return_pair!(
-        old_001dbad8,
-        new_001dbad8,
-        ssx3_ee::s04::f_001dbad8__generated,
-        lobby_menu_on_challenge_page_action_a
-    );
-    return_pair!(
-        old_001dbb20,
-        new_001dbb20,
-        ssx3_ee::s04::f_001dbb20__generated,
-        lobby_menu_on_chat_page_action_a
-    );
-    return_pair!(
-        old_001dbb48,
-        new_001dbb48,
-        ssx3_ee::s04::f_001dbb48__generated,
-        lobby_menu_on_occupants_page_action_a
-    );
-    return_pair!(
-        old_001dbb90,
-        new_001dbb90,
-        ssx3_ee::s04::f_001dbb90__generated,
-        lobby_menu_on_select_room_page_action_a
-    );
-    return_pair!(
-        old_001dbbc0,
-        new_001dbbc0,
-        ssx3_ee::s04::f_001dbbc0__generated,
-        lobby_menu_on_select_persona_page_action_a
-    );
-    return_pair!(
-        old_001dbbe8,
-        new_001dbbe8,
-        ssx3_ee::s04::f_001dbbe8__generated,
-        lobby_menu_on_create_persona_page_action_a
-    );
-    return_pair!(
-        old_001dbc10,
-        new_001dbc10,
-        ssx3_ee::s04::f_001dbc10__generated,
-        lobby_menu_on_delete_persona_page_action_a
-    );
-    return_pair!(
-        old_001dbc38,
-        new_001dbc38,
-        ssx3_ee::s04::f_001dbc38__generated,
-        lobby_menu_on_create_account_page_action_a
-    );
-    return_pair!(
-        old_001dbc68,
-        new_001dbc68,
-        ssx3_ee::s04::f_001dbc68__generated,
-        lobby_menu_on_login_page_action_a
-    );
+    return_pair!(new_0017d200, lobby_menu_init_message_page_a);
+    return_pair!(new_0017d298, lobby_menu_ctor_a);
+    return_pair!(new_001db148, lobby_menu_init_challenge_page_a);
+    return_pair!(new_001db2b0, lobby_menu_init_abort_page_a);
+    return_pair!(new_001dbab8, lobby_menu_on_abort_page_action_a);
+    return_pair!(new_001dbad8, lobby_menu_on_challenge_page_action_a);
+    return_pair!(new_001dbb20, lobby_menu_on_chat_page_action_a);
+    return_pair!(new_001dbb48, lobby_menu_on_occupants_page_action_a);
+    return_pair!(new_001dbb90, lobby_menu_on_select_room_page_action_a);
+    return_pair!(new_001dbbc0, lobby_menu_on_select_persona_page_action_a);
+    return_pair!(new_001dbbe8, lobby_menu_on_create_persona_page_action_a);
+    return_pair!(new_001dbc10, lobby_menu_on_delete_persona_page_action_a);
+    return_pair!(new_001dbc38, lobby_menu_on_create_account_page_action_a);
+    return_pair!(new_001dbc68, lobby_menu_on_login_page_action_a);
 
-    return_pair!(
-        old_001da540,
-        new_001da540,
-        ssx3_ee::s04::f_001da540__generated,
-        lobby_menu_debug_printf_stub_a
-    );
+    return_pair!(new_001da540, lobby_menu_debug_printf_stub_a);
 
     // `LobbyMenu_DebugPrintfStub`: a leaf with no calls; its spills land in its own dead frame
     // (inside the excluded stack window).
     #[test]
     fn t_001da540_lobbymenudebugprintfstub() {
         fakes::boundary_mapped(
-            old_001da540,
             new_001da540,
             24,
             &|c, seed| setup(c, seed, 0x001d_a540),
@@ -3932,421 +3851,246 @@ mod tests {
 
     #[test]
     fn t_0017d200_lobbymenuinitmessagepage() {
-        boundary(old_0017d200, new_0017d200, 0x0017_d200, 24);
+        boundary(new_0017d200, 0x0017_d200, 24);
     }
 
     #[test]
     fn t_0017d260_lobbymenulobbyeventhook() {
-        boundary(
-            ssx3_ee::s02::f_0017d260__generated,
-            lobby_menu_lobby_event_hook_a,
-            0x0017_d260,
-            24,
-        );
+        boundary(lobby_menu_lobby_event_hook_a, 0x0017_d260, 24);
     }
 
     #[test]
     fn t_0017d298_lobbymenuctor() {
-        boundary(old_0017d298, new_0017d298, 0x0017_d298, 24);
+        boundary(new_0017d298, 0x0017_d298, 24);
     }
 
     #[test]
     fn t_0017d3b0_lobbymenudtor() {
-        boundary(
-            ssx3_ee::s02::f_0017d3b0__generated,
-            lobby_menu_dtor_a,
-            0x0017_d3b0,
-            30,
-        );
+        boundary(lobby_menu_dtor_a, 0x0017_d3b0, 30);
     }
 
     #[test]
     fn t_0017d688_lobbymenuupdate() {
-        boundary(
-            ssx3_ee::s02::f_0017d688__generated,
-            lobby_menu_update_a,
-            0x0017_d688,
-            24,
-        );
+        boundary(lobby_menu_update_a, 0x0017_d688, 24);
     }
 
     #[test]
     fn t_0017d6f0_lobbymenuonlobbyevent() {
-        boundary(
-            ssx3_ee::s02::f_0017d6f0__generated,
-            lobby_menu_on_lobby_event_a,
-            0x0017_d6f0,
-            96,
-        );
+        boundary(lobby_menu_on_lobby_event_a, 0x0017_d6f0, 96);
     }
 
     #[test]
     fn t_0017da30_lobbymenushowerror() {
-        boundary(
-            ssx3_ee::s02::f_0017da30__generated,
-            lobby_menu_show_error_a,
-            0x0017_da30,
-            32,
-        );
+        boundary(lobby_menu_show_error_a, 0x0017_da30, 32);
     }
 
     #[test]
     fn t_0017db18_lobbymenuupdatestate() {
-        boundary_owned(
-            ssx3_ee::s02::f_0017db18__generated,
-            lobby_menu_update_state_a,
-            0x0017_db18,
-            84,
-        );
+        boundary_owned(lobby_menu_update_state_a, 0x0017_db18, 84);
     }
 
     #[test]
     fn t_0017de70_lobbymenustartnetrace() {
-        boundary(
-            ssx3_ee::s02::f_0017de70__generated,
-            lobby_menu_start_net_race_a,
-            0x0017_de70,
-            30,
-        );
+        boundary(lobby_menu_start_net_race_a, 0x0017_de70, 30);
     }
 
     #[test]
     fn t_0017e030_lobbymenucreateaccount() {
-        boundary(
-            ssx3_ee::s02::f_0017e030__generated,
-            lobby_menu_create_account_a,
-            0x0017_e030,
-            24,
-        );
+        boundary(lobby_menu_create_account_a, 0x0017_e030, 24);
     }
 
     #[test]
     fn t_0017e118_lobbymenulogin() {
-        boundary(
-            ssx3_ee::s02::f_0017e118__generated,
-            lobby_menu_login_a,
-            0x0017_e118,
-            24,
-        );
+        boundary(lobby_menu_login_a, 0x0017_e118, 24);
     }
 
     #[test]
     fn t_0017e1c0_lobbymenucreatepersona() {
-        boundary(
-            ssx3_ee::s02::f_0017e1c0__generated,
-            lobby_menu_create_persona_a,
-            0x0017_e1c0,
-            24,
-        );
+        boundary(lobby_menu_create_persona_a, 0x0017_e1c0, 24);
     }
 
     #[test]
     fn t_0017e228_lobbymenudeletepersona() {
-        boundary(
-            ssx3_ee::s02::f_0017e228__generated,
-            lobby_menu_delete_persona_a,
-            0x0017_e228,
-            24,
-        );
+        boundary(lobby_menu_delete_persona_a, 0x0017_e228, 24);
     }
 
     #[test]
     fn t_0017e290_lobbymenuselectpersona() {
-        boundary(
-            ssx3_ee::s02::f_0017e290__generated,
-            lobby_menu_select_persona_a,
-            0x0017_e290,
-            24,
-        );
+        boundary(lobby_menu_select_persona_a, 0x0017_e290, 24);
     }
 
     #[test]
     fn t_0017e2f8_lobbymenuenterroom() {
-        boundary(
-            ssx3_ee::s02::f_0017e2f8__generated,
-            lobby_menu_enter_room_a,
-            0x0017_e2f8,
-            24,
-        );
+        boundary(lobby_menu_enter_room_a, 0x0017_e2f8, 24);
     }
 
     #[test]
     fn t_0017e368_lobbymenuleaveoccupants() {
-        boundary(
-            ssx3_ee::s02::f_0017e368__generated,
-            lobby_menu_leave_occupants_a,
-            0x0017_e368,
-            24,
-        );
+        boundary(lobby_menu_leave_occupants_a, 0x0017_e368, 24);
     }
 
     #[test]
     fn t_0017e3b8_lobbymenushowoccupantdetail() {
-        boundary(
-            ssx3_ee::s02::f_0017e3b8__generated,
-            lobby_menu_show_occupant_detail_a,
-            0x0017_e3b8,
-            24,
-        );
+        boundary(lobby_menu_show_occupant_detail_a, 0x0017_e3b8, 24);
     }
 
     #[test]
     fn t_0017e418_lobbymenusendchat() {
-        boundary(
-            ssx3_ee::s02::f_0017e418__generated,
-            lobby_menu_send_chat_a,
-            0x0017_e418,
-            24,
-        );
+        boundary(lobby_menu_send_chat_a, 0x0017_e418, 24);
     }
 
     #[test]
     fn t_0017e490_lobbymenuacceptchallenge() {
-        boundary(
-            ssx3_ee::s02::f_0017e490__generated,
-            lobby_menu_accept_challenge_a,
-            0x0017_e490,
-            24,
-        );
+        boundary(lobby_menu_accept_challenge_a, 0x0017_e490, 24);
     }
 
     #[test]
     fn t_0017e4f0_lobbymenudeclinechallenge() {
-        boundary(
-            ssx3_ee::s02::f_0017e4f0__generated,
-            lobby_menu_decline_challenge_a,
-            0x0017_e4f0,
-            24,
-        );
+        boundary(lobby_menu_decline_challenge_a, 0x0017_e4f0, 24);
     }
 
     #[test]
     fn t_0017e558_lobbymenucancelchallenge() {
-        boundary(
-            ssx3_ee::s02::f_0017e558__generated,
-            lobby_menu_cancel_challenge_a,
-            0x0017_e558,
-            24,
-        );
+        boundary(lobby_menu_cancel_challenge_a, 0x0017_e558, 24);
     }
 
     #[test]
     fn t_0017e5c8_lobbymenurender() {
-        boundary_owned(
-            ssx3_ee::s02::f_0017e5c8__generated,
-            lobby_menu_render_a,
-            0x0017_e5c8,
-            84,
-        );
+        boundary_owned(lobby_menu_render_a, 0x0017_e5c8, 84);
     }
 
     #[test]
     fn t_001db148_lobbymenuinitchallengepage() {
-        boundary(old_001db148, new_001db148, 0x001d_b148, 24);
+        boundary(new_001db148, 0x001d_b148, 24);
     }
 
     #[test]
     fn t_001db2b0_lobbymenuinitabortpage() {
-        boundary(old_001db2b0, new_001db2b0, 0x001d_b2b0, 24);
+        boundary(new_001db2b0, 0x001d_b2b0, 24);
     }
 
     #[test]
     fn t_001db330_lobbymenufilldeletepersonapage() {
-        boundary(
-            ssx3_ee::s04::f_001db330__generated,
-            lobby_menu_fill_delete_persona_page_a,
-            0x001d_b330,
-            24,
-        );
+        boundary(lobby_menu_fill_delete_persona_page_a, 0x001d_b330, 24);
     }
 
     #[test]
     fn t_001db418_lobbymenufillpersonapages() {
-        boundary(
-            ssx3_ee::s04::f_001db418__generated,
-            lobby_menu_fill_persona_pages_a,
-            0x001d_b418,
-            24,
-        );
+        boundary(lobby_menu_fill_persona_pages_a, 0x001d_b418, 24);
     }
 
     #[test]
     fn t_001db528_lobbymenufillroomlist() {
-        boundary(
-            ssx3_ee::s04::f_001db528__generated,
-            lobby_menu_fill_room_list_a,
-            0x001d_b528,
-            28,
-        );
+        boundary(lobby_menu_fill_room_list_a, 0x001d_b528, 28);
     }
 
     #[test]
     fn t_001db620_lobbymenufilloccupantlist() {
-        boundary(
-            ssx3_ee::s04::f_001db620__generated,
-            lobby_menu_fill_occupant_list_a,
-            0x001d_b620,
-            28,
-        );
+        boundary(lobby_menu_fill_occupant_list_a, 0x001d_b620, 28);
     }
 
     #[test]
     fn t_001dbab8_lobbymenuonabortpageaction() {
-        boundary(old_001dbab8, new_001dbab8, 0x001d_bab8, 24);
+        boundary(new_001dbab8, 0x001d_bab8, 24);
     }
 
     #[test]
     fn t_001dbad8_lobbymenuonchallengepageaction() {
-        boundary(old_001dbad8, new_001dbad8, 0x001d_bad8, 24);
+        boundary(new_001dbad8, 0x001d_bad8, 24);
     }
 
     #[test]
     fn t_001dbb20_lobbymenuonchatpageaction() {
-        boundary(old_001dbb20, new_001dbb20, 0x001d_bb20, 24);
+        boundary(new_001dbb20, 0x001d_bb20, 24);
     }
 
     #[test]
     fn t_001dbb48_lobbymenuonoccupantspageaction() {
-        boundary(old_001dbb48, new_001dbb48, 0x001d_bb48, 24);
+        boundary(new_001dbb48, 0x001d_bb48, 24);
     }
 
     #[test]
     fn t_001dbb90_lobbymenuonselectroompageaction() {
-        boundary(old_001dbb90, new_001dbb90, 0x001d_bb90, 24);
+        boundary(new_001dbb90, 0x001d_bb90, 24);
     }
 
     #[test]
     fn t_001dbbc0_lobbymenuonselectpersonapageaction() {
-        boundary(old_001dbbc0, new_001dbbc0, 0x001d_bbc0, 24);
+        boundary(new_001dbbc0, 0x001d_bbc0, 24);
     }
 
     #[test]
     fn t_001dbbe8_lobbymenuoncreatepersonapageaction() {
-        boundary(old_001dbbe8, new_001dbbe8, 0x001d_bbe8, 24);
+        boundary(new_001dbbe8, 0x001d_bbe8, 24);
     }
 
     #[test]
     fn t_001dbc10_lobbymenuondeletepersonapageaction() {
-        boundary(old_001dbc10, new_001dbc10, 0x001d_bc10, 24);
+        boundary(new_001dbc10, 0x001d_bc10, 24);
     }
 
     #[test]
     fn t_001dbc38_lobbymenuoncreateaccountpageaction() {
-        boundary(old_001dbc38, new_001dbc38, 0x001d_bc38, 24);
+        boundary(new_001dbc38, 0x001d_bc38, 24);
     }
 
     #[test]
     fn t_001dbc68_lobbymenuonloginpageaction() {
-        boundary(old_001dbc68, new_001dbc68, 0x001d_bc68, 24);
+        boundary(new_001dbc68, 0x001d_bc68, 24);
     }
 
     #[test]
     fn t_001dcda0_lobbymenudestroyloginpage() {
-        boundary(
-            ssx3_ee::s04::f_001dcda0__generated,
-            lobby_menu_destroy_login_page_a,
-            0x001d_cda0,
-            24,
-        );
+        boundary(lobby_menu_destroy_login_page_a, 0x001d_cda0, 24);
     }
 
     #[test]
     fn t_001dce20_lobbymenudestroycreateaccountpage() {
-        boundary(
-            ssx3_ee::s04::f_001dce20__generated,
-            lobby_menu_destroy_create_account_page_a,
-            0x001d_ce20,
-            24,
-        );
+        boundary(lobby_menu_destroy_create_account_page_a, 0x001d_ce20, 24);
     }
 
     #[test]
     fn t_001dcea0_lobbymenudestroyloginmethodpage() {
-        boundary(
-            ssx3_ee::s04::f_001dcea0__generated,
-            lobby_menu_destroy_login_method_page_a,
-            0x001d_cea0,
-            24,
-        );
+        boundary(lobby_menu_destroy_login_method_page_a, 0x001d_cea0, 24);
     }
 
     #[test]
     fn t_001dcfc8_lobbymenudestroydeletepersonapage() {
-        boundary(
-            ssx3_ee::s04::f_001dcfc8__generated,
-            lobby_menu_destroy_delete_persona_page_a,
-            0x001d_cfc8,
-            24,
-        );
+        boundary(lobby_menu_destroy_delete_persona_page_a, 0x001d_cfc8, 24);
     }
 
     #[test]
     fn t_001dd060_lobbymenudestroycreatepersonapage() {
-        boundary(
-            ssx3_ee::s04::f_001dd060__generated,
-            lobby_menu_destroy_create_persona_page_a,
-            0x001d_d060,
-            24,
-        );
+        boundary(lobby_menu_destroy_create_persona_page_a, 0x001d_d060, 24);
     }
 
     #[test]
     fn t_001dd0c8_lobbymenudestroyselectpersonapage() {
-        boundary(
-            ssx3_ee::s04::f_001dd0c8__generated,
-            lobby_menu_destroy_select_persona_page_a,
-            0x001d_d0c8,
-            24,
-        );
+        boundary(lobby_menu_destroy_select_persona_page_a, 0x001d_d0c8, 24);
     }
 
     #[test]
     fn t_001dd258_lobbymenudestroyselectroompage() {
-        boundary(
-            ssx3_ee::s04::f_001dd258__generated,
-            lobby_menu_destroy_select_room_page_a,
-            0x001d_d258,
-            24,
-        );
+        boundary(lobby_menu_destroy_select_room_page_a, 0x001d_d258, 24);
     }
 
     #[test]
     fn t_001dd2f0_lobbymenudestroyroomoccupantspage() {
-        boundary(
-            ssx3_ee::s04::f_001dd2f0__generated,
-            lobby_menu_destroy_room_occupants_page_a,
-            0x001d_d2f0,
-            24,
-        );
+        boundary(lobby_menu_destroy_room_occupants_page_a, 0x001d_d2f0, 24);
     }
 
     #[test]
     fn t_001dd398_lobbymenudestroychatpage() {
-        boundary(
-            ssx3_ee::s04::f_001dd398__generated,
-            lobby_menu_destroy_chat_page_a,
-            0x001d_d398,
-            24,
-        );
+        boundary(lobby_menu_destroy_chat_page_a, 0x001d_d398, 24);
     }
 
     #[test]
     fn t_001dd440_lobbymenudestroychallengepage() {
-        boundary(
-            ssx3_ee::s04::f_001dd440__generated,
-            lobby_menu_destroy_challenge_page_a,
-            0x001d_d440,
-            24,
-        );
+        boundary(lobby_menu_destroy_challenge_page_a, 0x001d_d440, 24);
     }
 
     #[test]
     fn t_001dd4c0_lobbymenudestroyabortpage() {
-        boundary(
-            ssx3_ee::s04::f_001dd4c0__generated,
-            lobby_menu_destroy_abort_page_a,
-            0x001d_d4c0,
-            24,
-        );
+        boundary(lobby_menu_destroy_abort_page_a, 0x001d_d4c0, 24);
     }
 }

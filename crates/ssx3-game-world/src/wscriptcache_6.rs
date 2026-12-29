@@ -684,7 +684,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::AtomicUsize;
@@ -726,12 +725,7 @@ mod tests {
     }
 
     macro_rules! pair_u32 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -741,10 +735,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -765,7 +756,7 @@ mod tests {
 
     fn fake_create_hook(c: &mut Cpu) {
         if c.bus.read32(GATE_CREATE) != MAGIC {
-            return fakes::fall_back(c, &PREV_CREATE_HOOK, ssx3_ee::s13::f_003b2b68__generated);
+            return fakes::fall_back(c, &PREV_CREATE_HOOK);
         }
         for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             // a0 is the name buffer's stack address, which differs between the two frames.
@@ -792,12 +783,7 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    pair_u32!(
-        old_shp_create,
-        new_shp_create,
-        ssx3_ee::s13::f_003b2a68__generated,
-        a_shp_create
-    );
+    pair_u32!(new_shp_create, a_shp_create);
 
     /// The old body formats the allocation name through the real `sprintf` chain
     /// (0x417828 and what it calls, all in 0x410000..0x430000); the typed side uses the owned
@@ -814,7 +800,6 @@ mod tests {
     #[test]
     fn shp_create_boundary() {
         fakes::boundary_mapped(
-            old_shp_create,
             new_shp_create,
             48,
             &|c, seed| {
@@ -875,20 +860,14 @@ mod tests {
             c.pc = c.g[RA][0] as u32;
             return;
         }
-        fakes::fall_back(c, &PREV_MEM_SET, ssx3_ee::s14::f_003e6448__generated);
+        fakes::fall_back(c, &PREV_MEM_SET);
     }
 
-    pair_void!(
-        old_shp_init_header,
-        new_shp_init_header,
-        ssx3_ee::s13::f_003b27c8__generated,
-        a_shp_init_header
-    );
+    pair_void!(new_shp_init_header, a_shp_init_header);
 
     #[test]
     fn shp_init_header_boundary() {
         fakes::boundary_mapped(
-            old_shp_init_header,
             new_shp_init_header,
             132,
             &|c, seed| {
@@ -963,17 +942,11 @@ mod tests {
     // down to 8 bytes by the bus as the old twin's `ld` does); odd/5-mod-8 source address,
     // several pitches, destination surrounded by random words.
 
-    pair_void!(
-        old_shp_decode_dxt_alpha_block,
-        new_shp_decode_dxt_alpha_block,
-        ssx3_ee::s13::f_003b2b90__generated,
-        a_shp_decode_dxt_alpha_block
-    );
+    pair_void!(new_shp_decode_dxt_alpha_block, a_shp_decode_dxt_alpha_block);
 
     #[test]
     fn shp_decode_dxt_alpha_block_boundary() {
         fakes::boundary_mapped(
-            old_shp_decode_dxt_alpha_block,
             new_shp_decode_dxt_alpha_block,
             192,
             &|c, seed| {
@@ -1033,17 +1006,11 @@ mod tests {
     // halfword != 0xffff and all opaque. Fixture writes 0x20-byte-stride blocks, mutating one
     // word or halfword per seed.
 
-    pair_u32!(
-        old_shp_dxt_alpha_is_opaque,
-        new_shp_dxt_alpha_is_opaque,
-        ssx3_ee::s13::f_003b3308__generated,
-        a_shp_dxt_alpha_is_opaque
-    );
+    pair_u32!(new_shp_dxt_alpha_is_opaque, a_shp_dxt_alpha_is_opaque);
 
     #[test]
     fn shp_dxt_alpha_is_opaque_boundary() {
         fakes::boundary_mapped(
-            old_shp_dxt_alpha_is_opaque,
             new_shp_dxt_alpha_is_opaque,
             192,
             &|c, seed| {
@@ -1120,17 +1087,11 @@ mod tests {
     // block rows/columns, negative product-wrap sizes (-4 x -4, 0x80000001 x 16), wide pointer
     // high halves on blocks/out. Callees are the real generated bodies (ELF table loaded).
 
-    pair_void!(
-        old_shp_decode_dxt,
-        new_shp_decode_dxt,
-        ssx3_ee::s13::f_003b33b0__generated,
-        a_shp_decode_dxt
-    );
+    pair_void!(new_shp_decode_dxt, a_shp_decode_dxt);
 
     #[test]
     fn shp_decode_dxt_boundary() {
         fakes::boundary_mapped(
-            old_shp_decode_dxt,
             new_shp_decode_dxt,
             240,
             &|c, seed| {

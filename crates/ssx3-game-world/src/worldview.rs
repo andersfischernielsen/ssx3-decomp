@@ -1369,7 +1369,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1474,11 +1473,7 @@ mod tests {
 
     fn fake_flag_section(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flag_section),
-                ssx3_ee::s13::f_003a8f10__generated,
-            );
+            return fall_back(c, prev_cell(fake_flag_section));
         }
         if c.bus.read32(CFG + CFG_UNWIND) != 0 {
             c.g[V0][0] = 0x1234_5678;
@@ -1491,11 +1486,7 @@ mod tests {
 
     fn fake_is_hull_resident(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_hull_resident),
-                ssx3_ee::s13::f_003a8618__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_hull_resident));
         }
         let id = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG + CFG_RESIDENT);
@@ -1506,11 +1497,7 @@ mod tests {
 
     fn fake_request_hull(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_request_hull),
-                ssx3_ee::s13::f_003a8448__generated,
-            );
+            return fall_back(c, prev_cell(fake_request_hull));
         }
         let moved = c.bus.read32(CFG + CFG_MOVED_VIEW);
         if moved != 0 {
@@ -1526,11 +1513,7 @@ mod tests {
 
     fn fake_world_hook(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_hook),
-                ssx3_ee::s13::f_003ad230__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_hook));
         }
         c.f[0] = c.bus.read32(CFG + CFG_HOOK_F0);
         zero_caller_v0(c);
@@ -1539,11 +1522,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         zero_caller(c);
@@ -1552,7 +1531,7 @@ mod tests {
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s13::f_003aa2f0__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         zero_caller_v0(c);
         c.pc = c.g[RA][0] as u32;
@@ -1560,11 +1539,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         zero_caller_v0(c);
         c.pc = c.g[RA][0] as u32;
@@ -1598,12 +1573,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1613,10 +1583,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1625,19 +1592,13 @@ mod tests {
 
     // --- World streamer queries. -------------------------------------------------------------
 
-    pair_u64!(
-        old_get_section,
-        new_get_section,
-        ssx3_ee::s13::f_003a9820__generated,
-        a_c_world_cache_streamer_get_section
-    );
+    pair_u64!(new_get_section, a_c_world_cache_streamer_get_section);
 
     #[test]
     fn c_world_cache_streamer_get_section_boundary() {
         // Branches: null list; in-range small/huge counts with whole-64-bit index compare; base
         // pointer plus wrapping index*0x58.
         fakes::boundary_mapped(
-            old_get_section,
             new_get_section,
             80,
             &|c, seed| {
@@ -1672,9 +1633,7 @@ mod tests {
     }
 
     pair_u64!(
-        old_is_resident,
         new_is_resident,
-        ssx3_ee::s13::f_003a9858__generated,
         a_c_world_cache_streamer_is_section_resident
     );
 
@@ -1683,7 +1642,6 @@ mod tests {
         // Branches: null list; count 0/small/sign-extended huge; index with high bits; states
         // 0,1,4,5,6,7 and 0xffffffff (true only for 5 and 6).
         fakes::boundary_mapped(
-            old_is_resident,
             new_is_resident,
             80,
             &|c, seed| {
@@ -1727,9 +1685,7 @@ mod tests {
     }
 
     pair_u64!(
-        old_is_unloaded,
         new_is_unloaded,
-        ssx3_ee::s13::f_003a9890__generated,
         a_c_world_cache_streamer_is_section_unloaded
     );
 
@@ -1738,7 +1694,6 @@ mod tests {
         // Branches: null list; count 0/small/sign-extended; index with high bits; states 0,1,4,
         // 5,6,7 and 0xffffffff (true only for zero).
         fakes::boundary_mapped(
-            old_is_unloaded,
             new_is_unloaded,
             80,
             &|c, seed| {
@@ -1782,9 +1737,7 @@ mod tests {
     }
 
     pair_u64!(
-        old_activate_section,
         new_activate_section,
-        ssx3_ee::s13::f_003a99d8__generated,
         a_c_world_cache_streamer_activate_section
     );
 
@@ -1792,68 +1745,57 @@ mod tests {
     fn c_world_cache_streamer_activate_section_boundary() {
         // Branches: null list; out of range; states 5 (flag call, including unwinding fake),
         // 6, and other states returning 0. Whole index/self lanes reach the flag call.
-        fakes::boundary(
-            old_activate_section,
-            new_activate_section,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_99d8);
-                put32(
-                    c,
-                    OBJ + STREAMER_LIST,
-                    if seed % 16 == 15 { 0 } else { LIST },
-                );
-                let count = match seed % 16 {
-                    13 => 0,
-                    14 => 1,
-                    15 => 0,
-                    _ => {
-                        if seed % 4 >= 2 {
-                            0xffff_ffff
-                        } else {
-                            3
-                        }
+        fakes::boundary(new_activate_section, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_99d8);
+            put32(
+                c,
+                OBJ + STREAMER_LIST,
+                if seed % 16 == 15 { 0 } else { LIST },
+            );
+            let count = match seed % 16 {
+                13 => 0,
+                14 => 1,
+                15 => 0,
+                _ => {
+                    if seed % 4 >= 2 {
+                        0xffff_ffff
+                    } else {
+                        3
                     }
-                };
-                put32(c, LIST + LIST_COUNT, count);
-                let low = if count == 1 {
-                    0
-                } else {
-                    ((seed / 4) % 3) as u32
-                };
-                let index = high_bits(&mut r, seed / 2) | low as u64;
-                let state = match seed % 8 {
-                    0..=3 => 5,
-                    4 => 6,
-                    5 => 3,
-                    6 => 0,
-                    _ => 4,
-                };
-                put32(c, OBJ, AUX);
-                let entry = OBJ.wrapping_add(SECTION_STATES).wrapping_add(low << 3);
-                put32(c, entry, state);
-                put32(c, CFG + CFG_UNWIND, (seed % 13 == 0) as u32);
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = index;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<Streamer>(c, &mut r, OBJ);
-            },
-        );
+                }
+            };
+            put32(c, LIST + LIST_COUNT, count);
+            let low = if count == 1 {
+                0
+            } else {
+                ((seed / 4) % 3) as u32
+            };
+            let index = high_bits(&mut r, seed / 2) | low as u64;
+            let state = match seed % 8 {
+                0..=3 => 5,
+                4 => 6,
+                5 => 3,
+                6 => 0,
+                _ => 4,
+            };
+            put32(c, OBJ, AUX);
+            let entry = OBJ.wrapping_add(SECTION_STATES).wrapping_add(low << 3);
+            put32(c, entry, state);
+            put32(c, CFG + CFG_UNWIND, (seed % 13 == 0) as u32);
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = index;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<Streamer>(c, &mut r, OBJ);
+        });
     }
 
-    pair_u64!(
-        old_get_hull,
-        new_get_hull,
-        ssx3_ee::s13::f_003a9a98__generated,
-        a_c_world_cache_streamer_get_hull
-    );
+    pair_u64!(new_get_hull, a_c_world_cache_streamer_get_hull);
 
     #[test]
     fn c_world_cache_streamer_get_hull_boundary() {
         // Straight line: hull base at +0x10 plus wrapping index*0x44.
         fakes::boundary_mapped(
-            old_get_hull,
             new_get_hull,
             64,
             &|c, seed| {
@@ -1875,18 +1817,12 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_get_hull_count,
-        new_get_hull_count,
-        ssx3_ee::s13::f_003a9ab0__generated,
-        a_c_world_cache_streamer_get_hull_count
-    );
+    pair_u64!(new_get_hull_count, a_c_world_cache_streamer_get_hull_count);
 
     #[test]
     fn c_world_cache_streamer_get_hull_count_boundary() {
         // Straight line: list pointer at +4, sign-extended count word at list+0x10.
         fakes::boundary_mapped(
-            old_get_hull_count,
             new_get_hull_count,
             64,
             &|c, seed| {
@@ -1914,9 +1850,7 @@ mod tests {
     // --- cWorldCache_StreamerUpdateViewNode. -------------------------------------------------
 
     pair_void!(
-        old_update_view_node,
         new_update_view_node,
-        ssx3_ee::s13::f_003aa028__generated,
         a_world_cache_streamer_update_view_node
     );
 
@@ -2106,7 +2040,6 @@ mod tests {
         // a hull request, the node's own or its left child's, moves the view; one, two and three
         // outside axes of the real distance.
         fakes::boundary_mapped(
-            old_update_view_node,
             new_update_view_node,
             192,
             &|c, seed| {
@@ -2122,18 +2055,13 @@ mod tests {
 
     // --- Chunk resolver virtual-call entries. ------------------------------------------------
 
-    pair_u64!(
-        old_base_v05,
-        new_base_v05,
-        ssx3_ee::s13::f_003aa3f0__generated,
-        a_c_ps2_chunk_resolve_base_v05
-    );
+    pair_u64!(new_base_v05, a_c_ps2_chunk_resolve_base_v05);
 
     #[test]
     fn c_ps2_chunk_resolve_base_v05_boundary() {
         // Straight line: two chunk pointers made absolute (sign-extended); resolver v-table
         // slot +0x30/+0x34 call with whole chunk lane and signed delta.
-        fakes::boundary(old_base_v05, new_base_v05, 64, &|c, seed| {
+        fakes::boundary(new_base_v05, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a3f0);
             put32(c, OBJ + RESOLVER_VTABLE, VT);
             put_slot(c, VT, 0x30, delta_for(seed, &mut r), T_VIRT);
@@ -2146,18 +2074,13 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_v14,
-        new_v14,
-        ssx3_ee::s13::f_003aa5c8__generated,
-        a_ps2_chunk_resolve_v14
-    );
+    pair_u64!(new_v14, a_ps2_chunk_resolve_v14);
 
     #[test]
     fn ps2_chunk_resolve_v14_boundary() {
         // Straight line: chunk+8 made absolute; v-table slot +0x78/+0x7c call with whole chunk
         // lane, sign-extended v-table pointer in a2 and signed delta.
-        fakes::boundary(old_v14, new_v14, 64, &|c, seed| {
+        fakes::boundary(new_v14, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a5c8);
             put32(c, OBJ + RESOLVER_VTABLE, VT);
             put_slot(c, VT, 0x78, delta_for(seed, &mut r), T_VIRT);
@@ -2213,35 +2136,25 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair_u64!(
-        old_v06,
-        new_v06,
-        ssx3_ee::s13::f_003aa438__generated,
-        a_c_ps2_chunk_resolve_v06
-    );
+    pair_u64!(new_v06, a_c_ps2_chunk_resolve_v06);
 
     #[test]
     fn c_ps2_chunk_resolve_v06_boundary() {
         // Branches: count <= 0 (0, -1) and 1..3; per entry f4 zero/nonzero, fc -1/normal,
         // f8 zero/nonzero; virtual calls at +0x38/+0x3c and +0x58/+0x5c.
-        fakes::boundary(old_v06, new_v06, 72, &|c, seed| {
+        fakes::boundary(new_v06, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a438);
             setup_chunk_desc(c, seed, &mut r, (0x38, 0x58));
         });
     }
 
-    pair_u64!(
-        old_v15,
-        new_v15,
-        ssx3_ee::s13::f_003aa608__generated,
-        a_c_ps2_chunk_resolve_v15
-    );
+    pair_u64!(new_v15, a_c_ps2_chunk_resolve_v15);
 
     #[test]
     fn c_ps2_chunk_resolve_v15_boundary() {
         // Branches: count <= 0 (0, -1) and 1..3; per entry f4 zero/nonzero, fc -1/normal,
         // f8 zero/nonzero; virtual calls at +0x80/+0x84 (a2 zero) and +0x58/+0x5c.
-        fakes::boundary(old_v15, new_v15, 72, &|c, seed| {
+        fakes::boundary(new_v15, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a608);
             setup_chunk_desc(c, seed, &mut r, (0x80, 0x58));
         });
@@ -2278,35 +2191,25 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair_u64!(
-        old_v07,
-        new_v07,
-        ssx3_ee::s13::f_003aa520__generated,
-        a_cps2_chunk_resolve_v07
-    );
+    pair_u64!(new_v07, a_cps2_chunk_resolve_v07);
 
     #[test]
     fn cps2_chunk_resolve_v07_boundary() {
         // Branches: count <= 0 (0, -1) and 1..4; base low 0/+0x10/-0x10/+0x20 with high word;
         // slot 0x40 call per table entry; chunk+0x20 always rewritten.
-        fakes::boundary(old_v07, new_v07, 72, &|c, seed| {
+        fakes::boundary(new_v07, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a520);
             setup_chunk_reloc(c, seed, &mut r, SLOT_07);
         });
     }
 
-    pair_u64!(
-        old_v11,
-        new_v11,
-        ssx3_ee::s13::f_003aa830__generated,
-        a_cps2_chunk_resolve_v11
-    );
+    pair_u64!(new_v11, a_cps2_chunk_resolve_v11);
 
     #[test]
     fn cps2_chunk_resolve_v11_boundary() {
         // Branches: count <= 0 (0, -1) and 1..4; base low 0/+0x10/-0x10/+0x20 with high word;
         // slot 0x60 call per table entry; chunk+0x20 always rewritten.
-        fakes::boundary(old_v11, new_v11, 72, &|c, seed| {
+        fakes::boundary(new_v11, 72, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a830);
             setup_chunk_reloc(c, seed, &mut r, SLOT_11);
         });
@@ -2314,18 +2217,12 @@ mod tests {
 
     // --- cPS2ChunkResolve hash lookups and leaf helpers. ------------------------------------
 
-    pair_u64!(
-        old_v16,
-        new_v16,
-        ssx3_ee::s13::f_003aa6e8__generated,
-        a_cps2_chunk_resolve_v16
-    );
+    pair_u64!(new_v16, a_cps2_chunk_resolve_v16);
 
     #[test]
     fn cps2_chunk_resolve_v16_boundary() {
         // Straight line: node+0x20 becomes its own address (wrapping 32-bit add).
         fakes::boundary_mapped(
-            old_v16,
             new_v16,
             48,
             &|c, seed| {
@@ -2360,19 +2257,13 @@ mod tests {
         put32(c, target, word);
     }
 
-    pair_u64!(
-        old_v17,
-        new_v17,
-        ssx3_ee::s13::f_003aa700__generated,
-        a_cps2_chunk_resolve_v17
-    );
+    pair_u64!(new_v17, a_cps2_chunk_resolve_v17);
 
     #[test]
     fn cps2_chunk_resolve_v17_boundary() {
         // Branches: missing section; section with word index zero/normal/high-bit; result
         // zero or shifted index; clears node+0x84.
         fakes::boundary_mapped(
-            old_v17,
             new_v17,
             72,
             &|c, seed| {
@@ -2412,18 +2303,12 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_v09,
-        new_v09,
-        ssx3_ee::s13::f_003aa758__generated,
-        a_cps2_chunk_resolve_v09
-    );
+    pair_u64!(new_v09, a_cps2_chunk_resolve_v09);
 
     #[test]
     fn cps2_chunk_resolve_v09_boundary() {
         // Branches: node+0x10 == -1 whole (lw sign-extended) stores 0; otherwise node+0x14.
         fakes::boundary_mapped(
-            old_v09,
             new_v09,
             56,
             &|c, seed| {
@@ -2447,12 +2332,7 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_v10,
-        new_v10,
-        ssx3_ee::s13::f_003aa780__generated,
-        a_cps2_chunk_resolve_v10
-    );
+    pair_u64!(new_v10, a_cps2_chunk_resolve_v10);
 
     #[test]
     fn cps2_chunk_resolve_v10_boundary() {
@@ -2460,7 +2340,6 @@ mod tests {
         // count negative/zero/positive; per hash missing section / result zero / normal /
         // high-bit index; data advances by its own count*4+4.
         fakes::boundary_mapped(
-            old_v10,
             new_v10,
             144,
             &|c, seed| {
@@ -2549,18 +2428,12 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_v12,
-        new_v12,
-        ssx3_ee::s13::f_003aa8d8__generated,
-        a_cps2_chunk_resolve_v12
-    );
+    pair_u64!(new_v12, a_cps2_chunk_resolve_v12);
 
     #[test]
     fn cps2_chunk_resolve_v12_boundary() {
         // Straight line: node+4 += v (32-bit wrapping).
         fakes::boundary_mapped(
-            old_v12,
             new_v12,
             48,
             &|c, seed| {
@@ -2581,19 +2454,13 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_base_v13,
-        new_base_v13,
-        ssx3_ee::s13::f_003aa8f0__generated,
-        a_cps2_chunk_resolve_base_v13
-    );
+    pair_u64!(new_base_v13, a_cps2_chunk_resolve_base_v13);
 
     #[test]
     fn cps2_chunk_resolve_base_v13_boundary() {
         // Branches: missing section; word index zero/normal/high-bit; resolved structure read
         // at resolved+0xc (including address 0xc when the lookup is empty); clears node+0x8c.
         fakes::boundary_mapped(
-            old_base_v13,
             new_base_v13,
             96,
             &|c, seed| {
@@ -2634,19 +2501,13 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_v18,
-        new_v18,
-        ssx3_ee::s13::f_003aa960__generated,
-        a_cps2_chunk_resolve_v18
-    );
+    pair_u64!(new_v18, a_cps2_chunk_resolve_v18);
 
     #[test]
     fn cps2_chunk_resolve_v18_boundary() {
         // Branches: count -1/0 (only list+0x24 written) and 1,2,3,5; per node prev/next -1 and
         // present indices including wrap; owner pointer written.
         fakes::boundary_mapped(
-            old_v18,
             new_v18,
             80,
             &|c, seed| {
@@ -2693,18 +2554,13 @@ mod tests {
 
     // --- Halo / light helpers and resolver lifetime. ----------------------------------------
 
-    pair_u64!(
-        old_v20,
-        new_v20,
-        ssx3_ee::s13::f_003aabd8__generated,
-        a_cps2_chunk_resolve_v20
-    );
+    pair_u64!(new_v20, a_cps2_chunk_resolve_v20);
 
     #[test]
     fn cps2_chunk_resolve_v20_boundary() {
         // Branches: flags & 0x70 values 0..0x70; edge float extent/centre values; PS2 add.s and
         // sub.s bounds; clears +0x40/+0x44.
-        fakes::boundary(old_v20, new_v20, 80, &|c, seed| {
+        fakes::boundary(new_v20, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_abd8);
             let flags = (((seed % 8) as u32) << 4) | (r.next_u32() & !0x70);
             put32(c, OBJ + OBJ_FLAGS, flags);
@@ -2731,19 +2587,13 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_v21,
-        new_v21,
-        ssx3_ee::s13::f_003aac50__generated,
-        a_cps2_chunk_resolve_v21
-    );
+    pair_u64!(new_v21, a_cps2_chunk_resolve_v21);
 
     #[test]
     fn cps2_chunk_resolve_v21_boundary() {
         // Branches: flagged 0x100; state <= 0, 1, 2, >= 3; clamp compare false/true/NaN order;
         // loads the 5000.0f limit from gp-0x23b8.
         fakes::boundary_mapped(
-            old_v21,
             new_v21,
             96,
             &|c, seed| {
@@ -2781,18 +2631,12 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_v22,
-        new_v22,
-        ssx3_ee::s13::f_003aaca8__generated,
-        a_cps2_chunk_resolve_v22
-    );
+    pair_u64!(new_v22, a_cps2_chunk_resolve_v22);
 
     #[test]
     fn cps2_chunk_resolve_v22_boundary() {
         // Branches: flagged 0x100; state signed < 3 and > 0 (1/2 true, 0/negative/3+ false).
         fakes::boundary_mapped(
-            old_v22,
             new_v22,
             64,
             &|c, seed| {
@@ -2820,18 +2664,13 @@ mod tests {
         );
     }
 
-    pair_u64!(
-        old_create,
-        new_create,
-        ssx3_ee::s13::f_003aad98__generated,
-        a_c_ps2_chunk_resolve_create
-    );
+    pair_u64!(new_create, a_c_ps2_chunk_resolve_create);
 
     #[test]
     fn c_ps2_chunk_resolve_create_boundary() {
         // Alloc answer with non-canonical high words; ctor no-op; v-table store at alloc+8 and
         // whole allocation pointer returned.
-        fakes::boundary(old_create, new_create, 64, &|c, seed| {
+        fakes::boundary(new_create, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ad98);
             let alloc = high_bits(&mut r, seed) | (F + 0xc000) as u64;
             put64(c, CFG + CFG_ALLOC_RET, alloc);
@@ -2843,18 +2682,13 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s13::f_003aade8__generated,
-        a_c_ps2_chunk_resolve_dtor
-    );
+    pair_u64!(new_dtor, a_c_ps2_chunk_resolve_dtor);
 
     #[test]
     fn c_ps2_chunk_resolve_dtor_boundary() {
         // Branches: flags bit0 clear (v-table 0x495150, no free) and set (free call, final v0
         // from the delete callee); non-canonical self lane; two v-table stores at self+8.
-        fakes::boundary(old_dtor, new_dtor, 64, &|c, seed| {
+        fakes::boundary(new_dtor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ade8);
             let this = high_bits(&mut r, seed) | OBJ as u64;
             let flags = match seed % 5 {
@@ -2872,19 +2706,13 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_init,
-        new_init,
-        ssx3_ee::s13::f_003aae40__generated,
-        a_cps2_chunk_resolve_init
-    );
+    pair_u64!(new_init, a_cps2_chunk_resolve_init);
 
     #[test]
     fn cps2_chunk_resolve_init_boundary() {
         // Straight line: world from gp+0x16c8; count store; section count sign-extended
         // halfword; v0 is the sign-extended world word.
         fakes::boundary_mapped(
-            old_init,
             new_init,
             64,
             &|c, seed| {

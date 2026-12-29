@@ -213,7 +213,7 @@ mod tests {
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
     };
-    use crate::ssx3_ee::{s00, s01};
+    use crate::ssx3_ee::s01;
     use ssx3_ee_rt::cpu::reg::RA;
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
@@ -329,7 +329,6 @@ mod tests {
         // Reset, signed counts, hold and cap boundaries, exact zero and
         // negative fade. The last case aliases the fade output and count.
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00162998__generated),
             |c| run(c, a_update_handplant_fade),
             28,
             &fade_setup,
@@ -371,11 +370,7 @@ mod tests {
 
     fn frame_counter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(frame_counter),
-                s00::f_001298c8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(frame_counter));
         }
         assert_eq!(c.pc, 0x0012_98c8);
         let call = c.bus.read32(COUNT) + 1;
@@ -433,7 +428,7 @@ mod tests {
             if c.bus.read32(GATE) == MAGIC {
                 body(c)
             } else {
-                fakes::fall_back(c, fakes::prev_cell(normal), body)
+                fakes::fall_back(c, fakes::prev_cell(normal))
             }
         }
         fakes::hook(0x0015_f668, normal, fakes::prev_cell(normal));
@@ -563,7 +558,6 @@ mod tests {
         // zero speed, vertical and normal thresholds, and 31 ground ticks.
         install();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00162a20__generated),
             |c| run(c, a_update_air_transitions),
             18 * 8,
             &air_setup,

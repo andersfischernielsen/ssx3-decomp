@@ -459,7 +459,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
@@ -495,11 +494,7 @@ mod tests {
 
     fn fake_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_width),
-                ssx3_ee::s13::f_00395330__generated,
-            );
+            return fall_back(c, prev_cell(fake_width));
         }
         let n = next_call(c);
         if n == c.bus.read32(CFG_UNWIND) {
@@ -514,11 +509,7 @@ mod tests {
 
     fn fake_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_height),
-                ssx3_ee::s13::f_00395350__generated,
-            );
+            return fall_back(c, prev_cell(fake_height));
         }
         let n = next_call(c);
         if n == c.bus.read32(CFG_UNWIND) {
@@ -697,27 +688,22 @@ mod tests {
     /// due).
     #[test]
     fn ps2_graphics_man_emit_depth_fog_blend_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0036b158__generated,
-            a_ps2_graphics_man_emit_depth_fog_blend,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0036_b158_u64 ^ MAGIC as u64, ENTRY_BLEND);
-                let view = seed % 4;
-                set_dims(c, seed, &mut r);
-                set_scissor(c, seed, &mut r);
-                set_rect(c, seed, &mut r, view);
-                set_frame_words(c, &mut r);
-                fill(c, &mut r, PACKET, PACKET_BYTES / 4);
-                c.bus.write32(PP, PACKET + 16 * (seed % 4));
-                c.bus.write32(CFG_UNWIND, unwind_at(seed));
-                let tbp = r.next_u32();
-                c.g[A0][0] = high64(&mut r) | GM as u64;
-                c.g[A1][0] = high64(&mut r) | view as u64;
-                c.g[A2][0] = high64(&mut r) | tbp as u64;
-                c.g[A3][0] = high64(&mut r) | PP as u64;
-            },
-        );
+        fakes::boundary(a_ps2_graphics_man_emit_depth_fog_blend, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0036_b158_u64 ^ MAGIC as u64, ENTRY_BLEND);
+            let view = seed % 4;
+            set_dims(c, seed, &mut r);
+            set_scissor(c, seed, &mut r);
+            set_rect(c, seed, &mut r, view);
+            set_frame_words(c, &mut r);
+            fill(c, &mut r, PACKET, PACKET_BYTES / 4);
+            c.bus.write32(PP, PACKET + 16 * (seed % 4));
+            c.bus.write32(CFG_UNWIND, unwind_at(seed));
+            let tbp = r.next_u32();
+            c.g[A0][0] = high64(&mut r) | GM as u64;
+            c.g[A1][0] = high64(&mut r) | view as u64;
+            c.g[A2][0] = high64(&mut r) | tbp as u64;
+            c.g[A3][0] = high64(&mut r) | PP as u64;
+        });
     }
 
     /// `PS2GraphicsMan_EmitDepthFogFlatFill`: all six width/height query sites (unwinding at
@@ -728,7 +714,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_depth_fog_flat_fill_boundary() {
         fakes::boundary(
-            ssx3_ee::s12::f_0036b5e8__generated,
             a_ps2_graphics_man_emit_depth_fog_flat_fill,
             128,
             &|c, seed| {

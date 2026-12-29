@@ -921,7 +921,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::vectors::value_or_stack;
     use crate::difftest::{DATA, Rng, SP as STACK, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -999,7 +998,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -1124,14 +1123,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1155,11 +1148,7 @@ mod tests {
     // --- Pairs that record RESULT (return value in v0), for the v0-returning functions. -------
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(JOURNAL + 0x700, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(JOURNAL + 0x700, c.g[V0][0]);
@@ -1175,240 +1164,218 @@ mod tests {
     // lanes. The tail's `pending > 0` branch is unreachable in the old twin (count is cleared to 0
     // before the tail on every non-empty path and is <= 0 on the empty path).
 
-    v0_pair!(
-        old_proto_ping_response,
-        new_proto_ping_response,
-        ssx3_ee::s14::f_003e7500__generated,
-        a_proto_ping_response
-    );
+    v0_pair!(new_proto_ping_response, a_proto_ping_response);
 
     #[test]
     fn proto_ping_response_boundary() {
-        run(
-            old_proto_ping_response,
-            new_proto_ping_response,
-            0x003e_7500,
-            84,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, PING, 0x40);
-                fill(c, r, REPLYBUF, 0x40);
-                fill(c, r, OUT, 0x80);
-                fill(c, r, DST, 0x40);
-                fill(c, r, LENP, 0x40);
-                write32(c, CFG_RPC_REPLY, r.next_u32());
-                write32(c, CFG_RPC_RET, r.next_u32());
-                write32(c, PING + PING_BUFFER, REPLYBUF);
-                write32(c, PING + PING_HANDLE, r.next_u32());
-                let mut dst = sx(DST);
-                let mut out = sx(OUT);
-                let mut lenp = sx(LENP);
-                let count: u32;
-                let flag: u32;
-                let mut tick = 0u32;
-                let mut len_val = 0u32;
-                let mut have_len = false;
-                let mut ticks: [u32; 2] = [0, 0];
-                match seed % 14 {
-                    0 => {
-                        // empty, quiet, send, pending false -> invalidate path.
-                        count = 0;
-                        flag = 0;
-                        tick = 0;
-                        ticks[0] = 0x1111_0000 + seed;
-                    }
-                    1 => {
-                        // empty, flagged: skip tail.
-                        count = 0;
-                        flag = 1;
-                    }
-                    2 => {
-                        // empty negative, stale re-arm, send with pending true (non-zero count).
-                        count = 0xffff_fffb;
-                        flag = 0;
-                        tick = 10;
-                        ticks[0] = 20;
-                        ticks[1] = 30;
-                    }
-                    3 => {
-                        // empty negative, flagged: skip tail.
-                        count = 0xffff_fffb;
-                        flag = 1;
-                    }
-                    4 => {
-                        // empty negative, not quiet, fresh tick: skip send.
-                        count = 0xffff_fffb;
-                        flag = 0;
-                        tick = 10;
-                        ticks[0] = 12;
-                    }
-                    5 => {
-                        // nonempty, out set, no lenp, flagged: header copy only.
-                        count = 0x20;
-                        flag = 1;
-                        lenp = 0;
-                    }
-                    6 => {
-                        // nonempty, out null, lenp set no cap, send invalidate path.
-                        count = 0x20;
-                        flag = 0;
-                        tick = 0;
-                        out = 0;
-                        len_val = 4;
-                        have_len = true;
-                        ticks[0] = 0x2222_0000 + seed;
-                    }
-                    7 => {
-                        // nonempty, cap true (0x10 < 0x40), flagged.
-                        count = 0x20;
-                        flag = 1;
-                        len_val = 0x40;
-                        have_len = true;
-                    }
-                    8 => {
-                        // nonempty, diff 0 > lenp value, cap true writing 0, send invalidate.
-                        count = 0x10;
-                        flag = 0;
-                        tick = 0;
-                        len_val = 0x20;
-                        have_len = true;
-                        ticks[0] = 0x3333_0000 + seed;
-                    }
-                    9 => {
-                        // nonempty, negative lenp, signed compare, cap false.
-                        count = 0x18;
-                        flag = 1;
-                        len_val = 0xffff_ffff;
-                        have_len = true;
-                    }
-                    10 => {
-                        // nonempty, cap equality (0x30 < 0x30 false): keep.
-                        count = 0x40;
-                        flag = 1;
-                        len_val = 0x30;
-                        have_len = true;
-                    }
-                    11 => {
-                        // nonempty, cap just true.
-                        count = 0x40;
-                        flag = 1;
-                        len_val = 0x31;
-                        have_len = true;
-                    }
-                    12 => {
-                        // nonempty, one byte behind the header, cap true.
-                        count = 0x11;
-                        flag = 1;
-                        len_val = 2;
-                        have_len = true;
-                    }
-                    _ => {
-                        // noncanonical high words in dst/out/lenp; full lanes preserved.
-                        count = 0x20;
-                        flag = 1;
-                        len_val = 0x20;
-                        have_len = true;
-                        dst = (3u64 << 32) | DST as u64;
-                        out = (2u64 << 32) | OUT as u64;
-                        lenp = (4u64 << 32) | LENP as u64;
-                    }
+        run(new_proto_ping_response, 0x003e_7500, 84, &|c, r, seed| {
+            reset_all(c);
+            fill(c, r, PING, 0x40);
+            fill(c, r, REPLYBUF, 0x40);
+            fill(c, r, OUT, 0x80);
+            fill(c, r, DST, 0x40);
+            fill(c, r, LENP, 0x40);
+            write32(c, CFG_RPC_REPLY, r.next_u32());
+            write32(c, CFG_RPC_RET, r.next_u32());
+            write32(c, PING + PING_BUFFER, REPLYBUF);
+            write32(c, PING + PING_HANDLE, r.next_u32());
+            let mut dst = sx(DST);
+            let mut out = sx(OUT);
+            let mut lenp = sx(LENP);
+            let count: u32;
+            let flag: u32;
+            let mut tick = 0u32;
+            let mut len_val = 0u32;
+            let mut have_len = false;
+            let mut ticks: [u32; 2] = [0, 0];
+            match seed % 14 {
+                0 => {
+                    // empty, quiet, send, pending false -> invalidate path.
+                    count = 0;
+                    flag = 0;
+                    tick = 0;
+                    ticks[0] = 0x1111_0000 + seed;
                 }
-                write32(c, PING + PING_COUNT, count);
-                write32(c, PING + PING_FLAG, flag);
-                write32(c, PING + PING_TICK, tick);
-                if have_len {
-                    write32(c, LENP, len_val);
-                } else if seed % 14 != 5 {
+                1 => {
+                    // empty, flagged: skip tail.
+                    count = 0;
+                    flag = 1;
+                }
+                2 => {
+                    // empty negative, stale re-arm, send with pending true (non-zero count).
+                    count = 0xffff_fffb;
+                    flag = 0;
+                    tick = 10;
+                    ticks[0] = 20;
+                    ticks[1] = 30;
+                }
+                3 => {
+                    // empty negative, flagged: skip tail.
+                    count = 0xffff_fffb;
+                    flag = 1;
+                }
+                4 => {
+                    // empty negative, not quiet, fresh tick: skip send.
+                    count = 0xffff_fffb;
+                    flag = 0;
+                    tick = 10;
+                    ticks[0] = 12;
+                }
+                5 => {
+                    // nonempty, out set, no lenp, flagged: header copy only.
+                    count = 0x20;
+                    flag = 1;
                     lenp = 0;
                 }
-                write_script(c, SCRIPT_TICK, &ticks);
-                write32(c, CFG_CNT_TICK, 0);
-                set_args(c, &[sx(PING), dst, lenp, out]);
-            },
-        );
+                6 => {
+                    // nonempty, out null, lenp set no cap, send invalidate path.
+                    count = 0x20;
+                    flag = 0;
+                    tick = 0;
+                    out = 0;
+                    len_val = 4;
+                    have_len = true;
+                    ticks[0] = 0x2222_0000 + seed;
+                }
+                7 => {
+                    // nonempty, cap true (0x10 < 0x40), flagged.
+                    count = 0x20;
+                    flag = 1;
+                    len_val = 0x40;
+                    have_len = true;
+                }
+                8 => {
+                    // nonempty, diff 0 > lenp value, cap true writing 0, send invalidate.
+                    count = 0x10;
+                    flag = 0;
+                    tick = 0;
+                    len_val = 0x20;
+                    have_len = true;
+                    ticks[0] = 0x3333_0000 + seed;
+                }
+                9 => {
+                    // nonempty, negative lenp, signed compare, cap false.
+                    count = 0x18;
+                    flag = 1;
+                    len_val = 0xffff_ffff;
+                    have_len = true;
+                }
+                10 => {
+                    // nonempty, cap equality (0x30 < 0x30 false): keep.
+                    count = 0x40;
+                    flag = 1;
+                    len_val = 0x30;
+                    have_len = true;
+                }
+                11 => {
+                    // nonempty, cap just true.
+                    count = 0x40;
+                    flag = 1;
+                    len_val = 0x31;
+                    have_len = true;
+                }
+                12 => {
+                    // nonempty, one byte behind the header, cap true.
+                    count = 0x11;
+                    flag = 1;
+                    len_val = 2;
+                    have_len = true;
+                }
+                _ => {
+                    // noncanonical high words in dst/out/lenp; full lanes preserved.
+                    count = 0x20;
+                    flag = 1;
+                    len_val = 0x20;
+                    have_len = true;
+                    dst = (3u64 << 32) | DST as u64;
+                    out = (2u64 << 32) | OUT as u64;
+                    lenp = (4u64 << 32) | LENP as u64;
+                }
+            }
+            write32(c, PING + PING_COUNT, count);
+            write32(c, PING + PING_FLAG, flag);
+            write32(c, PING + PING_TICK, tick);
+            if have_len {
+                write32(c, LENP, len_val);
+            } else if seed % 14 != 5 {
+                lenp = 0;
+            }
+            write_script(c, SCRIPT_TICK, &ticks);
+            write32(c, CFG_CNT_TICK, 0);
+            set_args(c, &[sx(PING), dst, lenp, out]);
+        });
     }
 
     // --- LobbyApi_AddRequest (installed). ------------------------------------------------------
     // Branches: allocation failure (0), head null, head tag is 'ping', walk to tail with 1/2
     // non-ping nodes, walk stops before a 'ping' node; id wrap at 0x7fffffff/0xffffffff.
 
-    v0_pair!(
-        old_lobby_api_add_request,
-        new_lobby_api_add_request,
-        ssx3_ee::s14::f_003e7718__generated,
-        a_lobby_api_add_request
-    );
+    v0_pair!(new_lobby_api_add_request, a_lobby_api_add_request);
 
     #[test]
     fn lobby_api_add_request_boundary() {
-        run(
-            old_lobby_api_add_request,
-            new_lobby_api_add_request,
-            0x003e_7718,
-            42,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, API, 0x160);
-                fill(c, r, NODES, 0x200);
-                fill(c, r, ALLOC, 0x80);
-                let n0 = NODES;
-                let n1 = NODES + 0x80;
-                let n2 = NODES + 0x100;
-                let ping = TAG_PING;
-                let other = 0x4142_4344u32;
-                let ids = [0u32, 5, 0x7fff_fffe, 0x7fff_ffff, 0xffff_ffff];
-                write32(c, API + LOBBY_API_REQ_ID, ids[(seed as usize) % 5]);
-                match seed % 6 {
-                    0 => write32(c, API + LOBBY_API_REQUESTS, 0),
-                    1 => {
-                        write32(c, n0 + LOBBY_REQ_TAG, ping);
-                        write32(c, n0 + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, n0);
-                    }
-                    2 => {
-                        write32(c, n0 + LOBBY_REQ_TAG, other);
-                        write32(c, n0 + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, n0);
-                    }
-                    3 => {
-                        write32(c, n0 + LOBBY_REQ_TAG, other);
-                        write32(c, n0 + LOBBY_REQ_NEXT, n1);
-                        write32(c, n1 + LOBBY_REQ_TAG, ping);
-                        write32(c, n1 + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, n0);
-                    }
-                    4 => {
-                        write32(c, n0 + LOBBY_REQ_TAG, other);
-                        write32(c, n0 + LOBBY_REQ_NEXT, n1);
-                        write32(c, n1 + LOBBY_REQ_TAG, other);
-                        write32(c, n1 + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, n0);
-                    }
-                    _ => {
-                        write32(c, n0 + LOBBY_REQ_TAG, other);
-                        write32(c, n0 + LOBBY_REQ_NEXT, n1);
-                        write32(c, n1 + LOBBY_REQ_TAG, other);
-                        write32(c, n1 + LOBBY_REQ_NEXT, n2);
-                        write32(c, n2 + LOBBY_REQ_TAG, ping);
-                        write32(c, n2 + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, n0);
-                    }
+        run(new_lobby_api_add_request, 0x003e_7718, 42, &|c, r, seed| {
+            reset_all(c);
+            fill(c, r, API, 0x160);
+            fill(c, r, NODES, 0x200);
+            fill(c, r, ALLOC, 0x80);
+            let n0 = NODES;
+            let n1 = NODES + 0x80;
+            let n2 = NODES + 0x100;
+            let ping = TAG_PING;
+            let other = 0x4142_4344u32;
+            let ids = [0u32, 5, 0x7fff_fffe, 0x7fff_ffff, 0xffff_ffff];
+            write32(c, API + LOBBY_API_REQ_ID, ids[(seed as usize) % 5]);
+            match seed % 6 {
+                0 => write32(c, API + LOBBY_API_REQUESTS, 0),
+                1 => {
+                    write32(c, n0 + LOBBY_REQ_TAG, ping);
+                    write32(c, n0 + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, n0);
                 }
-                write32(
-                    c,
-                    CFG_ALLOC,
-                    if seed % 7 == 0 {
-                        0
-                    } else {
-                        ALLOC + 0x40 * (seed % 4)
-                    },
-                );
-                let tag = 0x4451_5545u32;
-                let a2 = r.next_u32();
-                let a3 = r.next_u32();
-                set_args(c, &[sx(API), sx(tag), sx(a2), sx(a3)]);
-            },
-        );
+                2 => {
+                    write32(c, n0 + LOBBY_REQ_TAG, other);
+                    write32(c, n0 + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, n0);
+                }
+                3 => {
+                    write32(c, n0 + LOBBY_REQ_TAG, other);
+                    write32(c, n0 + LOBBY_REQ_NEXT, n1);
+                    write32(c, n1 + LOBBY_REQ_TAG, ping);
+                    write32(c, n1 + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, n0);
+                }
+                4 => {
+                    write32(c, n0 + LOBBY_REQ_TAG, other);
+                    write32(c, n0 + LOBBY_REQ_NEXT, n1);
+                    write32(c, n1 + LOBBY_REQ_TAG, other);
+                    write32(c, n1 + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, n0);
+                }
+                _ => {
+                    write32(c, n0 + LOBBY_REQ_TAG, other);
+                    write32(c, n0 + LOBBY_REQ_NEXT, n1);
+                    write32(c, n1 + LOBBY_REQ_TAG, other);
+                    write32(c, n1 + LOBBY_REQ_NEXT, n2);
+                    write32(c, n2 + LOBBY_REQ_TAG, ping);
+                    write32(c, n2 + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, n0);
+                }
+            }
+            write32(
+                c,
+                CFG_ALLOC,
+                if seed % 7 == 0 {
+                    0
+                } else {
+                    ALLOC + 0x40 * (seed % 4)
+                },
+            );
+            let tag = 0x4451_5545u32;
+            let a2 = r.next_u32();
+            let a3 = r.next_u32();
+            set_args(c, &[sx(API), sx(tag), sx(a2), sx(a3)]);
+        });
     }
 
     // --- LobbyApi_PopRequest (installed). ------------------------------------------------------
@@ -1416,78 +1383,67 @@ mod tests {
     // aligned and unaligned copy paths, non-empty-after-free return, and noncanonical 64-bit tag
     // mismatch / noncanonical out pointer forwarded whole to memset.
 
-    v0_pair!(
-        old_lobby_api_pop_request,
-        new_lobby_api_pop_request,
-        ssx3_ee::s14::f_003e77f0__generated,
-        a_lobby_api_pop_request
-    );
+    v0_pair!(new_lobby_api_pop_request, a_lobby_api_pop_request);
 
     #[test]
     fn lobby_api_pop_request_boundary() {
-        run(
-            old_lobby_api_pop_request,
-            new_lobby_api_pop_request,
-            0x003e_77f0,
-            64,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, API, 0x160);
-                fill(c, r, OUT, 0x80);
-                fill(c, r, NODES, 0x800);
-                let aligned = NODES;
-                let unaligned = NODES + 0x104;
-                let next_node = NODES + 0x200;
-                let tag_a = 0x4142_4344u32;
-                let tag_other = 0x4243_4445u32;
-                let mut tag = tag_a as u64;
-                let mut out = sx(OUT);
-                match seed % 8 {
-                    0 => write32(c, API + LOBBY_API_REQUESTS, 0),
-                    1 => {
-                        write32(c, aligned + LOBBY_REQ_TAG, tag_a);
-                        write32(c, aligned + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, aligned);
-                    }
-                    2 => {
-                        write32(c, aligned + LOBBY_REQ_TAG, tag_other);
-                        write32(c, aligned + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, aligned);
-                        tag = TAG_DQUE;
-                    }
-                    3 => {
-                        write32(c, aligned + LOBBY_REQ_TAG, tag_other);
-                        write32(c, aligned + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, aligned);
-                        tag = tag_a as u64;
-                    }
-                    4 => {
-                        write32(c, unaligned + LOBBY_REQ_TAG, tag_a);
-                        write32(c, unaligned + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, unaligned);
-                    }
-                    5 => {
-                        write32(c, aligned + LOBBY_REQ_TAG, tag_a);
-                        write32(c, aligned + LOBBY_REQ_NEXT, next_node);
-                        write32(c, API + LOBBY_API_REQUESTS, aligned);
-                    }
-                    6 => {
-                        write32(c, unaligned + LOBBY_REQ_TAG, TAG_DQUE as u32);
-                        write32(c, unaligned + LOBBY_REQ_NEXT, next_node + 4);
-                        write32(c, API + LOBBY_API_REQUESTS, unaligned);
-                        tag = TAG_DQUE;
-                        out = (5u64 << 32) | OUT as u64;
-                    }
-                    _ => {
-                        write32(c, aligned + LOBBY_REQ_TAG, TAG_DQUE as u32);
-                        write32(c, aligned + LOBBY_REQ_NEXT, 0);
-                        write32(c, API + LOBBY_API_REQUESTS, aligned);
-                        tag = (3u64 << 32) | TAG_DQUE;
-                    }
+        run(new_lobby_api_pop_request, 0x003e_77f0, 64, &|c, r, seed| {
+            reset_all(c);
+            fill(c, r, API, 0x160);
+            fill(c, r, OUT, 0x80);
+            fill(c, r, NODES, 0x800);
+            let aligned = NODES;
+            let unaligned = NODES + 0x104;
+            let next_node = NODES + 0x200;
+            let tag_a = 0x4142_4344u32;
+            let tag_other = 0x4243_4445u32;
+            let mut tag = tag_a as u64;
+            let mut out = sx(OUT);
+            match seed % 8 {
+                0 => write32(c, API + LOBBY_API_REQUESTS, 0),
+                1 => {
+                    write32(c, aligned + LOBBY_REQ_TAG, tag_a);
+                    write32(c, aligned + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, aligned);
                 }
-                set_args(c, &[sx(API), out, tag]);
-            },
-        );
+                2 => {
+                    write32(c, aligned + LOBBY_REQ_TAG, tag_other);
+                    write32(c, aligned + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, aligned);
+                    tag = TAG_DQUE;
+                }
+                3 => {
+                    write32(c, aligned + LOBBY_REQ_TAG, tag_other);
+                    write32(c, aligned + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, aligned);
+                    tag = tag_a as u64;
+                }
+                4 => {
+                    write32(c, unaligned + LOBBY_REQ_TAG, tag_a);
+                    write32(c, unaligned + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, unaligned);
+                }
+                5 => {
+                    write32(c, aligned + LOBBY_REQ_TAG, tag_a);
+                    write32(c, aligned + LOBBY_REQ_NEXT, next_node);
+                    write32(c, API + LOBBY_API_REQUESTS, aligned);
+                }
+                6 => {
+                    write32(c, unaligned + LOBBY_REQ_TAG, TAG_DQUE as u32);
+                    write32(c, unaligned + LOBBY_REQ_NEXT, next_node + 4);
+                    write32(c, API + LOBBY_API_REQUESTS, unaligned);
+                    tag = TAG_DQUE;
+                    out = (5u64 << 32) | OUT as u64;
+                }
+                _ => {
+                    write32(c, aligned + LOBBY_REQ_TAG, TAG_DQUE as u32);
+                    write32(c, aligned + LOBBY_REQ_NEXT, 0);
+                    write32(c, API + LOBBY_API_REQUESTS, aligned);
+                    tag = (3u64 << 32) | TAG_DQUE;
+                }
+            }
+            set_args(c, &[sx(API), out, tag]);
+        });
     }
 
     // --- LobbyApi_PopPingRequest (installed). --------------------------------------------------
@@ -1496,17 +1452,11 @@ mod tests {
     // expired (signed 64-bit compare), aligned/unaligned copy, chain advance then pop, full
     // 64-bit addr/now/name lanes.
 
-    v0_pair!(
-        old_lobby_api_pop_ping_request,
-        new_lobby_api_pop_ping_request,
-        ssx3_ee::s14::f_003e7918__generated,
-        a_lobby_api_pop_ping_request
-    );
+    v0_pair!(new_lobby_api_pop_ping_request, a_lobby_api_pop_ping_request);
 
     #[test]
     fn lobby_api_pop_ping_request_boundary() {
         run(
-            old_lobby_api_pop_ping_request,
             new_lobby_api_pop_ping_request,
             0x003e_7918,
             70,
@@ -1667,17 +1617,11 @@ mod tests {
     // Branches: PopRequest returning 0 immediately, then 1..3 times before 0; discarded stack
     // out buffer (one token in the journal); args forwarded to PopRequest.
 
-    v0_pair!(
-        old_lobby_api_flush_requests,
-        new_lobby_api_flush_requests,
-        ssx3_ee::s14::f_003e7ac0__generated,
-        a_lobby_api_flush_requests
-    );
+    v0_pair!(new_lobby_api_flush_requests, a_lobby_api_flush_requests);
 
     #[test]
     fn lobby_api_flush_requests_boundary() {
         run(
-            old_lobby_api_flush_requests,
             new_lobby_api_flush_requests,
             0x003e_7ac0,
             32,
@@ -1701,55 +1645,44 @@ mod tests {
     // sort changed (positive) invoking the notify callback with the {2, slot, 0, list} event;
     // callback target FAKE (miss) records args; slot args 0 and nonzero.
 
-    v0_pair!(
-        old_lobby_api_sort_lists,
-        new_lobby_api_sort_lists,
-        ssx3_ee::s14::f_003e7ba0__generated,
-        a_lobby_api_sort_lists
-    );
+    v0_pair!(new_lobby_api_sort_lists, a_lobby_api_sort_lists);
 
     #[test]
     fn lobby_api_sort_lists_boundary() {
-        run(
-            old_lobby_api_sort_lists,
-            new_lobby_api_sort_lists,
-            0x003e_7ba0,
-            64,
-            &|c, r, seed| {
-                reset_all(c);
-                fill(c, r, API, 0x160);
-                let script: [u32; 8] = match seed % 4 {
-                    0 => [0xffff_ffff; 8],
-                    1 => [0, 0, 0, 0, 0, 0, 0, 0],
-                    2 => [1, 0xffff_ffff, 2, 0, 1, 0xffff_fffe, 5, 0],
-                    _ => [0x8000_0000, 1, 0, 0xffff_ffff, 1, 1, 0, 0],
+        run(new_lobby_api_sort_lists, 0x003e_7ba0, 64, &|c, r, seed| {
+            reset_all(c);
+            fill(c, r, API, 0x160);
+            let script: [u32; 8] = match seed % 4 {
+                0 => [0xffff_ffff; 8],
+                1 => [0, 0, 0, 0, 0, 0, 0, 0],
+                2 => [1, 0xffff_ffff, 2, 0, 1, 0xffff_fffe, 5, 0],
+                _ => [0x8000_0000, 1, 0, 0xffff_ffff, 1, 1, 0, 0],
+            };
+            write_script(c, SCRIPT_SORT, &script);
+            write32(c, CFG_CNT_SORT, 0);
+            for i in 0..8u32 {
+                let base = API
+                    .wrapping_add(LOBBY_API_TABLES)
+                    .wrapping_add(LOBBY_SLOT_SIZE * i);
+                let hash = if (seed + i) % 4 == 0 {
+                    0
+                } else {
+                    0x1111_0000u32.wrapping_add(i)
                 };
-                write_script(c, SCRIPT_SORT, &script);
-                write32(c, CFG_CNT_SORT, 0);
-                for i in 0..8u32 {
-                    let base = API
-                        .wrapping_add(LOBBY_API_TABLES)
-                        .wrapping_add(LOBBY_SLOT_SIZE * i);
-                    let hash = if (seed + i) % 4 == 0 {
-                        0
-                    } else {
-                        0x1111_0000u32.wrapping_add(i)
-                    };
-                    let notify = if (seed + i) % 4 == 1 { 0 } else { FAKE };
-                    let list = NODES.wrapping_add(0x40 * i);
-                    let arg = if (seed / 2 + i) % 3 == 0 {
-                        0
-                    } else {
-                        r.next_u32()
-                    };
-                    write32(c, base + LOBBY_SLOT_HASH, hash);
-                    write32(c, base + LOBBY_SLOT_LIST, list);
-                    write32(c, base + LOBBY_SLOT_NOTIFY, notify);
-                    write32(c, base + LOBBY_SLOT_ARG, arg);
-                }
-                set_args(c, &[sx(API)]);
-            },
-        );
+                let notify = if (seed + i) % 4 == 1 { 0 } else { FAKE };
+                let list = NODES.wrapping_add(0x40 * i);
+                let arg = if (seed / 2 + i) % 3 == 0 {
+                    0
+                } else {
+                    r.next_u32()
+                };
+                write32(c, base + LOBBY_SLOT_HASH, hash);
+                write32(c, base + LOBBY_SLOT_LIST, list);
+                write32(c, base + LOBBY_SLOT_NOTIFY, notify);
+                write32(c, base + LOBBY_SLOT_ARG, arg);
+            }
+            set_args(c, &[sx(API)]);
+        });
     }
 }
 
@@ -1926,7 +1859,6 @@ mod request_tests {
 
     const DEBUG_PRINTF: Row = Row {
         entry: 0x003e_76a8,
-        old: s14::f_003e76a8__generated,
         table: TYPED,
         // Up to the last length that the original has room for.
         seeds: 16,
@@ -1988,7 +1920,6 @@ mod request_tests {
 
     const ROOM_COUNT_ROW: Row = Row {
         entry: 0x003e_7b00,
-        old: s14::f_003e7b00__generated,
         table: TYPED,
         seeds: 28,
         fixture: short_room_count,

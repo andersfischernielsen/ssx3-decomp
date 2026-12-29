@@ -558,7 +558,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -705,7 +704,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -753,12 +752,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -775,76 +769,59 @@ mod tests {
     // not exercised.
 
     pair!(
-        old_on_delete_persona_reply,
         new_on_delete_persona_reply,
-        ssx3_ee::s06::f_0025d538__generated,
         a_lobby_man_on_delete_persona_reply
     );
 
     #[test]
     fn lobby_man_on_delete_persona_reply_boundary() {
-        fakes::boundary(
-            old_on_delete_persona_reply,
-            new_on_delete_persona_reply,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_d538);
-                fill(c, &mut r, OBJ, 0x120 / 4);
-                fill(c, &mut r, MSG, 0x40 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ, 0x5a5a_5a5a);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                let count = (seed / 3) % 5;
-                put32(c, OBJ + L_NUM_PERSONAS, count);
-                let idx = match (seed / 15) % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0xffff_ffff,
-                    _ => 0xffff_fffe,
-                };
-                put32(c, OBJ + L_DELETED_IDX, idx);
-                let status = match seed % 6 {
-                    0 | 1 => 0,
-                    2 => 1,
-                    3 => 0xffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, MSG + 8, status);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(MSG);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_on_delete_persona_reply, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_d538);
+            fill(c, &mut r, OBJ, 0x120 / 4);
+            fill(c, &mut r, MSG, 0x40 / 4);
+            arm_list_fixture(c, &mut r, seed);
+            put32(c, OBJ, 0x5a5a_5a5a);
+            put32(c, OBJ + L_EVENT_HEAD, HEAD);
+            let count = (seed / 3) % 5;
+            put32(c, OBJ + L_NUM_PERSONAS, count);
+            let idx = match (seed / 15) % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0xffff_ffff,
+                _ => 0xffff_fffe,
+            };
+            put32(c, OBJ + L_DELETED_IDX, idx);
+            let status = match seed % 6 {
+                0 | 1 => 0,
+                2 => 1,
+                3 => 0xffff_ffff,
+                4 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, MSG + 8, status);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(MSG);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_OnUserListChanged. ----------------------------------------------------------
     // Branches: the straight event-post path (0xdf event + list node, head-next HEAD / TAIL).
     // The placement-new guard `node + 8 == 0` is not exercised.
 
-    pair!(
-        old_on_user_list_changed,
-        new_on_user_list_changed,
-        ssx3_ee::s06::f_0025d6c0__generated,
-        a_lobby_man_on_user_list_changed
-    );
+    pair!(new_on_user_list_changed, a_lobby_man_on_user_list_changed);
 
     #[test]
     fn lobby_man_on_user_list_changed_boundary() {
-        fakes::boundary(
-            old_on_user_list_changed,
-            new_on_user_list_changed,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_d6c0);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_on_user_list_changed, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_d6c0);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            arm_list_fixture(c, &mut r, seed);
+            put32(c, OBJ + L_EVENT_HEAD, HEAD);
+            c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
+            arm(c);
+        });
     }
 
     // --- LobbyMan_PingSelectedRoomUser. -------------------------------------------------------
@@ -855,59 +832,52 @@ mod tests {
     // whole noncanonical ping answer).
 
     pair!(
-        old_ping_selected_room_user,
         new_ping_selected_room_user,
-        ssx3_ee::s06::f_0025dd68__generated,
         a_lobby_man_ping_selected_room_user
     );
 
     #[test]
     fn lobby_man_ping_selected_room_user_boundary() {
-        fakes::boundary(
-            old_ping_selected_room_user,
-            new_ping_selected_room_user,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_dd68);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                fill(c, &mut r, ENTRY, 0x100 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ, if seed % 4 == 0 { 0 } else { 1 + (seed % 3) });
-                put32(c, OBJ + L_LOBBY_API, API_PTR);
-                put32(c, OBJ + L_ROOM_LIST, LIST_PTR);
-                put32(c, ENTRY + 0x30, r.next_u32());
-                let entry_ret = if seed % 8 == 5 {
-                    0
+        fakes::boundary(new_ping_selected_room_user, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_dd68);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, ENTRY, 0x100 / 4);
+            arm_list_fixture(c, &mut r, seed);
+            put32(c, OBJ, if seed % 4 == 0 { 0 } else { 1 + (seed % 3) });
+            put32(c, OBJ + L_LOBBY_API, API_PTR);
+            put32(c, OBJ + L_ROOM_LIST, LIST_PTR);
+            put32(c, ENTRY + 0x30, r.next_u32());
+            let entry_ret = if seed % 8 == 5 {
+                0
+            } else {
+                match seed % 4 {
+                    1 => with_hi(0x1234_5678_0000_0000, ENTRY),
+                    2 => with_hi(0xffff_ffff_0000_0000, ENTRY),
+                    3 => with_hi(0x8000_0000_0000_0000, ENTRY),
+                    _ => with_hi(0, ENTRY),
+                }
+            };
+            put64(c, CFG + CFG_LIST_RET, entry_ret);
+            let peer = with_hi(
+                if seed % 2 == 0 {
+                    0x1234_5678_0000_0000
                 } else {
-                    match seed % 4 {
-                        1 => with_hi(0x1234_5678_0000_0000, ENTRY),
-                        2 => with_hi(0xffff_ffff_0000_0000, ENTRY),
-                        3 => with_hi(0x8000_0000_0000_0000, ENTRY),
-                        _ => with_hi(0, ENTRY),
-                    }
-                };
-                put64(c, CFG + CFG_LIST_RET, entry_ret);
-                let peer = with_hi(
-                    if seed % 2 == 0 {
-                        0x1234_5678_0000_0000
-                    } else {
-                        0xffff_ffff_0000_0000
-                    },
-                    r.next_u32(),
-                );
-                put64(c, CFG + CFG_LOOKUP_RET, peer);
-                let ping = match seed % 4 {
-                    0 => 0,
-                    1 => with_hi(0xdead_beef_0000_0000, r.next_u32()),
-                    2 => u64::MAX,
-                    _ => with_hi(0x8000_0000_0000_0000, r.next_u32()),
-                };
-                put64(c, CFG + CFG_PING_RET, ping);
-                c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
-                c.g[A1][0] = with_hi(hi_sel(seed, 1), r.next_u32());
-                arm(c);
-            },
-        );
+                    0xffff_ffff_0000_0000
+                },
+                r.next_u32(),
+            );
+            put64(c, CFG + CFG_LOOKUP_RET, peer);
+            let ping = match seed % 4 {
+                0 => 0,
+                1 => with_hi(0xdead_beef_0000_0000, r.next_u32()),
+                2 => u64::MAX,
+                _ => with_hi(0x8000_0000_0000_0000, r.next_u32()),
+            };
+            put64(c, CFG + CFG_PING_RET, ping);
+            c.g[A0][0] = with_hi(hi_sel(seed, 0), OBJ);
+            c.g[A1][0] = with_hi(hi_sel(seed, 1), r.next_u32());
+            arm(c);
+        });
     }
 
     // --- LobbyMan_OnReportUserReply. ----------------------------------------------------------
@@ -915,39 +885,29 @@ mod tests {
     // status word), both head-next shapes HEAD / TAIL. The placement-new guard `node + 8 == 0`
     // is not exercised.
 
-    pair!(
-        old_on_report_user_reply,
-        new_on_report_user_reply,
-        ssx3_ee::s06::f_0025df98__generated,
-        a_lobby_man_on_report_user_reply
-    );
+    pair!(new_on_report_user_reply, a_lobby_man_on_report_user_reply);
 
     #[test]
     fn lobby_man_on_report_user_reply_boundary() {
-        fakes::boundary(
-            old_on_report_user_reply,
-            new_on_report_user_reply,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0025_df98);
-                fill(c, &mut r, OBJ, 0x100 / 4);
-                fill(c, &mut r, MSG, 0x40 / 4);
-                arm_list_fixture(c, &mut r, seed);
-                put32(c, OBJ, 0x6b6b_6b6b);
-                put32(c, OBJ + L_EVENT_HEAD, HEAD);
-                let status = match seed % 6 {
-                    0 | 1 => 0,
-                    2 => 0x20 + seed,
-                    3 => 0xffff_ffff,
-                    4 => 0x8000_0000,
-                    _ => r.next_u32() | 1,
-                };
-                put32(c, MSG + 8, status);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(MSG);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_on_report_user_reply, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0025_df98);
+            fill(c, &mut r, OBJ, 0x100 / 4);
+            fill(c, &mut r, MSG, 0x40 / 4);
+            arm_list_fixture(c, &mut r, seed);
+            put32(c, OBJ, 0x6b6b_6b6b);
+            put32(c, OBJ + L_EVENT_HEAD, HEAD);
+            let status = match seed % 6 {
+                0 | 1 => 0,
+                2 => 0x20 + seed,
+                3 => 0xffff_ffff,
+                4 => 0x8000_0000,
+                _ => r.next_u32() | 1,
+            };
+            put32(c, MSG + 8, status);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(MSG);
+            arm(c);
+        });
     }
 }
 

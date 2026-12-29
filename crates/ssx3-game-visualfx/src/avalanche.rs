@@ -1083,7 +1083,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1176,11 +1175,7 @@ mod tests {
 
     fn fake_destroy_all(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_destroy_all),
-                ssx3_ee::s09::f_002d9b40__generated,
-            );
+            return fall_back(c, prev_cell(fake_destroy_all));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET0);
         c.pc = c.g[RA][0] as u32;
@@ -1188,11 +1183,7 @@ mod tests {
 
     fn fake_reset_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_one),
-                ssx3_ee::s12::f_003715b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_one));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1200,11 +1191,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1212,11 +1199,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1224,11 +1207,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET1);
         c.pc = c.g[RA][0] as u32;
@@ -1236,11 +1215,7 @@ mod tests {
 
     fn fake_update_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_instance),
-                ssx3_ee::s09::f_002d7ca8__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_instance));
         }
         let n = c.bus.read32(CFG_LIVE_COUNT);
         let idx = n.min(7);
@@ -1252,7 +1227,7 @@ mod tests {
 
     fn fake_stop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_stop), ssx3_ee::s09::f_002d81b0__generated);
+            return fall_back(c, prev_cell(fake_stop));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1260,11 +1235,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET2);
         c.pc = c.g[RA][0] as u32;
@@ -1272,11 +1243,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_ctor),
-                ssx3_ee::s11::f_00341aa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_ctor));
         }
         journal(
             c,
@@ -1288,11 +1255,7 @@ mod tests {
 
     fn fake_audio_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_get_instance),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_get_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_AUDIO_PTR);
         c.pc = c.g[RA][0] as u32;
@@ -1300,11 +1263,7 @@ mod tests {
 
     fn fake_audio_stub(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_stub),
-                ssx3_ee::s08::f_0029e560__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_stub));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1312,11 +1271,7 @@ mod tests {
 
     fn fake_bake_node_history(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bake_node_history),
-                ssx3_ee::s09::f_002d66a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_bake_node_history));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1324,11 +1279,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1336,11 +1287,7 @@ mod tests {
 
     fn fake_apply_history_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply_history_data),
-                ssx3_ee::s09::f_002da028__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply_history_data));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1348,11 +1295,7 @@ mod tests {
 
     fn fake_emitter_reset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_reset),
-                ssx3_ee::s12::f_00371600__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_reset));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1416,12 +1359,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1431,10 +1369,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1445,16 +1380,11 @@ mod tests {
     // Branches: both vtable writes, DestroyAll, the fixed 64-call ResetOne loop, and the
     // flags-bit-0 free call (even flags skip, odd flags call) with high bits on `self`.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s09::f_002d6378__generated,
-        a_vfx_avalanche_dtor
-    );
+    pair_void!(new_dtor, a_vfx_avalanche_dtor);
 
     #[test]
     fn vfx_avalanche_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 8, &|c, seed| {
+        fakes::boundary(new_dtor, 8, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_6378);
             fill(c, &mut r, SELF, 0x40 / 4);
             let flags: u64 = match seed % 4 {
@@ -1474,16 +1404,11 @@ mod tests {
     // No branches beyond the fixed 2048-particle and 32-trail fill loops (alternating colour
     // channels), the state clear and the memset call.
 
-    pair_void!(
-        old_init,
-        new_init,
-        ssx3_ee::s09::f_002d6410__generated,
-        a_vfx_avalanche_init
-    );
+    pair_void!(new_init, a_vfx_avalanche_init);
 
     #[test]
     fn vfx_avalanche_init_boundary() {
-        fakes::boundary(old_init, new_init, 4, &|c, seed| {
+        fakes::boundary(new_init, 4, &|c, seed| {
             let _ = prepare(c, seed, 0x002d_6410);
             c.g[GP][0] = GAME_GP as u64;
         });
@@ -1495,29 +1420,17 @@ mod tests {
     // The bad-component cases use the max float as the limit so the clamp is skipped and the
     // original bad bits survive to the check.
 
-    pair_void!(
-        old_clamp,
-        new_clamp,
-        ssx3_ee::s09::f_002d64d8__generated,
-        a_avalanche_clamp_vector
-    );
+    pair_void!(new_clamp, a_avalanche_clamp_vector);
 
     #[test]
     fn avalanche_clamp_vector_boundary() {
-        fakes::boundary_mapped(
-            old_clamp,
-            new_clamp,
-            64,
-            &clamp_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_clamp, 64, &clamp_setup, fakes::kernel_map, &[]);
     }
 
     /// The VU0 residue the adapter leaves against the old body's, over the boundary fixtures.
     #[test]
     fn avalanche_clamp_vector_vu0_residue() {
-        vu0_residue(old_clamp, new_clamp, 64, &clamp_setup);
+        vu0_residue(new_clamp, 64, &clamp_setup);
     }
 
     fn clamp_setup(c: &mut Cpu, seed: u32) {
@@ -1564,23 +1477,12 @@ mod tests {
         c.g[A1][0] = VEC as u64;
     }
 
-    /// The VU0 registers (VF0..VF31, ACC, Q and the integer registers; not the MAC/status/clip
-    /// flags) `typed` leaves against `old`'s over the fixtures `setup` builds. Without the oracle
-    /// the typed side's whole outcome is checked against its recorded digest.
-    fn vu0_residue(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        setup: &dyn Fn(&mut Cpu, u32),
-    ) {
-        let replay = crate::difftest::vectors::replay();
+    /// `typed` over the fixtures `setup` builds: its whole outcome (the VU0 registers included)
+    /// is checked against its recorded digest.
+    fn vu0_residue(typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
         for seed in 0..crate::difftest::seed_count(seeds) {
-            let r = crate::difftest::compare(old, typed, &|c| setup(c, seed));
-            let hard: Vec<&String> = r
-                .hard
-                .iter()
-                .filter(|m| replay || m.starts_with("vf") || m.starts_with("vu0"))
-                .collect();
+            let r = crate::difftest::compare(typed, &|c| setup(c, seed));
+            let hard: Vec<&String> = r.hard.iter().collect();
             assert!(hard.is_empty(), "seed {seed}: {hard:#?}");
         }
     }
@@ -1767,17 +1669,11 @@ mod tests {
     // 1); x >= end with type == 2 (no writes); x >= end with type != 2 and v > 0 (sqrt ramp),
     // v == 0 and v < 0 (no sqrt); negative t and PS2 float edge cases.
 
-    pair_void!(
-        old_fade,
-        new_fade,
-        ssx3_ee::s09::f_002d7c00__generated,
-        a_avalanche_compute_instance_fade
-    );
+    pair_void!(new_fade, a_avalanche_compute_instance_fade);
 
     #[test]
     fn avalanche_compute_instance_fade_boundary() {
         fakes::boundary_mapped(
-            old_fade,
             new_fade,
             64,
             &|c, seed| {
@@ -1890,16 +1786,11 @@ mod tests {
     // type 1; null emitter; non-null emitter with null sub-object and with sub-object whose
     // vtable slot 1 has zero, positive and negative signed deltas; whole 64-bit force word.
 
-    pair_void!(
-        old_release,
-        new_release,
-        ssx3_ee::s09::f_002d7dd8__generated,
-        a_avalanche_release_instance
-    );
+    pair_void!(new_release, a_avalanche_release_instance);
 
     #[test]
     fn avalanche_release_instance_boundary() {
-        fakes::boundary(old_release, new_release, 48, &|c, seed| {
+        fakes::boundary(new_release, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_7dd8);
             fill(c, &mut r, SELF, 0x300 / 4);
             fill(c, &mut r, INST, 0x120 / 4);
@@ -1946,16 +1837,11 @@ mod tests {
     // Branches: empty chain; chains of 1, 2 and 3 nodes; the count/allocate call with the exact
     // size and tag, storing the allocated pointer and filling each array slot.
 
-    pair_void!(
-        old_build_array,
-        new_build_array,
-        ssx3_ee::s09::f_002d7e60__generated,
-        a_avalanche_build_active_node_array
-    );
+    pair_void!(new_build_array, a_avalanche_build_active_node_array);
 
     #[test]
     fn avalanche_build_active_node_array_boundary() {
-        fakes::boundary(old_build_array, new_build_array, 16, &|c, seed| {
+        fakes::boundary(new_build_array, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_7e60);
             let n0 = NODE_AREA;
             let n1 = NODE_AREA + 0x300;
@@ -2000,16 +1886,11 @@ mod tests {
     // once vs guard already set; cue loop not due / due partial / due all with node sound and
     // null node; final Stop call with the whole incoming self.
 
-    pair_void!(
-        old_update_active,
-        new_update_active,
-        ssx3_ee::s09::f_002d7ef8__generated,
-        a_avalanche_update_active
-    );
+    pair_void!(new_update_active, a_avalanche_update_active);
 
     #[test]
     fn avalanche_update_active_boundary() {
-        fakes::boundary(old_update_active, new_update_active, 64, &|c, seed| {
+        fakes::boundary(new_update_active, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_7ef8);
             // Defaults for the real globals the update touches.
             put32(c, GP_AVA_TIME_STEP, 1.0f32.to_bits());
@@ -2184,16 +2065,11 @@ mod tests {
     // Branches: empty node list; chains of 1, 2 and 3 nodes; each call gets the whole node
     // pointer and the whole incoming group pointer.
 
-    pair_void!(
-        old_bake_group,
-        new_bake_group,
-        ssx3_ee::s09::f_002d9660__generated,
-        a_avalanche_bake_group
-    );
+    pair_void!(new_bake_group, a_avalanche_bake_group);
 
     #[test]
     fn avalanche_bake_group_boundary() {
-        fakes::boundary(old_bake_group, new_bake_group, 8, &|c, seed| {
+        fakes::boundary(new_bake_group, 8, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_9660);
             let n0 = NODE_AREA;
             let n1 = NODE_AREA + 0x200;
@@ -2234,17 +2110,11 @@ mod tests {
     // at a later node, absent, and with non-canonical high bits (whole-64 compare); event low16
     // truncation.
 
-    pair_void!(
-        old_add_node_event,
-        new_add_node_event,
-        ssx3_ee::s09::f_002d9738__generated,
-        a_avalanche_add_node_event
-    );
+    pair_void!(new_add_node_event, a_avalanche_add_node_event);
 
     #[test]
     fn avalanche_add_node_event_boundary() {
         fakes::boundary_mapped(
-            old_add_node_event,
             new_add_node_event,
             80,
             &|c, seed| {
@@ -2302,16 +2172,11 @@ mod tests {
     // gp+9c0 == 0, and the group/node walk with empty groups, several groups, owned/unowned
     // nodes, null/non-null history pointers and each free call.
 
-    pair_void!(
-        old_free_histories,
-        new_free_histories,
-        ssx3_ee::s09::f_002d9a80__generated,
-        a_avalanche_free_histories
-    );
+    pair_void!(new_free_histories, a_avalanche_free_histories);
 
     #[test]
     fn avalanche_free_histories_boundary() {
-        fakes::boundary(old_free_histories, new_free_histories, 36, &|c, seed| {
+        fakes::boundary(new_free_histories, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_9a80);
             let active = (seed % 5) as u32;
             for i in 0..active.min(16) {
@@ -2368,17 +2233,11 @@ mod tests {
     // id high word, all 64 slots scanned), match at index 0/2/5/63, sign-extended negative id,
     // and positive/negative/zero scale values; the matrix copy, VU scale and position row.
 
-    pair_void!(
-        old_get_matrix,
-        new_get_matrix,
-        ssx3_ee::s09::f_002d9c00__generated,
-        a_avalanche_get_object_matrix
-    );
+    pair_void!(new_get_matrix, a_avalanche_get_object_matrix);
 
     #[test]
     fn avalanche_get_object_matrix_boundary() {
         fakes::boundary_mapped(
-            old_get_matrix,
             new_get_matrix,
             16,
             &get_matrix_setup,
@@ -2390,7 +2249,7 @@ mod tests {
     /// The VU0 residue the adapter leaves against the old body's, over the boundary fixtures.
     #[test]
     fn avalanche_get_object_matrix_vu0_residue() {
-        vu0_residue(old_get_matrix, new_get_matrix, 16, &get_matrix_setup);
+        vu0_residue(new_get_matrix, 16, &get_matrix_setup);
     }
 
     fn get_matrix_setup(c: &mut Cpu, seed: u32) {
@@ -2526,16 +2385,11 @@ mod tests {
     // magic match (ApplyHistoryData, bad cookie cleared) vs mismatch (data cleared, bad cookie
     // set), and a sign-extended old history word forwarded whole to the free call.
 
-    pair_void!(
-        old_set_history,
-        new_set_history,
-        ssx3_ee::s09::f_002d9fb8__generated,
-        a_avalanche_set_history_data
-    );
+    pair_void!(new_set_history, a_avalanche_set_history_data);
 
     #[test]
     fn avalanche_set_history_data_boundary() {
-        fakes::boundary(old_set_history, new_set_history, 24, &|c, seed| {
+        fakes::boundary(new_set_history, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x002d_9fb8);
             let data = FIX + 0x2000;
             let old_block = FIX + 0x3000;
@@ -2582,16 +2436,11 @@ mod tests {
     // A single tail call to Avalanche_DestroyAll; the whole 64-bit v0 the callee returns is
     // written to RESULT for the RAM comparison.
 
-    pair!(
-        old_destroy_thunk,
-        new_destroy_thunk,
-        ssx3_ee::s09::f_002f7e70__generated,
-        a_avalanche_destroy_all_thunk
-    );
+    pair!(new_destroy_thunk, a_avalanche_destroy_all_thunk);
 
     #[test]
     fn avalanche_destroy_all_thunk_boundary() {
-        fakes::boundary(old_destroy_thunk, new_destroy_thunk, 8, &|c, seed| {
+        fakes::boundary(new_destroy_thunk, 8, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_7e70);
             let v = match seed % 4 {
                 0 => 0u64,

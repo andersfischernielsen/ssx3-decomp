@@ -562,7 +562,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -675,7 +674,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 ($body)(c);
             }
@@ -881,13 +880,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                if c.pc == c.g[RA][0] as u32 {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 if c.pc == c.g[RA][0] as u32 {
@@ -904,39 +897,31 @@ mod tests {
     // forwarded from t1 to t0 (journaled); whole return value compared. Unwinds: none.
 
     pair!(
-        old_be_reward_int_unlock_reward,
         new_be_reward_int_unlock_reward,
-        ssx3_ee::s01::f_00157f20__generated,
         a_be_reward_int_unlock_reward
     );
 
     #[test]
     fn be_reward_int_unlock_reward_boundary() {
-        fakes::boundary(
-            old_be_reward_int_unlock_reward,
-            new_be_reward_int_unlock_reward,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_7f20);
-                for (i, w) in UNLOCK_JUMP_TABLE_WORDS.into_iter().enumerate() {
-                    put32(c, UNLOCK_JUMP_TABLE + 4 * i as u32, w);
-                }
-                put64(c, CFG_UNLOCK_RET, full64(&mut r));
-                let low_kind =
-                    [3u32, 4, 5, 6, 7, 8, 2, 9, 0, 0xffff_ffff, 3, 8][(seed % 12) as usize];
-                let high = if seed % 3 == 0 {
-                    full64(&mut r) & 0xffff_ffff_0000_0000
-                } else {
-                    0
-                };
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = high | low_kind as u64;
-                c.g[T0][0] = full64(&mut r);
-                c.g[T1][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_reward_int_unlock_reward, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_7f20);
+            for (i, w) in UNLOCK_JUMP_TABLE_WORDS.into_iter().enumerate() {
+                put32(c, UNLOCK_JUMP_TABLE + 4 * i as u32, w);
+            }
+            put64(c, CFG_UNLOCK_RET, full64(&mut r));
+            let low_kind = [3u32, 4, 5, 6, 7, 8, 2, 9, 0, 0xffff_ffff, 3, 8][(seed % 12) as usize];
+            let high = if seed % 3 == 0 {
+                full64(&mut r) & 0xffff_ffff_0000_0000
+            } else {
+                0
+            };
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = high | low_kind as u64;
+            c.g[T0][0] = full64(&mut r);
+            c.g[T1][0] = full64(&mut r);
+        });
     }
 
     // --- BERewardInt_OnEventResult. ------------------------------------------------------------
@@ -952,87 +937,80 @@ mod tests {
     // scheduled call index on some seeds.
 
     pair!(
-        old_beint_reward_on_event_result,
         new_beint_reward_on_event_result,
-        ssx3_ee::s01::f_001591e8__generated,
         a_beint_reward_on_event_result
     );
 
     #[test]
     fn beint_reward_on_event_result_boundary() {
-        fakes::boundary(
-            old_beint_reward_on_event_result,
-            new_beint_reward_on_event_result,
-            450,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_91e8);
-                for (i, w) in EVENT_JUMP_TABLE_WORDS.into_iter().enumerate() {
-                    put32(c, EVENT_JUMP_TABLE + 4 * i as u32, w);
-                }
-                for i in 0..32u32 {
-                    put64(c, CFG_RET + 8 * i, full64(&mut r));
-                }
-                for i in 0..8u32 {
-                    put32(c, STATS + 4 * i, 0);
-                    put32(c, STATE + 4 * i, 0);
-                }
-                let tracks = [0xffu8, 0, 1, 2, 3, 4, 5, 6, 0xff];
-                for i in 0..0x78u32 {
-                    let b = if i % 2 == 0 {
-                        tracks[(r.next_u32() % 9) as usize]
-                    } else {
-                        (r.next_u32() % 4) as u8
-                    };
-                    c.bus.write8(MEDAL_TABLE + i, b);
-                }
-                put32(c, GAME_GP.wrapping_sub(REWARD_STATE_GP), STATE);
-                c.bus.write8(
-                    STATS + 1,
-                    [0xff, 0, 1, 2, 3, 4][(r.next_u32() % 6) as usize],
-                );
-                c.bus.write16(STATS + 2, if seed % 3 == 0 { 0 } else { 2 });
-                put64(
-                    c,
-                    CFG_STATS,
-                    (full64(&mut r) & 0xffff_ffff_0000_0000) | STATS as u64,
-                );
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_INTERFACE, full64(&mut r));
+        fakes::boundary(new_beint_reward_on_event_result, 450, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_91e8);
+            for (i, w) in EVENT_JUMP_TABLE_WORDS.into_iter().enumerate() {
+                put32(c, EVENT_JUMP_TABLE + 4 * i as u32, w);
+            }
+            for i in 0..32u32 {
+                put64(c, CFG_RET + 8 * i, full64(&mut r));
+            }
+            for i in 0..8u32 {
+                put32(c, STATS + 4 * i, 0);
+                put32(c, STATE + 4 * i, 0);
+            }
+            let tracks = [0xffu8, 0, 1, 2, 3, 4, 5, 6, 0xff];
+            for i in 0..0x78u32 {
+                let b = if i % 2 == 0 {
+                    tracks[(r.next_u32() % 9) as usize]
+                } else {
+                    (r.next_u32() % 4) as u8
+                };
+                c.bus.write8(MEDAL_TABLE + i, b);
+            }
+            put32(c, GAME_GP.wrapping_sub(REWARD_STATE_GP), STATE);
+            c.bus.write8(
+                STATS + 1,
+                [0xff, 0, 1, 2, 3, 4][(r.next_u32() % 6) as usize],
+            );
+            c.bus.write16(STATS + 2, if seed % 3 == 0 { 0 } else { 2 });
+            put64(
+                c,
+                CFG_STATS,
+                (full64(&mut r) & 0xffff_ffff_0000_0000) | STATS as u64,
+            );
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_INTERFACE, full64(&mut r));
 
-                let profile_low = (seed % 3) as u32;
-                let char_low = ((seed / 3) % 3) as u32;
-                let mode_low = (seed % 15) as u32;
-                let medal_low = ((seed / 15) % 5) as u32;
-                let profile_full = (full64(&mut r) & 0xffff_ffff_0000_0000) | profile_low as u64;
-                let char_full = (full64(&mut r) & 0xffff_ffff_0000_0000) | char_low as u64;
-                let mode_full = if seed % 6 == 0 {
-                    (full64(&mut r) & 0xffff_ffff_0000_0000) | mode_low as u64
-                } else {
-                    mode_low as u64
-                };
-                let event_full = full64(&mut r);
-                let medal_full = if seed % 5 == 0 {
-                    (full64(&mut r) & 0xffff_ffff_0000_0000) | medal_low as u64
-                } else {
-                    medal_low as u64
-                };
-                c.bus.write8(RACE_FLAG_B49, ((seed / 75) % 2) as u8);
-                let record = REWARD_RECORD_BASE
-                    .wrapping_add(profile_low.wrapping_mul(REWARD_PROFILE_STRIDE))
-                    .wrapping_add(char_low.wrapping_mul(REWARD_CHAR_STRIDE));
-                put64(c, record + REWARD_RECORD_FLAGS, full64(&mut r));
-                if seed % 23 == 17 {
-                    put32(c, CFG_UNWIND, (r.next_u32() % 12) as u32);
-                }
-                c.pc = 0x0015_91e8;
-                c.g[A0][0] = (full64(&mut r) & 0xffff_ffff_0000_0000) | IFACE as u64;
-                c.g[A1][0] = profile_full;
-                c.g[A2][0] = char_full;
-                c.g[A3][0] = mode_full;
-                c.g[T0][0] = event_full;
-                c.g[T1][0] = medal_full;
-            },
-        );
+            let profile_low = (seed % 3) as u32;
+            let char_low = ((seed / 3) % 3) as u32;
+            let mode_low = (seed % 15) as u32;
+            let medal_low = ((seed / 15) % 5) as u32;
+            let profile_full = (full64(&mut r) & 0xffff_ffff_0000_0000) | profile_low as u64;
+            let char_full = (full64(&mut r) & 0xffff_ffff_0000_0000) | char_low as u64;
+            let mode_full = if seed % 6 == 0 {
+                (full64(&mut r) & 0xffff_ffff_0000_0000) | mode_low as u64
+            } else {
+                mode_low as u64
+            };
+            let event_full = full64(&mut r);
+            let medal_full = if seed % 5 == 0 {
+                (full64(&mut r) & 0xffff_ffff_0000_0000) | medal_low as u64
+            } else {
+                medal_low as u64
+            };
+            c.bus.write8(RACE_FLAG_B49, ((seed / 75) % 2) as u8);
+            let record = REWARD_RECORD_BASE
+                .wrapping_add(profile_low.wrapping_mul(REWARD_PROFILE_STRIDE))
+                .wrapping_add(char_low.wrapping_mul(REWARD_CHAR_STRIDE));
+            put64(c, record + REWARD_RECORD_FLAGS, full64(&mut r));
+            if seed % 23 == 17 {
+                put32(c, CFG_UNWIND, (r.next_u32() % 12) as u32);
+            }
+            c.pc = 0x0015_91e8;
+            c.g[A0][0] = (full64(&mut r) & 0xffff_ffff_0000_0000) | IFACE as u64;
+            c.g[A1][0] = profile_full;
+            c.g[A2][0] = char_full;
+            c.g[A3][0] = mode_full;
+            c.g[T0][0] = event_full;
+            c.g[T1][0] = medal_full;
+        });
     }
 
     // --- BERewardInt_IsPeakFullyCompleted. -----------------------------------------------------
@@ -1042,57 +1020,50 @@ mod tests {
     // lanes and whole score-interface lanes forwarded; whole return value (0/1) compared.
 
     pair!(
-        old_oc1600_is_peak_fully_completed,
         new_oc1600_is_peak_fully_completed,
-        ssx3_ee::s01::f_001577e0__generated,
         a_oc1600_is_peak_fully_completed
     );
 
     #[test]
     fn oc1600_is_peak_fully_completed_boundary() {
-        fakes::boundary(
-            old_oc1600_is_peak_fully_completed,
-            new_oc1600_is_peak_fully_completed,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_77e0);
-                let case = seed % 8;
-                let gold = match case {
-                    0 => [0u64, 0xdead_beef_0000_0001, 1],
-                    1 => [0xdead_beef_0000_0000, 0, 1],
-                    2 => [1, 0x0000_0001_0000_0000, 0],
-                    _ => [0x0000_0001_0000_0000, 1, 0xffff_ffff_0000_0001],
-                };
-                for i in 0..3u32 {
-                    put64(c, CFG_GOLD + 8 * i, gold[i as usize]);
+        fakes::boundary(new_oc1600_is_peak_fully_completed, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_77e0);
+            let case = seed % 8;
+            let gold = match case {
+                0 => [0u64, 0xdead_beef_0000_0001, 1],
+                1 => [0xdead_beef_0000_0000, 0, 1],
+                2 => [1, 0x0000_0001_0000_0000, 0],
+                _ => [0x0000_0001_0000_0000, 1, 0xffff_ffff_0000_0001],
+            };
+            for i in 0..3u32 {
+                put64(c, CFG_GOLD + 8 * i, gold[i as usize]);
+            }
+            let levels: [u64; 8] = match case {
+                3 => [0; 8],
+                4 => [3; 8],
+                5 => [5; 8],
+                6 => [0xdead_beef_0000_0000; 8],
+                7 => {
+                    let mut l = [0u64; 8];
+                    l[0] = 0x0000_0000_8000_0000;
+                    l
                 }
-                let levels: [u64; 8] = match case {
-                    3 => [0; 8],
-                    4 => [3; 8],
-                    5 => [5; 8],
-                    6 => [0xdead_beef_0000_0000; 8],
-                    7 => {
-                        let mut l = [0u64; 8];
-                        l[0] = 0x0000_0000_8000_0000;
-                        l
+                _ => {
+                    let mut l = [0u64; 8];
+                    for x in &mut l {
+                        *x = full64(&mut r);
                     }
-                    _ => {
-                        let mut l = [0u64; 8];
-                        for x in &mut l {
-                            *x = full64(&mut r);
-                        }
-                        l
-                    }
-                };
-                for i in 0..8u32 {
-                    put64(c, CFG_LEVELS + 8 * i, levels[i as usize]);
+                    l
                 }
-                put64(c, CFG_INSTANCE, full64(&mut r));
-                put64(c, CFG_INTERFACE, full64(&mut r));
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-            },
-        );
+            };
+            for i in 0..8u32 {
+                put64(c, CFG_LEVELS + 8 * i, levels[i as usize]);
+            }
+            put64(c, CFG_INSTANCE, full64(&mut r));
+            put64(c, CFG_INTERFACE, full64(&mut r));
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+        });
     }
 }

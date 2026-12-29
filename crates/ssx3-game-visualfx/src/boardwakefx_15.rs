@@ -639,7 +639,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -680,7 +679,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -747,11 +746,7 @@ mod tests {
     /// texture id into `ref + 4` (`self + 0x6c` passed as `a1`), then logs the call.
     fn fake_screen_grab(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_grab),
-                ssx3_ee::s09::f_002e2860__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_grab));
         }
         let reference = c.g[A1][0] as u32;
         c.bus.write32(reference.wrapping_add(4), 0x1234_5678);
@@ -809,12 +804,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -835,17 +825,11 @@ mod tests {
     // whole `this` returned. Not reached: event delivery at the copy-loop back edges (60 Hz
     // fixtures have no due event) and callee unwinds.
 
-    pair_u64!(
-        old_player_pulse_ctor,
-        new_player_pulse_ctor,
-        ssx3_ee::s09::f_002e3680__generated,
-        a_player_pulse_fx_ctor
-    );
+    pair_u64!(new_player_pulse_ctor, a_player_pulse_fx_ctor);
 
     #[test]
     fn player_pulse_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_player_pulse_ctor,
             new_player_pulse_ctor,
             32,
             &|c, seed| {
@@ -896,17 +880,11 @@ mod tests {
     // their slot-1 virtual methods (all four present/absent combinations, high garbage in the
     // whole-64-bit object and useScreenGrab lanes), returning 0. Not reached: callee unwinds.
 
-    pair_u64!(
-        old_transition_start,
-        new_transition_start,
-        ssx3_ee::s09::f_002e4370__generated,
-        a_c_transition_man_start
-    );
+    pair_u64!(new_transition_start, a_c_transition_man_start);
 
     #[test]
     fn c_transition_man_start_boundary() {
         fakes::boundary_mapped(
-            old_transition_start,
             new_transition_start,
             128,
             &|c, seed| {
@@ -1037,20 +1015,11 @@ mod tests {
     // reached: callee unwinds, event delivery at loop back edges (no cycles charged) and the
     // stack temporary used for the two unit vectors.
 
-    pair_u64!(
-        old_snow_fall_ctor,
-        new_snow_fall_ctor,
-        |c: &mut Cpu| {
-            c.release_object(F + 0x1000);
-            ssx3_ee::s09::f_002e5920__generated(c)
-        },
-        a_snow_fall_ctor
-    );
+    pair_u64!(new_snow_fall_ctor, a_snow_fall_ctor);
 
     #[test]
     fn snow_fall_ctor_boundary() {
         fakes::boundary_mapped(
-            old_snow_fall_ctor,
             new_snow_fall_ctor,
             32,
             &|c, seed| {
@@ -1102,17 +1071,11 @@ mod tests {
     // `this`; noncanonical whole `this` returned. Not reached: callee unwinds, event delivery at
     // copy-loop back edges and the constructor's no-op 30-turn loop.
 
-    pair_u64!(
-        old_speed_boost_ctor,
-        new_speed_boost_ctor,
-        ssx3_ee::s09::f_002e6320__generated,
-        a_c_speed_boost_streamer_fx_ctor
-    );
+    pair_u64!(new_speed_boost_ctor, a_c_speed_boost_streamer_fx_ctor);
 
     #[test]
     fn c_speed_boost_streamer_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_speed_boost_ctor,
             new_speed_boost_ctor,
             32,
             &|c, seed| {

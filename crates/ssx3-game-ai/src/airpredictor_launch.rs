@@ -84,10 +84,6 @@ mod tests {
     fn air_predictor_set_launch_state_boundary() {
         fakes::boundary_mapped(
             |c| {
-                ssx3_ee::s00::f_00113618__generated(c);
-                journal(c)
-            },
-            |c| {
                 set_launch_state(c);
                 journal(c)
             },

@@ -725,7 +725,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::sound_state::adopt_stale;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::{VbPtr, vbase};
@@ -785,11 +784,7 @@ mod tests {
 
     fn fake_002ad550(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002ad550),
-                ssx3_ee::s08::f_002ad550__generated,
-            );
+            return fall_back(c, prev_cell(fake_002ad550));
         }
         let v = next_script(c, FIND_CTR, SCRIPT_FIND);
         c.g[V0][0] = v;
@@ -814,11 +809,7 @@ mod tests {
 
     fn fake_00416210(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00416210),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_00416210));
         }
         let dst = c.g[A0][0] as u32;
         let val = (c.g[A1][0] as u32) as u8;
@@ -832,11 +823,7 @@ mod tests {
 
     fn fake_002906b8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002906b8),
-                ssx3_ee::s07::f_002906b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_002906b8));
         }
         let sys = c.g[A0][0] as u32;
         let mgr = vbase(c, sys.wrapping_add(SYS_BANK_MANAGER));
@@ -848,11 +835,7 @@ mod tests {
 
     fn fake_002a6848(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a6848),
-                ssx3_ee::s08::f_002a6848__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a6848));
         }
         let voice = c.g[A0][0] as u32;
         let lim = FpuF32(0x3e80_0000);
@@ -883,11 +866,7 @@ mod tests {
 
     fn fake_002a4ca0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a4ca0),
-                ssx3_ee::s08::f_002a4ca0__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a4ca0));
         }
         let v = next_script(c, PICK_CTR, SCRIPT_PICK);
         c.g[V0][0] = v;
@@ -896,11 +875,7 @@ mod tests {
 
     fn fake_002a8450(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a8450),
-                ssx3_ee::s08::f_002a8450__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a8450));
         }
         let sys = c.g[A0][0] as u32;
         let bank = c.g[A1][0] as u32;
@@ -965,11 +940,7 @@ mod tests {
 
     fn fake_002a86b8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002a86b8),
-                ssx3_ee::s08::f_002a86b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_002a86b8));
         }
         let sys = c.g[A0][0] as u32;
         let mgr = vbase(c, sys.wrapping_add(SYS_BANK_MANAGER));
@@ -982,11 +953,7 @@ mod tests {
 
     fn fake_002abe78(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_002abe78),
-                ssx3_ee::s08::f_002abe78__generated,
-            );
+            return fall_back(c, prev_cell(fake_002abe78));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -994,11 +961,7 @@ mod tests {
 
     fn fake_00290fd0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_00290fd0),
-                ssx3_ee::s07::f_00290fd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_00290fd0));
         }
         let out_a = c.g[A2][0] as u32;
         let out_b = c.g[A3][0] as u32;
@@ -1264,13 +1227,6 @@ mod tests {
     }
 
     // The crowd instance and the bank slots that `FindInstance` answers are live.
-    fn old_update_instance(c: &mut Cpu) {
-        c.release_object(VOICE);
-        for i in 0..4 {
-            c.release_object(INST + 0xc0 * i);
-        }
-        ssx3_ee::s08::f_002a4e88__generated(c);
-    }
 
     // Branches reached by the fixture across seeds: count == 0 (early return), negative count,
     // all-null slots (15-slot scan give-up), count 1..15 with leading nulls and gaps, mode
@@ -1285,15 +1241,10 @@ mod tests {
     // vs other state, and both vtable this-deltas (0, negative, positive).
     #[test]
     fn crowd_audio_update_instance_boundary() {
-        fakes::boundary(
-            old_update_instance,
-            a_crowd_audio_update_instance,
-            240,
-            &|c, seed| {
-                setup(c, seed);
-                adopt_all(c, seed);
-            },
-        );
+        fakes::boundary(a_crowd_audio_update_instance, 240, &|c, seed| {
+            setup(c, seed);
+            adopt_all(c, seed);
+        });
     }
 
     fn adopt_all(c: &mut Cpu, seed: u32) {
@@ -1311,21 +1262,16 @@ mod tests {
     /// word after them for a sixteenth.
     #[test]
     fn a_count_above_the_sources_reads_the_words_after_them() {
-        fakes::boundary(
-            old_update_instance,
-            a_crowd_audio_update_instance,
-            96,
-            &|c, seed| {
-                setup(c, seed);
-                let used = (0..15u32)
-                    .filter(|i| c.bus.read32(VOICE + V_SLOTS + V_SLOT_SIZE * i) != 0)
-                    .count() as u32;
-                put32(c, VOICE + V_COUNT, used + 1);
-                put32(c, VOICE + V_COUNT + 4, 60 + seed);
-                put32(c, VOICE + V_COUNT + 8, VOICE + V_GROUPS);
-                adopt_all(c, seed);
-            },
-        );
+        fakes::boundary(a_crowd_audio_update_instance, 96, &|c, seed| {
+            setup(c, seed);
+            let used = (0..15u32)
+                .filter(|i| c.bus.read32(VOICE + V_SLOTS + V_SLOT_SIZE * i) != 0)
+                .count() as u32;
+            put32(c, VOICE + V_COUNT, used + 1);
+            put32(c, VOICE + V_COUNT + 4, 60 + seed);
+            put32(c, VOICE + V_COUNT + 8, VOICE + V_GROUPS);
+            adopt_all(c, seed);
+        });
     }
 
     #[test]

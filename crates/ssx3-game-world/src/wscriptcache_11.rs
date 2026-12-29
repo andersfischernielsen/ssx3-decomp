@@ -883,7 +883,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, elf_image, fill, put_c_str};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
 
@@ -930,7 +929,6 @@ mod tests {
     fn av_subtitle_set_x_boundary() {
         const ENTRY: u32 = 0x003b_03a8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03a8__generated,
             a_av_subtitle_set_x,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -946,7 +944,6 @@ mod tests {
     fn av_subtitle_set_y_boundary() {
         const ENTRY: u32 = 0x003b_03b0;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03b0__generated,
             a_av_subtitle_set_y,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -962,7 +959,6 @@ mod tests {
     fn av_subtitle_set_width_boundary() {
         const ENTRY: u32 = 0x003b_03b8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03b8__generated,
             a_av_subtitle_set_width,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -978,7 +974,6 @@ mod tests {
     fn av_subtitle_set_height_boundary() {
         const ENTRY: u32 = 0x003b_03c0;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03c0__generated,
             a_av_subtitle_set_height,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -994,7 +989,6 @@ mod tests {
     fn av_subtitle_set_string_id_boundary() {
         const ENTRY: u32 = 0x003b_03c8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03c8__generated,
             a_av_subtitle_set_string_id,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1010,7 +1004,6 @@ mod tests {
     fn av_subtitle_set_frame_boundary() {
         const ENTRY: u32 = 0x003b_03d0;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03d0__generated,
             a_av_subtitle_set_frame,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1026,7 +1019,6 @@ mod tests {
     fn av_subtitle_set_justify_x_boundary() {
         const ENTRY: u32 = 0x003b_03d8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03d8__generated,
             a_av_subtitle_set_justify_x,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1042,7 +1034,6 @@ mod tests {
     fn av_subtitle_set_justify_y_boundary() {
         const ENTRY: u32 = 0x003b_03e0;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03e0__generated,
             a_av_subtitle_set_justify_y,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1058,7 +1049,6 @@ mod tests {
     fn av_subtitle_set_shape_boundary() {
         const ENTRY: u32 = 0x003b_03e8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03e8__generated,
             a_av_subtitle_set_shape,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1075,7 +1065,6 @@ mod tests {
     fn av_subtitle_set_color0_boundary() {
         const ENTRY: u32 = 0x003b_03f0;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03f0__generated,
             a_av_subtitle_set_color0,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1091,7 +1080,6 @@ mod tests {
     fn av_subtitle_set_color1_boundary() {
         const ENTRY: u32 = 0x003b_03f8;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b03f8__generated,
             a_av_subtitle_set_color1,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1107,7 +1095,6 @@ mod tests {
     fn av_subtitle_set_color2_boundary() {
         const ENTRY: u32 = 0x003b_0400;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b0400__generated,
             a_av_subtitle_set_color2,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1123,7 +1110,6 @@ mod tests {
     fn av_subtitle_set_color3_boundary() {
         const ENTRY: u32 = 0x003b_0408;
         fakes::boundary_mapped(
-            ssx3_ee::s13::f_003b0408__generated,
             a_av_subtitle_set_color3,
             64,
             &|c, seed| prepare_store(c, seed, ENTRY),
@@ -1320,7 +1306,6 @@ mod tests {
         const CHILD_ENV: &str = "SSX3_WORLD_WSCRIPTCACHE_11_PARSE_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
             fakes::boundary_mapped(
-                ssx3_ee::s13::f_003af7f0__generated,
                 a_av_parse_subtitles,
                 156,
                 &|c, seed| setup_parse(c, seed),

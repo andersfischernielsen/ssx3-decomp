@@ -805,10 +805,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $typed:ident, $old_fn:expr, $typed_fn:expr) => {
-            fn $old(c: &mut Cpu) {
-                store_v0(c, $old_fn);
-            }
+        ($typed:ident, $typed_fn:expr) => {
             fn $typed(c: &mut Cpu) {
                 store_v0(c, $typed_fn);
             }
@@ -816,88 +813,25 @@ mod tests {
     }
 
     macro_rules! pair_f0 {
-        ($old:ident, $typed:ident, $old_fn:expr, $typed_fn:expr) => {
-            fn $old(c: &mut Cpu) {
-                store_f0(c, $old_fn);
-            }
+        ($typed:ident, $typed_fn:expr) => {
             fn $typed(c: &mut Cpu) {
                 store_f0(c, $typed_fn);
             }
         };
     }
 
-    pair_v0!(
-        chase_ctor_old,
-        chase_ctor_typed,
-        ssx3_ee::s01::f_00162318__generated,
-        a_chase_camera_algorithm_ctor
-    );
-    pair_v0!(
-        type1_old,
-        type1_typed,
-        ssx3_ee::s02::f_001714e8__generated,
-        a_camera_trigger_read_action_type1
-    );
-    pair_v0!(
-        type0_old,
-        type0_typed,
-        ssx3_ee::s02::f_001715a0__generated,
-        a_camera_trigger_read_action_type0
-    );
-    pair_v0!(
-        type2_old,
-        type2_typed,
-        ssx3_ee::s02::f_001715f8__generated,
-        a_camera_trigger_read_action_type2
-    );
-    pair_v0!(
-        type3_old,
-        type3_typed,
-        ssx3_ee::s02::f_00171680__generated,
-        a_camera_trigger_read_action_type3
-    );
-    pair_v0!(
-        sphere_bounds_old,
-        sphere_bounds_typed,
-        ssx3_ee::s02::f_001721c0__generated,
-        a_camera_sphere_trigger_get_bounds
-    );
-    pair_v0!(
-        contains_point_old,
-        contains_point_typed,
-        ssx3_ee::s02::f_00172278__generated,
-        a_camera_sphere_trigger_contains_point
-    );
-    pair_v0!(
-        box_bounds_old,
-        box_bounds_typed,
-        ssx3_ee::s02::f_00172840__generated,
-        a_camera_box_trigger_get_bounds
-    );
-    pair_f0!(
-        vec3_max_old,
-        vec3_max_typed,
-        ssx3_ee::s02::f_001731c0__generated,
-        a_vec3_max_component
-    );
-    pair_v0!(
-        base_ctor_old,
-        base_ctor_typed,
-        ssx3_ee::s02::f_00173208__generated,
-        a_bounded_camera_algorithm_base_ctor
-    );
-    pair_v0!(
-        base_reset_old,
-        base_reset_typed,
-        ssx3_ee::s02::f_00173678__generated,
-        a_bounded_camera_algorithm_base_reset
-    );
-    pair_v0!(
-        bounded_ctor_old,
-        bounded_ctor_typed,
-        ssx3_ee::s02::f_00174190__generated,
-        a_bounded_camera_algorithm_ctor
-    );
+    pair_v0!(chase_ctor_typed, a_chase_camera_algorithm_ctor);
+    pair_v0!(type1_typed, a_camera_trigger_read_action_type1);
+    pair_v0!(type0_typed, a_camera_trigger_read_action_type0);
+    pair_v0!(type2_typed, a_camera_trigger_read_action_type2);
+    pair_v0!(type3_typed, a_camera_trigger_read_action_type3);
+    pair_v0!(sphere_bounds_typed, a_camera_sphere_trigger_get_bounds);
+    pair_v0!(contains_point_typed, a_camera_sphere_trigger_contains_point);
+    pair_v0!(box_bounds_typed, a_camera_box_trigger_get_bounds);
+    pair_f0!(vec3_max_typed, a_vec3_max_component);
+    pair_v0!(base_ctor_typed, a_bounded_camera_algorithm_base_ctor);
+    pair_v0!(base_reset_typed, a_bounded_camera_algorithm_base_reset);
+    pair_v0!(bounded_ctor_typed, a_bounded_camera_algorithm_ctor);
 
     fn args(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
@@ -925,15 +859,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fakes
     /// gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -964,7 +891,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1023,26 +950,20 @@ mod tests {
     /// the ring clear and the `gp` constants) is compared on a garbage object.
     #[test]
     fn chase_camera_algorithm_ctor_boundary() {
-        run(
-            chase_ctor_old,
-            chase_ctor_typed,
-            0x0016_2318,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..(0x3a0 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                seed_chase_constants(c, r);
-                args(c, &[OBJ]);
-            },
-        );
+        run(chase_ctor_typed, 0x0016_2318, SEEDS, &|c, r, _| {
+            for i in 0..(0x3a0 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            seed_chase_constants(c, r);
+            args(c, &[OBJ]);
+        });
     }
 
     /// No branches: six word reads, one word read of the second kind and one 3-float vector
     /// read; the real serializer runs and advances the reader's cursor.
     #[test]
     fn camera_trigger_read_action_type1_boundary() {
-        run(type1_old, type1_typed, 0x0017_14e8, SEEDS, &|c, r, _| {
+        run(type1_typed, 0x0017_14e8, SEEDS, &|c, r, _| {
             put32(c, READER, BYTES);
             for i in 0..0x40 {
                 put32(c, BYTES + 4 * i, r.next_u32());
@@ -1057,7 +978,7 @@ mod tests {
     /// No branches: the two reads of different kinds, their sum and the type word.
     #[test]
     fn camera_trigger_read_action_type0_boundary() {
-        run(type0_old, type0_typed, 0x0017_15a0, SEEDS, &|c, r, _| {
+        run(type0_typed, 0x0017_15a0, SEEDS, &|c, r, _| {
             put32(c, READER, BYTES);
             for i in 0..0x40 {
                 put32(c, BYTES + 4 * i, r.next_u32());
@@ -1072,7 +993,7 @@ mod tests {
     /// No branches: five word reads and the type word.
     #[test]
     fn camera_trigger_read_action_type2_boundary() {
-        run(type2_old, type2_typed, 0x0017_15f8, SEEDS, &|c, r, _| {
+        run(type2_typed, 0x0017_15f8, SEEDS, &|c, r, _| {
             put32(c, READER, BYTES);
             for i in 0..0x40 {
                 put32(c, BYTES + 4 * i, r.next_u32());
@@ -1087,7 +1008,7 @@ mod tests {
     /// Leaf, no branches: the type word 3 and return 0.
     #[test]
     fn camera_trigger_read_action_type3_boundary() {
-        run(type3_old, type3_typed, 0x0017_1680, SEEDS, &|c, _, _| {
+        run(type3_typed, 0x0017_1680, SEEDS, &|c, _, _| {
             for i in 0..0x10 {
                 put32(c, OUT + 4 * i, 0x1234_5678 ^ i);
             }
@@ -1099,41 +1020,29 @@ mod tests {
     /// centre and radius are random (including edge values), and the output is garbage before.
     #[test]
     fn camera_sphere_trigger_get_bounds_boundary() {
-        run(
-            sphere_bounds_old,
-            sphere_bounds_typed,
-            0x0017_21c0,
-            SEEDS,
-            &|c, r, _| {
-                for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
-                    put32(c, SRC + off, rf(r));
-                }
-                for i in 0..8 {
-                    put32(c, OUT + 4 * i, r.next_u32());
-                }
-                args(c, &[OUT, SRC]);
-            },
-        );
+        run(sphere_bounds_typed, 0x0017_21c0, SEEDS, &|c, r, _| {
+            for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
+                put32(c, SRC + off, rf(r));
+            }
+            for i in 0..8 {
+                put32(c, OUT + 4 * i, r.next_u32());
+            }
+            args(c, &[OUT, SRC]);
+        });
     }
 
     /// Box bounds: same body as the sphere bounds, against the box twin and adapter.
     #[test]
     fn camera_box_trigger_get_bounds_boundary() {
-        run(
-            box_bounds_old,
-            box_bounds_typed,
-            0x0017_2840,
-            SEEDS,
-            &|c, r, _| {
-                for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
-                    put32(c, SRC + off, rf(r));
-                }
-                for i in 0..8 {
-                    put32(c, OUT + 4 * i, r.next_u32());
-                }
-                args(c, &[OUT, SRC]);
-            },
-        );
+        run(box_bounds_typed, 0x0017_2840, SEEDS, &|c, r, _| {
+            for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
+                put32(c, SRC + off, rf(r));
+            }
+            for i in 0..8 {
+                put32(c, OUT + 4 * i, r.next_u32());
+            }
+            args(c, &[OUT, SRC]);
+        });
     }
 
     /// The value core on its own: its eight words stored as the adapter lays them out (min quad
@@ -1156,21 +1065,15 @@ mod tests {
     /// `camera_trigger_get_bounds_value` against the adapter (the generated sphere body).
     #[test]
     fn camera_trigger_get_bounds_value_boundary() {
-        run(
-            sphere_bounds_old,
-            bounds_core_typed,
-            0x0017_21c0,
-            SEEDS,
-            &|c, r, _| {
-                for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
-                    put32(c, SRC + off, rf(r));
-                }
-                for i in 0..8 {
-                    put32(c, OUT + 4 * i, r.next_u32());
-                }
-                args(c, &[OUT, SRC]);
-            },
-        );
+        run(bounds_core_typed, 0x0017_21c0, SEEDS, &|c, r, _| {
+            for off in [0u32, 4, 8, TRIGGER_SCALE, TRIGGER_SCALE_Y, TRIGGER_SCALE_Z] {
+                put32(c, SRC + off, rf(r));
+            }
+            for i in 0..8 {
+                put32(c, OUT + 4 * i, r.next_u32());
+            }
+            args(c, &[OUT, SRC]);
+        });
     }
 
     /// Both outcomes of the final `<= 1` compare: the probe is either a small offset from the
@@ -1178,169 +1081,139 @@ mod tests {
     /// row and fake `Math_SinCos` call arguments (`f12`, stale `f13`, pointers) are compared.
     #[test]
     fn camera_sphere_trigger_contains_point_boundary() {
-        run(
-            contains_point_old,
-            contains_point_typed,
-            0x0017_2278,
-            SEEDS,
-            &|c, r, seed| {
-                // The identity matrix and the three axes (ordinary non-degenerate values).
-                for i in 0..16 {
-                    put32(c, IDENTITY_MTX + 4 * i, r.f32(1.0));
-                }
-                for off in [AXIS_X, AXIS_Y, AXIS_Z] {
-                    put32(c, off, r.f32(1.0));
-                    put32(c, off + 4, r.f32(1.0));
-                    put32(c, off + 8, r.f32(1.0));
-                }
-                let px = r.f32(5.0);
-                let py = r.f32(5.0);
-                let pz = r.f32(5.0);
-                put32(c, TRIGGER + TRIGGER_POS, px);
-                put32(c, TRIGGER + TRIGGER_POS + 4, py);
-                put32(c, TRIGGER + TRIGGER_POS + 8, pz);
-                put32(
-                    c,
-                    TRIGGER + TRIGGER_ANGLE_0,
-                    pickf(r, &[0.0, 0.25, -0.5, 1.0, -1.5]),
-                );
-                put32(
-                    c,
-                    TRIGGER + TRIGGER_ANGLE_1,
-                    pickf(r, &[0.0, 0.5, -0.25, 1.5, -1.0]),
-                );
-                put32(
-                    c,
-                    TRIGGER + TRIGGER_ANGLE_2,
-                    pickf(r, &[0.0, -0.5, 0.75, -1.25, 2.0]),
-                );
-                put32(c, TRIGGER + TRIGGER_SCALE, pickf(r, &[0.5, 1.0, 2.0]));
-                put32(c, TRIGGER + TRIGGER_SCALE_Y, pickf(r, &[0.5, 1.0, 2.0]));
-                put32(c, TRIGGER + TRIGGER_SCALE_Z, pickf(r, &[0.5, 1.0, 2.0]));
-                // Inside / outside the unit sphere: a small or large offset from the position.
-                let d: f32 = if seed % 2 == 0 { 0.001 } else { 100.0 };
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-                // Half the seeds take the game's shape: the point is a typed rider's position,
-                // adopted with wrong bytes behind it.
-                let typed = seed / 2 % 2 == 1;
-                let point = if typed {
-                    RIDER_AT + RIDER_POSITION
-                } else {
-                    POINT
-                };
-                put32(c, point, (f32::from_bits(px) + d).to_bits());
-                put32(c, point + 4, (f32::from_bits(py) - d).to_bits());
-                put32(c, point + 8, (f32::from_bits(pz) + d).to_bits());
-                put32(c, point + 0xc, 1.0f32.to_bits());
-                args(c, &[TRIGGER, point]);
-                if typed {
-                    crate::difftest::adopt_stale::<Rider>(c, RIDER_AT);
-                }
-            },
-        );
+        run(contains_point_typed, 0x0017_2278, SEEDS, &|c, r, seed| {
+            // The identity matrix and the three axes (ordinary non-degenerate values).
+            for i in 0..16 {
+                put32(c, IDENTITY_MTX + 4 * i, r.f32(1.0));
+            }
+            for off in [AXIS_X, AXIS_Y, AXIS_Z] {
+                put32(c, off, r.f32(1.0));
+                put32(c, off + 4, r.f32(1.0));
+                put32(c, off + 8, r.f32(1.0));
+            }
+            let px = r.f32(5.0);
+            let py = r.f32(5.0);
+            let pz = r.f32(5.0);
+            put32(c, TRIGGER + TRIGGER_POS, px);
+            put32(c, TRIGGER + TRIGGER_POS + 4, py);
+            put32(c, TRIGGER + TRIGGER_POS + 8, pz);
+            put32(
+                c,
+                TRIGGER + TRIGGER_ANGLE_0,
+                pickf(r, &[0.0, 0.25, -0.5, 1.0, -1.5]),
+            );
+            put32(
+                c,
+                TRIGGER + TRIGGER_ANGLE_1,
+                pickf(r, &[0.0, 0.5, -0.25, 1.5, -1.0]),
+            );
+            put32(
+                c,
+                TRIGGER + TRIGGER_ANGLE_2,
+                pickf(r, &[0.0, -0.5, 0.75, -1.25, 2.0]),
+            );
+            put32(c, TRIGGER + TRIGGER_SCALE, pickf(r, &[0.5, 1.0, 2.0]));
+            put32(c, TRIGGER + TRIGGER_SCALE_Y, pickf(r, &[0.5, 1.0, 2.0]));
+            put32(c, TRIGGER + TRIGGER_SCALE_Z, pickf(r, &[0.5, 1.0, 2.0]));
+            // Inside / outside the unit sphere: a small or large offset from the position.
+            let d: f32 = if seed % 2 == 0 { 0.001 } else { 100.0 };
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+            // Half the seeds take the game's shape: the point is a typed rider's position,
+            // adopted with wrong bytes behind it.
+            let typed = seed / 2 % 2 == 1;
+            let point = if typed {
+                RIDER_AT + RIDER_POSITION
+            } else {
+                POINT
+            };
+            put32(c, point, (f32::from_bits(px) + d).to_bits());
+            put32(c, point + 4, (f32::from_bits(py) - d).to_bits());
+            put32(c, point + 8, (f32::from_bits(pz) + d).to_bits());
+            put32(c, point + 0xc, 1.0f32.to_bits());
+            args(c, &[TRIGGER, point]);
+            if typed {
+                crate::difftest::adopt_stale::<Rider>(c, RIDER_AT);
+            }
+        });
     }
 
     /// All four branches of the max comparisons: `y < x` with `z < x` / `z >= x` and `y >= x`
     /// with `z < y` / `z >= y`, seeded deterministically by `seed % 4` plus random values.
     #[test]
     fn vec3_max_component_boundary() {
-        run(
-            vec3_max_old,
-            vec3_max_typed,
-            0x0017_31c0,
-            SEEDS,
-            &|c, r, seed| {
-                let (x, y, z) = match seed % 4 {
-                    0 => (1.0f32, 0.0f32, 0.5f32),
-                    1 => (1.0f32, 0.0f32, 2.0f32),
-                    2 => (0.0f32, 1.0f32, 0.5f32),
-                    _ => (0.0f32, 1.0f32, 2.0f32),
-                };
-                let (x, y, z) = if seed % 8 >= 4 {
-                    (
-                        f32::from_bits(rf(r)),
-                        f32::from_bits(rf(r)),
-                        f32::from_bits(rf(r)),
-                    )
-                } else {
-                    (x, y, z)
-                };
-                put32(c, VEC, x.to_bits());
-                put32(c, VEC + 4, y.to_bits());
-                put32(c, VEC + 8, z.to_bits());
-                args(c, &[VEC]);
-            },
-        );
+        run(vec3_max_typed, 0x0017_31c0, SEEDS, &|c, r, seed| {
+            let (x, y, z) = match seed % 4 {
+                0 => (1.0f32, 0.0f32, 0.5f32),
+                1 => (1.0f32, 0.0f32, 2.0f32),
+                2 => (0.0f32, 1.0f32, 0.5f32),
+                _ => (0.0f32, 1.0f32, 2.0f32),
+            };
+            let (x, y, z) = if seed % 8 >= 4 {
+                (
+                    f32::from_bits(rf(r)),
+                    f32::from_bits(rf(r)),
+                    f32::from_bits(rf(r)),
+                )
+            } else {
+                (x, y, z)
+            };
+            put32(c, VEC, x.to_bits());
+            put32(c, VEC + 4, y.to_bits());
+            put32(c, VEC + 8, z.to_bits());
+            args(c, &[VEC]);
+        });
     }
 
     /// No branches: the rider-camera constructor call and every field of the base object,
     /// with the three `gp` constants and the `0x4ff130` quad randomised.
     #[test]
     fn bounded_camera_algorithm_base_ctor_boundary() {
-        run(
-            base_ctor_old,
-            base_ctor_typed,
-            0x0017_3208,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..(0x84 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                for off in [0x6434u32, 0x6430, 0x642c] {
-                    put32(c, GAME_GP.wrapping_sub(off), rf(r));
-                }
-                for i in 0..4 {
-                    put32(c, DEFAULT_AXIS + 4 * i, r.next_u32());
-                }
-                args(c, &[OBJ]);
-            },
-        );
+        run(base_ctor_typed, 0x0017_3208, SEEDS, &|c, r, _| {
+            for i in 0..(0x84 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            for off in [0x6434u32, 0x6430, 0x642c] {
+                put32(c, GAME_GP.wrapping_sub(off), rf(r));
+            }
+            for i in 0..4 {
+                put32(c, DEFAULT_AXIS + 4 * i, r.next_u32());
+            }
+            args(c, &[OBJ]);
+        });
     }
 
     /// No branches: both virtual calls, with negative/positive `i16` `this` deltas, a 64-bit
     /// first result forwarded whole in `a1`, and a 64-bit second result returned whole.
     #[test]
     fn bounded_camera_algorithm_base_reset_boundary() {
-        run(
-            base_reset_old,
-            base_reset_typed,
-            0x0017_3678,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..0x40 {
-                    put32(c, SELF + 4 * i, r.next_u32());
-                }
-                put32(c, SELF + OBJ_VTABLE, VT);
-                put32(c, SELF + OBJ_OWNER, OWNER_WRAP);
-                put32(c, OWNER_WRAP + OWNER_OBJ, OWNER);
-                put32(c, OWNER + OWNER_BOUND, VT2);
-                let d1 = (r.next_u32() as i16 & !3) as u16 as u32;
-                let d2 = (r.next_u32() as i16 & !3) as u16 as u32;
-                c.bus.write16(VT + VT_SELF_RESET, d1 as u16);
-                put32(c, VT + VT_SELF_RESET_FN, RESET_TARGET_B);
-                c.bus.write16(VT2 + VT_BOUND_GET, d2 as u16);
-                put32(c, VT2 + VT_BOUND_GET_FN, RESET_TARGET_A);
-                args(c, &[SELF]);
-            },
-        );
+        run(base_reset_typed, 0x0017_3678, SEEDS, &|c, r, _| {
+            for i in 0..0x40 {
+                put32(c, SELF + 4 * i, r.next_u32());
+            }
+            put32(c, SELF + OBJ_VTABLE, VT);
+            put32(c, SELF + OBJ_OWNER, OWNER_WRAP);
+            put32(c, OWNER_WRAP + OWNER_OBJ, OWNER);
+            put32(c, OWNER + OWNER_BOUND, VT2);
+            let d1 = (r.next_u32() as i16 & !3) as u16 as u32;
+            let d2 = (r.next_u32() as i16 & !3) as u16 as u32;
+            c.bus.write16(VT + VT_SELF_RESET, d1 as u16);
+            put32(c, VT + VT_SELF_RESET_FN, RESET_TARGET_B);
+            c.bus.write16(VT2 + VT_BOUND_GET, d2 as u16);
+            put32(c, VT2 + VT_BOUND_GET_FN, RESET_TARGET_A);
+            args(c, &[SELF]);
+        });
     }
 
     /// No branches: the base constructor call, tag 0x5b, vtable `D_0045C458`, and the two
     /// cleared link words on a garbage object.
     #[test]
     fn bounded_camera_algorithm_ctor_boundary() {
-        run(
-            bounded_ctor_old,
-            bounded_ctor_typed,
-            0x0017_4190,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..(0x84 / 4) {
-                    put32(c, OBJ + 4 * i, r.next_u32());
-                }
-                args(c, &[OBJ]);
-            },
-        );
+        run(bounded_ctor_typed, 0x0017_4190, SEEDS, &|c, r, _| {
+            for i in 0..(0x84 / 4) {
+                put32(c, OBJ + 4 * i, r.next_u32());
+            }
+            args(c, &[OBJ]);
+        });
     }
 }

@@ -144,11 +144,8 @@ mod tests {
         };
     }
 
-    store_v0!(ctor_old, ssx3_ee::s02::f_0016c5d0__generated);
     store_v0!(ctor_typed, a_active_camera_trigger_list_ctor);
-    store_v0!(list_dtor_old, ssx3_ee::s02::f_0016c5e0__generated);
     store_v0!(list_dtor_typed, a_active_camera_trigger_list_dtor);
-    store_v0!(trigger_dtor_old, ssx3_ee::s02::f_0016c5a8__generated);
     store_v0!(trigger_dtor_typed, a_camera_trigger_dtor);
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -173,7 +170,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -216,7 +213,6 @@ mod tests {
         const ENTRY: u32 = 0x0016_c5d0;
         const SELF: u32 = FIX + 0x100;
         fakes::boundary_mapped(
-            ctor_old,
             ctor_typed,
             SEEDS,
             &|c, seed| {
@@ -246,7 +242,6 @@ mod tests {
         const ENTRY: u32 = 0x0016_c5e0;
         const SELF: u32 = FIX + 0x200;
         fakes::boundary_mapped(
-            list_dtor_old,
             list_dtor_typed,
             SEEDS,
             &|c, seed| {
@@ -286,7 +281,6 @@ mod tests {
         const ENTRY: u32 = 0x0016_c5a8;
         const SELF: u32 = FIX + 0x300;
         fakes::boundary_mapped(
-            trigger_dtor_old,
             trigger_dtor_typed,
             SEEDS,
             &|c, seed| {

@@ -569,7 +569,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -680,7 +679,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -797,11 +796,6 @@ mod tests {
         };
     }
 
-    fn old_load_trigger_bank(c: &mut Cpu) {
-        ssx3_ee::s08::f_0029b818__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_load_trigger_bank(c: &mut Cpu) {
         a_ssx_audio_system_load_trigger_bank(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -867,7 +861,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_ground_wall_hit_sound_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_002989a8__generated,
             a_ssx_audio_system_play_ground_wall_hit_sound,
             32,
             &|c, seed| {
@@ -910,59 +903,54 @@ mod tests {
     // different low word, with ResetMusicFadeIn only on the full match.
     #[test]
     fn ssx_audio_system_on_rider_reset_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029a220__generated,
-            a_ssx_audio_system_on_rider_reset,
-            48,
-            &|c, seed| {
-                c.pc = 0x0029_a220;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_a220, 0);
-                arm(c);
-                fill(c, &mut r, RIDER, 0x880 / 4);
-                sound_state(c, &mut r, seed % 4, (seed / 4) % 4);
-                let m = seed % 12;
-                let human = if m == 0 { 0 } else { 1 };
-                let local = match m {
-                    0 | 1 => 0,
-                    2 => 0x8000_0000,
-                    _ => 1,
-                };
-                put32(c, RIDER + RIDER_HUMAN, human);
-                put32(c, RIDER + RIDER_LOCAL, local);
-                let replay: u64 = match (seed / 12) % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1u64 << 32,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                put64(c, CFG + CFG_REPLAY, replay);
-                let rider_high = if seed % 3 == 0 {
-                    r.next_u32() as u64
-                } else {
-                    0
-                };
-                let rider = (rider_high << 32) | RIDER as u64;
-                let found = match m % 5 {
-                    0 => rider,
-                    1 => rider ^ (1u64 << 32),
-                    2 => ((rider_high.wrapping_add(1) as u64) << 32) | RIDER as u64,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    _ => rider as u32 as u64,
-                };
-                put64(c, CFG + CFG_FIND_RIDER, found);
-                let boost = match m % 4 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 1,
-                    _ => 0x8000_0000,
-                };
-                put32(c, SELF + SELF_BOOST_ACTIVE, boost);
-                adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = rider;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_on_rider_reset, 48, &|c, seed| {
+            c.pc = 0x0029_a220;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_a220, 0);
+            arm(c);
+            fill(c, &mut r, RIDER, 0x880 / 4);
+            sound_state(c, &mut r, seed % 4, (seed / 4) % 4);
+            let m = seed % 12;
+            let human = if m == 0 { 0 } else { 1 };
+            let local = match m {
+                0 | 1 => 0,
+                2 => 0x8000_0000,
+                _ => 1,
+            };
+            put32(c, RIDER + RIDER_HUMAN, human);
+            put32(c, RIDER + RIDER_LOCAL, local);
+            let replay: u64 = match (seed / 12) % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 1u64 << 32,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            put64(c, CFG + CFG_REPLAY, replay);
+            let rider_high = if seed % 3 == 0 {
+                r.next_u32() as u64
+            } else {
+                0
+            };
+            let rider = (rider_high << 32) | RIDER as u64;
+            let found = match m % 5 {
+                0 => rider,
+                1 => rider ^ (1u64 << 32),
+                2 => ((rider_high.wrapping_add(1) as u64) << 32) | RIDER as u64,
+                3 => 0xffff_ffff_ffff_ffff,
+                _ => rider as u32 as u64,
+            };
+            put64(c, CFG + CFG_FIND_RIDER, found);
+            let boost = match m % 4 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 1,
+                _ => 0x8000_0000,
+            };
+            put32(c, SELF + SELF_BOOST_ACTIVE, boost);
+            adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = rider;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        });
     }
 
     // --- SSXAudioSystem_LoadTriggerBank. --------------------------------------------------------
@@ -979,7 +967,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_load_trigger_bank_boundary() {
         fakes::boundary_mapped(
-            old_load_trigger_bank,
             new_load_trigger_bank,
             40,
             &|c, seed| {
@@ -1065,7 +1052,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_empty_trigger_update_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_0029b960__generated,
             a_ssx_audio_system_empty_trigger_update,
             8,
             &|c, seed| {
@@ -1089,64 +1075,59 @@ mod tests {
     // 0/nonzero and SelectRandomSong/PlayMusic/Pause (five-word call with a3 = -1, t0 = 0).
     #[test]
     fn ssx_audio_system_on_start_light_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029c420__generated,
-            a_ssx_audio_on_start_light,
-            96,
-            &|c, seed| {
-                c.pc = 0x0029_c420;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_c420, 0);
-                arm(c);
-                sound_state(c, &mut r, seed % 4, (seed / 4) % 4);
-                let m = seed % 12;
-                let mode: u64 = match m {
-                    0 => 3,
-                    1 => 1,
-                    2 => 0,
-                    3 => 2,
-                    4 => (1u64 << 32) | 3,
-                    5 => (1u64 << 32) | 1,
-                    6 => 3,
-                    7 => 1,
-                    8 => 3,
-                    9 => 1,
-                    10 => 0,
-                    _ => 3,
-                };
-                let replay: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 0,
-                    2 => 1,
-                    3 => 1u64 << 32,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                let tag: u64 = match (seed / 12) % 8 {
-                    0 => 201,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    5 => 0,
-                    6 => (1u64 << 32) | 201,
-                    _ => 0xffff_ffff_ffff_ffff,
-                };
-                put64(c, CFG + CFG_REPLAY, replay);
-                put64(c, CFG + CFG_TAG, tag);
-                put32(
-                    c,
-                    SELF + SELF_SONG_ACTIVE,
-                    if (seed / 5) % 2 == 0 { 0 } else { 1 },
-                );
-                put32(
-                    c,
-                    SELF + SELF_MUSIC_GATE,
-                    if (seed / 7) % 2 == 0 { 0 } else { 1 },
-                );
-                adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = mode;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_on_start_light, 96, &|c, seed| {
+            c.pc = 0x0029_c420;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_c420, 0);
+            arm(c);
+            sound_state(c, &mut r, seed % 4, (seed / 4) % 4);
+            let m = seed % 12;
+            let mode: u64 = match m {
+                0 => 3,
+                1 => 1,
+                2 => 0,
+                3 => 2,
+                4 => (1u64 << 32) | 3,
+                5 => (1u64 << 32) | 1,
+                6 => 3,
+                7 => 1,
+                8 => 3,
+                9 => 1,
+                10 => 0,
+                _ => 3,
+            };
+            let replay: u64 = match seed % 5 {
+                0 => 0,
+                1 => 0,
+                2 => 1,
+                3 => 1u64 << 32,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            let tag: u64 = match (seed / 12) % 8 {
+                0 => 201,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                5 => 0,
+                6 => (1u64 << 32) | 201,
+                _ => 0xffff_ffff_ffff_ffff,
+            };
+            put64(c, CFG + CFG_REPLAY, replay);
+            put64(c, CFG + CFG_TAG, tag);
+            put32(
+                c,
+                SELF + SELF_SONG_ACTIVE,
+                if (seed / 5) % 2 == 0 { 0 } else { 1 },
+            );
+            put32(
+                c,
+                SELF + SELF_MUSIC_GATE,
+                if (seed / 7) % 2 == 0 { 0 } else { 1 },
+            );
+            adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = mode;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        });
     }
 }

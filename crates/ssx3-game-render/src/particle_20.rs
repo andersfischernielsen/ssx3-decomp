@@ -512,7 +512,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -561,7 +560,7 @@ mod tests {
     /// Copies the point's 16 bytes into the caller's out vector.
     fn fake_v92(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_v92), ssx3_ee::s12::f_0037dd20__generated);
+            return fall_back(c, prev_cell(fake_v92));
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -579,11 +578,7 @@ mod tests {
     /// angle bits, written to the two output pointers.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sin_cos));
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -624,11 +619,7 @@ mod tests {
     /// `PS2GraphicsMan_UpdateViewMatrices` (0x0037_d968): no guest outputs read back here.
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view));
         }
         let idx = next_call(c);
         if unwind_if_due(c, idx) {
@@ -644,10 +635,6 @@ mod tests {
             hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
             hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
         });
-    }
-
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s12::f_003781a0__generated(c);
     }
 
     fn new_entry(c: &mut Cpu) {
@@ -680,7 +667,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v79_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 192, &|c, seed| {
+        fakes::boundary(new_entry, 192, &|c, seed| {
             let mut r = fakes::machine(c, seed, ENTRY as u64, 0);
             c.pc = ENTRY;
             c.bus.write32(GATE, MAGIC);

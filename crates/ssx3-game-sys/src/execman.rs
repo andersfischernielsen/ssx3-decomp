@@ -552,7 +552,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map, stub_name};
     use crate::difftest::{DATA, GAME_GP, Rng, run_job};
-    use ssx3_ee as ee;
     use std::cell::Cell;
     use std::ops::Range;
 
@@ -635,20 +634,13 @@ mod tests {
     /// sides of its conditions (VU0 save/restore on and off with the pending job, the signal
     /// with and without the waiting / busy flag, the main-thread and the other-thread arm of
     /// `RunCallbackSync`).
-    fn matches(old: GuestFn, typed: GuestFn, entry: u32, skip: &[Range<u32>]) {
-        matches_with(old, typed, entry, skip, exec_map);
+    fn matches(typed: GuestFn, entry: u32, skip: &[Range<u32>]) {
+        matches_with(typed, entry, skip, exec_map);
     }
 
     /// [`matches`] with a map.
-    fn matches_with(
-        old: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        skip: &[Range<u32>],
-        map: fakes::MapFn,
-    ) {
+    fn matches_with(typed: GuestFn, entry: u32, skip: &[Range<u32>], map: fakes::MapFn) {
         boundary_mapped(
-            old,
             typed,
             16,
             &|c, seed| {
@@ -662,32 +654,27 @@ mod tests {
 
     #[test]
     fn init_matches() {
-        matches(
-            ee::s10::f_0031a6d8__generated,
-            init_adapter,
-            0x31a6d8,
-            &ids(),
-        );
+        matches(init_adapter, 0x31a6d8, &ids());
     }
 
     #[test]
     fn v03_matches() {
-        matches(ee::s10::f_0031a920__generated, v03_adapter, 0x31a920, &[]);
+        matches(v03_adapter, 0x31a920, &[]);
     }
 
     #[test]
     fn v05_matches() {
-        matches(ee::s10::f_0031aac8__generated, v05_adapter, 0x31aac8, &[]);
+        matches(v05_adapter, 0x31aac8, &[]);
     }
 
     #[test]
     fn v09_matches() {
-        matches(ee::s10::f_0031acd8__generated, v09_adapter, 0x31acd8, &[]);
+        matches(v09_adapter, 0x31acd8, &[]);
     }
 
     #[test]
     fn v10_matches() {
-        matches(ee::s10::f_0031ad00__generated, v10_adapter, 0x31ad00, &[]);
+        matches(v10_adapter, 0x31ad00, &[]);
         // The result: the old body's `v0` against the typed one (in a replay the typed one is
         // its recorded outcome).
         for seed in 0..16 {
@@ -697,70 +684,41 @@ mod tests {
                 f(&mut c);
                 c.g[V0][0] as u32
             };
-            if crate::difftest::vectors::replay() {
-                use crate::difftest::vectors::{Digest, check_outcome};
-                let mut d = Digest::default();
-                d.u64(run(v10_adapter) as u64);
-                check_outcome(seed, &d);
-                continue;
-            }
-            assert_eq!(
-                run(ee::s10::f_0031ad00__generated),
-                run(v10_adapter),
-                "seed {seed}"
-            );
+            use crate::difftest::vectors::{Digest, check_outcome};
+            let mut d = Digest::default();
+            d.u64(run(v10_adapter) as u64);
+            check_outcome(seed, &d);
         }
     }
 
     #[test]
     fn vblank_signal_matches() {
-        matches(
-            ee::s10::f_0031abd0__generated,
-            vblank_signal_adapter,
-            0x31abd0,
-            &[],
-        );
+        matches(vblank_signal_adapter, 0x31abd0, &[]);
     }
 
     #[test]
     fn wait_sema_matches() {
-        matches(
-            ee::s10::f_0031aaf0__generated,
-            wait_sema_adapter,
-            0x31aaf0,
-            &[],
-        );
+        matches(wait_sema_adapter, 0x31aaf0, &[]);
     }
 
     #[test]
     fn set_main_thread_priority_matches() {
-        matches(
-            ee::s10::f_0031a6b8__generated,
-            set_main_thread_priority_adapter,
-            0x31a6b8,
-            &[],
-        );
+        matches(set_main_thread_priority_adapter, 0x31a6b8, &[]);
     }
 
     #[test]
     fn v11_matches() {
-        matches(ee::s10::f_0031a9d8__generated, v11_adapter, 0x31a9d8, &[]);
+        matches(v11_adapter, 0x31a9d8, &[]);
     }
 
     #[test]
     fn v12_matches() {
-        matches(ee::s10::f_0031aa18__generated, v12_adapter, 0x31aa18, &[]);
+        matches(v12_adapter, 0x31aa18, &[]);
     }
 
     #[test]
     fn run_callback_sync_matches() {
-        matches_with(
-            ee::s10::f_0031ab30__generated,
-            run_callback_sync_adapter,
-            0x31ab30,
-            &[],
-            callback_map,
-        );
+        matches_with(run_callback_sync_adapter, 0x31ab30, &[], callback_map);
     }
 
     /// `PS2ExecMan_WaitFrame`: the old body waits through `WaitSema` (dropped) and drains with
@@ -783,13 +741,7 @@ mod tests {
             }
         }
         // The old body is dispatcher-shaped: it must be entered at its own address.
-        matches_with(
-            ee::s10::f_0031aa58__generated,
-            typed,
-            0x31aa58,
-            &[],
-            exec_map,
-        );
+        matches_with(typed, 0x31aa58, &[], exec_map);
     }
 
     // -- Direct tests (no old body to compare: the threads loop until shutdown, v14 for ever) --
@@ -845,7 +797,6 @@ mod tests {
     #[test]
     fn v06_matches() {
         boundary_mapped(
-            ee::s10::f_00320b08__generated,
             v06_adapter,
             4,
             &|c, seed| {

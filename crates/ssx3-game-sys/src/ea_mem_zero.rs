@@ -102,7 +102,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -154,11 +154,6 @@ mod tests {
             c.g[A0][0] = junk_above(r, 0x0080_1234);
             c.g[A1][0] = junk_above(r, 0x120);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s14::f_003e6220__generated),
-            |c| keep(c, a_mem_zero),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_mem_zero), SEEDS, &setup);
     }
 }

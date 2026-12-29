@@ -1220,7 +1220,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1371,9 +1371,8 @@ mod tests {
         };
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             LEAF_SEEDS,
             &|c, seed| {
@@ -1388,13 +1387,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1406,13 +1404,12 @@ mod tests {
 
     // --- MusicPlayer_SetSongField50 / AreLoopsActive and song getters. --------------------------
 
-    wrapped!(old_set_field50, ssx3_ee::s08::f_002b46d0__generated);
     wrapped!(new_set_field50, a_music_player_set_song_field50);
 
     // Branches: this+0x408 is zero (no write) or a song (writes 1 at +0x50); result always 1.
     #[test]
     fn music_player_set_song_field50_boundary() {
-        run_leaf(old_set_field50, new_set_field50, &|c, r, seed| {
+        run_leaf(new_set_field50, &|c, r, seed| {
             c.pc = 0x002b_46d0;
             let this = DATA + 0x20000;
             let song = DATA + 0x20800;
@@ -1431,14 +1428,13 @@ mod tests {
         });
     }
 
-    wrapped!(old_are_loops_active, ssx3_ee::s08::f_002b46e8__generated);
     wrapped!(new_are_loops_active, a_music_player_are_loops_active);
 
     // Branches: no active stream (+0x408 zero -> 0), or a stream (reads +0x4c, a random signed
     // word).
     #[test]
     fn music_player_are_loops_active_boundary() {
-        run_leaf(old_are_loops_active, new_are_loops_active, &|c, r, seed| {
+        run_leaf(new_are_loops_active, &|c, r, seed| {
             c.pc = 0x002b_46e8;
             let this = DATA + 0x20000;
             let stream = DATA + 0x20800;
@@ -1449,14 +1445,13 @@ mod tests {
         });
     }
 
-    wrapped!(old_get_duck_le, ssx3_ee::s08::f_002b4868__generated);
     wrapped!(new_get_duck_le, a_song_instance_get_duck_to_loops);
 
     // One branch: owner pointer from the instance's +0, read +0x94 of the owner (random signed
     // word).
     #[test]
     fn song_instance_get_duck_to_loops_boundary() {
-        run_leaf(old_get_duck_le, new_get_duck_le, &|c, r, _| {
+        run_leaf(new_get_duck_le, &|c, r, _| {
             c.pc = 0x002b_4868;
             let inst = DATA + 0x20000;
             let owner = DATA + 0x20400;
@@ -1466,13 +1461,12 @@ mod tests {
         });
     }
 
-    wrapped!(old_get_sed_le, ssx3_ee::s08::f_002b48b8__generated);
     wrapped!(new_get_sed_le, a_song_instance_get_sed_value);
 
     // One branch: owner pointer from the instance's +0, read +0x98 of the owner.
     #[test]
     fn song_instance_get_sed_value_boundary() {
-        run_leaf(old_get_sed_le, new_get_sed_le, &|c, r, _| {
+        run_leaf(new_get_sed_le, &|c, r, _| {
             c.pc = 0x002b_48b8;
             let inst = DATA + 0x20000;
             let owner = DATA + 0x20400;
@@ -1482,7 +1476,6 @@ mod tests {
         });
     }
 
-    wrapped!(old_get_selected_sed, ssx3_ee::s08::f_002b4908__generated);
     wrapped!(
         new_get_selected_sed,
         a_music_player_get_selected_song_sed_value
@@ -1491,7 +1484,7 @@ mod tests {
     // One branch: index at mp+0x3f0 picks the song pointer at mp + 4*index + 4 and reads +0x98.
     #[test]
     fn music_player_get_selected_song_sed_value_boundary() {
-        run_leaf(old_get_selected_sed, new_get_selected_sed, &|c, r, _| {
+        run_leaf(new_get_selected_sed, &|c, r, _| {
             c.pc = 0x002b_4908;
             let mp = DATA + 0x20000;
             let songs = DATA + 0x20800;
@@ -1513,31 +1506,26 @@ mod tests {
     // word of tag at +0x58).
     #[test]
     fn music_player_set_song_tag_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002b49c0__generated,
-            a_music_player_set_song_tag,
-            &|c, r, seed| {
-                c.pc = 0x002b_49c0;
-                let this = DATA + 0x20000;
-                let song = DATA + 0x20800;
-                fill(c, r, this, 0x420 / 4);
-                fill(c, r, song, 0x80 / 4);
-                put32(c, this + 0x418, if seed % 4 == 0 { 0 } else { 1 });
-                put32(c, this + 0x408, if seed % 4 == 1 { 0 } else { song });
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(a_music_player_set_song_tag, &|c, r, seed| {
+            c.pc = 0x002b_49c0;
+            let this = DATA + 0x20000;
+            let song = DATA + 0x20800;
+            fill(c, r, this, 0x420 / 4);
+            fill(c, r, song, 0x80 / 4);
+            put32(c, this + 0x418, if seed % 4 == 0 { 0 } else { 1 });
+            put32(c, this + 0x408, if seed % 4 == 1 { 0 } else { song });
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
-    wrapped!(old_get_tag, ssx3_ee::s08::f_002b49e0__generated);
     wrapped!(new_get_tag, a_music_player_get_song_tag);
 
     // Branches: inactive, active with no song (both -1), active with a song (its +0x58 word,
     // random signed).
     #[test]
     fn music_player_get_song_tag_boundary() {
-        run_leaf(old_get_tag, new_get_tag, &|c, r, seed| {
+        run_leaf(new_get_tag, &|c, r, seed| {
             c.pc = 0x002b_49e0;
             let this = DATA + 0x20000;
             let song = DATA + 0x20800;
@@ -1552,30 +1540,25 @@ mod tests {
     // Branches: no song (no write) or a song (writes the low word of value at +0x5c).
     #[test]
     fn music_player_set_song_field5c_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002b4a08__generated,
-            a_music_player_set_song_field5c,
-            &|c, r, seed| {
-                c.pc = 0x002b_4a08;
-                let this = DATA + 0x20000;
-                let song = DATA + 0x20800;
-                fill(c, r, this, 0x420 / 4);
-                fill(c, r, song, 0x80 / 4);
-                put32(c, this + 0x408, if seed % 2 == 0 { 0 } else { song });
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(a_music_player_set_song_field5c, &|c, r, seed| {
+            c.pc = 0x002b_4a08;
+            let this = DATA + 0x20000;
+            let song = DATA + 0x20800;
+            fill(c, r, this, 0x420 / 4);
+            fill(c, r, song, 0x80 / 4);
+            put32(c, this + 0x408, if seed % 2 == 0 { 0 } else { song });
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
-    wrapped!(old_song_enabled, ssx3_ee::s08::f_002b4af0__generated);
     wrapped!(new_song_enabled, a_music_player_is_current_song_enabled);
 
     // One branch: the bit at index +0x3f0 (signed word, masked to 6 bits) of the 64-bit mask at
     // +0x3f8.
     #[test]
     fn music_player_is_current_song_enabled_boundary() {
-        run_leaf(old_song_enabled, new_song_enabled, &|c, r, _| {
+        run_leaf(new_song_enabled, &|c, r, _| {
             c.pc = 0x002b_4af0;
             let mp = DATA + 0x20000;
             fill(c, r, mp, 0x400 / 4);
@@ -1593,31 +1576,26 @@ mod tests {
     // 64-bit callback is stored, including the high word.
     #[test]
     fn bank_monitor_set_param_callback_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002b9ce0__generated,
-            a_bank_monitor_set_param_callback,
-            &|c, r, seed| {
-                c.pc = 0x002b_9ce0;
-                let this = DATA + 0x20000;
-                fill(c, r, this, 0xc0 / 4);
-                let kind = [0u32, 1, 2, 3][seed as usize % 4];
-                put32(c, this + 0x1c, kind);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        run_leaf(a_bank_monitor_set_param_callback, &|c, r, seed| {
+            c.pc = 0x002b_9ce0;
+            let this = DATA + 0x20000;
+            fill(c, r, this, 0xc0 / 4);
+            let kind = [0u32, 1, 2, 3][seed as usize % 4];
+            put32(c, this + 0x1c, kind);
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- PATH_FindTrack. ------------------------------------------------------------------------
 
-    wrapped!(old_find_track, ssx3_ee::s14::f_003d5290__generated);
     wrapped!(new_find_track, a_path_find_track);
 
     // Branches: slots with loaded zero or nonzero; mask sharing neither/only one/both of the
     // 64-bit masked id fields; voice-bit scan finding bit 0..23 or none; return from a slot or 0.
     #[test]
     fn path_find_track_boundary() {
-        run_leaf(old_find_track, new_find_track, &|c, r, seed| {
+        run_leaf(new_find_track, &|c, r, seed| {
             c.pc = 0x003d_5290;
             let low = if seed % 7 == 0 {
                 0
@@ -1660,33 +1638,25 @@ mod tests {
 
     // --- MusicPlayer_GetDuckToLoops. -----------------------------------------------------------
 
-    wrapped!(old_get_duck_mp, ssx3_ee::s08::f_002b4878__generated);
     wrapped!(new_get_duck_mp, a_music_player_get_duck_to_loops);
 
     // Branches: inactive (+0x418 zero -> 1); active with no song (+0x408 zero -> 1); active with a
     // song (the fake's scripted signed answer).
     #[test]
     fn music_player_get_duck_to_loops_boundary() {
-        run_calls(
-            old_get_duck_mp,
-            new_get_duck_mp,
-            0x002b_4878,
-            160,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let song = DATA + 0x20800;
-                fill(c, r, this, 0x420 / 4);
-                put32(c, this + MP_ACTIVE, if seed % 4 == 0 { 0 } else { 1 });
-                put32(c, this + MP_SONG, if seed % 4 == 1 { 0 } else { song });
-                put32(c, CFG + CFG_DUCK, r.next_u32());
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_calls(new_get_duck_mp, 0x002b_4878, 160, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let song = DATA + 0x20800;
+            fill(c, r, this, 0x420 / 4);
+            put32(c, this + MP_ACTIVE, if seed % 4 == 0 { 0 } else { 1 });
+            put32(c, this + MP_SONG, if seed % 4 == 1 { 0 } else { song });
+            put32(c, CFG + CFG_DUCK, r.next_u32());
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // --- MusicPlayer_GetMsToNextBeat. ----------------------------------------------------------
 
-    wrapped!(old_ms_to_next_beat, ssx3_ee::s08::f_002b4920__generated, f0);
     wrapped!(new_ms_to_next_beat, a_music_player_get_ms_to_next_beat, f0);
 
     // Branches: idle (+0x418 zero -> 0 bits); active (SND_Lock with self, reloaded song to
@@ -1694,30 +1664,24 @@ mod tests {
     // fake repoints +0x408 on some seeds to test the reload after the lock call.
     #[test]
     fn music_player_get_ms_to_next_beat_boundary() {
-        run_calls(
-            old_ms_to_next_beat,
-            new_ms_to_next_beat,
-            0x002b_4920,
-            200,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let song = DATA + 0x21000;
-                let song2 = DATA + 0x21400;
-                fill(c, r, this, 0x420 / 4);
-                put32(c, this + MP_ACTIVE, if seed % 5 == 0 { 0 } else { 1 });
-                put32(c, this + MP_SONG, song);
-                let rand_f = r.next_u32();
-                put32(
-                    c,
-                    CFG + CFG_FLOAT,
-                    pick(r, &[0, 1, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff, rand_f]),
-                );
-                put32(c, CFG + CFG_CLOBBER_F0, 0xdead_beef);
-                put32(c, CFG + CFG_LOCK_MUTATE, if seed % 3 == 0 { 1 } else { 0 });
-                put32(c, CFG + CFG_LOCK_SONG, song2);
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_calls(new_ms_to_next_beat, 0x002b_4920, 200, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let song = DATA + 0x21000;
+            let song2 = DATA + 0x21400;
+            fill(c, r, this, 0x420 / 4);
+            put32(c, this + MP_ACTIVE, if seed % 5 == 0 { 0 } else { 1 });
+            put32(c, this + MP_SONG, song);
+            let rand_f = r.next_u32();
+            put32(
+                c,
+                CFG + CFG_FLOAT,
+                pick(r, &[0, 1, 0x3f80_0000, 0xbf80_0000, 0x7f7f_ffff, rand_f]),
+            );
+            put32(c, CFG + CFG_CLOBBER_F0, 0xdead_beef);
+            put32(c, CFG + CFG_LOCK_MUTATE, if seed % 3 == 0 { 1 } else { 0 });
+            put32(c, CFG + CFG_LOCK_SONG, song2);
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // --- MusicPlayer_LoadSongData. -------------------------------------------------------------
@@ -1728,7 +1692,6 @@ mod tests {
     #[test]
     fn music_player_load_song_data_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b4a20__generated,
             a_music_player_load_song_data,
             0x002b_4a20,
             240,
@@ -1762,7 +1725,6 @@ mod tests {
 
     // --- MusicPlayer_IsSongDataLoaded. ---------------------------------------------------------
 
-    wrapped!(old_song_loaded, ssx3_ee::s08::f_002b4aa0__generated);
     wrapped!(new_song_loaded, a_music_player_is_song_data_loaded);
 
     // Branches: force nonzero (full 64-bit, including a high-word-only value) answers 1; force 0
@@ -1770,84 +1732,71 @@ mod tests {
     // compared with 1.
     #[test]
     fn music_player_is_song_data_loaded_boundary() {
-        run_calls(
-            old_song_loaded,
-            new_song_loaded,
-            0x002b_4aa0,
-            240,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let force: u64 = match seed % 5 {
-                    0 => 0,
-                    1 => 0x1_0000_0000,
-                    2 => u64::MAX,
-                    3 => 0,
-                    _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
-                };
-                put32(
-                    c,
-                    this + 0x5438,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                let rand_done = r.next_u32();
-                put32(
-                    c,
-                    CFG + CFG_DONE,
-                    pick(r, &[0, 1, 2, 0xffff_ffff, rand_done]),
-                );
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = force;
-            },
-        );
+        run_calls(new_song_loaded, 0x002b_4aa0, 240, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let force: u64 = match seed % 5 {
+                0 => 0,
+                1 => 0x1_0000_0000,
+                2 => u64::MAX,
+                3 => 0,
+                _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
+            };
+            put32(
+                c,
+                this + 0x5438,
+                if seed % 4 == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            let rand_done = r.next_u32();
+            put32(
+                c,
+                CFG + CFG_DONE,
+                pick(r, &[0, 1, 2, 0xffff_ffff, rand_done]),
+            );
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = force;
+        });
     }
 
     // --- SpeechInstance_IsStreamReady. ---------------------------------------------------------
 
-    wrapped!(old_stream_ready, ssx3_ee::s08::f_002b0290__generated);
     wrapped!(new_stream_ready, a_speech_instance_is_stream_ready);
 
     // Branches: state 0 (ready); state other than 0/1 (not ready); state 1 with not playing (not
     // ready), playing with remaining truncated int below 500 (ready) or at/above 500 (not ready).
     #[test]
     fn speech_instance_is_stream_ready_boundary() {
-        run_calls(
-            old_stream_ready,
-            new_stream_ready,
-            0x002b_0290,
-            300,
-            &|c, r, seed| {
-                let speech = DATA + 0x20000;
-                let array = DATA + 0x20400;
-                let inst = DATA + 0x20800;
-                put32(c, GAME_GP + SPEECH_GP, speech);
-                put32(c, speech, array);
-                put32(c, inst + SPEECH_STREAM_SLOT, r.next_u32());
-                let state = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 1,
-                    3 => 2,
-                    _ => r.next_u32(),
-                };
-                let playing = match seed % 7 {
-                    0 => 0,
-                    1 => 0,
-                    _ => 1,
-                };
-                let floats = [
-                    0.0f32, 100.0, 499.0, 499.9, 500.0, 500.9, -1.0, -0.5, 1000.0,
-                ];
-                let f = floats[(r.next_u32() as usize) % floats.len()];
-                put32(c, CFG + CFG_STATE, state);
-                put32(c, CFG + CFG_PLAYING, playing);
-                put32(c, CFG + CFG_REMAIN, f.to_bits());
-                // Half the seeds: the speech system's vbase word is a typed object.
-                if seed / 35 % 2 == 1 {
-                    ssx3_game_base::vbase::adopt_vbase(c, speech);
-                }
-                c.g[A0][0] = sx(inst);
-            },
-        );
+        run_calls(new_stream_ready, 0x002b_0290, 300, &|c, r, seed| {
+            let speech = DATA + 0x20000;
+            let array = DATA + 0x20400;
+            let inst = DATA + 0x20800;
+            put32(c, GAME_GP + SPEECH_GP, speech);
+            put32(c, speech, array);
+            put32(c, inst + SPEECH_STREAM_SLOT, r.next_u32());
+            let state = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 1,
+                3 => 2,
+                _ => r.next_u32(),
+            };
+            let playing = match seed % 7 {
+                0 => 0,
+                1 => 0,
+                _ => 1,
+            };
+            let floats = [
+                0.0f32, 100.0, 499.0, 499.9, 500.0, 500.9, -1.0, -0.5, 1000.0,
+            ];
+            let f = floats[(r.next_u32() as usize) % floats.len()];
+            put32(c, CFG + CFG_STATE, state);
+            put32(c, CFG + CFG_PLAYING, playing);
+            put32(c, CFG + CFG_REMAIN, f.to_bits());
+            // Half the seeds: the speech system's vbase word is a typed object.
+            if seed / 35 % 2 == 1 {
+                ssx3_game_base::vbase::adopt_vbase(c, speech);
+            }
+            c.g[A0][0] = sx(inst);
+        });
     }
 
     // --- SpeechSystem_Update. ------------------------------------------------------------------
@@ -1856,67 +1805,60 @@ mod tests {
     // instance array (+4) on some seeds, so the second iteration reads the reloaded array.
     #[test]
     fn speech_system_update_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b0c78__generated,
-            a_speech_system_update,
-            0x002b_0c78,
-            200,
-            &|c, r, seed| {
-                let this = DATA + 0x20000;
-                let arr_a = DATA + 0x20400;
-                let arr_b = DATA + 0x20600;
-                put32(c, this + SPEECH_INSTANCES, arr_a);
-                put32(
-                    c,
-                    arr_a,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        DATA + 0x20800 + 4 * (r.next_u32() & 7)
-                    },
-                );
-                put32(
-                    c,
-                    arr_a + 4,
-                    if seed % 3 == 1 {
-                        0
-                    } else {
-                        DATA + 0x20a00 + 4 * (r.next_u32() & 7)
-                    },
-                );
-                put32(
-                    c,
-                    arr_b,
-                    if seed % 3 == 2 {
-                        0
-                    } else {
-                        DATA + 0x20c00 + 4 * (r.next_u32() & 7)
-                    },
-                );
-                put32(
-                    c,
-                    arr_b + 4,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        DATA + 0x20e00 + 4 * (r.next_u32() & 7)
-                    },
-                );
-                put32(c, CFG + CFG_SELF, this);
-                put32(c, CFG + CFG_INSTANCES_B, arr_b);
-                put32(
-                    c,
-                    CFG + CFG_UPDATE_REPOINT,
-                    if seed % 2 == 0 { 1 } else { 0 },
-                );
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_calls(a_speech_system_update, 0x002b_0c78, 200, &|c, r, seed| {
+            let this = DATA + 0x20000;
+            let arr_a = DATA + 0x20400;
+            let arr_b = DATA + 0x20600;
+            put32(c, this + SPEECH_INSTANCES, arr_a);
+            put32(
+                c,
+                arr_a,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    DATA + 0x20800 + 4 * (r.next_u32() & 7)
+                },
+            );
+            put32(
+                c,
+                arr_a + 4,
+                if seed % 3 == 1 {
+                    0
+                } else {
+                    DATA + 0x20a00 + 4 * (r.next_u32() & 7)
+                },
+            );
+            put32(
+                c,
+                arr_b,
+                if seed % 3 == 2 {
+                    0
+                } else {
+                    DATA + 0x20c00 + 4 * (r.next_u32() & 7)
+                },
+            );
+            put32(
+                c,
+                arr_b + 4,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    DATA + 0x20e00 + 4 * (r.next_u32() & 7)
+                },
+            );
+            put32(c, CFG + CFG_SELF, this);
+            put32(c, CFG + CFG_INSTANCES_B, arr_b);
+            put32(
+                c,
+                CFG + CFG_UPDATE_REPOINT,
+                if seed % 2 == 0 { 1 } else { 0 },
+            );
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // --- PATH_PlatSetVolume. -------------------------------------------------------------------
 
-    wrapped!(old_plat_set_volume, ssx3_ee::s08::f_002af6c0__generated);
     wrapped!(new_plat_set_volume, a_path_plat_set_volume);
 
     // Branches: audio disabled (0); dirty status (refresh call); pending negative/equal/positive
@@ -1925,57 +1867,50 @@ mod tests {
     // handle); unlock and current update. Some seeds pass a noncanonical 64-bit volume.
     #[test]
     fn path_plat_set_volume_boundary() {
-        run_calls(
-            old_plat_set_volume,
-            new_plat_set_volume,
-            0x002a_f6c0,
-            400,
-            &|c, r, seed| {
-                let path = (seed % 8) as u32;
-                let player = DATA + 0x20000;
-                let audio = DATA + 0x20400;
-                let sound = DATA + 0x20a00;
-                fill(c, r, player, 0x80 / 4);
-                fill(c, r, sound, 0x10 / 4);
-                put32(c, sound + 4, r.next_u32());
-                put32(c, CFG + CFG_AUDIO, audio);
-                put32(c, audio + AUDIO_ENABLED, if seed % 7 == 0 { 0 } else { 1 });
-                let current: i32 = match seed % 4 {
-                    0 => -(1 + (r.next_u32() % 100) as i32),
-                    _ => (r.next_u32() % 128) as i32,
-                };
-                let pending: i32 = match seed % 4 {
-                    0 => -1,
-                    1 => current,
-                    2 => current.wrapping_add(7),
-                    _ => r.next_u32() as i32,
-                };
-                put32(c, player + PLAT_PENDING, pending as u32);
-                put32(c, player + PLAT_CURRENT, current as u32);
-                put32(c, player + PLAT_HANDLE, r.next_u32());
-                put32(c, player + PLAT_SOUND, sound);
-                c.bus.write8(player + PLAT_IS_SOUND, (seed % 2) as u8);
-                c.bus.write8(player + PLAT_DIRTY, ((seed / 2) % 2) as u8);
-                let vol_i = match seed % 5 {
-                    0 => current,
-                    1 => -1,
-                    2 => 5 + (r.next_u32() % 100) as i32,
-                    _ => r.next_u32() as i32,
-                };
-                let mut volume = sx(vol_i as u32);
-                if seed % 11 == 0 && (volume as u32) != 0 {
-                    volume |= 0x1_0000_0000;
-                }
-                put32(c, PLAT_PLAYERS + 4 * path, player);
-                c.g[A0][0] = sx(path);
-                c.g[A1][0] = volume;
-            },
-        );
+        run_calls(new_plat_set_volume, 0x002a_f6c0, 400, &|c, r, seed| {
+            let path = (seed % 8) as u32;
+            let player = DATA + 0x20000;
+            let audio = DATA + 0x20400;
+            let sound = DATA + 0x20a00;
+            fill(c, r, player, 0x80 / 4);
+            fill(c, r, sound, 0x10 / 4);
+            put32(c, sound + 4, r.next_u32());
+            put32(c, CFG + CFG_AUDIO, audio);
+            put32(c, audio + AUDIO_ENABLED, if seed % 7 == 0 { 0 } else { 1 });
+            let current: i32 = match seed % 4 {
+                0 => -(1 + (r.next_u32() % 100) as i32),
+                _ => (r.next_u32() % 128) as i32,
+            };
+            let pending: i32 = match seed % 4 {
+                0 => -1,
+                1 => current,
+                2 => current.wrapping_add(7),
+                _ => r.next_u32() as i32,
+            };
+            put32(c, player + PLAT_PENDING, pending as u32);
+            put32(c, player + PLAT_CURRENT, current as u32);
+            put32(c, player + PLAT_HANDLE, r.next_u32());
+            put32(c, player + PLAT_SOUND, sound);
+            c.bus.write8(player + PLAT_IS_SOUND, (seed % 2) as u8);
+            c.bus.write8(player + PLAT_DIRTY, ((seed / 2) % 2) as u8);
+            let vol_i = match seed % 5 {
+                0 => current,
+                1 => -1,
+                2 => 5 + (r.next_u32() % 100) as i32,
+                _ => r.next_u32() as i32,
+            };
+            let mut volume = sx(vol_i as u32);
+            if seed % 11 == 0 && (volume as u32) != 0 {
+                volume |= 0x1_0000_0000;
+            }
+            put32(c, PLAT_PLAYERS + 4 * path, player);
+            c.g[A0][0] = sx(path);
+            c.g[A1][0] = volume;
+        });
     }
 
     // --- PATH_ServiceQueues. -------------------------------------------------------------------
 
-    wrapped!(old_service_queues, ssx3_ee::s14::f_003d1e80__generated);
     wrapped!(new_service_queues, a_path_service_queues);
 
     // Branches: slot past the queue count cleared (with the NEXT back edge); live slot with a zero
@@ -1984,60 +1919,53 @@ mod tests {
     // service fake adds its configured action count.
     #[test]
     fn path_service_queues_boundary() {
-        run_calls(
-            old_service_queues,
-            new_service_queues,
-            0x003d_1e80,
-            300,
-            &|c, r, seed| {
-                let state = DATA + 0x20000;
-                let queues = DATA + 0x22000;
-                put32(c, PATH_SELECTED, state);
-                put32(c, PATH_TICK, r.next_u32());
-                let count = match seed % 5 {
-                    0 => 0,
-                    1 => 16,
-                    _ => 1 + (seed % 16),
+        run_calls(new_service_queues, 0x003d_1e80, 300, &|c, r, seed| {
+            let state = DATA + 0x20000;
+            let queues = DATA + 0x22000;
+            put32(c, PATH_SELECTED, state);
+            put32(c, PATH_TICK, r.next_u32());
+            let count = match seed % 5 {
+                0 => 0,
+                1 => 16,
+                _ => 1 + (seed % 16),
+            };
+            put32(c, state + PATH_QUEUE_COUNT, count);
+            for i in 0..16u32 {
+                let head = if i >= count {
+                    r.next_u32()
+                } else if (seed + i) % 7 == 0 {
+                    0
+                } else {
+                    queues + 0x20 * i
                 };
-                put32(c, state + PATH_QUEUE_COUNT, count);
-                for i in 0..16u32 {
-                    let head = if i >= count {
-                        r.next_u32()
-                    } else if (seed + i) % 7 == 0 {
+                put32(c, state + PATH_QUEUES + 4 * i, head);
+                if i < count && head != 0 {
+                    put32(c, head, r.next_u32());
+                    let lifetime = if (seed + i) % 4 == 0 {
                         0
                     } else {
-                        queues + 0x20 * i
+                        1 + (r.next_u32() % 50)
                     };
-                    put32(c, state + PATH_QUEUES + 4 * i, head);
-                    if i < count && head != 0 {
-                        put32(c, head, r.next_u32());
-                        let lifetime = if (seed + i) % 4 == 0 {
-                            0
-                        } else {
-                            1 + (r.next_u32() % 50)
-                        };
-                        put32(c, head + PATH_QUEUE_LIFETIME, lifetime);
-                        let (next, end) = if (seed + i) % 3 == 0 {
-                            let a = r.next_u32() % 16;
-                            (a, a + 1 + (r.next_u32() % 16))
-                        } else {
-                            (r.next_u32() % 40, r.next_u32() % 40)
-                        };
-                        put32(
-                            c,
-                            head + PATH_QUEUE_INDICES,
-                            (next << 22) | (end << 16) | (r.next_u32() & 0xffff),
-                        );
-                    }
+                    put32(c, head + PATH_QUEUE_LIFETIME, lifetime);
+                    let (next, end) = if (seed + i) % 3 == 0 {
+                        let a = r.next_u32() % 16;
+                        (a, a + 1 + (r.next_u32() % 16))
+                    } else {
+                        (r.next_u32() % 40, r.next_u32() % 40)
+                    };
+                    put32(
+                        c,
+                        head + PATH_QUEUE_INDICES,
+                        (next << 22) | (end << 16) | (r.next_u32() & 0xffff),
+                    );
                 }
-                put32(c, CFG + CFG_SERVICE_COUNT, r.next_u32() % 5);
-            },
-        );
+            }
+            put32(c, CFG + CFG_SERVICE_COUNT, r.next_u32() % 5);
+        });
     }
 
     // --- BankMonitor_AddInstance. --------------------------------------------------------------
 
-    wrapped!(old_add_instance, ssx3_ee::s08::f_002acfe0__generated);
     wrapped!(new_add_instance, a_bank_monitor_add_instance);
 
     fn add_instance_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -2123,18 +2051,13 @@ mod tests {
     // or absent (distance call), active/inactive id, tables and unaligned parameter pair.
     #[test]
     fn bank_monitor_add_instance_boundary() {
-        run_calls(
-            old_add_instance,
-            new_add_instance,
-            0x002a_cfe0,
-            240,
-            &|c, r, seed| add_instance_fixture(c, r, seed),
-        );
+        run_calls(new_add_instance, 0x002a_cfe0, 240, &|c, r, seed| {
+            add_instance_fixture(c, r, seed)
+        });
     }
 
     // --- PATH_PlatGetQueuedEntryValue. ---------------------------------------------------------
 
-    wrapped!(old_queued_entry, ssx3_ee::s08::f_002aeaa8__generated);
     wrapped!(new_queued_entry, a_path_plat_get_queued_entry_value);
 
     // Branches: monitor zero or present; stale flag set (refresh call); sub negative (monitor
@@ -2142,51 +2065,45 @@ mod tests {
     // full 64-bit sub values including negative, high-word-only and huge unsigned.
     #[test]
     fn path_plat_get_queued_entry_value_boundary() {
-        run_calls(
-            old_queued_entry,
-            new_queued_entry,
-            0x002a_eaa8,
-            300,
-            &|c, r, seed| {
-                let slot = (seed % 6) as u32;
-                let monitor = DATA + 0x20000;
-                let subs = DATA + 0x20400;
-                let mon = if seed % 5 == 0 { 0 } else { monitor };
-                fill(c, r, monitor, 0x80 / 4);
-                fill(c, r, subs, (6 * 12) / 4);
-                if mon != 0 {
-                    put32(c, monitor + PLAT_MON_VALUE, r.next_u32());
-                    c.bus.write8(monitor + PLAT_MON_STALE, (seed % 2) as u8);
-                    let count = if seed % 7 == 0 {
-                        0x80 | (r.next_u32() & 3)
-                    } else {
-                        r.next_u32() % 6
-                    };
-                    c.bus.write8(monitor + PLAT_MON_SUB_COUNT, count as u8);
-                    put32(c, monitor + PLAT_MON_SUBS, subs);
-                }
-                for e in 0..6u32 {
-                    let handle = if (seed + e) % 3 == 0 {
-                        0x8000_0000u32 | (r.next_u32() & 0x7fff)
-                    } else {
-                        r.next_u32()
-                    };
-                    put32(c, subs + 12 * e + PLAT_SUB_HANDLE, handle);
-                    put32(c, subs + 12 * e + PLAT_SUB_VALUE, r.next_u32());
-                }
-                put32(c, PLAT_PLAYERS + 4 * slot, mon);
-                let sub: u64 = match seed % 10 {
-                    0..=4 => r.next_u32() as u64 % 6,
-                    5 => u64::MAX,
-                    6 => 0x0000_0001_0000_0000,
-                    7 => 0x8000_0000_0000_0000,
-                    8 => 0x0000_0000_ffff_ffff,
-                    _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
+        run_calls(new_queued_entry, 0x002a_eaa8, 300, &|c, r, seed| {
+            let slot = (seed % 6) as u32;
+            let monitor = DATA + 0x20000;
+            let subs = DATA + 0x20400;
+            let mon = if seed % 5 == 0 { 0 } else { monitor };
+            fill(c, r, monitor, 0x80 / 4);
+            fill(c, r, subs, (6 * 12) / 4);
+            if mon != 0 {
+                put32(c, monitor + PLAT_MON_VALUE, r.next_u32());
+                c.bus.write8(monitor + PLAT_MON_STALE, (seed % 2) as u8);
+                let count = if seed % 7 == 0 {
+                    0x80 | (r.next_u32() & 3)
+                } else {
+                    r.next_u32() % 6
                 };
-                c.g[A0][0] = sx(slot);
-                c.g[A1][0] = sub;
-            },
-        );
+                c.bus.write8(monitor + PLAT_MON_SUB_COUNT, count as u8);
+                put32(c, monitor + PLAT_MON_SUBS, subs);
+            }
+            for e in 0..6u32 {
+                let handle = if (seed + e) % 3 == 0 {
+                    0x8000_0000u32 | (r.next_u32() & 0x7fff)
+                } else {
+                    r.next_u32()
+                };
+                put32(c, subs + 12 * e + PLAT_SUB_HANDLE, handle);
+                put32(c, subs + 12 * e + PLAT_SUB_VALUE, r.next_u32());
+            }
+            put32(c, PLAT_PLAYERS + 4 * slot, mon);
+            let sub: u64 = match seed % 10 {
+                0..=4 => r.next_u32() as u64 % 6,
+                5 => u64::MAX,
+                6 => 0x0000_0001_0000_0000,
+                7 => 0x8000_0000_0000_0000,
+                8 => 0x0000_0000_ffff_ffff,
+                _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
+            };
+            c.g[A0][0] = sx(slot);
+            c.g[A1][0] = sub;
+        });
     }
 }
 
@@ -2196,10 +2113,9 @@ mod value_tests {
     use crate::audio_fakes;
     use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{
-        self, OBJECT, OTHER, Returns, Row, Script, VIRTUAL_A, VIRTUAL_B, pick, pointer,
+        self, OBJECT, OTHER, Row, Script, VIRTUAL_A, VIRTUAL_B, pick, pointer,
     };
     use crate::path_fakes::stale_word;
-    use crate::ssx3_ee;
 
     const SONGS: [u32; 2] = [OTHER, OTHER + 0x200];
     const CONFIGS: [u32; 2] = [OTHER + 0x400, OTHER + 0x800];
@@ -2256,9 +2172,7 @@ mod value_tests {
     fn music_player_load_loop_bank_boundary() {
         driver_fakes::check(Row {
             entry: 0x002b_43d8,
-            old: ssx3_ee::s08::f_002b43d8__generated,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 1200,
             unwind_seeds: 60,
             fixture: loop_bank_fixture,
@@ -2361,9 +2275,7 @@ mod value_tests {
     fn spch_notify_part_callback_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_b040,
-            old: ssx3_ee::s14::f_003db040__generated,
             table: TYPED,
-            returns: Returns::Nothing,
             seeds: 3000,
             unwind_seeds: 90,
             fixture: notify_fixture,

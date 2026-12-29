@@ -483,11 +483,6 @@ mod tests {
         c.bus.write32(RET, v);
     }
 
-    fn old_score(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010d410__generated(c);
-        store_f0(c);
-    }
-
     fn new_score(c: &mut Cpu) {
         a_computer_actor_rider_score_path_branch(c);
         store_f0(c);
@@ -495,15 +490,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -622,7 +610,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -663,39 +651,33 @@ mod tests {
     /// 9, 2^64 - 1, 2^32 + 3). The old stale `a3` is zeroed (the callees take at most `a2`).
     #[test]
     fn rider_dispatch_event_table_boundary() {
-        run(
-            ssx3_ee::s00::f_0010f1c0__generated,
-            a_rider_dispatch_event_table,
-            0x0010_f1c0,
-            220,
-            &|c, r| {
-                arm(c);
-                for (i, w) in EVENT_TABLE_WORDS.into_iter().enumerate() {
-                    put32(c, EVENT_TABLE + 4 * i as u32, w);
-                }
-                fill(c, r, THIS, 0x600);
-                put32(c, THIS + R_CONTROLLER, VT);
-                for (slot, f) in [
-                    (0x68u32, 0x0010_e770u32),
-                    (0x70, 0x0010_e7d0),
-                    (0x78, 0x0010_e830),
-                ] {
-                    let delta = pick(r, &[0, 4, 8, 0xfff8]);
-                    c.bus.write16(VT + slot, delta as u16);
-                    put32(c, VT + slot + 4, f);
-                }
-                let kinds: [u64; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, u64::MAX, (1 << 32) + 3];
-                c.g[A0][0] = THIS as u64;
-                c.g[A1][0] = kinds[r.next_u32() as usize % kinds.len()];
-                c.g[A3][0] = 0;
-                c.f[12] = rp(
-                    r,
-                    &[
-                        0.0, 1.0, -1.0, 2.5, 100.0, -100.0, 3.0e9, -3.0e9, 7.9, -7.9, 1.0e-3,
-                    ],
-                );
-            },
-        );
+        run(a_rider_dispatch_event_table, 0x0010_f1c0, 220, &|c, r| {
+            arm(c);
+            for (i, w) in EVENT_TABLE_WORDS.into_iter().enumerate() {
+                put32(c, EVENT_TABLE + 4 * i as u32, w);
+            }
+            fill(c, r, THIS, 0x600);
+            put32(c, THIS + R_CONTROLLER, VT);
+            for (slot, f) in [
+                (0x68u32, 0x0010_e770u32),
+                (0x70, 0x0010_e7d0),
+                (0x78, 0x0010_e830),
+            ] {
+                let delta = pick(r, &[0, 4, 8, 0xfff8]);
+                c.bus.write16(VT + slot, delta as u16);
+                put32(c, VT + slot + 4, f);
+            }
+            let kinds: [u64; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, u64::MAX, (1 << 32) + 3];
+            c.g[A0][0] = THIS as u64;
+            c.g[A1][0] = kinds[r.next_u32() as usize % kinds.len()];
+            c.g[A3][0] = 0;
+            c.f[12] = rp(
+                r,
+                &[
+                    0.0, 1.0, -1.0, 2.5, 100.0, -100.0, 3.0e9, -3.0e9, 7.9, -7.9, 1.0e-3,
+                ],
+            );
+        });
     }
 
     // --- ScorePathBranch. ---------------------------------------------------------------------------
@@ -725,7 +707,7 @@ mod tests {
     /// compared.
     #[test]
     fn computer_actor_rider_score_path_branch_boundary() {
-        run(old_score, new_score, 0x0010_d410, 1800, &|c, r| {
+        run(new_score, 0x0010_d410, 1800, &|c, r| {
             arm(c);
             consts(c);
             fill(c, r, THIS, 0x400);

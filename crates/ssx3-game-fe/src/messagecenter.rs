@@ -1107,8 +1107,8 @@ mod tests {
             let (_, index) = observe(c, target, 0);
             // The real producer, not a configurable fake clobber policy,
             // determines which lanes reach the playlist/music continuation:
-            // its port, on both sides (a replay has no generated code).
-            fakes::fall_back(c, &P_AUDIO, ee::s07::f_0028b180__generated);
+            // its port.
+            fakes::fall_back(c, &P_AUDIO);
             if index == c.bus.read32(UNWIND_AT) {
                 c.pc = 0xdead_0000 | index << 4;
             }
@@ -1330,7 +1330,7 @@ mod tests {
                 static $previous: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, &$previous, $generated);
+                        return fakes::fall_back(c, &$previous);
                     }
                     fake(c, $target);
                 }
@@ -1786,125 +1786,34 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($(($old:ident, $new:ident, $generated:path, $adapter:ident, $returns:expr)),* $(,)?) => {$(
-            fn $old(c: &mut Cpu) { outcome(c, $generated, $returns); }
+        ($(($new:ident, $adapter:ident, $returns:expr)),* $(,)?) => {$(
             fn $new(c: &mut Cpu) { outcome(c, $adapter, $returns); }
         )*};
     }
 
     pair!(
-        (
-            old_child,
-            new_child,
-            ee::s02::f_001979d8__generated,
-            child_adapter,
-            false
-        ),
-        (
-            old_count,
-            new_count,
-            ee::s02::f_00198118__generated,
-            count_adapter,
-            false
-        ),
-        (
-            old_money,
-            new_money,
-            ee::s03::f_001985b0__generated,
-            money_adapter,
-            false
-        ),
-        (
-            old_slots,
-            new_slots,
-            ee::s03::f_001985f0__generated,
-            slots_adapter,
-            false
-        ),
-        (
-            old_buy,
-            new_buy,
-            ee::s03::f_001988d8__generated,
-            buy_adapter,
-            false
-        ),
-        (
-            old_popup,
-            new_popup,
-            ee::s03::f_00198988__generated,
-            popup_adapter,
-            false
-        ),
-        (
-            old_compare,
-            new_compare,
-            ee::s03::f_00198da0__generated,
-            compare_adapter,
-            true
-        ),
-        (
-            old_action,
-            new_action,
-            ee::s02::f_00197500__generated,
-            action_adapter,
-            false
-        ),
-        (
-            old_notify,
-            new_notify,
-            ee::s02::f_001977d0__generated,
-            notify_adapter,
-            true
-        ),
-        (
-            old_help,
-            new_help,
-            ee::s02::f_001981f8__generated,
-            help_adapter,
-            false
-        ),
-        (
-            old_info,
-            new_info,
-            ee::s03::f_001986d0__generated,
-            info_adapter,
-            false
-        ),
-        (
-            old_title,
-            new_title,
-            ee::s03::f_00198a88__generated,
-            title_adapter,
-            true
-        ),
-        (
-            old_artist,
-            new_artist,
-            ee::s03::f_00198ab8__generated,
-            artist_adapter,
-            true
-        ),
-        (
-            old_price,
-            new_price,
-            ee::s03::f_00198ae8__generated,
-            price_adapter,
-            true
-        ),
-        (
-            old_created,
-            new_created,
-            ee::s02::f_00196f98__generated,
-            created_adapter,
-            false
-        ),
+        (new_child, child_adapter, false),
+        (new_count, count_adapter, false),
+        (new_money, money_adapter, false),
+        (new_slots, slots_adapter, false),
+        (new_buy, buy_adapter, false),
+        (new_popup, popup_adapter, false),
+        (new_compare, compare_adapter, true),
+        (new_action, action_adapter, false),
+        (new_notify, notify_adapter, true),
+        (new_help, help_adapter, false),
+        (new_info, info_adapter, false),
+        (new_title, title_adapter, true),
+        (new_artist, artist_adapter, true),
+        (new_price, price_adapter, true),
+        (new_created, created_adapter, false),
     );
 
     // Unknown events; popup/non-popup enters and exits; canceled/accepted purchases;
     // flag already set/clear; cached song across callbacks; every purchase-call unwind.
     #[test]
     fn on_child_event_boundary() {
-        fakes::boundary(old_child, new_child, 40, &|c, seed| {
+        fakes::boundary(new_child, 40, &|c, seed| {
             setup(c, seed, 0x0019_79d8);
             let event = [0, 0x15, 0x15, 0x16, 0x16, 0x16, 0x16, 0x1000_0016][seed as usize % 8];
             c.g[A1][0] = wide(seed + 1, CHILD);
@@ -1941,7 +1850,7 @@ mod tests {
     // mutation during hashing, post-allocation playlist mutation and all seven unwinds.
     #[test]
     fn update_song_count_boundary() {
-        fakes::boundary(old_count, new_count, 32, &|c, seed| {
+        fakes::boundary(new_count, 32, &|c, seed| {
             setup(c, seed, SONG_COUNT);
             c.bus.write64(
                 SELF + state::PLAYLIST,
@@ -1969,7 +1878,7 @@ mod tests {
     // callback replacement of the cash label and both unwind sites.
     #[test]
     fn update_money_boundary() {
-        fakes::boundary(old_money, new_money, 16, &|c, seed| {
+        fakes::boundary(new_money, 16, &|c, seed| {
             setup(c, seed, UPDATE_MONEY);
             c.bus.write32(
                 SELF + state::MONEY,
@@ -1991,7 +1900,7 @@ mod tests {
     // modes, live future-icon/store changes versus cached count, and every unwind.
     #[test]
     fn update_slot_icons_boundary() {
-        fakes::boundary(old_slots, new_slots, 40, &|c, seed| {
+        fakes::boundary(new_slots, 40, &|c, seed| {
             setup(c, seed, SLOT_ICONS);
             let count = seed % 8;
             let owned = if count == 7 {
@@ -2019,7 +1928,7 @@ mod tests {
     // full-width song/handle forwarding, callback mask changes and every unwind.
     #[test]
     fn buy_song_boundary() {
-        fakes::boundary(old_buy, new_buy, 32, &|c, seed| {
+        fakes::boundary(new_buy, 32, &|c, seed| {
             setup(c, seed, BUY_SONG);
             let count = seed % 8;
             c.bus
@@ -2039,7 +1948,7 @@ mod tests {
     // construction but before title callback, wide values and all seven unwinds.
     #[test]
     fn open_buy_popup_boundary() {
-        fakes::boundary(old_popup, new_popup, 40, &|c, seed| {
+        fakes::boundary(new_popup, 40, &|c, seed| {
             setup(c, seed, OPEN_POPUP);
             c.bus.write64(
                 SELF + state::OWNED,
@@ -2060,7 +1969,6 @@ mod tests {
     #[test]
     fn compare_items_boundary() {
         fakes::boundary_mapped(
-            old_compare,
             new_compare,
             16,
             &|c, seed| {
@@ -2120,7 +2028,6 @@ mod tests {
             (0x1234_5678_0000_0005, 0, 0, true, 5000, false),
         ];
         fakes::boundary_mapped(
-            old_action,
             new_action,
             CASES.len() as u32 * 2,
             &|c, seed| {
@@ -2154,7 +2061,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old_action,
             new_action,
             16,
             &|c, seed| {
@@ -2196,37 +2102,32 @@ mod tests {
             (8, 0, 0, false, 0, false),
             (6, 0x3f, BIT | 1, true, 7000, false),
         ];
-        fakes::boundary(
-            old_notify,
-            new_notify,
-            CASES.len() as u32 * 2,
-            &|c, seed| {
-                setup(c, seed, 0x0019_77d0);
-                let case = seed as usize % CASES.len();
-                let (event, owned, playlist, store, money, racing) = CASES[case];
-                setup_selection(c, owned, playlist, store, money);
-                c.g[A2][0] = event;
-                c.g[A3][0] = wide(seed + 1, 0);
-                c.bus.write32(APP + APP_RACE, u32::from(racing));
-                if case == 13 {
-                    c.bus.write32(SELF + state::COUNT, 0xffff_ffff);
-                }
-                if case == 14 {
-                    c.g[A3][0] = 0x1234_5678_ffff_fffe;
-                }
-                if case == 18 {
-                    c.bus.write32(SELF + state::FIRST, 0x7fff_fffc);
-                    c.g[A3][0] = 0xffff_ffff_8000_0005;
-                }
-                if case == 19 {
-                    c.bus.write64(PRICE_ANSWER, 0x1234_5678_0000_0001);
-                }
-                if seed as usize >= CASES.len() {
-                    c.bus.write32(FLAGS, MUTATE);
-                }
-            },
-        );
-        fakes::boundary(old_notify, new_notify, 8, &|c, seed| {
+        fakes::boundary(new_notify, CASES.len() as u32 * 2, &|c, seed| {
+            setup(c, seed, 0x0019_77d0);
+            let case = seed as usize % CASES.len();
+            let (event, owned, playlist, store, money, racing) = CASES[case];
+            setup_selection(c, owned, playlist, store, money);
+            c.g[A2][0] = event;
+            c.g[A3][0] = wide(seed + 1, 0);
+            c.bus.write32(APP + APP_RACE, u32::from(racing));
+            if case == 13 {
+                c.bus.write32(SELF + state::COUNT, 0xffff_ffff);
+            }
+            if case == 14 {
+                c.g[A3][0] = 0x1234_5678_ffff_fffe;
+            }
+            if case == 18 {
+                c.bus.write32(SELF + state::FIRST, 0x7fff_fffc);
+                c.g[A3][0] = 0xffff_ffff_8000_0005;
+            }
+            if case == 19 {
+                c.bus.write64(PRICE_ANSWER, 0x1234_5678_0000_0001);
+            }
+            if seed as usize >= CASES.len() {
+                c.bus.write32(FLAGS, MUTATE);
+            }
+        });
+        fakes::boundary(new_notify, 8, &|c, seed| {
             setup(c, seed, 0x0019_77d0);
             setup_selection(c, BIT, 0, false, 0);
             c.bus.write32(APP + APP_RACE, 1);
@@ -2254,7 +2155,7 @@ mod tests {
             (0, 0, false, 0, 1),
             (0, 0, false, 0, 0xff),
         ];
-        fakes::boundary(old_help, new_help, 40, &|c, seed| {
+        fakes::boundary(new_help, 40, &|c, seed| {
             setup(c, seed, HELP_TEXT);
             let (owned, playlist, store, money, path) = CASES[seed as usize % CASES.len()];
             setup_selection(c, owned, playlist, store, money);
@@ -2283,7 +2184,7 @@ mod tests {
     // widget/state mutation during callbacks, full-width text and all 14 unwinds.
     #[test]
     fn show_song_info_boundary() {
-        fakes::boundary(old_info, new_info, 48, &|c, seed| {
+        fakes::boundary(new_info, 48, &|c, seed| {
             setup(c, seed, SONG_INFO);
             c.g[A1][0] = wide(seed + 1, 9);
             let owned = [1 << 9, 0x1f, 0x3f][seed as usize % 3];
@@ -2309,7 +2210,7 @@ mod tests {
                     .write64(ALLOCATION_ANSWER, wide(seed, SELF + state::ARTIST));
             }
         });
-        fakes::boundary(old_info, new_info, 16, &|c, seed| {
+        fakes::boundary(new_info, 16, &|c, seed| {
             setup(c, seed, SONG_INFO);
             c.g[A1][0] = 9;
             setup_selection(c, 0x3f, 0, true, 5000);
@@ -2321,7 +2222,7 @@ mod tests {
     // handles and return values; both query-call unwinds.
     #[test]
     fn get_song_title_boundary() {
-        fakes::boundary(old_title, new_title, 16, &|c, seed| {
+        fakes::boundary(new_title, 16, &|c, seed| {
             setup(c, seed, SONG_TITLE);
             c.g[A1][0] = [0, 63, u64::MAX, 0x1234_5678_8000_0001][seed as usize % 4];
             if seed >= 8 {
@@ -2332,7 +2233,7 @@ mod tests {
 
     #[test]
     fn get_song_artist_boundary() {
-        fakes::boundary(old_artist, new_artist, 16, &|c, seed| {
+        fakes::boundary(new_artist, 16, &|c, seed| {
             setup(c, seed, SONG_ARTIST);
             c.g[A1][0] = [0, 63, u64::MAX, 0x1234_5678_8000_0001][seed as usize % 4];
             if seed >= 8 {
@@ -2344,7 +2245,6 @@ mod tests {
     #[test]
     fn get_song_price_boundary() {
         fakes::boundary_mapped(
-            old_price,
             new_price,
             4,
             &|c, seed| {
@@ -2353,11 +2253,6 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_format(c: &mut Cpu) {
-        outcome(c, ee::s03::f_00198af0__generated, true);
-        finish_trace(c);
     }
 
     fn new_format(c: &mut Cpu) {
@@ -2385,7 +2280,6 @@ mod tests {
             0xffff_ffff_0000_0000,
         ];
         fakes::boundary_mapped(
-            old_format,
             new_format,
             AMOUNTS.len() as u32 * 8 + 4,
             &|c, seed| {
@@ -2412,7 +2306,7 @@ mod tests {
     // live locale/label/state changes, and hash/action unwinds.
     #[test]
     fn on_widget_created_boundary() {
-        fakes::boundary(old_created, new_created, 96, &|c, seed| {
+        fakes::boundary(new_created, 96, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             let matched = seed % 42;
             c.bus
@@ -2440,11 +2334,11 @@ mod tests {
                 c.bus.write32(FLAGS, REPEAT_FREE | MUTATE);
             }
         });
-        fakes::boundary(old_created, new_created, 42, &|c, seed| {
+        fakes::boundary(new_created, 42, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             c.bus.write32(UNWIND_AT, seed);
         });
-        fakes::boundary(old_created, new_created, 42, &|c, seed| {
+        fakes::boundary(new_created, 42, &|c, seed| {
             setup(c, seed, 0x0019_6f98);
             c.bus.write32(MATCH, seed);
             c.bus.write32(UNWIND_AT, seed + 1);

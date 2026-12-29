@@ -777,7 +777,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -847,7 +847,6 @@ mod tests {
     }
 
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         salt: u64,
         pc: u32,
@@ -855,7 +854,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -941,10 +939,6 @@ mod tests {
         }
     }
 
-    fn old_leg(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011f3d8__generated(c);
-    }
-
     fn new_leg(c: &mut Cpu) {
         a_rider_solve_leg_ik(c);
     }
@@ -959,52 +953,41 @@ mod tests {
     /// direction). Not reachable: a callee unwinding.
     #[test]
     fn rider_solve_leg_ik_boundary() {
-        run(
-            old_leg,
-            new_leg,
-            0x11f3d8,
-            0x0011_f3d8,
-            900,
-            &|c, r, seed| {
-                put_floats(
-                    c,
-                    &[
-                        (GAME_GP - LIT_QUARTER_TURN, std::f32::consts::FRAC_PI_2),
-                        (GAME_GP - LIT_SWING_EPS, 1e-5),
-                    ],
-                );
-                let range = [2.0f32, 20.0, 80.0, 400.0][(seed % 4) as usize];
-                model_fixture(c, r, seed, range);
-                let idx = match seed / 4 % 5 {
-                    0 => [0, 1, 2],
-                    1 => [3, 3, 3],
-                    _ => [r.next_u32() % 4, r.next_u32() % 4, r.next_u32() % 4],
-                };
-                for (i, v) in idx.iter().enumerate() {
-                    put32(c, LEG + 4 * i as u32, *v);
-                }
-                let pos = quad(r, range);
-                putq(c, TARGET, pos);
-                let quat = quad(r, 1.0);
-                putq(c, TARGET + XF_QUAT, quat);
-                let blend = if seed % 3 == 0 {
-                    0x3f80_0000
-                } else if seed % 11 == 5 {
-                    r.edge_f32()
-                } else {
-                    rf(r, 1.0)
-                };
-                c.f[12] = blend;
-                c.g[A0][0] = sx(RIDER);
-                c.g[A1][0] = sx(LEG);
-                c.g[A2][0] = sx(TARGET);
-                c.g[A3][0] = 0;
-            },
-        );
-    }
-
-    fn old_lean(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011fa10__generated(c);
+        run(new_leg, 0x11f3d8, 0x0011_f3d8, 900, &|c, r, seed| {
+            put_floats(
+                c,
+                &[
+                    (GAME_GP - LIT_QUARTER_TURN, std::f32::consts::FRAC_PI_2),
+                    (GAME_GP - LIT_SWING_EPS, 1e-5),
+                ],
+            );
+            let range = [2.0f32, 20.0, 80.0, 400.0][(seed % 4) as usize];
+            model_fixture(c, r, seed, range);
+            let idx = match seed / 4 % 5 {
+                0 => [0, 1, 2],
+                1 => [3, 3, 3],
+                _ => [r.next_u32() % 4, r.next_u32() % 4, r.next_u32() % 4],
+            };
+            for (i, v) in idx.iter().enumerate() {
+                put32(c, LEG + 4 * i as u32, *v);
+            }
+            let pos = quad(r, range);
+            putq(c, TARGET, pos);
+            let quat = quad(r, 1.0);
+            putq(c, TARGET + XF_QUAT, quat);
+            let blend = if seed % 3 == 0 {
+                0x3f80_0000
+            } else if seed % 11 == 5 {
+                r.edge_f32()
+            } else {
+                rf(r, 1.0)
+            };
+            c.f[12] = blend;
+            c.g[A0][0] = sx(RIDER);
+            c.g[A1][0] = sx(LEG);
+            c.g[A2][0] = sx(TARGET);
+            c.g[A3][0] = 0;
+        });
     }
 
     fn new_lean(c: &mut Cpu) {
@@ -1029,38 +1012,26 @@ mod tests {
     /// float scale for 1 in 29). Not reachable: a callee unwinding.
     #[test]
     fn rider_update_board_lean_boundary() {
-        run(
-            old_lean,
-            new_lean,
-            0x11fa10,
-            0x0011_fa10,
-            800,
-            &|c, r, seed| {
-                model_fixture(c, r, seed, 50.0);
-                let roll = lean_input(r, seed);
-                let pitch = lean_input(r, seed / 4);
-                put32(c, RIDER + R_ROLL, roll);
-                put32(c, RIDER + R_PITCH, pitch);
-                let dead = rf(r, 0.5);
-                put32(c, RIDER + R_DEAD_ZONE, dead);
-                let spin = if seed % 3 == 0 { 0 } else { rf(r, 3.0) };
-                put32(c, RIDER + R_SPIN, spin);
-                put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
-                let body = quad(r, 3.0);
-                putq(c, RIDER + R_BODY_OFFSET, body);
-                let pos = quad(r, 50.0);
-                putq(c, XF, pos);
-                let quat = quad(r, 1.0);
-                putq(c, XF + XF_QUAT, quat);
-                c.g[A0][0] = sx(RIDER);
-                c.g[A1][0] = sx(XF);
-            },
-        );
-    }
-
-    fn old_name(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011fea8__generated(c);
-        store_v0(c);
+        run(new_lean, 0x11fa10, 0x0011_fa10, 800, &|c, r, seed| {
+            model_fixture(c, r, seed, 50.0);
+            let roll = lean_input(r, seed);
+            let pitch = lean_input(r, seed / 4);
+            put32(c, RIDER + R_ROLL, roll);
+            put32(c, RIDER + R_PITCH, pitch);
+            let dead = rf(r, 0.5);
+            put32(c, RIDER + R_DEAD_ZONE, dead);
+            let spin = if seed % 3 == 0 { 0 } else { rf(r, 3.0) };
+            put32(c, RIDER + R_SPIN, spin);
+            put32(c, RIDER + R_PIVOT_BONE, r.next_u32() % 4);
+            let body = quad(r, 3.0);
+            putq(c, RIDER + R_BODY_OFFSET, body);
+            let pos = quad(r, 50.0);
+            putq(c, XF, pos);
+            let quat = quad(r, 1.0);
+            putq(c, XF + XF_QUAT, quat);
+            c.g[A0][0] = sx(RIDER);
+            c.g[A1][0] = sx(XF);
+        });
     }
 
     fn new_name(c: &mut Cpu) {
@@ -1073,27 +1044,15 @@ mod tests {
     /// The result (`v0`) is stored and compared.
     #[test]
     fn rider_get_main_state_name_boundary() {
-        run(
-            old_name,
-            new_name,
-            0x11fea8,
-            0x0011_fea8,
-            100,
-            &|c, r, _| {
-                let base = BASE_OBJ + 16 * (r.next_u32() % 4);
-                put32(c, RIDER + R_BASE, base);
-                c.g[A0][0] = sx(RIDER);
-                let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
-                c.g[A1][0] = sx(a1);
-                c.g[A2][0] = sx(a2);
-                c.g[A3][0] = sx(a3);
-            },
-        );
-    }
-
-    fn old_mass(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011ff98__generated(c);
-        store_f0(c);
+        run(new_name, 0x11fea8, 0x0011_fea8, 100, &|c, r, _| {
+            let base = BASE_OBJ + 16 * (r.next_u32() % 4);
+            put32(c, RIDER + R_BASE, base);
+            c.g[A0][0] = sx(RIDER);
+            let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
+            c.g[A1][0] = sx(a1);
+            c.g[A2][0] = sx(a2);
+            c.g[A3][0] = sx(a3);
+        });
     }
 
     fn new_mass(c: &mut Cpu) {
@@ -1106,25 +1065,18 @@ mod tests {
     /// for 1 in 7. The result (`f0`) is stored and compared.
     #[test]
     fn rider_get_mass_boundary() {
-        run(
-            old_mass,
-            new_mass,
-            0x11ff98,
-            0x0011_ff98,
-            300,
-            &|c, r, seed| {
-                put32(c, RIDER + R_AI_INDEX, r.next_u32());
-                put32(c, RIDER + R_TOUGHNESS_KIND, r.next_u32());
-                let s = if seed % 7 == 0 {
-                    0
-                } else if seed % 5 == 0 {
-                    r.edge_f32()
-                } else {
-                    rf(r, 0.5)
-                };
-                put32(c, RIDER + R_MASS_SCALE, s);
-                c.g[A0][0] = sx(RIDER);
-            },
-        );
+        run(new_mass, 0x11ff98, 0x0011_ff98, 300, &|c, r, seed| {
+            put32(c, RIDER + R_AI_INDEX, r.next_u32());
+            put32(c, RIDER + R_TOUGHNESS_KIND, r.next_u32());
+            let s = if seed % 7 == 0 {
+                0
+            } else if seed % 5 == 0 {
+                r.edge_f32()
+            } else {
+                rf(r, 0.5)
+            };
+            put32(c, RIDER + R_MASS_SCALE, s);
+            c.g[A0][0] = sx(RIDER);
+        });
     }
 }

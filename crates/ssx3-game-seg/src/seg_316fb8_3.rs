@@ -1241,7 +1241,6 @@ mod tests {
     use crate::difftest::elf_image;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8_3`).
@@ -1450,10 +1449,6 @@ mod tests {
         c.bus.write64(RESULT_PC, pc as u64);
     }
 
-    fn old_strtod_r(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_004198d8__generated);
-    }
-
     fn new_strtod_r(c: &mut Cpu) {
         wrapped(c, a_strtod_r);
     }
@@ -1476,7 +1471,7 @@ mod tests {
     /// cycles, so no event is due in the 60 Hz boundary fixture).
     #[test]
     fn strtod_r_boundary() {
-        fakes::boundary(old_strtod_r, new_strtod_r, 256, &|c, seed| {
+        fakes::boundary(new_strtod_r, 256, &|c, seed| {
             prepare(c, seed);
         });
     }

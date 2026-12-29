@@ -1694,15 +1694,8 @@ mod tests {
         put32(c, ANSWERS + 8 * i + 4, v0);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1764,7 +1757,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1880,106 +1873,75 @@ mod tests {
     // `PlaybackMan_Reset`: the block present or not (both branches).
     #[test]
     fn playback_man_reset_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ca90__generated,
-            a_reset,
-            0x0026_ca90,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                world(c, r, 0, false);
-                let mode = pick(r, &[0, 1, 2, 3]);
-                manager(c, r, mode, false);
-                if seed % 3 == 0 {
-                    put32(c, PBM + PBM_STREAM, 0);
-                }
-                args(c, &[PBM]);
-            },
-        );
+        run(a_reset, 0x0026_ca90, SEEDS, &|c, r, seed| {
+            arm(c);
+            world(c, r, 0, false);
+            let mode = pick(r, &[0, 1, 2, 3]);
+            manager(c, r, mode, false);
+            if seed % 3 == 0 {
+                put32(c, PBM + PBM_STREAM, 0);
+            }
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_SaveWorldState`: the latch set (nothing) and clear (the save, the latch).
     #[test]
     fn playback_man_save_world_state_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cbb8__generated,
-            a_save_world_state,
-            0x0026_cbb8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_save_world_state, 0x0026_cbb8, SEEDS, &|c, r, _| {
+            arm(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_RestoreWorldState`: pending or not.
     #[test]
     fn playback_man_restore_world_state_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cc18__generated,
-            a_restore_world_state,
-            0x0026_cc18,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_restore_world_state, 0x0026_cc18, SEEDS, &|c, r, _| {
+            arm(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_StartPlayback`: running already, empty stream (zero, negative), and the full
     // start with and without a current rider.
     #[test]
     fn playbackman_start_playback_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cc48__generated,
-            a_start_playback,
-            0x0026_cc48,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                let junk = r.next_u32();
-                let state = pick(r, &[0, 3, 14, junk]);
-                world(c, r, state, false);
-                let mode = if seed % 5 == 0 { 1 } else { 0 };
-                manager(c, r, mode, seed % 4 == 1);
-                maybe_adopt(c, seed, &[]);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_start_playback, 0x0026_cc48, SEEDS, &|c, r, seed| {
+            arm(c);
+            let junk = r.next_u32();
+            let state = pick(r, &[0, 3, 14, junk]);
+            world(c, r, state, false);
+            let mode = if seed % 5 == 0 { 1 } else { 0 };
+            manager(c, r, mode, seed % 4 == 1);
+            maybe_adopt(c, seed, &[]);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_StopPlayback`: mode 1 (the full stop) and others.
     #[test]
     fn playback_man_stop_playback_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cd20__generated,
-            a_stop_playback,
-            0x0026_cd20,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                world(c, r, 0, false);
-                let other = pick(r, &[0, 2, 3]);
-                let mode = if seed % 4 == 0 { other } else { 1 };
-                manager(c, r, mode, false);
-                maybe_adopt(c, seed, &[]);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_stop_playback, 0x0026_cd20, SEEDS, &|c, r, seed| {
+            arm(c);
+            world(c, r, 0, false);
+            let other = pick(r, &[0, 2, 3]);
+            let mode = if seed % 4 == 0 { other } else { 1 };
+            manager(c, r, mode, false);
+            maybe_adopt(c, seed, &[]);
+            args(c, &[PBM]);
+        });
     }
 
     // `ReplayCache_ctor`.
     #[test]
     fn replay_cache_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d0a0__generated);
         store_v0!(t, a_cache_ctor);
-        run(o, t, 0x0026_d0a0, 40, &|c, r, _| {
+        run(t, 0x0026_d0a0, 40, &|c, r, _| {
             arm(c);
             for w in 0..4 {
                 let v = r.next_u32();
@@ -1992,109 +1954,84 @@ mod tests {
     // `ReplayCache_dtor`: flags with and without bit 0.
     #[test]
     fn replay_cache_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d0e8__generated,
-            a_cache_dtor,
-            0x0026_d0e8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, CACHE + 4 * w, v);
-                }
-                let junk = r.next_u32();
-                let flags = pick(r, &[0, 1, 2, 3, junk]);
-                args(c, &[CACHE, flags]);
-            },
-        );
+        run(a_cache_dtor, 0x0026_d0e8, SEEDS, &|c, r, _| {
+            arm(c);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, CACHE + 4 * w, v);
+            }
+            let junk = r.next_u32();
+            let flags = pick(r, &[0, 1, 2, 3, junk]);
+            args(c, &[CACHE, flags]);
+        });
     }
 
     // `ReplayCache_Free`: a buffer or none.
     #[test]
     fn replay_cache_free_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d130__generated,
-            a_cache_free,
-            0x0026_d130,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, CACHE + 4 * w, v);
-                }
-                if seed % 3 == 0 {
-                    put32(c, CACHE + RC_CHUNKS, 0);
-                }
-                args(c, &[CACHE]);
-            },
-        );
+        run(a_cache_free, 0x0026_d130, SEEDS, &|c, r, seed| {
+            arm(c);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, CACHE + 4 * w, v);
+            }
+            if seed % 3 == 0 {
+                put32(c, CACHE + RC_CHUNKS, 0);
+            }
+            args(c, &[CACHE]);
+        });
     }
 
     // `ReplayCache_Reset`.
     #[test]
     fn replay_cache_reset_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d168__generated,
-            a_cache_reset,
-            0x0026_d168,
-            40,
-            &|c, r, _| {
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, CACHE + 4 * w, v);
-                }
-                args(c, &[CACHE]);
-            },
-        );
+        run(a_cache_reset, 0x0026_d168, 40, &|c, r, _| {
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, CACHE + 4 * w, v);
+            }
+            args(c, &[CACHE]);
+        });
     }
 
     // `ReplayCache_PushFrame`: room (counts including 4095 and 0), full (4096, above, negative),
     // frames at every alignment.
     #[test]
     fn replay_cache_push_frame_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d228__generated,
-            a_cache_push_frame,
-            0x0026_d228,
-            SEEDS,
-            &|c, r, seed| {
-                world(c, r, 0, false);
-                maybe_adopt(c, seed, &[]);
-                let some = below(r, 4096);
-                let count = pick(r, &[0, 1, 4095, 4096, 5000, 0xffff_fff0, some]);
-                put32(c, CACHE + RC_COUNT, count);
-                let (index, offset) = (r.next_u32(), r.next_u32());
-                put32(c, CACHE + RC_INDEX, index);
-                put32(c, CACHE + RC_OFFSET, offset);
-                put32(c, CACHE + RC_CHUNKS, RING);
-                for w in 0..4 {
-                    let v = r.next_u32();
-                    put32(c, FRAME + 4 * w, v);
-                }
-                // Ring contents the tag is merged into.
-                for w in 0..8 {
-                    let v = r.next_u32();
-                    put32(c, RING + 4 * w, v);
-                }
-                if count < 4096 {
-                    let v = r.next_u32();
-                    put32(c, RING + 8 * count, v);
-                }
-                let frame = FRAME + below(r, 8);
-                args(c, &[CACHE, frame]);
-            },
-        );
+        run(a_cache_push_frame, 0x0026_d228, SEEDS, &|c, r, seed| {
+            world(c, r, 0, false);
+            maybe_adopt(c, seed, &[]);
+            let some = below(r, 4096);
+            let count = pick(r, &[0, 1, 4095, 4096, 5000, 0xffff_fff0, some]);
+            put32(c, CACHE + RC_COUNT, count);
+            let (index, offset) = (r.next_u32(), r.next_u32());
+            put32(c, CACHE + RC_INDEX, index);
+            put32(c, CACHE + RC_OFFSET, offset);
+            put32(c, CACHE + RC_CHUNKS, RING);
+            for w in 0..4 {
+                let v = r.next_u32();
+                put32(c, FRAME + 4 * w, v);
+            }
+            // Ring contents the tag is merged into.
+            for w in 0..8 {
+                let v = r.next_u32();
+                put32(c, RING + 4 * w, v);
+            }
+            if count < 4096 {
+                let v = r.next_u32();
+                put32(c, RING + 8 * count, v);
+            }
+            let frame = FRAME + below(r, 8);
+            args(c, &[CACHE, frame]);
+        });
     }
 
     // `ReplayCache_ReadFrame`: empty (index at or past the count), the offset loaded from the
     // chunk (offset <= 0), the offset running out (index moves on) and not.
     #[test]
     fn replay_cache_read_frame_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d420__generated);
         store_v0!(t, a_cache_read_frame);
-        run(o, t, 0x0026_d420, SEEDS, &|c, r, _| {
+        run(t, 0x0026_d420, SEEDS, &|c, r, _| {
             arm(c);
             let count = below(r, 5);
             put32(c, CACHE + RC_COUNT, count);
@@ -2124,9 +2061,8 @@ mod tests {
     // `RunList_Seek`: no chunks, found in the first and a later chunk, past the end.
     #[test]
     fn run_list_seek_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d4d8__generated);
         store_v0!(t, a_run_list_seek);
-        run(o, t, 0x0026_d4d8, SEEDS, &|c, r, _| {
+        run(t, 0x0026_d4d8, SEEDS, &|c, r, _| {
             let count = pick(r, &[0, 1, 2, 3, 6, 0xffff_ffff]);
             put32(c, CACHE + RC_COUNT, count);
             let (index, offset) = (r.next_u32(), r.next_u32());
@@ -2152,9 +2088,8 @@ mod tests {
     // and pushes), a different frame.
     #[test]
     fn replay_cache_record_frame_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d2b0__generated);
         store_v0!(t, a_cache_record_frame);
-        run(o, t, 0x0026_d2b0, SEEDS, &|c, r, _| {
+        run(t, 0x0026_d2b0, SEEDS, &|c, r, _| {
             arm(c);
             let count = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
             put32(c, CACHE + RC_COUNT, count);
@@ -2189,9 +2124,8 @@ mod tests {
             0x26d1d0, 0x26d20c, 0x26d20c, 0x26d218, 0x26d20c, 0x26d218, 0x26d218, 0x26d218,
             0x26d218, 0x26d218, 0x26d204, 0x26d204, 0x26d204, 0x26d218, 0x26d204,
         ];
-        store_v0!(o, ssx3_ee::s07::f_0026d178__generated);
         store_v0!(t, a_cache_update);
-        run(o, t, 0x0026_d178, 400, &|c, r, seed| {
+        run(t, 0x0026_d178, 400, &|c, r, seed| {
             arm(c);
             crate::difftest::put_words(c, TABLE, &WORDS);
             world(c, r, seed % 17, true);
@@ -2206,49 +2140,37 @@ mod tests {
     // `Replay_SnapshotSetHighlightValue`.
     #[test]
     fn replay_snapshot_set_highlight_value_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d730__generated,
-            a_set_highlight_value,
-            0x0026_d730,
-            40,
-            &|c, r, seed| {
-                for w in 0..16 {
-                    let v = r.next_u32();
-                    put32(c, REPLAY + 4 * w, v);
-                }
-                // The adopted frame is given the players a game has (0 and 1); the others are
-                // the raw words, as before.
-                let adopted = seed % 2 == 0;
-                let (slot, value) = (below(r, if adopted { 2 } else { 8 }), r.next_u32());
-                if adopted {
-                    adopt_replay_frame(c, REPLAY);
-                }
-                args(c, &[REPLAY, slot, value]);
-            },
-        );
+        run(a_set_highlight_value, 0x0026_d730, 40, &|c, r, seed| {
+            for w in 0..16 {
+                let v = r.next_u32();
+                put32(c, REPLAY + 4 * w, v);
+            }
+            // The adopted frame is given the players a game has (0 and 1); the others are
+            // the raw words, as before.
+            let adopted = seed % 2 == 0;
+            let (slot, value) = (below(r, if adopted { 2 } else { 8 }), r.next_u32());
+            if adopted {
+                adopt_replay_frame(c, REPLAY);
+            }
+            args(c, &[REPLAY, slot, value]);
+        });
     }
 
     // `WorldState_Save`: descriptors at every alignment (the unaligned copy).
     #[test]
     fn world_state_save_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d7d0__generated,
-            a_world_state_save,
-            0x0026_d7d0,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                world(c, r, 0, false);
-                for w in 0..16 {
-                    let (a, b) = (r.next_u32(), r.next_u32());
-                    put32(c, OUT + 4 * w, a);
-                    put32(c, FRAME + 4 * w, b);
-                }
-                maybe_adopt(c, seed, &[OUT]);
-                let desc = FRAME + below(r, 8);
-                args(c, &[REPLAY, OUT, desc]);
-            },
-        );
+        run(a_world_state_save, 0x0026_d7d0, SEEDS, &|c, r, seed| {
+            arm(c);
+            world(c, r, 0, false);
+            for w in 0..16 {
+                let (a, b) = (r.next_u32(), r.next_u32());
+                put32(c, OUT + 4 * w, a);
+                put32(c, FRAME + 4 * w, b);
+            }
+            maybe_adopt(c, seed, &[OUT]);
+            let desc = FRAME + below(r, 8);
+            args(c, &[REPLAY, OUT, desc]);
+        });
     }
 
     /// The stream's vtable (slot 1: a write the generic fake logs, with a random delta).
@@ -2284,40 +2206,28 @@ mod tests {
     // `WorldState_WriteDeadObjects`: no nodes and several (the count record, one id per node).
     #[test]
     fn world_state_write_dead_objects_boundary() {
-        run(
-            ssx3_ee::s07::f_0026da88__generated,
-            a_write_dead_objects,
-            0x0026_da88,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                stream(c, r);
-                let n = pick(r, &[0, 1, 2, 3, 5]);
-                nodes(c, r, n);
-                let this = r.next_u32();
-                args(c, &[this, STREAM_OBJ]);
-            },
-        );
+        run(a_write_dead_objects, 0x0026_da88, SEEDS, &|c, r, _| {
+            arm(c);
+            stream(c, r);
+            let n = pick(r, &[0, 1, 2, 3, 5]);
+            nodes(c, r, n);
+            let this = r.next_u32();
+            args(c, &[this, STREAM_OBJ]);
+        });
     }
 
     // `WorldState_WriteObjects`: no nodes and several (the count record, one save per node), on
     // any list.
     #[test]
     fn world_state_write_objects_boundary() {
-        run(
-            ssx3_ee::s07::f_0026d988__generated,
-            a_write_objects,
-            0x0026_d988,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                stream(c, r);
-                let n = pick(r, &[0, 1, 2, 3, 5]);
-                nodes(c, r, n);
-                let (this, list) = (r.next_u32(), below(r, 12));
-                args(c, &[this, STREAM_OBJ, list]);
-            },
-        );
+        run(a_write_objects, 0x0026_d988, SEEDS, &|c, r, _| {
+            arm(c);
+            stream(c, r);
+            let n = pick(r, &[0, 1, 2, 3, 5]);
+            nodes(c, r, n);
+            let (this, list) = (r.next_u32(), below(r, 12));
+            args(c, &[this, STREAM_OBJ, list]);
+        });
     }
 
     /// The 1/255 scales (the game's literal pool), a live pad of `channels` channels with edge
@@ -2367,9 +2277,8 @@ mod tests {
     // truncation and saturation of `value * 255`), and the other modes.
     #[test]
     fn playback_man_read_input_frame_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026ce50__generated);
         store_v0!(t, a_read_input_frame);
-        run(o, t, 0x0026_ce50, 600, &|c, r, seed| {
+        run(t, 0x0026_ce50, 600, &|c, r, seed| {
             arm(c);
             let other = pick(r, &[0, 2, 4]);
             let mode = match seed % 6 {
@@ -2431,7 +2340,7 @@ mod tests {
         use crate::difftest::events::{driven, schedule, take_resumes};
         driven!(generated, ssx3_ee::s07::f_0026ce50__generated);
         take_resumes();
-        fakes::boundary(generated, a_read_input_frame, 96, &|c, seed| {
+        fakes::boundary(a_read_input_frame, 96, &|c, seed| {
             let mut r = Rng(0x26_ce50 ^ (seed as u64) << 20);
             crate::difftest::scramble(c, &mut r);
             c.g[GP][0] = GAME_GP as u64;
@@ -2444,38 +2353,26 @@ mod tests {
             c.g[GP][0] = GAME_GP as u64;
             c.next_event = c.cycles + 4 + (r.next_u32() % 40) as u64;
         });
-        // The old side's resumes: a replay runs the typed side alone.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let heads: Vec<u32> = take_resumes().into_keys().collect();
-        assert_eq!(heads, [0x0026_cea0, 0x0026_cee0, 0x0026_cf48], "resumed at");
     }
 
     // `PlaybackMan_PollFileLoad`: no handle (negative), not done, done with data and size, with
     // no data, with size <= 0.
     #[test]
     fn playback_man_poll_file_load_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c5f8__generated,
-            a_poll_file_load,
-            0x0026_c5f8,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                let handle = pick(r, &[0, 1, 5, u32::MAX, 0x8000_0000]);
-                put32(c, PBM + PBM_HANDLE, handle);
-                let done = pick(r, &[1, 1, 1, 0, 2]);
-                answer(c, 0, ASYNC_FILE_IS_DONE, done);
-                let data = if seed % 5 == 0 { 0 } else { DATA + 0xe000 };
-                put32(c, FILE_DATA, data);
-                let size = pick(r, &[0x40, 0x100, 1, 0, 0xffff_fff0, 0x8000_0000]);
-                put32(c, FILE_SIZE, size);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_poll_file_load, 0x0026_c5f8, SEEDS, &|c, r, seed| {
+            arm(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            let handle = pick(r, &[0, 1, 5, u32::MAX, 0x8000_0000]);
+            put32(c, PBM + PBM_HANDLE, handle);
+            let done = pick(r, &[1, 1, 1, 0, 2]);
+            answer(c, 0, ASYNC_FILE_IS_DONE, done);
+            let data = if seed % 5 == 0 { 0 } else { DATA + 0xe000 };
+            put32(c, FILE_DATA, data);
+            let size = pick(r, &[0x40, 0x100, 1, 0, 0xffff_fff0, 0x8000_0000]);
+            put32(c, FILE_SIZE, size);
+            args(c, &[PBM]);
+        });
     }
 
     // --- Second list (`list-n6-replay-playbackman-2`). --------------------------------------------
@@ -2533,7 +2430,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                     let post: fn(&mut Cpu) = $post;
@@ -2615,21 +2512,21 @@ mod tests {
 
     fn sw_stream(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_STREAM, ssx3_ee::s07::f_0026ee68__generated);
+            return fall_back(c, &PB_SW_STREAM);
         }
         sw_log(c, 1, true);
     }
 
     fn sw_game(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_GAME, ssx3_ee::s07::f_0026ef30__generated);
+            return fall_back(c, &PB_SW_GAME);
         }
         sw_log(c, 2, false);
     }
 
     fn sw_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PB_SW_WORLD, ssx3_ee::s07::f_002702f8__generated);
+            return fall_back(c, &PB_SW_WORLD);
         }
         sw_log(c, 3, false);
     }
@@ -2669,9 +2566,8 @@ mod tests {
     // `Replay_RecordSnapshot`: descriptors at every alignment, any frame counter.
     #[test]
     fn replay_record_snapshot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d760__generated);
         store_v0!(t, a_record_snapshot);
-        run(o, t, 0x0026_d760, SEEDS, &|c, r, seed| {
+        run(t, 0x0026_d760, SEEDS, &|c, r, seed| {
             arm_b(c);
             world(c, r, 0, false);
             words(c, r, OUT, 16);
@@ -2690,133 +2586,108 @@ mod tests {
         const GAME_VT: u32 = SCRATCH + 0x100;
         const PB_WORLD: u32 = SCRATCH + 0x1000;
         const WORLD_VT: u32 = SCRATCH + 0x2000;
-        run(
-            ssx3_ee::s07::f_0026d818__generated,
-            a_world_state_write,
-            0x0026_d818,
-            SEEDS,
-            &|c, r, _| {
-                arm_w(c);
-                world(c, r, 0, false);
-                stream(c, r);
-                put32(c, VTABLE + 0xc, SW_STREAM);
-                put32(c, GAME, GAME_VT);
-                put32(c, GAME + GAME_LEVEL, PB_WORLD);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(GAME_VT + 0x40, delta as u16);
-                put32(c, GAME_VT + 0x44, SW_GAME);
-                put32(c, PB_WORLD + WORLD_VTABLE, WORLD_VT);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(WORLD_VT + 0x38, delta as u16);
-                put32(c, WORLD_VT + 0x3c, SW_WORLD);
-                for at in [
-                    GP_COUNTER_A,
-                    GP_COUNTER_B,
-                    GP_OBJECT_HOLDER,
-                    GP_CAMERA_MAN,
-                    GP_EFFECT_MAN,
-                    GP_PARTICLE_MAN,
-                    PB_WORLD + WORLD_RIDERS,
-                ] {
-                    let v = r.next_u32();
-                    put32(c, at, v);
-                }
-                let this = r.next_u32();
-                args(c, &[this, STREAM_OBJ]);
-            },
-        );
+        run(a_world_state_write, 0x0026_d818, SEEDS, &|c, r, _| {
+            arm_w(c);
+            world(c, r, 0, false);
+            stream(c, r);
+            put32(c, VTABLE + 0xc, SW_STREAM);
+            put32(c, GAME, GAME_VT);
+            put32(c, GAME + GAME_LEVEL, PB_WORLD);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(GAME_VT + 0x40, delta as u16);
+            put32(c, GAME_VT + 0x44, SW_GAME);
+            put32(c, PB_WORLD + WORLD_VTABLE, WORLD_VT);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(WORLD_VT + 0x38, delta as u16);
+            put32(c, WORLD_VT + 0x3c, SW_WORLD);
+            for at in [
+                GP_COUNTER_A,
+                GP_COUNTER_B,
+                GP_OBJECT_HOLDER,
+                GP_CAMERA_MAN,
+                GP_EFFECT_MAN,
+                GP_PARTICLE_MAN,
+                PB_WORLD + WORLD_RIDERS,
+            ] {
+                let v = r.next_u32();
+                put32(c, at, v);
+            }
+            let this = r.next_u32();
+            args(c, &[this, STREAM_OBJ]);
+        });
     }
 
     // `PlaybackMan_FreeData`: a pending load or none, a table or none, no/some/negative entries,
     // entry buffers set and clear, save data and data block present or not.
     #[test]
     fn playback_man_free_data_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c898__generated,
-            a_free_data,
-            0x0026_c898,
-            SEEDS,
-            &|c, r, seed| {
-                arm_b(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                let handle = pick(r, &[u32::MAX, u32::MAX, 0, 5]);
-                put32(c, PBM + PBM_HANDLE, handle);
-                let count = pick(r, &[0, 1, 3, 4, 0xffff_fffe]);
-                entries(c, r, count);
-                if seed % 4 == 0 {
-                    put32(c, PBM + PBM_ENTRIES, 0);
-                }
-                let (save, junk, mode) = (r.next_u32(), r.next_u32(), r.next_u32());
-                let save = pick(r, &[0, save]);
-                put32(c, PBM + PBM_SAVE_DATA, save);
-                let data = pick(r, &[0, BLOCK, BLOCK]);
-                put32(c, PBM + PBM_STREAM, data);
-                put32(c, PBM + PBM_WORLD_STATE, junk);
-                put32(c, PBM + PBM_MODE, mode);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_free_data, 0x0026_c898, SEEDS, &|c, r, seed| {
+            arm_b(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            let handle = pick(r, &[u32::MAX, u32::MAX, 0, 5]);
+            put32(c, PBM + PBM_HANDLE, handle);
+            let count = pick(r, &[0, 1, 3, 4, 0xffff_fffe]);
+            entries(c, r, count);
+            if seed % 4 == 0 {
+                put32(c, PBM + PBM_ENTRIES, 0);
+            }
+            let (save, junk, mode) = (r.next_u32(), r.next_u32(), r.next_u32());
+            let save = pick(r, &[0, save]);
+            put32(c, PBM + PBM_SAVE_DATA, save);
+            let data = pick(r, &[0, BLOCK, BLOCK]);
+            put32(c, PBM + PBM_STREAM, data);
+            put32(c, PBM + PBM_WORLD_STATE, junk);
+            put32(c, PBM + PBM_MODE, mode);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_dtor`: a big file or none, with and without bit 0 of the flags.
     #[test]
     fn playback_man_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c588__generated,
-            a_dtor,
-            0x0026_c588,
-            SEEDS,
-            &|c, r, _| {
-                arm_b(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                let file = r.next_u32();
-                let file = pick(r, &[0, file]);
-                put32(c, PBM, file);
-                let pair = r.next_u32();
-                put32(c, PBM + PBM_PAIR, pair);
-                let junk = r.next_u32();
-                let flags = pick(r, &[0, 1, 2, 3, junk]);
-                args(c, &[PBM, flags]);
-            },
-        );
+        run(a_dtor, 0x0026_c588, SEEDS, &|c, r, _| {
+            arm_b(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            let file = r.next_u32();
+            let file = pick(r, &[0, file]);
+            put32(c, PBM, file);
+            let pair = r.next_u32();
+            put32(c, PBM + PBM_PAIR, pair);
+            let junk = r.next_u32();
+            let flags = pick(r, &[0, 1, 2, 3, junk]);
+            args(c, &[PBM, flags]);
+        });
     }
 
     // `PlaybackMan_Init`: a capacity of none, negative and several; no missions, several, and
     // a negative count.
     #[test]
     fn playback_man_init_boundary() {
-        run(
-            ssx3_ee::s07::f_0026c6e8__generated,
-            a_init,
-            0x0026_c6e8,
-            SEEDS,
-            &|c, r, _| {
-                arm_b(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                let max = pick(r, &[0, 0xffff_ffff, 1, 3, 4]);
-                put32(c, PBM + PBM_MAX_FILES, max);
-                // The first `operator new` answers the table too (the save data is only stored).
-                answer(c, 0, OPERATOR_NEW_NAMED, SCRATCH + 0x4000);
-                answer(c, 1, MEM_ALLOC_NAMED, BLOCK);
-                let missions = pick(r, &[0, 1, 3, 0xffff_fffe, 5]);
-                answer(c, 2, BE_COUNT_MISSIONS, missions);
-                words(c, r, SCRATCH + 0x4000, 24);
-                let location = r.next_u32();
-                args(c, &[PBM, location]);
-            },
-        );
+        run(a_init, 0x0026_c6e8, SEEDS, &|c, r, _| {
+            arm_b(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            let max = pick(r, &[0, 0xffff_ffff, 1, 3, 4]);
+            put32(c, PBM + PBM_MAX_FILES, max);
+            // The first `operator new` answers the table too (the save data is only stored).
+            answer(c, 0, OPERATOR_NEW_NAMED, SCRATCH + 0x4000);
+            answer(c, 1, MEM_ALLOC_NAMED, BLOCK);
+            let missions = pick(r, &[0, 1, 3, 0xffff_fffe, 5]);
+            answer(c, 2, BE_COUNT_MISSIONS, missions);
+            words(c, r, SCRATCH + 0x4000, 24);
+            let location = r.next_u32();
+            args(c, &[PBM, location]);
+        });
     }
 
     // `PlaybackMan_LoadPlayback`: busy, no entry, a load that does not start, one to poll for
     // 0..3 rounds, an apply that fails, and the stream with and without data.
     #[test]
     fn playback_man_load_playback_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026caf8__generated);
         store_v0!(t, a_load_playback);
-        run(o, t, 0x0026_caf8, 400, &|c, r, _| {
+        run(t, 0x0026_caf8, 400, &|c, r, _| {
             arm_b(c);
             world(c, r, 0, false);
             let mode = pick(r, &[0, 0, 0, 0, 1, 3]);
@@ -2839,62 +2710,43 @@ mod tests {
     // `PlaybackMan_ClearWorldStateSaved`.
     #[test]
     fn playback_man_clear_world_state_saved_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cbb0__generated,
-            a_clear_ws_saved,
-            0x0026_cbb0,
-            40,
-            &|c, r, _| {
-                words(c, r, PBM, 8);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_clear_ws_saved, 0x0026_cbb0, 40, &|c, r, _| {
+            words(c, r, PBM, 8);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_StartRecording`.
     #[test]
     fn playback_man_start_recording_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cd98__generated,
-            a_start_recording,
-            0x0026_cd98,
-            SEEDS,
-            &|c, r, _| {
-                arm_b(c);
-                world(c, r, 0, false);
-                manager(c, r, 0, false);
-                let pos = r.next_u32();
-                put32(c, BLOCK + STREAM_POS, pos);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_start_recording, 0x0026_cd98, SEEDS, &|c, r, _| {
+            arm_b(c);
+            world(c, r, 0, false);
+            manager(c, r, 0, false);
+            let pos = r.next_u32();
+            put32(c, BLOCK + STREAM_POS, pos);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_StopRecording`.
     #[test]
     fn playback_man_stop_recording_boundary() {
-        run(
-            ssx3_ee::s07::f_0026cdd0__generated,
-            a_stop_recording,
-            0x0026_cdd0,
-            SEEDS,
-            &|c, r, _| {
-                arm_b(c);
-                world(c, r, 0, false);
-                let mode = r.next_u32();
-                manager(c, r, mode, false);
-                args(c, &[PBM]);
-            },
-        );
+        run(a_stop_recording, 0x0026_cdd0, SEEDS, &|c, r, _| {
+            arm_b(c);
+            world(c, r, 0, false);
+            let mode = r.next_u32();
+            manager(c, r, mode, false);
+            args(c, &[PBM]);
+        });
     }
 
     // `PlaybackMan_FindFile`: no entries (zero, negative), a key at each position, a key that is
     // not there.
     #[test]
     fn playback_man_find_file_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026cfe8__generated);
         store_v0!(t, a_find_file);
-        run(o, t, 0x0026_cfe8, 400, &|c, r, _| {
+        run(t, 0x0026_cfe8, 400, &|c, r, _| {
             manager(c, r, 0, false);
             let count = pick(r, &[0, 1, 3, 4, 0xffff_ffff]);
             entries(c, r, count);
@@ -2908,9 +2760,8 @@ mod tests {
     // `PlaybackMan_ApplyFile`: an entry with data (the decode) and without (the re-armed block).
     #[test]
     fn playback_man_apply_file_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026d020__generated);
         store_v0!(t, a_apply_file);
-        run(o, t, 0x0026_d020, SEEDS, &|c, r, _| {
+        run(t, 0x0026_d020, SEEDS, &|c, r, _| {
             arm_b(c);
             world(c, r, 0, false);
             manager(c, r, 0, false);
@@ -2926,9 +2777,8 @@ mod tests {
     #[test]
     fn replay_cache_deserialize_boundary() {
         const STREAM_WORD: u32 = SCRATCH + 0x100;
-        store_v0!(o, ssx3_ee::s07::f_0026d558__generated);
         store_v0!(t, a_cache_deserialize);
-        run(o, t, 0x0026_d558, SEEDS, &|c, r, _| {
+        run(t, 0x0026_d558, SEEDS, &|c, r, _| {
             arm_b(c);
             words(c, r, CACHE, 8);
             let at = SCRATCH + 0x400 + 4 * below(r, 8);
@@ -2944,9 +2794,8 @@ mod tests {
     fn playback_man_ctor_boundary() {
         const PADS: u32 = SCRATCH + 0x1000;
         const TABLE: u32 = SCRATCH + 0x2000;
-        store_v0!(o, ssx3_ee::s07::f_0026c458__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0026_c458, SEEDS, &|c, r, seed| {
+        run(t, 0x0026_c458, SEEDS, &|c, r, seed| {
             arm_b(c);
             world(c, r, 0, false);
             put32(c, GAME + GAME_LEVEL, LEVEL);
@@ -2978,9 +2827,8 @@ mod tests {
     #[test]
     fn replay_deserialize_snapshot_boundary() {
         const PP: u32 = SCRATCH + 0x100;
-        store_v0!(o, ssx3_ee::s07::f_0026d678__generated);
         store_v0!(t, a_deserialize_snapshot);
-        run(o, t, 0x0026_d678, SEEDS, &|c, r, seed| {
+        run(t, 0x0026_d678, SEEDS, &|c, r, seed| {
             arm_b(c);
             words(c, r, REPLAY, 24);
             if seed % 2 == 0 {
@@ -2996,25 +2844,18 @@ mod tests {
     // `Replay_RestoreSnapshot`.
     #[test]
     fn replay_restore_snapshot_boundary() {
-        run(
-            ssx3_ee::s07::f_0026db88__generated,
-            a_restore_snapshot,
-            0x0026_db88,
-            SEEDS,
-            &|c, r, _| {
-                arm_b(c);
-                let (replay, frame) = (r.next_u32(), r.next_u32());
-                args(c, &[replay, frame]);
-            },
-        );
+        run(a_restore_snapshot, 0x0026_db88, SEEDS, &|c, r, _| {
+            arm_b(c);
+            let (replay, frame) = (r.next_u32(), r.next_u32());
+            args(c, &[replay, frame]);
+        });
     }
 
     // `WorldState_Restore`: the forwarder passes four argument words.
     #[test]
     fn world_state_restore_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026dbd0__generated);
         store_v0!(t, a_world_state_restore);
-        run(o, t, 0x0026_dbd0, SEEDS, &|c, r, _| {
+        run(t, 0x0026_dbd0, SEEDS, &|c, r, _| {
             arm_b(c);
             let v = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
             args(c, &v);
@@ -3025,9 +2866,8 @@ mod tests {
     // load (non-negative handle) and without one.
     #[test]
     fn playbackman_is_file_loaded_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026c998__generated);
         store_v0!(t, a_is_file_loaded);
-        run(o, t, 0x0026_c998, 400, &|c, r, _| {
+        run(t, 0x0026_c998, 400, &|c, r, _| {
             arm_b(c);
             world(c, r, 0, false);
             manager(c, r, 0, false);
@@ -3045,9 +2885,8 @@ mod tests {
     // and failing (negative).
     #[test]
     fn playbackman_start_file_load_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026c9f0__generated);
         store_v0!(t, a_start_file_load);
-        run(o, t, 0x0026_c9f0, 400, &|c, r, _| {
+        run(t, 0x0026_c9f0, 400, &|c, r, _| {
             arm_b(c);
             world(c, r, 0, false);
             manager(c, r, 0, false);

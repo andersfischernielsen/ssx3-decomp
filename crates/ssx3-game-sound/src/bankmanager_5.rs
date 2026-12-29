@@ -1004,7 +1004,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1128,7 +1127,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1209,14 +1208,8 @@ mod tests {
         r
     }
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             LEAF_SEEDS,
             &|c, seed| {
@@ -1229,13 +1222,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = base(c, seed, entry);
             arm(c);
             fix(c, &mut r, seed);
@@ -1288,7 +1280,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_set_countdown_value_boundary() {
         run_leaf(
-            ee::s07::f_0028c8c0__generated,
             a_ssx_audio_system_set_countdown_value,
             0x0028_c8c0,
             &fix_countdown,
@@ -1305,14 +1296,12 @@ mod tests {
     #[test]
     fn ssx_audio_system_reset_music_state_boundary() {
         run_leaf(
-            ee::s07::f_0028df08__generated,
             a_ssx_audio_system_reset_music_state,
             0x0028_df08,
             &fix_reset_music_state,
         );
     }
 
-    wrapped!(old_get_music_trigger, ee::s07::f_0028d898__generated);
     wrapped!(typed_get_music_trigger, a_ssxaudio_get_music_trigger);
 
     fn fix_get_music_trigger(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1332,12 +1321,7 @@ mod tests {
     /// No calls. Reads `this + 0x623c` sign-extended; the wrapper stores the whole `v0`.
     #[test]
     fn ssxaudio_get_music_trigger_boundary() {
-        run_leaf(
-            old_get_music_trigger,
-            typed_get_music_trigger,
-            0x0028_d898,
-            &fix_get_music_trigger,
-        );
+        run_leaf(typed_get_music_trigger, 0x0028_d898, &fix_get_music_trigger);
     }
 
     // --- Bank manager link/unlink/dtor. -------------------------------------------------------
@@ -1359,7 +1343,6 @@ mod tests {
     #[test]
     fn snd_bank_man_link_banks_boundary() {
         run_calls(
-            ee::s07::f_0028be08__generated,
             a_snd_bank_man_link_banks,
             0x0028_be08,
             CALL_SEEDS,
@@ -1381,7 +1364,6 @@ mod tests {
     #[test]
     fn snd_bank_man_unlink_bank_boundary() {
         run_calls(
-            ee::s07::f_0028be38__generated,
             a_snd_bank_man_unlink_bank,
             0x0028_be38,
             CALL_SEEDS,
@@ -1432,18 +1414,11 @@ mod tests {
     /// call name is faked; the loop reloads `mBank` after each element dtor.
     #[test]
     fn snd_bank_man_dtor_boundary() {
-        run_calls(
-            ee::s07::f_0028bb10__generated,
-            a_snd_bank_man_dtor,
-            0x0028_bb10,
-            72,
-            &fix_dtor,
-        );
+        run_calls(a_snd_bank_man_dtor, 0x0028_bb10, 72, &fix_dtor);
     }
 
     // --- PlayLoopBeat. ------------------------------------------------------------------------
 
-    wrapped!(old_play_loop, ee::s07::f_0028c430__generated);
     wrapped!(
         typed_play_loop,
         a_ssx_audio_system_play_song_segment_callback
@@ -1529,13 +1504,7 @@ mod tests {
     /// delay application, pushed sound, beat increment and count-reset store.
     #[test]
     fn ssx_audio_system_play_song_segment_callback_boundary() {
-        run_calls(
-            old_play_loop,
-            typed_play_loop,
-            0x0028_c430,
-            72,
-            &fix_play_loop,
-        );
+        run_calls(typed_play_loop, 0x0028_c430, 72, &fix_play_loop);
     }
 
     // --- PlayCharacterTune. -------------------------------------------------------------------
@@ -1593,7 +1562,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_character_tune_boundary() {
         run_calls(
-            ee::s07::f_0028cdf8__generated,
             a_ssx_audio_system_play_character_tune,
             0x0028_cdf8,
             60,
@@ -1700,7 +1668,6 @@ mod tests {
     #[test]
     fn ssxaudio_start_music_trigger_boundary() {
         run_calls(
-            ee::s07::f_0028d630__generated,
             a_ssxaudio_start_music_trigger,
             0x0028_d630,
             60,
@@ -1708,7 +1675,6 @@ mod tests {
         );
     }
 
-    wrapped!(old_clear_music, ee::s07::f_0028d7d8__generated);
     wrapped!(typed_clear_music, a_ssxaudio_clear_music_trigger);
 
     fn fix_clear_music(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1739,18 +1705,11 @@ mod tests {
     /// refused; noncanonical-high rider pointer still addresses its low word.
     #[test]
     fn ssxaudio_clear_music_trigger_boundary() {
-        run_calls(
-            old_clear_music,
-            typed_clear_music,
-            0x0028_d7d8,
-            72,
-            &fix_clear_music,
-        );
+        run_calls(typed_clear_music, 0x0028_d7d8, 72, &fix_clear_music);
     }
 
     // --- StartNextSong / NextSongTimerCallback / PostMusicRequest. ---------------------------
 
-    wrapped!(old_start_next_song, ee::s07::f_0028df18__generated);
     wrapped!(typed_start_next_song, a_ssxaudio_start_next_song);
 
     fn fix_start_next_song(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1805,16 +1764,9 @@ mod tests {
     /// full 64-bit SED value in t1 (recorded by the fake). Returns 0/1.
     #[test]
     fn ssxaudio_start_next_song_boundary() {
-        run_calls(
-            old_start_next_song,
-            typed_start_next_song,
-            0x0028_df18,
-            64,
-            &fix_start_next_song,
-        );
+        run_calls(typed_start_next_song, 0x0028_df18, 64, &fix_start_next_song);
     }
 
-    wrapped!(old_next_song_timer, ee::s07::f_0028e068__generated);
     wrapped!(typed_next_song_timer, a_ssxaudio_next_song_timer_callback);
 
     fn fix_next_song_timer(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1836,7 +1788,6 @@ mod tests {
     #[test]
     fn ssxaudio_next_song_timer_callback_boundary() {
         run_calls(
-            old_next_song_timer,
             typed_next_song_timer,
             0x0028_e068,
             CALL_SEEDS,
@@ -1844,7 +1795,6 @@ mod tests {
         );
     }
 
-    wrapped!(old_post_music_request, ee::s07::f_0028e088__generated);
     wrapped!(typed_post_music_request, a_ssxaudio_song_end_callback);
 
     fn fix_post_music_request(c: &mut Cpu, r: &mut Rng, seed: u32) {
@@ -1877,7 +1827,6 @@ mod tests {
     #[test]
     fn ssxaudio_song_end_callback_boundary() {
         run_calls(
-            old_post_music_request,
             typed_post_music_request,
             0x0028_e088,
             48,

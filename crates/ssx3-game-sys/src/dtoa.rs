@@ -2952,11 +2952,7 @@ mod tests {
 
     fn fake_calloc_r(c: &mut Cpu) {
         if c.bus.read32(CALLOC) != CALLOC_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_calloc_r),
-                ssx3_ee::s15::f_004224a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_calloc_r));
         }
         let size = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
         let left = c.bus.read32(CALLOC + 8);
@@ -2988,7 +2984,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != GATE_MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64(ANSWER);
                 c.pc = c.g[RA][0] as u32;
@@ -3003,14 +2999,14 @@ mod tests {
 
     /// Gates the fakes of the wrapper tests' callees on, answering `answer`.
     fn arm_fakes(c: &mut Cpu, answer: u64) {
-        let slots: [(u32, fn(&mut Cpu)); 4] = [
-            (0x0041_a7e8, fake_strtod),
-            (0x0042_18d8, fake_fcvtbuf),
-            (0x0041_8d48, fake_fcvt),
-            (0x0041_3af8, fake_extendsfdf2),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
+            (0x0041_a7e8, fake_strtod, prev_cell(fake_strtod)),
+            (0x0042_18d8, fake_fcvtbuf, prev_cell(fake_fcvtbuf)),
+            (0x0041_8d48, fake_fcvt, prev_cell(fake_fcvt)),
+            (0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, GATE_MAGIC);
         c.bus.write64(ANSWER, answer);
@@ -3126,15 +3122,8 @@ mod tests {
 
     /// Boundary run of `old` (a generated twin) and `typed` (an adapter) from the Bignum machine
     /// at `entry`, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3148,14 +3137,12 @@ mod tests {
 
     /// As [`run`] for the functions that call nothing (no reent, no pool needed).
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3170,14 +3157,13 @@ mod tests {
 
     // --- __mcmp ---
 
-    store_v0!(o_mcmp, ssx3_ee::s15::f_00420e28__generated);
     store_v0!(t_mcmp, a_mcmp);
 
     /// Branches: lengths differ (both directions), equal values, differ at the top word,
     /// differ only at the lowest word, each direction.
     #[test]
     fn mcmp_matches() {
-        run_leaf(o_mcmp, t_mcmp, 0x0042_0e28, SEEDS, &|c, r, seed| {
+        run_leaf(t_mcmp, 0x0042_0e28, SEEDS, &|c, r, seed| {
             let n = 1 + (r.next_u32() % 4) as usize;
             let a = words(r, n);
             let mut b = a.clone();
@@ -3200,7 +3186,6 @@ mod tests {
 
     // --- __ulp ---
 
-    store_v0_64!(o_ulp, ssx3_ee::s15::f_00421020__generated);
     store_v0_64!(t_ulp, a_ulp);
 
     /// Branches: `L > 0` (exponent above 0x34), the shifted `0x80000` (0x20 < exp <= 0x34), the
@@ -3210,7 +3195,7 @@ mod tests {
         const EXPS: [u64; 14] = [
             0, 1, 2, 0x10, 0x1f, 0x20, 0x21, 0x30, 0x34, 0x35, 0x400, 0x7fe, 0x7ff, 0x433,
         ];
-        run_leaf(o_ulp, t_ulp, 0x0042_1020, SEEDS, &|c, r, seed| {
+        run_leaf(t_ulp, 0x0042_1020, SEEDS, &|c, r, seed| {
             let exp = EXPS[seed as usize % EXPS.len()];
             let frac = ((r.next_u32() as u64) << 32 | r.next_u32() as u64) & 0xf_ffff_ffff_ffff;
             let sign = (r.next_u32() as u64 & 1) << 63;
@@ -3220,7 +3205,6 @@ mod tests {
 
     // --- _Balloc ---
 
-    store_v0!(o_balloc, ssx3_ee::s15::f_00420510__generated);
     store_v0!(t_balloc, a_balloc);
 
     /// Branches: bucket hit; bucket empty (new Bigint); bucket empty and its `calloc` fails; no
@@ -3228,7 +3212,7 @@ mod tests {
     /// the Bigint's `calloc` fails).
     #[test]
     fn balloc_matches() {
-        run(o_balloc, t_balloc, 0x0042_0510, 288, &|c, r, seed| {
+        run(t_balloc, 0x0042_0510, 288, &|c, r, seed| {
             let list = seed % 3;
             let k = seed / 12 % POOL_KS;
             let successes = [u32::MAX, 0, 1, u32::MAX][(seed / 3 % 4) as usize];
@@ -3245,14 +3229,13 @@ mod tests {
 
     // --- __multadd ---
 
-    store_v0!(o_multadd, ssx3_ee::s15::f_004205f0__generated);
     store_v0!(t_multadd, a_multadd);
 
     /// Branches: no carry out; a carry into a new word with room; a carry with `wds == maxwds`
     /// (the move to the next size class, through `Balloc`, `memcpy`, `Bfree`).
     #[test]
     fn multadd_matches() {
-        run(o_multadd, t_multadd, 0x0042_05f0, 256, &|c, r, seed| {
+        run(t_multadd, 0x0042_05f0, 256, &|c, r, seed| {
             let case = seed % 4;
             let w = (seed / 4 % 4) as usize;
             let (k, wds) = match case {
@@ -3287,7 +3270,6 @@ mod tests {
 
     // --- __s2b ---
 
-    store_v0!(o_s2b, ssx3_ee::s15::f_004206f8__generated);
     store_v0!(t_s2b, a_s2b);
 
     /// Branches: one word and several (the size loop), `nd0` below 10 (no digits before the
@@ -3295,7 +3277,7 @@ mod tests {
     /// loop), `nd <= 9` (no loop at all).
     #[test]
     fn s2b_matches() {
-        run(o_s2b, t_s2b, 0x0042_06f8, 240, &|c, r, seed| {
+        run(t_s2b, 0x0042_06f8, 240, &|c, r, seed| {
             let nd0 = [1, 5, 9, 10, 12, 20][seed as usize % 6];
             let nd = [
                 nd0 + (nd0 < 9) as i32 * (9 - nd0),
@@ -3328,14 +3310,13 @@ mod tests {
 
     // --- __multiply ---
 
-    store_v0!(o_multiply, ssx3_ee::s15::f_004209b0__generated);
     store_v0!(t_multiply, a_multiply);
 
     /// Branches: both operand orders, the product one class up (`wc > maxwds`) and not, zero and
     /// nonzero low and high half-word digits (the edge-heavy words), zero top words trimmed.
     #[test]
     fn multiply_matches() {
-        run(o_multiply, t_multiply, 0x0042_09b0, 300, &|c, r, seed| {
+        run(t_multiply, 0x0042_09b0, 300, &|c, r, seed| {
             let na = 1 + (seed % 4) as usize;
             let nb = 1 + (seed / 4 % 4) as usize;
             let a = words(r, na);
@@ -3354,14 +3335,13 @@ mod tests {
 
     // --- __pow5mult ---
 
-    store_v0!(o_pow5mult, ssx3_ee::s15::f_00420bc8__generated);
     store_v0!(t_pow5mult, a_pow5mult);
 
     /// Branches: `k & 3` zero and not; `k >> 2` zero; the power chain not cached (built with
     /// `i2b` and squaring) and cached to one, two and three links; bits set and clear.
     #[test]
     fn pow5mult_matches() {
-        run(o_pow5mult, t_pow5mult, 0x0042_0bc8, 300, &|c, r, seed| {
+        run(t_pow5mult, 0x0042_0bc8, 300, &|c, r, seed| {
             let k = [0, 1, 2, 3, 4, 7, 8, 12, 17, 31, 40, 63, 64, 100][seed as usize % 14];
             let cached = seed / 14 % 4;
             if cached > 0 {
@@ -3388,14 +3368,13 @@ mod tests {
 
     // --- __lshift ---
 
-    store_v0!(o_lshift, ssx3_ee::s15::f_00420cc8__generated);
     store_v0!(t_lshift, a_lshift);
 
     /// Branches: whole words only (`k & 31 == 0`), a shift with and without a carry word, no
     /// zero words (`k < 32`) and some, the size class growing and not.
     #[test]
     fn lshift_matches() {
-        run(o_lshift, t_lshift, 0x0042_0cc8, 300, &|c, r, seed| {
+        run(t_lshift, 0x0042_0cc8, 300, &|c, r, seed| {
             let n = 1 + (seed % 4) as usize;
             let k = [0, 1, 5, 31, 32, 33, 64, 70, 96, 127, 130][(seed / 4 % 11) as usize];
             let mut b = words(r, n);
@@ -3410,14 +3389,13 @@ mod tests {
 
     // --- __mdiff ---
 
-    store_v0!(o_mdiff, ssx3_ee::s15::f_00420e90__generated);
     store_v0!(t_mdiff, a_mdiff);
 
     /// Branches: equal values (the one-word zero), `a > b` and `a < b` (the sign), different
     /// lengths (the borrow through the rest of `a`), zero top words trimmed.
     #[test]
     fn mdiff_matches() {
-        run(o_mdiff, t_mdiff, 0x0042_0e90, 300, &|c, r, seed| {
+        run(t_mdiff, 0x0042_0e90, 300, &|c, r, seed| {
             let na = 1 + (seed % 4) as usize;
             let a = words(r, na);
             let b = match seed / 4 % 5 {
@@ -3457,14 +3435,13 @@ mod tests {
 
     // --- __b2d ---
 
-    store_v0_64!(o_b2d, ssx3_ee::s15::f_004210e8__generated);
     store_v0_64!(t_b2d, a_b2d);
 
     /// Branches: the top word with fewer than 11 leading zeros (`k < 11`), exactly 11 (aligned),
     /// and more; one word (nothing below the top) and several (one or two words below).
     #[test]
     fn b2d_matches() {
-        run_leaf(o_b2d, t_b2d, 0x0042_10e8, 330, &|c, r, seed| {
+        run_leaf(t_b2d, 0x0042_10e8, 330, &|c, r, seed| {
             let n = 1 + (seed % 3) as usize;
             let shift = [0, 5, 10, 11, 12, 20, 31][(seed / 3 % 7) as usize];
             let mut x: Vec<u32> = (0..n).map(|_| word(r)).collect();
@@ -3477,14 +3454,13 @@ mod tests {
 
     // --- __d2b ---
 
-    store_v0!(o_d2b, ssx3_ee::s15::f_00421280__generated);
     store_v0!(t_d2b, a_d2b);
 
     /// Branches: a normal number with a nonzero low word (shifted and not), with a zero low word,
     /// a denormal with each, zero; the two-word and one-word result.
     #[test]
     fn d2b_matches() {
-        run(o_d2b, t_d2b, 0x0042_1280, 300, &|c, r, seed| {
+        run(t_d2b, 0x0042_1280, 300, &|c, r, seed| {
             let frac_hi = (r.next_u32() & 0xf_ffff) as u64;
             let lo = match seed / 6 % 4 {
                 0 => 0u64,
@@ -3508,14 +3484,13 @@ mod tests {
 
     // --- __ratio ---
 
-    store_v0_64!(o_ratio, ssx3_ee::s15::f_00421400__generated);
     store_v0_64!(t_ratio, a_ratio);
 
     /// Branches: the exponent difference positive (scales `da`) and not (scales `db`), equal and
     /// different lengths.
     #[test]
     fn ratio_matches() {
-        run_leaf(o_ratio, t_ratio, 0x0042_1400, 300, &|c, r, seed| {
+        run_leaf(t_ratio, 0x0042_1400, 300, &|c, r, seed| {
             let na = 1 + (seed % 4) as usize;
             let nb = 1 + (seed / 4 % 4) as usize;
             let mut a = words(r, na);
@@ -3533,28 +3508,26 @@ mod tests {
 
     // --- _mprec_log10 ---
 
-    store_v0_64!(o_log10, ssx3_ee::s15::f_004214c0__generated);
     store_v0_64!(t_log10, a_mprec_log10);
 
     /// Branches: the table (including a negative index, which newlib reads unbounded) and the
     /// multiplication loop.
     #[test]
     fn mprec_log10_matches() {
-        run_leaf(o_log10, t_log10, 0x0042_14c0, 40, &|c, _r, seed| {
+        run_leaf(t_log10, 0x0042_14c0, 40, &|c, _r, seed| {
             c.g[A0][0] = sx(seed.wrapping_sub(3));
         });
     }
 
     // --- vfprintf_RoundDigits ---
 
-    store_v0!(o_round, ssx3_ee::s15::f_0041ae00__generated);
     store_v0!(t_round, a_round_digits);
 
     /// Branches: `n <= 0`; the kept digit below '5'; carries over a run of nines that stops at a
     /// digit and that ripples past the leading digit; a negative byte.
     #[test]
     fn round_digits_matches() {
-        run_leaf(o_round, t_round, 0x0041_ae00, SEEDS, &|c, r, seed| {
+        run_leaf(t_round, 0x0041_ae00, SEEDS, &|c, r, seed| {
             let n = [0, -1, 1, 2, 3, 5, 8][seed as usize % 7];
             let mut text = [0u8; 12];
             for t in text.iter_mut() {
@@ -3587,16 +3560,13 @@ mod tests {
 
     // --- atof, fcvt, fcvtf (the callees answer from RAM) ---
 
-    store_v0_64!(o_atof, ssx3_ee::s15::f_004187a0__generated);
     store_v0_64!(t_atof, a_atof);
-    store_v0!(o_fcvt, ssx3_ee::s15::f_00418d48__generated);
     store_v0!(t_fcvt, a_fcvt);
-    store_v0!(o_fcvtf, ssx3_ee::s15::f_00418d68__generated);
     store_v0!(t_fcvtf, a_fcvtf);
 
     #[test]
     fn atof_matches() {
-        run_leaf(o_atof, t_atof, 0x0041_87a0, 40, &|c, r, _seed| {
+        run_leaf(t_atof, 0x0041_87a0, 40, &|c, r, _seed| {
             arm_fakes(c, (r.next_u32() as u64) << 32 | r.next_u32() as u64);
             c.g[A0][0] = TEXT as u64;
         });
@@ -3604,7 +3574,7 @@ mod tests {
 
     #[test]
     fn fcvt_matches() {
-        run_leaf(o_fcvt, t_fcvt, 0x0041_8d48, 40, &|c, r, _seed| {
+        run_leaf(t_fcvt, 0x0041_8d48, 40, &|c, r, _seed| {
             arm_fakes(c, sx(r.next_u32() | 0x1000_0000));
             c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
             c.g[A1][0] = (r.next_u32() % 20) as u64;
@@ -3615,7 +3585,7 @@ mod tests {
 
     #[test]
     fn fcvtf_matches() {
-        run_leaf(o_fcvtf, t_fcvtf, 0x0041_8d68, 40, &|c, r, _seed| {
+        run_leaf(t_fcvtf, 0x0041_8d68, 40, &|c, r, _seed| {
             arm_fakes(c, r.next_u32() as u64 | 0x1000_0000);
             c.g[A0][0] = r.next_u32() as u64;
             c.g[A1][0] = (r.next_u32() % 20) as u64;
@@ -3639,7 +3609,7 @@ mod tests {
         ($name:ident, $gen:ident, $cell:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE2) != GATE2_MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64($cell);
                 c.pc = c.g[RA][0] as u32;
@@ -3657,17 +3627,21 @@ mod tests {
 
     /// Gates the second set of fakes on: the callees answer `answer`, `__cmpdf2` answers `cmp`.
     fn arm_fakes2(c: &mut Cpu, answer: u64, cmp: u64) {
-        let slots: [(u32, fn(&mut Cpu)); 7] = [
-            (0x0041_8e68, fake_gcvt_dispatch),
-            (0x0042_1a50, fake_ecvtbuf),
-            (0x0041_8df8, fake_ecvt),
-            (0x0042_1b98, fake_gcvt_r),
-            (0x0041_2500, fake_cmpdf2),
-            (0x0041_27a8, fake_truncdfsf2),
-            (0x0041_98d8, fake_strtod_r),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 7] = [
+            (
+                0x0041_8e68,
+                fake_gcvt_dispatch,
+                prev_cell(fake_gcvt_dispatch),
+            ),
+            (0x0042_1a50, fake_ecvtbuf, prev_cell(fake_ecvtbuf)),
+            (0x0041_8df8, fake_ecvt, prev_cell(fake_ecvt)),
+            (0x0042_1b98, fake_gcvt_r, prev_cell(fake_gcvt_r)),
+            (0x0041_2500, fake_cmpdf2, prev_cell(fake_cmpdf2)),
+            (0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2)),
+            (0x0041_98d8, fake_strtod_r, prev_cell(fake_strtod_r)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE2, GATE2_MAGIC);
         c.bus.write64(ANSWER2, answer);
@@ -3680,26 +3654,19 @@ mod tests {
 
     // --- gcvtf, ecvt, ecvtf, gcvt, strtod, strtof, __i2b ---
 
-    store_v0!(o_gcvtf, ssx3_ee::s15::f_00418db8__generated);
     store_v0!(t_gcvtf, a_gcvtf);
-    store_v0!(o_ecvt, ssx3_ee::s15::f_00418df8__generated);
     store_v0!(t_ecvt, a_ecvt);
-    store_v0!(o_ecvtf, ssx3_ee::s15::f_00418e18__generated);
     store_v0!(t_ecvtf, a_ecvtf);
-    store_v0!(o_gcvt, ssx3_ee::s15::f_00418e68__generated);
     store_v0!(t_gcvt, a_gcvt);
-    store_v0_64!(o_strtod, ssx3_ee::s15::f_0041a7e8__generated);
     store_v0_64!(t_strtod, a_strtod);
-    store_v0!(o_strtof, ssx3_ee::s15::f_0041a818__generated);
     store_v0!(t_strtof, a_strtof);
-    store_v0!(o_i2b, ssx3_ee::s15::f_00420978__generated);
     store_v0!(t_i2b, a_i2b);
 
     /// Branches: none (a call of `extendsfdf2` and one of `gcvt`; the arguments the old body
     /// passes on are checked through the call log).
     #[test]
     fn gcvtf_matches() {
-        run_leaf(o_gcvtf, t_gcvtf, 0x0041_8db8, 40, &|c, r, _seed| {
+        run_leaf(t_gcvtf, 0x0041_8db8, 40, &|c, r, _seed| {
             arm_fakes(c, rand64(r));
             arm_fakes2(c, r.next_u32() as u64 | 0x1000_0000, 0);
             c.g[A0][0] = sx(r.next_u32());
@@ -3711,7 +3678,7 @@ mod tests {
     /// Branches: none (one call of `ecvtbuf` with a NULL buffer).
     #[test]
     fn ecvt_matches() {
-        run_leaf(o_ecvt, t_ecvt, 0x0041_8df8, 40, &|c, r, _seed| {
+        run_leaf(t_ecvt, 0x0041_8df8, 40, &|c, r, _seed| {
             arm_fakes2(c, r.next_u32() as u64 | 0x1000_0000, 0);
             c.g[A0][0] = rand64(r);
             c.g[A1][0] = (r.next_u32() % 20) as u64;
@@ -3723,7 +3690,7 @@ mod tests {
     /// Branches: none (`extendsfdf2`, then `ecvt` with the first three arguments passed on).
     #[test]
     fn ecvtf_matches() {
-        run_leaf(o_ecvtf, t_ecvtf, 0x0041_8e18, 40, &|c, r, _seed| {
+        run_leaf(t_ecvtf, 0x0041_8e18, 40, &|c, r, _seed| {
             arm_fakes(c, rand64(r));
             arm_fakes2(c, r.next_u32() as u64 | 0x1000_0000, 0);
             c.g[A0][0] = sx(r.next_u32());
@@ -3737,7 +3704,7 @@ mod tests {
     /// returning NULL and not.
     #[test]
     fn gcvt_matches() {
-        run_leaf(o_gcvt, t_gcvt, 0x0041_8e68, 80, &|c, r, seed| {
+        run_leaf(t_gcvt, 0x0041_8e68, 80, &|c, r, seed| {
             let cmp = [0u64, sx(0xffff_fff0), 5][seed as usize % 3];
             let ans = if seed / 3 % 2 == 0 { 0 } else { rand64(r) | 1 };
             arm_fakes2(c, ans, cmp);
@@ -3753,7 +3720,7 @@ mod tests {
     /// Branches: none (`_strtod_r(_impure_ptr, s, end)`).
     #[test]
     fn strtod_matches() {
-        run_leaf(o_strtod, t_strtod, 0x0041_a7e8, 40, &|c, r, _seed| {
+        run_leaf(t_strtod, 0x0041_a7e8, 40, &|c, r, _seed| {
             arm_fakes2(c, rand64(r), 0);
             c.g[A0][0] = TEXT as u64;
             c.g[A1][0] = OUT as u64;
@@ -3763,7 +3730,7 @@ mod tests {
     /// Branches: none (`strtod`, then `__truncdfsf2` of its result).
     #[test]
     fn strtof_matches() {
-        run_leaf(o_strtof, t_strtof, 0x0041_a818, 40, &|c, r, _seed| {
+        run_leaf(t_strtof, 0x0041_a818, 40, &|c, r, _seed| {
             arm_fakes(c, rand64(r));
             arm_fakes2(c, r.next_u32() as u64 | 0x1000_0000, 0);
             c.g[A0][0] = TEXT as u64;
@@ -3774,7 +3741,7 @@ mod tests {
     /// Branches: the `_Balloc` bucket 1 hit and empty (a new Bigint from `_calloc_r`).
     #[test]
     fn i2b_matches() {
-        run(o_i2b, t_i2b, 0x0042_0978, 60, &|c, r, seed| {
+        run(t_i2b, 0x0042_0978, 60, &|c, r, seed| {
             if seed % 2 == 1 {
                 pool(c, r, 1 << 1);
             }
@@ -3784,7 +3751,6 @@ mod tests {
 
     // --- quorem ---
 
-    store_v0!(o_quorem, ssx3_ee::s15::f_00422560__generated);
     store_v0!(t_quorem, a_quorem);
 
     /// `x * q` as words.
@@ -3823,7 +3789,7 @@ mod tests {
     /// estimate); `S`'s top word all ones (division by zero) and small, `S` with zero low words.
     #[test]
     fn quorem_matches() {
-        run_leaf(o_quorem, t_quorem, 0x0042_2560, 720, &|c, r, seed| {
+        run_leaf(t_quorem, 0x0042_2560, 720, &|c, r, seed| {
             let n = 1 + (seed % 4) as usize;
             let mut s = words(r, n);
             match seed / 4 % 6 {
@@ -3878,11 +3844,7 @@ mod tests {
 
     fn fake_dtoa_r(c: &mut Cpu) {
         if c.bus.read32(DT_GATE) != DT_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dtoa_r),
-                ssx3_ee::s15::f_00422780__generated,
-            );
+            return fall_back(c, prev_cell(fake_dtoa_r));
         }
         let text = DT_TEXT;
         let mut end = text;
@@ -3900,11 +3862,7 @@ mod tests {
 
     fn fake_realloc_r(c: &mut Cpu) {
         if c.bus.read32(RE_GATE) != RE_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_realloc_r),
-                ssx3_ee::s15::f_00421f20__generated,
-            );
+            return fall_back(c, prev_cell(fake_realloc_r));
         }
         c.g[V0][0] = c.bus.read32(RE_ANS) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -3913,10 +3871,12 @@ mod tests {
     /// Arms the fake `_dtoa_r` (point position `decpt`, sign word, the digits `text` and a NUL)
     /// and `_realloc_r` (answering `realloc`), junk in the output buffer and the pointer cells.
     fn dtoa_world(c: &mut Cpu, decpt: i32, text: &[u8], realloc: u32) {
-        let slots: [(u32, fn(&mut Cpu)); 2] =
-            [(0x0042_2780, fake_dtoa_r), (0x0042_1f20, fake_realloc_r)];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
+            (0x0042_2780, fake_dtoa_r, prev_cell(fake_dtoa_r)),
+            (0x0042_1f20, fake_realloc_r, prev_cell(fake_realloc_r)),
+        ];
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(DT_GATE, DT_MAGIC);
         c.bus.write32(DT_DECPT, decpt as u32);
@@ -3950,9 +3910,7 @@ mod tests {
         v[seed as usize % 9].to_bits() ^ ((r.next_u32() as u64 & 1) << 63)
     }
 
-    store_v0!(o_fcvtbuf, ssx3_ee::s15::f_004218d8__generated);
     store_v0!(t_fcvtbuf, a_fcvtbuf);
-    store_v0!(o_ecvtbuf, ssx3_ee::s15::f_00421a50__generated);
     store_v0!(t_ecvtbuf, a_ecvtbuf);
 
     /// The reent's conversion buffer for the cases of `fcvtbuf`/`ecvtbuf`: the caller's buffer;
@@ -3987,7 +3945,7 @@ mod tests {
     /// (zero padding) and more or as many (none); no digits.
     #[test]
     fn fcvtbuf_matches() {
-        run_leaf(o_fcvtbuf, t_fcvtbuf, 0x0042_18d8, 360, &|c, r, seed| {
+        run_leaf(t_fcvtbuf, 0x0042_18d8, 360, &|c, r, seed| {
             let nd = [0, 1, 3, 8, 20][(seed / 36 % 5) as usize];
             cvt_world(c, r, seed, nd);
             c.g[A0][0] = some_double(seed, r);
@@ -3997,7 +3955,7 @@ mod tests {
     /// Branches: as `fcvtbuf`, less the mode choice (always 2).
     #[test]
     fn ecvtbuf_matches() {
-        run_leaf(o_ecvtbuf, t_ecvtbuf, 0x0042_1a50, 360, &|c, r, seed| {
+        run_leaf(t_ecvtbuf, 0x0042_1a50, 360, &|c, r, seed| {
             let nd = [0, 1, 3, 8, 20][(seed / 36 % 5) as usize];
             cvt_world(c, r, seed, nd);
             c.g[A0][0] = some_double(seed, r);
@@ -4031,17 +3989,11 @@ mod tests {
     /// precision (zero fill); no fraction digits without `alt` (no point) and with it; no digits.
     #[test]
     fn print_f_matches() {
-        run_leaf(
-            ssx3_ee::s15::f_00421530__generated,
-            a_print_f,
-            0x0042_1530,
-            576,
-            &|c, r, seed| {
-                print_world(c, r, seed);
-                c.g[T1][0] = (seed / 72 % 2) as u64;
-                c.g[T2][0] = 3;
-            },
-        );
+        run_leaf(a_print_f, 0x0042_1530, 576, &|c, r, seed| {
+            print_world(c, r, seed);
+            c.g[T1][0] = (seed / 72 % 2) as u64;
+            c.g[T2][0] = 3;
+        });
     }
 
     /// Branches: infinity; `alt` and a zero precision (point or not); digits cut by and short of
@@ -4049,22 +4001,15 @@ mod tests {
     /// positive and a negative exponent; one, two and three exponent digits.
     #[test]
     fn print_e_matches() {
-        run_leaf(
-            ssx3_ee::s15::f_004216e8__generated,
-            a_print_e,
-            0x0042_16e8,
-            864,
-            &|c, r, seed| {
-                print_world(c, r, seed);
-                c.g[T0][0] = [b'e', b'E', b'g', b'G', b'x'][(seed / 72 % 5) as usize] as u64;
-                c.g[T1][0] = (seed / 360 % 2) as u64;
-            },
-        );
+        run_leaf(a_print_e, 0x0042_16e8, 864, &|c, r, seed| {
+            print_world(c, r, seed);
+            c.g[T0][0] = [b'e', b'E', b'g', b'G', b'x'][(seed / 72 % 5) as usize] as u64;
+            c.g[T1][0] = (seed / 360 % 2) as u64;
+        });
     }
 
     // --- vfprintf_FloatToStr (the callees run) ---
 
-    store_v0!(o_float_to_str, ssx3_ee::s15::f_0041af88__generated);
     store_v0!(t_float_to_str, a_float_to_str);
 
     /// Branches: an infinity of either sign, a NaN (high fraction bits or low word only); a
@@ -4110,43 +4055,35 @@ mod tests {
             f64::INFINITY,
             f64::NAN,
         ];
-        run_leaf(
-            o_float_to_str,
-            t_float_to_str,
-            0x0041_af88,
-            528,
-            &|c, r, seed| {
-                let v = values[seed as usize % values.len()];
-                let mut bits = v.to_bits();
-                if seed / 33 % 3 == 1 {
-                    bits ^= 1 << 63;
-                }
-                if seed == 5 {
-                    // A NaN with only low fraction bits.
-                    bits = 0x7ff0_0000_0000_0001;
-                }
-                for i in 0..0x400 {
-                    c.bus.write8(0x0052_adf0 + i, 0x5a);
-                }
-                c.bus.write32(PTRS, 0xdead_beef);
-                let precs = [0u32, 1, 2, 3, 6, 17, 40, u32::MAX];
-                let styles = [0x66u32, 0x65, 0x45, 0x7a66, 0x12e5, 0x66];
-                c.g[A0][0] = bits;
-                c.g[A1][0] = precs[(r.next_u32() % 8) as usize] as u64;
-                c.g[A2][0] = styles[(r.next_u32() % 6) as usize] as u64;
-                c.g[A3][0] = [0u64, 1, 0x8000_0000][(r.next_u32() % 3) as usize];
-                c.g[T0][0] = if seed / 11 % 2 == 0 { PTRS as u64 } else { 0 };
-            },
-        );
+        run_leaf(t_float_to_str, 0x0041_af88, 528, &|c, r, seed| {
+            let v = values[seed as usize % values.len()];
+            let mut bits = v.to_bits();
+            if seed / 33 % 3 == 1 {
+                bits ^= 1 << 63;
+            }
+            if seed == 5 {
+                // A NaN with only low fraction bits.
+                bits = 0x7ff0_0000_0000_0001;
+            }
+            for i in 0..0x400 {
+                c.bus.write8(0x0052_adf0 + i, 0x5a);
+            }
+            c.bus.write32(PTRS, 0xdead_beef);
+            let precs = [0u32, 1, 2, 3, 6, 17, 40, u32::MAX];
+            let styles = [0x66u32, 0x65, 0x45, 0x7a66, 0x12e5, 0x66];
+            c.g[A0][0] = bits;
+            c.g[A1][0] = precs[(r.next_u32() % 8) as usize] as u64;
+            c.g[A2][0] = styles[(r.next_u32() % 6) as usize] as u64;
+            c.g[A3][0] = [0u64, 1, 0x8000_0000][(r.next_u32() % 3) as usize];
+            c.g[T0][0] = if seed / 11 % 2 == 0 { PTRS as u64 } else { 0 };
+        });
     }
 
     // =====================================================================================
     // List n4-dtoa-3: _dtoa_r, _gcvt and the block at 0x421eb0.
     // =====================================================================================
 
-    store_v0!(o_dtoa_r, ssx3_ee::s15::f_00422780__generated);
     store_v0!(t_dtoa_r, a_dtoa_r);
-    store_v0!(o_gcvt_r, ssx3_ee::s15::f_00421b98__generated);
     store_v0!(t_gcvt_r, a_gcvt_r);
 
     /// Gate of the `__cmpdf2` that orders denormals as IEEE doubles do. This build's soft-float
@@ -4158,11 +4095,7 @@ mod tests {
 
     fn fake_cmpdf2_denormal(c: &mut Cpu) {
         if c.bus.read32(DEN_GATE) != DEN_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cmpdf2_denormal),
-                ssx3_ee::s15::f_00412500__generated,
-            );
+            return fall_back(c, prev_cell(fake_cmpdf2_denormal));
         }
         let (a, b) = (f64::from_bits(c.g[A0][0]), f64::from_bits(c.g[A1][0]));
         let order: i32 = if a < b {
@@ -4381,7 +4314,7 @@ mod tests {
     fn dtoa_r_matches() {
         let values = dtoa_values();
         let n = values.len() as u32;
-        run(o_dtoa_r, t_dtoa_r, 0x0042_2780, 6 * n, &|c, r, seed| {
+        run(t_dtoa_r, 0x0042_2780, 6 * n, &|c, r, seed| {
             let value = if seed < 5 * n {
                 values[(seed % n) as usize]
             } else {
@@ -4422,7 +4355,6 @@ mod tests {
         ];
         let modes = 10 * DTOA_DIGITS.len() as u32;
         run(
-            o_dtoa_r,
             t_dtoa_r,
             0x0042_2780,
             values.len() as u32 * modes,
@@ -4450,18 +4382,12 @@ mod tests {
             0x000f_ffff_ffff_ffff,
             0x0008_0000_0000_0000,
         ];
-        run(
-            o_dtoa_r,
-            t_dtoa_r,
-            0x0042_2780,
-            8 * 10 * 3,
-            &|c, r, seed| {
-                let value = values[(seed % 8) as usize];
-                let mode = (seed / 8 % 10) as i32;
-                let nd = [0, 3, 17][(seed / 80 % 3) as usize];
-                dtoa_call(c, r, value, seed % 2 == 1, mode, nd, false, true);
-            },
-        );
+        run(t_dtoa_r, 0x0042_2780, 8 * 10 * 3, &|c, r, seed| {
+            let value = values[(seed % 8) as usize];
+            let mode = (seed / 8 % 10) as i32;
+            let nd = [0, 3, 17][(seed / 80 % 3) as usize];
+            dtoa_call(c, r, value, seed % 2 == 1, mode, nd, false, true);
+        });
     }
 
     /// Digit boundaries of the result size class and the quick path, pinned by value.
@@ -4494,7 +4420,6 @@ mod tests {
             (9.5, 0, 0),
         ];
         run(
-            o_dtoa_r,
             t_dtoa_r,
             0x0042_2780,
             4 * rows.len() as u32,
@@ -4634,7 +4559,6 @@ mod tests {
     #[test]
     fn dtoa_r_cases() {
         run(
-            o_dtoa_r,
             t_dtoa_r,
             0x0042_2780,
             4 * DTOA_CASES.len() as u32,
@@ -4762,7 +4686,7 @@ mod tests {
     fn gcvt_r_matches() {
         let values = gcvt_values();
         let n = values.len() as u32;
-        run(o_gcvt_r, t_gcvt_r, 0x0042_1b98, 8 * n, &|c, r, seed| {
+        run(t_gcvt_r, 0x0042_1b98, 8 * n, &|c, r, seed| {
             let mut v = values[(seed % n) as usize];
             if seed / n % 2 == 1 {
                 v = -v;

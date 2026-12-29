@@ -5710,7 +5710,7 @@ mod tests {
                     // Faked only while a fixture of this module runs, and only for the callees the
                     // entry under test lists (`//@callees`); otherwise the real body runs.
                     if c.bus.read32(GATE) != MAGIC || !faked_for(c.bus.read32(ENTRY), $address) {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -6735,115 +6735,6 @@ mod tests {
         }
     }
 
-    /// The old register-level body (its generated twin) of an entry.
-    fn old_of(entry: u32) -> GuestFn {
-        match entry {
-            0x0018_8ee8 => ssx3_ee::s02::f_00188ee8__generated,
-            0x0018_8f28 => ssx3_ee::s02::f_00188f28__generated,
-            0x0018_95f0 => ssx3_ee::s02::f_001895f0__generated,
-            0x0018_9610 => ssx3_ee::s02::f_00189610__generated,
-            0x0018_9958 => ssx3_ee::s02::f_00189958__generated,
-            0x0018_9970 => ssx3_ee::s02::f_00189970__generated,
-            0x0018_9980 => ssx3_ee::s02::f_00189980__generated,
-            0x0018_9d60 => ssx3_ee::s02::f_00189d60__generated,
-            0x0018_d240 => ssx3_ee::s02::f_0018d240__generated,
-            0x0018_d280 => ssx3_ee::s02::f_0018d280__generated,
-            0x0018_d2e8 => ssx3_ee::s02::f_0018d2e8__generated,
-            0x0018_d3c0 => ssx3_ee::s02::f_0018d3c0__generated,
-            0x0018_d438 => ssx3_ee::s02::f_0018d438__generated,
-            0x0018_d460 => ssx3_ee::s02::f_0018d460__generated,
-            0x0018_d648 => ssx3_ee::s02::f_0018d648__generated,
-            0x0019_cdf0 => ssx3_ee::s03::f_0019cdf0__generated,
-            0x0019_ce20 => ssx3_ee::s03::f_0019ce20__generated,
-            0x0019_ce68 => ssx3_ee::s03::f_0019ce68__generated,
-            0x0019_cf40 => ssx3_ee::s03::f_0019cf40__generated,
-            0x0019_d000 => ssx3_ee::s03::f_0019d000__generated,
-            0x0019_d140 => ssx3_ee::s03::f_0019d140__generated,
-            0x0019_d3b0 => ssx3_ee::s03::f_0019d3b0__generated,
-            0x0019_d428 => ssx3_ee::s03::f_0019d428__generated,
-            0x0019_d4b8 => ssx3_ee::s03::f_0019d4b8__generated,
-            0x0019_d578 => ssx3_ee::s03::f_0019d578__generated,
-            0x0019_d738 => ssx3_ee::s03::f_0019d738__generated,
-            0x0019_da10 => ssx3_ee::s03::f_0019da10__generated,
-            0x0019_dc20 => ssx3_ee::s03::f_0019dc20__generated,
-            0x0019_dd10 => ssx3_ee::s03::f_0019dd10__generated,
-            0x0019_de18 => ssx3_ee::s03::f_0019de18__generated,
-            0x0019_df20 => ssx3_ee::s03::f_0019df20__generated,
-            0x0019_e070 => ssx3_ee::s03::f_0019e070__generated,
-            0x0019_e238 => ssx3_ee::s03::f_0019e238__generated,
-            0x0019_e2b0 => ssx3_ee::s03::f_0019e2b0__generated,
-            0x0019_e330 => ssx3_ee::s03::f_0019e330__generated,
-            0x001c_eea0 => ssx3_ee::s04::f_001ceea0__generated,
-            0x001c_f0b0 => ssx3_ee::s04::f_001cf0b0__generated,
-            0x001c_f168 => ssx3_ee::s04::f_001cf168__generated,
-            0x001c_f238 => ssx3_ee::s04::f_001cf238__generated,
-            0x001c_f270 => ssx3_ee::s04::f_001cf270__generated,
-            0x001c_f820 => ssx3_ee::s04::f_001cf820__generated,
-            0x001c_fd18 => ssx3_ee::s04::f_001cfd18__generated,
-            0x001c_fdd0 => ssx3_ee::s04::f_001cfdd0__generated,
-            0x001c_fe60 => ssx3_ee::s04::f_001cfe60__generated,
-            0x001c_ff10 => ssx3_ee::s04::f_001cff10__generated,
-            0x001c_fff8 => ssx3_ee::s04::f_001cfff8__generated,
-            0x001d_00c0 => ssx3_ee::s04::f_001d00c0__generated,
-            0x001d_0180 => ssx3_ee::s04::f_001d0180__generated,
-            0x001d_0238 => ssx3_ee::s04::f_001d0238__generated,
-            0x001d_0320 => ssx3_ee::s04::f_001d0320__generated,
-            0x001d_03f8 => ssx3_ee::s04::f_001d03f8__generated,
-            0x001d_0510 => ssx3_ee::s04::f_001d0510__generated,
-            0x001d_05f0 => ssx3_ee::s04::f_001d05f0__generated,
-            0x001d_0648 => ssx3_ee::s04::f_001d0648__generated,
-            0x001d_0890 => ssx3_ee::s04::f_001d0890__generated,
-            0x001d_0b00 => ssx3_ee::s04::f_001d0b00__generated,
-            0x001d_0bc8 => ssx3_ee::s04::f_001d0bc8__generated,
-            0x001d_0d30 => ssx3_ee::s04::f_001d0d30__generated,
-            0x001d_0e78 => ssx3_ee::s04::f_001d0e78__generated,
-            0x001d_0eb8 => ssx3_ee::s04::f_001d0eb8__generated,
-            0x001d_0f30 => ssx3_ee::s04::f_001d0f30__generated,
-            0x001d_10a8 => ssx3_ee::s04::f_001d10a8__generated,
-            0x001d_1460 => ssx3_ee::s04::f_001d1460__generated,
-            0x001d_14c8 => ssx3_ee::s04::f_001d14c8__generated,
-            0x001d_14d8 => ssx3_ee::s04::f_001d14d8__generated,
-            0x001d_1528 => ssx3_ee::s04::f_001d1528__generated,
-            0x001d_15c0 => ssx3_ee::s04::f_001d15c0__generated,
-            0x001d_1aa0 => ssx3_ee::s04::f_001d1aa0__generated,
-            0x001d_1b68 => ssx3_ee::s04::f_001d1b68__generated,
-            0x001d_1c08 => ssx3_ee::s04::f_001d1c08__generated,
-            0x001d_1c98 => ssx3_ee::s04::f_001d1c98__generated,
-            0x001d_1f78 => ssx3_ee::s04::f_001d1f78__generated,
-            0x001d_1fb0 => ssx3_ee::s04::f_001d1fb0__generated,
-            0x001d_1ff0 => ssx3_ee::s04::f_001d1ff0__generated,
-            0x001d_20d8 => ssx3_ee::s04::f_001d20d8__generated,
-            0x001d_2150 => ssx3_ee::s04::f_001d2150__generated,
-            0x001d_2198 => ssx3_ee::s04::f_001d2198__generated,
-            0x001d_df48 => ssx3_ee::s04::f_001ddf48__generated,
-            0x001d_df80 => ssx3_ee::s04::f_001ddf80__generated,
-            0x001d_dfa8 => ssx3_ee::s04::f_001ddfa8__generated,
-            0x001d_e0f0 => ssx3_ee::s04::f_001de0f0__generated,
-            0x001d_e128 => ssx3_ee::s04::f_001de128__generated,
-            0x001f_bd20 => ssx3_ee::s04::f_001fbd20__generated,
-            0x001f_c768 => ssx3_ee::s04::f_001fc768__generated,
-            0x001f_d190 => ssx3_ee::s04::f_001fd190__generated,
-            0x001f_f748 => ssx3_ee::s05::f_001ff748__generated,
-            0x0020_8498 => ssx3_ee::s05::f_00208498__generated,
-            0x0020_8518 => ssx3_ee::s05::f_00208518__generated,
-            0x0020_8538 => ssx3_ee::s05::f_00208538__generated,
-            0x0020_8558 => ssx3_ee::s05::f_00208558__generated,
-            0x0020_8588 => ssx3_ee::s05::f_00208588__generated,
-            0x0020_85b8 => ssx3_ee::s05::f_002085b8__generated,
-            0x0020_8610 => ssx3_ee::s05::f_00208610__generated,
-            0x0020_8638 => ssx3_ee::s05::f_00208638__generated,
-            0x0020_8658 => ssx3_ee::s05::f_00208658__generated,
-            0x0020_8678 => ssx3_ee::s05::f_00208678__generated,
-            0x0022_11c8 => ssx3_ee::s05::f_002211c8__generated,
-            0x0022_1228 => ssx3_ee::s05::f_00221228__generated,
-            0x0022_1298 => ssx3_ee::s05::f_00221298__generated,
-            0x0022_12c0 => ssx3_ee::s05::f_002212c0__generated,
-            0x0022_1e80 => ssx3_ee::s05::f_00221e80__generated,
-            0x0022_1ea8 => ssx3_ee::s05::f_00221ea8__generated,
-            _ => panic!("no old body for {entry:#x}"),
-        }
-    }
-
     /// Machine state for one fixture: scrambled registers, the game image, the fakes, the random
     /// state object and objects, then the part's own world.
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -6887,14 +6778,13 @@ mod tests {
         }
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry));
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     /// Functions that call nothing (the oracle demands fake calls from the others).
-    fn run_leaf(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run_leaf(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -6907,21 +6797,17 @@ mod tests {
         ($name:ident, $entry:expr, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                run($entry, old_of($entry), $adapter, $seeds);
+                run($entry, $adapter, $seeds);
             }
         };
         ($name:ident, $entry:expr, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    old_of($entry)(c);
-                    c.bus.write64(RESULT, result_word(c.g[V0][0]));
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, result_word(c.g[V0][0]));
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }
@@ -6936,15 +6822,11 @@ mod tests {
         ($name:ident, $entry:expr, $adapter:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    old_of($entry)(c);
-                    c.bus.write64(RESULT, result_word(c.g[V0][0]));
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, result_word(c.g[V0][0]));
                 }
-                run_leaf($entry, old, typed, $seeds);
+                run_leaf($entry, typed, $seeds);
             }
         };
     }
@@ -11694,7 +11576,7 @@ mod tests {
                     if FS_MENU_FRAGMENTS.with(|on| on.get()) {
                         ssx3_ee::s05::$generated(c)
                     } else {
-                        fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::s05::$generated)
+                        fakes::fall_back(c, fakes::prev_cell($name))
                     }
                 }
             )*
@@ -11776,16 +11658,11 @@ mod tests {
     }
     #[test]
     fn fs_rewards_on_widget_menu_boundary() {
-        fn old(c: &mut Cpu) {
-            old_of(0x001f_f748)(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn typed(c: &mut Cpu) {
             fs_rewards_on_widget_menu_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             96,
             &|c, seed| setup(c, seed, 0x001f_f748),

@@ -545,7 +545,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -592,12 +591,7 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -610,7 +604,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -646,17 +640,11 @@ mod tests {
     // two `.lit4` 1/3 words are seeded as in the ROM; the old 0x2830-byte stack frame is skipped
     // and zeroed.
 
-    pair_v0!(
-        old_solve,
-        new_solve,
-        ssx3_ee::s10::f_0031d8b0__generated,
-        a_c_csi_cubic_spline_solve
-    );
+    pair_v0!(new_solve, a_c_csi_cubic_spline_solve);
 
     #[test]
     fn c_csi_cubic_spline_solve_boundary() {
         fakes::boundary_mapped(
-            old_solve,
             new_solve,
             120,
             &|c, seed| {
@@ -706,12 +694,7 @@ mod tests {
     // a multi-chunk fast-bin chain and several populated bins; mixed prev/next/top cases; and a
     // chain with both neighbour merges. Fast-bin index comes from the cleared max_fast.
 
-    pair_v0!(
-        old_consolidate,
-        new_consolidate,
-        ssx3_ee::s10::f_0031eee8__generated,
-        a_dlheap_consolidate
-    );
+    pair_v0!(new_consolidate, a_dlheap_consolidate);
 
     fn set_unlink(c: &mut Cpu, chunk: u32, scratch: &mut u32) {
         let fd = *scratch;
@@ -765,7 +748,6 @@ mod tests {
     #[test]
     fn dlheap_consolidate_boundary() {
         fakes::boundary_mapped(
-            old_consolidate,
             new_consolidate,
             120,
             &|c, seed| {
@@ -868,16 +850,11 @@ mod tests {
     // Branches: non-empty free list (pop head, store next) and empty list (MEM_PoolAlloc(0x14,
     // a1) fallback with the whole a1 lane forwarded and whole v0 returned).
 
-    pair_v0!(
-        old_pool16_alloc,
-        new_pool16_alloc,
-        ssx3_ee::s10::f_003202f8__generated,
-        a_mem_pool16_alloc
-    );
+    pair_v0!(new_pool16_alloc, a_mem_pool16_alloc);
 
     #[test]
     fn mem_pool16_alloc_boundary() {
-        fakes::boundary(old_pool16_alloc, new_pool16_alloc, 48, &|c, seed| {
+        fakes::boundary(new_pool16_alloc, 48, &|c, seed| {
             let mut r = base(c, seed, 0x0032_02f8);
             arm();
             let pool = F + 0x3000;
@@ -899,16 +876,11 @@ mod tests {
     // Branches: non-empty free list at pool+0x25800 (pop head, store next) and empty list
     // (MEM_PoolAlloc(0x84, a1) fallback with the whole a1 lane forwarded and whole v0 returned).
 
-    pair_v0!(
-        old_pool128_alloc,
-        new_pool128_alloc,
-        ssx3_ee::s10::f_003203b8__generated,
-        a_mem_pool128_alloc
-    );
+    pair_v0!(new_pool128_alloc, a_mem_pool128_alloc);
 
     #[test]
     fn mem_pool128_alloc_boundary() {
-        fakes::boundary(old_pool128_alloc, new_pool128_alloc, 48, &|c, seed| {
+        fakes::boundary(new_pool128_alloc, 48, &|c, seed| {
             let mut r = base(c, seed, 0x0032_03b8);
             arm();
             let pool = F + 0x3000;
@@ -932,16 +904,11 @@ mod tests {
     // 0x100/0x101/random words; whole allocation result returned and stored low-word-only; flags
     // count bits replaced, added-count bits cleared, allocated bit set while other bits stay.
 
-    pair_v0!(
-        old_spline_alloc,
-        new_spline_alloc,
-        ssx3_ee::s10::f_0031d660__generated,
-        a_c_csi_cubic_spline_alloc
-    );
+    pair_v0!(new_spline_alloc, a_c_csi_cubic_spline_alloc);
 
     #[test]
     fn c_csi_cubic_spline_alloc_boundary() {
-        fakes::boundary(old_spline_alloc, new_spline_alloc, 90, &|c, seed| {
+        fakes::boundary(new_spline_alloc, 90, &|c, seed| {
             let mut r = base(c, seed, 0x0031_d660);
             arm();
             let spline = F + 0x2000 + 4 * (seed % 16);

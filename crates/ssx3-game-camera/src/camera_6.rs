@@ -1572,15 +1572,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1627,7 +1620,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1820,9 +1813,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_f0!(o, ssx3_ee::s01::$gen);
                 store_f0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
+                run(t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
             }
         };
     }
@@ -1831,9 +1823,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s01::$gen);
                 store_v0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
+                run(t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
             }
         };
     }
@@ -1894,7 +1885,6 @@ mod tests {
     #[test]
     fn apply_fixed_direction_boundary() {
         run(
-            ssx3_ee::s01::f_00165540__generated,
             a_chase_camera_apply_fixed_direction,
             0x0016_5540,
             SEEDS,
@@ -1929,9 +1919,8 @@ mod tests {
     /// `Mat4_ToPosQuat` is compared through the fake that copies it out.
     #[test]
     fn get_view_boundary() {
-        store_v0!(o, ssx3_ee::s01::f_0015f9b8__generated);
         store_v0!(t, a_manual_cam_algo_base_get_view);
-        run(o, t, 0x0015_f9b8, SEEDS, &|c, r, _| {
+        run(t, 0x0015_f9b8, SEEDS, &|c, r, _| {
             tables(c, r);
             fill(c, r, OBJ, 0x40);
             for i in 0..4 {
@@ -1967,28 +1956,22 @@ mod tests {
     /// for negative fractions included), any sign of the inputs.
     #[test]
     fn manual_cam_algo_update_boundary() {
-        run(
-            ssx3_ee::s01::f_0015fd50__generated,
-            a_manual_cam_algo_update,
-            0x0015_fd50,
-            SEEDS,
-            &|c, r, _| {
-                tables(c, r);
-                app_chain(c);
-                fill(c, r, OBJ, 0x40);
-                free_camera_lits(c, r);
-                rq(c, r, OBJ + MC_POS);
-                let (p, h) = (rf(r), rf(r));
-                put_f(c, OBJ + MC_PITCH, p);
-                put_f(c, OBJ + MC_HEADING, h);
-                args(c, &[OBJ]);
-                // Half the seeds: the view manager is a live typed object with wrong bytes
-                // behind it.
-                if r.next_u32() % 2 == 1 {
-                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, CAMS);
-                }
-            },
-        );
+        run(a_manual_cam_algo_update, 0x0015_fd50, SEEDS, &|c, r, _| {
+            tables(c, r);
+            app_chain(c);
+            fill(c, r, OBJ, 0x40);
+            free_camera_lits(c, r);
+            rq(c, r, OBJ + MC_POS);
+            let (p, h) = (rf(r), rf(r));
+            put_f(c, OBJ + MC_PITCH, p);
+            put_f(c, OBJ + MC_HEADING, h);
+            args(c, &[OBJ]);
+            // Half the seeds: the view manager is a live typed object with wrong bytes
+            // behind it.
+            if r.next_u32() % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, CAMS);
+            }
+        });
     }
 
     /// The orbit camera: the pad table (four pads), heading above the turn / below zero / in
@@ -1997,7 +1980,6 @@ mod tests {
     #[test]
     fn manual_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s01::f_001604b8__generated,
             a_manual_chase_camera_algorithm_update,
             0x0016_04b8,
             SEEDS,
@@ -2037,7 +2019,6 @@ mod tests {
     #[test]
     fn manual_chase_camera_algorithm_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_001606d8__generated,
             a_manual_chase_camera_algorithm_reset_for_rider,
             0x0016_06d8,
             SEEDS,
@@ -2079,7 +2060,6 @@ mod tests {
     #[test]
     fn idle_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s01::f_00161728__generated,
             a_idle_chase_camera_algorithm_update,
             0x0016_1728,
             SEEDS,
@@ -2105,7 +2085,6 @@ mod tests {
     #[test]
     fn idle_chase_camera_algorithm_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_00161848__generated,
             a_idle_chase_camera_algorithm_reset_for_rider,
             0x0016_1848,
             SEEDS,
@@ -2123,7 +2102,6 @@ mod tests {
     #[test]
     fn lazy_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_00168338__generated,
             a_lazy_chase_camera_algorithm_update,
             0x0016_8338,
             SEEDS,
@@ -2151,7 +2129,6 @@ mod tests {
     #[test]
     fn lazy_chase_camera_algorithm_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00168508__generated,
             a_lazy_chase_camera_algorithm_reset_for_rider,
             0x0016_8508,
             SEEDS,
@@ -2180,7 +2157,6 @@ mod tests {
     #[test]
     fn look_back_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_001686d0__generated,
             a_look_back_chase_camera_algorithm_update,
             0x0016_86d0,
             SEEDS,
@@ -2199,7 +2175,6 @@ mod tests {
     #[test]
     fn mid_right_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_00168a70__generated,
             a_mid_right_chase_camera_algorithm_update,
             0x0016_8a70,
             SEEDS,
@@ -2215,7 +2190,6 @@ mod tests {
     #[test]
     fn mid_left_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_00168d80__generated,
             a_mid_left_chase_camera_algorithm_update,
             0x0016_8d80,
             SEEDS,

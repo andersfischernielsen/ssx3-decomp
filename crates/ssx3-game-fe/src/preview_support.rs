@@ -376,11 +376,7 @@ mod tests {
 
     fn fake_request(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_request),
-                ssx3_ee::s03::f_0019e588__generated,
-            );
+            return fall_back(c, prev_cell(fake_request));
         }
         let at = record(c, REQUEST_CHAR, &[0, 1, 2, 3]);
         // These registers pass through untouched; the indirect request closure
@@ -396,11 +392,7 @@ mod tests {
 
     fn fake_visible(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_visible),
-                ssx3_ee::s03::f_0019e538__generated,
-            );
+            return fall_back(c, prev_cell(fake_visible));
         }
         let at = record(c, SET_VISIBLE, &[0, 1]);
         let result = 0x1234_abcd_8000_0000 | c.bus.read32(at + 16) as u64;
@@ -409,11 +401,7 @@ mod tests {
 
     fn fake_apply(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_apply),
-                ssx3_ee::s03::f_0019f2d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_apply));
         }
         let at = record(c, APPLY_TRANSFORM, &[0]);
         let object = c.g[A0][0] as u32;
@@ -436,11 +424,7 @@ mod tests {
 
     fn fake_ui_state_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_state_ctor),
-                ssx3_ee::s13::f_0039e2a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_state_ctor));
         }
         record(c, UI_STATE_CTOR, &[0, 1]);
         assert_eq!(c.g[A0][0] as u32, OBJECT);
@@ -451,11 +435,7 @@ mod tests {
 
     fn fake_pad_mask(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pad_mask),
-                ssx3_ee::s03::f_001a1cd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_pad_mask));
         }
         let at = record(c, GET_PAD_MASK, &[0, 1]);
         for (i, offset) in [
@@ -506,10 +486,6 @@ mod tests {
         }
     }
 
-    fn old_request(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0508__generated, true);
-    }
-
     fn new_request(c: &mut Cpu) {
         capture(c, request_preview_char_a, true);
     }
@@ -518,17 +494,13 @@ mod tests {
     // argument words and full-width results from the forwarded request.
     #[test]
     fn request_preview_char_boundary() {
-        fakes::boundary(old_request, new_request, 48, &|c, seed| {
+        fakes::boundary(new_request, 48, &|c, seed| {
             let mut r = setup(c, seed, 0x001a_0508);
             c.g[A0][0] = wide(OBJECT, seed);
             c.g[A1][0] = wide([0, 1, u32::MAX, 0x8000_0000][seed as usize % 4], seed + 1);
             c.g[A2][0] = wide(r.next_u32(), seed + 2);
             c.g[A3][0] = wide(r.next_u32(), seed + 3);
         });
-    }
-
-    fn old_get_preview(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0548__generated, true);
     }
 
     fn new_get_preview(c: &mut Cpu) {
@@ -548,17 +520,12 @@ mod tests {
     #[test]
     fn get_rider_preview_boundary() {
         fakes::boundary_mapped(
-            old_get_preview,
             new_get_preview,
             48,
             &|c, seed| setup_index(c, seed, 0x001a_0548),
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_visible(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0570__generated, true);
     }
 
     fn new_visible(c: &mut Cpu) {
@@ -568,14 +535,10 @@ mod tests {
     // Zero/nonzero and full-width visibility, signed/wrapping indices, unwind.
     #[test]
     fn set_preview_visible_boundary() {
-        fakes::boundary(old_visible, new_visible, 48, &|c, seed| {
+        fakes::boundary(new_visible, 48, &|c, seed| {
             setup_index(c, seed, 0x001a_0570);
             c.g[A2][0] = wide([0, 1, u32::MAX][seed as usize % 3], seed + 2);
         });
-    }
-
-    fn old_transform(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019f3e8__generated, false);
     }
 
     fn new_transform(c: &mut Cpu) {
@@ -615,17 +578,13 @@ mod tests {
     // change the object or unwind. The value API needs no guest scratch buffer.
     #[test]
     fn set_transform_boundary() {
-        fakes::boundary(old_transform, new_transform, 60, &|c, seed| {
+        fakes::boundary(new_transform, 60, &|c, seed| {
             setup_transform(c, seed, 0x0019_f3e8, POSITION);
         });
-        fakes::boundary(old_transform, new_transform_value, 24, &|c, seed| {
+        fakes::boundary(new_transform_value, 24, &|c, seed| {
             setup_transform(c, seed, 0x0019_f3e8, POSITION);
             c.g[A1][0] = wide(SOURCE, seed + 1);
         });
-    }
-
-    fn old_transform2(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019f548__generated, false);
     }
 
     fn new_transform2(c: &mut Cpu) {
@@ -650,24 +609,19 @@ mod tests {
     // Same aliases and unwind paths for the second position/quaternion pair.
     #[test]
     fn set_transform2_boundary() {
-        fakes::boundary(old_transform2, new_transform2, 60, &|c, seed| {
+        fakes::boundary(new_transform2, 60, &|c, seed| {
             setup_transform(c, seed, 0x0019_f548, POSITION2);
         });
-        fakes::boundary(old_transform2, new_transform2_value, 24, &|c, seed| {
+        fakes::boundary(new_transform2_value, 24, &|c, seed| {
             setup_transform(c, seed, 0x0019_f548, POSITION2);
             c.g[A1][0] = wide(SOURCE, seed + 1);
         });
-    }
-
-    fn old_get_preview2(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0538__generated, true);
     }
 
     // The second getter is an independent entry with the same wrapping rule.
     #[test]
     fn get_rider_preview2_boundary() {
         fakes::boundary_mapped(
-            old_get_preview2,
             new_get_preview,
             48,
             &|c, seed| setup_index(c, seed, 0x001a_0538),
@@ -700,10 +654,6 @@ mod tests {
         );
     }
 
-    fn old_move(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019f418__generated, false);
-    }
-
     fn new_move(c: &mut Cpu) {
         capture(c, move_local_a, false);
     }
@@ -724,16 +674,12 @@ mod tests {
     // rotations, delta aliased to each live quad, callback mutation and unwind.
     #[test]
     fn move_local_boundary() {
-        fakes::boundary(old_move, new_move, 96, &|c, seed| {
+        fakes::boundary(new_move, 96, &|c, seed| {
             setup_move(c, seed, 0x0019_f418, POSITION);
         });
-        fakes::boundary(old_move, new_move_value, 24, &|c, seed| {
+        fakes::boundary(new_move_value, 24, &|c, seed| {
             setup_move(c, seed, 0x0019_f418, POSITION);
         });
-    }
-
-    fn old_move2(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019f578__generated, false);
     }
 
     fn new_move2(c: &mut Cpu) {
@@ -755,16 +701,12 @@ mod tests {
     // The second transform has the same arithmetic, alias and unwind coverage.
     #[test]
     fn move_local2_boundary() {
-        fakes::boundary(old_move2, new_move2, 96, &|c, seed| {
+        fakes::boundary(new_move2, 96, &|c, seed| {
             setup_move(c, seed, 0x0019_f578, POSITION2);
         });
-        fakes::boundary(old_move2, new_move2_value, 24, &|c, seed| {
+        fakes::boundary(new_move2_value, 24, &|c, seed| {
             setup_move(c, seed, 0x0019_f578, POSITION2);
         });
-    }
-
-    fn old_char_setup_ctor(c: &mut Cpu) {
-        capture(c, ssx3_ee::s02::f_001828c0__generated, true);
     }
 
     fn new_char_setup_ctor(c: &mut Cpu) {
@@ -776,7 +718,7 @@ mod tests {
     // initialized before GetPlayerPadMask. Its callback mutates live state.
     #[test]
     fn char_setup_ctor_boundary() {
-        fakes::boundary(old_char_setup_ctor, new_char_setup_ctor, 72, &|c, seed| {
+        fakes::boundary(new_char_setup_ctor, 72, &|c, seed| {
             let mut r = setup(c, seed, 0x0018_28c0);
             c.sw(OBJECT + STATE_ENGINE, ENGINE as u64);
             c.sw(ENGINE, 0x8000_1234);

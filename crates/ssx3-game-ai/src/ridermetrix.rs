@@ -792,7 +792,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx);
                 }
@@ -827,15 +827,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -895,170 +888,119 @@ mod tests {
     /// and the full 44; random contents.
     #[test]
     fn clear_hud_messages_boundary() {
-        run(
-            ssx3_ee::s00::f_001173b8__generated,
-            a_clear_hud_messages,
-            0x0011_73b8,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                match seed % 7 {
-                    0 => put32(c, M + RM_HUDFX, 0),
-                    1 => bank(c, r, 0),
-                    2 => {
-                        bank(c, r, 1);
-                        put32(c, M + RM_NUM_HUDFX, (-(seed as i32)) as u32);
-                    }
-                    3 => bank(c, r, 1),
-                    4 => bank(c, r, 5),
-                    5 => bank(c, r, 44),
-                    _ => bank(c, r, 1 + seed % 40),
+        run(a_clear_hud_messages, 0x0011_73b8, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            match seed % 7 {
+                0 => put32(c, M + RM_HUDFX, 0),
+                1 => bank(c, r, 0),
+                2 => {
+                    bank(c, r, 1);
+                    put32(c, M + RM_NUM_HUDFX, (-(seed as i32)) as u32);
                 }
-            },
-        );
+                3 => bank(c, r, 1),
+                4 => bank(c, r, 5),
+                5 => bank(c, r, 44),
+                _ => bank(c, r, 1 + seed % 40),
+            }
+        });
     }
 
     /// `LoadState`: a random object with a method table whose slot 2 is a fake; random delta.
     #[test]
     fn load_state_boundary() {
-        run(
-            ssx3_ee::s00::f_001174e8__generated,
-            a_load_state,
-            0x0011_74e8,
-            SEEDS,
-            &|c, r, _| {
-                metrix(c, r);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(VT + 0x10, delta as u16);
-                c.bus.write32(VT + 0x14, LOAD_METHOD_AT);
-                c.bus.write32(OBJ, VT);
-                hold_live::<RiderMetrix>(c, M);
-                c.g[A1][0] = sx(OBJ);
-            },
-        );
+        run(a_load_state, 0x0011_74e8, SEEDS, &|c, r, _| {
+            metrix(c, r);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(VT + 0x10, delta as u16);
+            c.bus.write32(VT + 0x14, LOAD_METHOD_AT);
+            c.bus.write32(OBJ, VT);
+            hold_live::<RiderMetrix>(c, M);
+            c.g[A1][0] = sx(OBJ);
+        });
     }
 
     /// `SetBaseScore`: random totals and bases (zero, equal, any).
     #[test]
     fn set_base_score_boundary() {
-        run(
-            ssx3_ee::s00::f_00117520__generated,
-            a_set_base_score,
-            0x0011_7520,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let base = match seed % 4 {
-                    0 => 0,
-                    1 => c.bus.read32(M + RM_POINTS_TOTAL_INITIAL),
-                    _ => r.next_u32(),
-                };
-                c.g[A1][0] = sx(base);
-            },
-        );
+        run(a_set_base_score, 0x0011_7520, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let base = match seed % 4 {
+                0 => 0,
+                1 => c.bus.read32(M + RM_POINTS_TOTAL_INITIAL),
+                _ => r.next_u32(),
+            };
+            c.g[A1][0] = sx(base);
+        });
     }
 
     /// `Reset`: all six calls (the fakes), and the seeds that unwind at one of them.
     #[test]
     fn reset_boundary() {
-        run(
-            ssx3_ee::s00::f_00117540__generated,
-            a_reset,
-            0x0011_7540,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                if seed % 3 == 0 {
-                    put32(c, UNWIND, r.next_u32() % 6);
-                }
-            },
-        );
+        run(a_reset, 0x0011_7540, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            if seed % 3 == 0 {
+                put32(c, UNWIND, r.next_u32() % 6);
+            }
+        });
     }
 
     /// `ClearPeakA4`: random contents.
     #[test]
     fn clear_peak_a4_boundary() {
-        run(
-            ssx3_ee::s00::f_001176f8__generated,
-            a_clear_peak_a4,
-            0x0011_76f8,
-            SEEDS,
-            &|c, r, _| metrix(c, r),
-        );
+        run(a_clear_peak_a4, 0x0011_76f8, SEEDS, &|c, r, _| metrix(c, r));
     }
 
     /// `UpdatePeakA4`: the clock above, below, equal to and at edge values of `seconds`.
     #[test]
     fn update_peak_a4_boundary() {
-        run(
-            ssx3_ee::s00::f_00117708__generated,
-            a_update_peak_a4,
-            0x0011_7708,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let cur = r.edge_f32();
-                put32(c, M + RM_COMBO_RESET_DELAY, cur);
-                c.f[12] = match seed % 3 {
-                    0 => cur,
-                    1 => r.edge_f32(),
-                    _ => r.f32(5.0),
-                };
-            },
-        );
+        run(a_update_peak_a4, 0x0011_7708, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let cur = r.edge_f32();
+            put32(c, M + RM_COMBO_RESET_DELAY, cur);
+            c.f[12] = match seed % 3 {
+                0 => cur,
+                1 => r.edge_f32(),
+                _ => r.f32(5.0),
+            };
+        });
     }
 
     // `GetTrickPoints`: any float.
-    store_f0!(trick_points_old, ssx3_ee::s00::f_00117900__generated);
     store_f0!(trick_points_new, a_get_trick_points);
     #[test]
     fn get_trick_points_boundary() {
-        run(
-            trick_points_old,
-            trick_points_new,
-            0x0011_7900,
-            SEEDS,
-            &|c, r, _| {
-                metrix(c, r);
-                let v = r.edge_f32();
-                put32(c, M + RM_CUR_TRICK_POWER, v);
-                c.bus.write32(RESF, 0);
-            },
-        );
+        run(trick_points_new, 0x0011_7900, SEEDS, &|c, r, _| {
+            metrix(c, r);
+            let v = r.edge_f32();
+            put32(c, M + RM_CUR_TRICK_POWER, v);
+            c.bus.write32(RESF, 0);
+        });
     }
 
     // `GetRoundedTrickPoints`: edge floats for the two factors and the constant (saturating
     // conversions, negative values, values below and above a multiple of ten).
-    store_v0!(rounded_old, ssx3_ee::s00::f_00117948__generated);
     store_v0!(rounded_new, a_get_rounded_trick_points);
     #[test]
     fn get_rounded_trick_points_boundary() {
-        run(
-            rounded_old,
-            rounded_new,
-            0x0011_7948,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                put32(c, M + RM_CUR_TRICK_POWER, r.edge_f32());
-                put32(c, M + RM_POINTS_MULTIPLIER, r.edge_f32());
-                let k = match seed % 3 {
-                    0 => 0x3f80_0000,
-                    1 => r.f32(20.0),
-                    _ => r.edge_f32(),
-                };
-                put32(c, GAME_GP - LIT_ROUND_FACTOR, k);
-            },
-        );
+        run(rounded_new, 0x0011_7948, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            put32(c, M + RM_CUR_TRICK_POWER, r.edge_f32());
+            put32(c, M + RM_POINTS_MULTIPLIER, r.edge_f32());
+            let k = match seed % 3 {
+                0 => 0x3f80_0000,
+                1 => r.f32(20.0),
+                _ => r.edge_f32(),
+            };
+            put32(c, GAME_GP - LIT_ROUND_FACTOR, k);
+        });
     }
 
     // `FindHUDSlot`: a type below 34, a type from 34 up with the count at most 35, a free slot
     // among the dynamic ones, and none free (the ratio search, with edge decays).
-    store_v0!(find_old, ssx3_ee::s00::f_00117a58__generated);
     store_v0!(find_new, a_find_hud_slot);
     #[test]
     fn find_hud_slot_boundary() {
-        run(find_old, find_new, 0x0011_7a58, SEEDS, &|c, r, seed| {
+        run(find_new, 0x0011_7a58, SEEDS, &|c, r, seed| {
             metrix(c, r);
             let n = match seed % 5 {
                 0 => 30,
@@ -1193,13 +1135,7 @@ mod tests {
     /// with and without slots, and unwinds at calls.
     #[test]
     fn update_boundary() {
-        run(
-            ssx3_ee::s00::f_00117c28__generated,
-            a_update,
-            0x0011_7c28,
-            256,
-            &update_fixture,
-        );
+        run(a_update, 0x0011_7c28, 256, &update_fixture);
     }
 
     /// Typed only: at 120 Hz two updates give what one gives at 60: the grab's power per tick

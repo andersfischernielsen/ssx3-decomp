@@ -622,7 +622,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::difftest::{maybe_stale, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -905,7 +904,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -993,10 +992,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1004,12 +1000,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1035,10 +1026,6 @@ mod tests {
         }
     }
 
-    fn old_mod_obj_v05(c: &mut Cpu) {
-        ssx3_ee::s11::f_00356608__generated(c);
-    }
-
     fn new_mod_obj_v05(c: &mut Cpu) {
         a_mod_obj_v05(c);
     }
@@ -1046,7 +1033,6 @@ mod tests {
     #[test]
     fn mod_obj_v05_boundary() {
         fakes::boundary_mapped(
-            old_mod_obj_v05,
             new_mod_obj_v05,
             96,
             &|c, seed| {
@@ -1181,16 +1167,11 @@ mod tests {
     // halfword delta; noncanonical high lanes; the six copied vector words are journaled from the
     // stack scratch.
 
-    pair_u64!(
-        old_magnet,
-        new_magnet,
-        ssx3_ee::s11::f_00357538__generated,
-        a_magnet_modifier_v21
-    );
+    pair_u64!(new_magnet, a_magnet_modifier_v21);
 
     #[test]
     fn magnet_modifier_v21_boundary() {
-        fakes::boundary(old_magnet, new_magnet, 96, &|c, seed| {
+        fakes::boundary(new_magnet, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357538);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, MAGNET_OBJ, 0x100 / 4);
@@ -1246,16 +1227,11 @@ mod tests {
     // calls; whole 64-bit allocation/constructor/descriptor lanes; the instance pointer is loaded
     // from self+0x18 after the alloc call.
 
-    pair_void!(
-        old_add_multispline,
-        new_add_multispline,
-        ssx3_ee::s11::f_00355b30__generated,
-        a_mod_obj_add_multi_spline_modifier
-    );
+    pair_void!(new_add_multispline, a_mod_obj_add_multi_spline_modifier);
 
     #[test]
     fn mod_obj_add_multi_spline_modifier_boundary() {
-        fakes::boundary(old_add_multispline, new_add_multispline, 48, &|c, seed| {
+        fakes::boundary(new_add_multispline, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x00355b30);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(c, SELF + OBJ_INSTANCE, OTHER);
@@ -1293,19 +1269,11 @@ mod tests {
         0x8000_0003,
     ];
 
-    pair_void!(
-        old_mp_add_instance,
-        new_mp_add_instance,
-        |c: &mut Cpu| {
-            c.release_object(MP_SLOTS);
-            ssx3_ee::s11::f_00357ae8__generated(c)
-        },
-        a_multi_particle_man_add_instance
-    );
+    pair_void!(new_mp_add_instance, a_multi_particle_man_add_instance);
 
     #[test]
     fn multi_particle_man_add_instance_boundary() {
-        fakes::boundary(old_mp_add_instance, new_mp_add_instance, 64, &|c, seed| {
+        fakes::boundary(new_mp_add_instance, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357ae8);
             fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
             adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
@@ -1324,36 +1292,23 @@ mod tests {
     // Branches: same index scaling and slot load as AddInstance; whole 64-bit key forwarded as
     // the callee's second argument; unwind at the target.
 
-    pair_void!(
-        old_mp_remove_instance,
-        new_mp_remove_instance,
-        |c: &mut Cpu| {
-            c.release_object(MP_SLOTS);
-            ssx3_ee::s11::f_00357b10__generated(c)
-        },
-        a_multi_particle_man_remove_instance
-    );
+    pair_void!(new_mp_remove_instance, a_multi_particle_man_remove_instance);
 
     #[test]
     fn multi_particle_man_remove_instance_boundary() {
-        fakes::boundary(
-            old_mp_remove_instance,
-            new_mp_remove_instance,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x00357b10);
-                fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
-                adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
-                put64(c, CFG + CFG_MP_REMOVE_RET, full64(&mut r));
-                if seed % 9 == 8 {
-                    put32(c, CFG + CFG_UNWIND, UNWIND_MP_REMOVE);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
-                c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_mp_remove_instance, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x00357b10);
+            fill(c, &mut r, MP_SLOTS - 0x40, 0x180 / 4);
+            adopt_stale::<MultiParticleMan>(c, MP_SLOTS);
+            put64(c, CFG + CFG_MP_REMOVE_RET, full64(&mut r));
+            if seed % 9 == 8 {
+                put32(c, CFG + CFG_UNWIND, UNWIND_MP_REMOVE);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | MP_SLOTS as u64;
+            c.g[A1][0] = SLOT_IDS[(seed as usize) % SLOT_IDS.len()];
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// Adding to or removing from a slot the manager does not have halts before any call.
@@ -1388,17 +1343,11 @@ mod tests {
     // Leaf (boundary_mapped with the kernel map, no skipped ranges). Branches: none; distinct
     // source, exact alias of the destination, and adjacent-word source.
 
-    pair_void!(
-        old_set_field24,
-        new_set_field24,
-        ssx3_ee::s11::f_00355878__generated,
-        a_mod_obj_set_field24_from_arg
-    );
+    pair_void!(new_set_field24, a_mod_obj_set_field24_from_arg);
 
     #[test]
     fn mod_obj_set_field24_from_arg_boundary() {
         fakes::boundary_mapped(
-            old_set_field24,
             new_set_field24,
             24,
             &|c, seed| {
@@ -1423,16 +1372,11 @@ mod tests {
     // Branches: virtual slot 41 call with signed halfword delta and whole-word `f12` from `v+4`;
     // virtual unwind.
 
-    pair_void!(
-        old_call_v41,
-        new_call_v41,
-        ssx3_ee::s11::f_00355888__generated,
-        a_mod_obj_call_v41_with_arg
-    );
+    pair_void!(new_call_v41, a_mod_obj_call_v41_with_arg);
 
     #[test]
     fn mod_obj_call_v41_with_arg_boundary() {
-        fakes::boundary(old_call_v41, new_call_v41, 48, &|c, seed| {
+        fakes::boundary(new_call_v41, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x00355888);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, SUB, 0x160 / 4);
@@ -1456,13 +1400,6 @@ mod tests {
     // identity destination), identity 0x40-byte copy with VF1..VF4 published, flag 1; unwind at
     // the stream call; whole self returned.
 
-    fn old_position_ctor_3(c: &mut Cpu) {
-        ssx3_ee::s11::f_00356f68__generated(c);
-        store_vf(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_position_ctor_3(c: &mut Cpu) {
         a_position_modifier_ctor_3(c);
         store_vf(c);
@@ -1472,7 +1409,7 @@ mod tests {
 
     #[test]
     fn position_modifier_ctor_3_boundary() {
-        fakes::boundary(old_position_ctor_3, new_position_ctor_3, 48, &|c, seed| {
+        fakes::boundary(new_position_ctor_3, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x00356f68);
             fill(c, &mut r, SELF, 0x120 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);
@@ -1552,16 +1489,11 @@ mod tests {
     // after an optional writer mutation, final World_GetAvalancheMatrix call; unwinds at each of
     // the three calls; whole self returned.
 
-    pair_u64!(
-        old_ava_ctor_2,
-        new_ava_ctor_2,
-        ssx3_ee::s11::f_00357798__generated,
-        a_ava_spline_modifier_ctor_2_2
-    );
+    pair_u64!(new_ava_ctor_2, a_ava_spline_modifier_ctor_2_2);
 
     #[test]
     fn ava_spline_modifier_ctor_2_boundary() {
-        fakes::boundary(old_ava_ctor_2, new_ava_ctor_2, 60, &|c, seed| {
+        fakes::boundary(new_ava_ctor_2, 60, &|c, seed| {
             let mut r = prepare(c, seed, 0x00357798);
             fill(c, &mut r, SELF, 0x120 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);

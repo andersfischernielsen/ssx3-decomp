@@ -1577,7 +1577,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -1973,15 +1973,11 @@ mod tests {
         ($name:ident, $old:path, $adapter:path, $seeds:expr, $setup:path) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
+                fakes::boundary_mapped(typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
             }
         };
     }

@@ -1009,7 +1009,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx, $out, $float);
                 }
@@ -1265,7 +1265,6 @@ mod tests {
     #[test]
     fn update_trick_hud_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00117fe0__generated,
             a_update_trick_hud,
             SEEDS,
             &|c, seed| {

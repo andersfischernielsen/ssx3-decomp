@@ -4093,11 +4093,7 @@ mod tests {
             MEMCPY => ssx3_ee::s15::f_0041605c__generated(c),
             // `strlen`'s port (the slot's body before the hook): the text fittings' typed side
             // calls it, and the typed side runs no generated code (replay has none).
-            STRLEN => fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_00416810),
-                ssx3_ee::s15::f_00416810__generated,
-            ),
+            STRLEN => fakes::fall_back(c, fakes::prev_cell(fake_00416810)),
             _ => return false,
         }
         true
@@ -4115,11 +4111,7 @@ mod tests {
             }
             if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
                 // Both sides call the same public constructor for the two named errors.
-                return fakes::fall_back(
-                    c,
-                    fakes::prev_cell(fake_003182d8),
-                    ssx3_ee::s10::f_003182d8__generated,
-                );
+                return fakes::fall_back(c, fakes::prev_cell(fake_003182d8));
             }
             if let Some(body) = real_string_body(target) {
                 return body(c);
@@ -4263,7 +4255,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -5163,26 +5155,18 @@ mod tests {
         prepare(c, &mut rng, seed);
     }
 
-    fn boundary(
-        old: GuestFn,
-        typed: GuestFn,
-        entry: u32,
-        seeds: u32,
-        prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| setup(c, seed, entry, prepare));
+    fn boundary(typed: GuestFn, entry: u32, seeds: u32, prepare: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| setup(c, seed, entry, prepare));
     }
 
     /// A function that makes no call: through the kernel map (a leaf has no fake calls).
     fn leaf_boundary(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
         prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, prepare),
@@ -5193,12 +5177,7 @@ mod tests {
 
     /// The old body and the adapter, each leaving the whole `v0` where the oracle sees it.
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                let value = c.g[V0][0];
-                c.bus.write64(RESULT, value);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let value = c.g[V0][0];
@@ -6031,9 +6010,8 @@ mod tests {
         }
     }
 
-    fn truncate_boundary(old: GuestFn, typed: GuestFn, entry: u32, seeds: u32) {
+    fn truncate_boundary(typed: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, &prep_truncate),
@@ -6043,17 +6021,15 @@ mod tests {
     }
 
     fn text_boundary(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
         prepare: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        text_boundary_with(old, typed, entry, seeds, prepare, text_map);
+        text_boundary_with(typed, entry, seeds, prepare, text_map);
     }
 
     fn text_boundary_with(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
@@ -6061,7 +6037,6 @@ mod tests {
         map: fakes::MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -6156,64 +6131,33 @@ mod tests {
     }
 
     // modes 0..3, an unknown mode and a mode with only the upper word set; name and password absent or present (wide password pointer); the mode-3 branch copies the remembered login
-    result_pair!(
-        old_account_mem_ctor,
-        new_account_mem_ctor,
-        ssx3_ee::s03::f_001b6ed0__generated,
-        account_mem_ctor_a
-    );
+    result_pair!(new_account_mem_ctor, account_mem_ctor_a);
     #[test]
     fn account_mem_ctor_boundary() {
-        boundary(
-            old_account_mem_ctor,
-            new_account_mem_ctor,
-            0x001b_6ed0,
-            56,
-            &prep_acct_ctor,
-        );
+        boundary(new_account_mem_ctor, 0x001b_6ed0, 56, &prep_acct_ctor);
     }
 
     // whole-word flags pass through to the base destructor; vtable stores in order
     #[test]
     fn account_mem_dtor_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b7030__generated,
-            account_mem_dtor_a,
-            0x001b_7030,
-            16,
-            &prep_nothing,
-        );
+        boundary(account_mem_dtor_a, 0x001b_7030, 16, &prep_nothing);
     }
 
     // forwards to the blank screen init
-    result_pair!(
-        old_account_mem_init,
-        new_account_mem_init,
-        ssx3_ee::s03::f_001b7088__generated,
-        account_mem_init_a
-    );
+    result_pair!(new_account_mem_init, account_mem_init_a);
     #[test]
     fn account_mem_init_boundary() {
-        boundary(
-            old_account_mem_init,
-            new_account_mem_init,
-            0x001b_7088,
-            16,
-            &prep_acct,
-        );
+        boundary(new_account_mem_init, 0x001b_7088, 16, &prep_acct);
     }
 
     // both name bytes cleared before the store call
     result_pair!(
-        old_account_mem_clear_account_strings,
         new_account_mem_clear_account_strings,
-        ssx3_ee::s03::f_001b70a8__generated,
         account_mem_clear_account_strings_a
     );
     #[test]
     fn account_mem_clear_account_strings_boundary() {
         boundary(
-            old_account_mem_clear_account_strings,
             new_account_mem_clear_account_strings,
             0x001b_70a8,
             16,
@@ -6225,7 +6169,6 @@ mod tests {
     #[test]
     fn account_mem_set_state_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b70d0__generated,
             account_mem_set_state_a,
             0x001b_70d0,
             256,
@@ -6237,7 +6180,6 @@ mod tests {
     #[test]
     fn account_mem_show_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7650__generated,
             account_mem_show_popup_a,
             0x001b_7650,
             64,
@@ -6247,15 +6189,12 @@ mod tests {
 
     // name then password
     result_pair!(
-        old_account_mem_store_account_strings,
         new_account_mem_store_account_strings,
-        ssx3_ee::s03::f_001b7778__generated,
         account_mem_store_account_strings_a
     );
     #[test]
     fn account_mem_store_account_strings_boundary() {
         boundary(
-            old_account_mem_store_account_strings,
             new_account_mem_store_account_strings,
             0x001b_7778,
             16,
@@ -6266,20 +6205,13 @@ mod tests {
     // always state 2
     #[test]
     fn account_mem_update_state_01_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b77a8__generated,
-            account_mem_update_state_01_a,
-            0x001b_77a8,
-            8,
-            &prep_acct,
-        );
+        boundary(account_mem_update_state_01_a, 0x001b_77a8, 8, &prep_acct);
     }
 
     // manager answer 4, 5 (kind 1 and others) and neither
     #[test]
     fn account_mem_update_state_02_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b77c8__generated,
             account_mem_update_state_02_a,
             0x001b_77c8,
             36,
@@ -6291,7 +6223,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_06_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7820__generated,
             account_mem_update_state_06_a,
             0x001b_7820,
             72,
@@ -6303,7 +6234,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_08_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b78f0__generated,
             account_mem_update_state_08_a,
             0x001b_78f0,
             24,
@@ -6315,7 +6245,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_0c_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7938__generated,
             account_mem_update_state_0c_a,
             0x001b_7938,
             72,
@@ -6327,7 +6256,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_0e_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a08__generated,
             account_mem_update_state_0e_a,
             0x001b_7a08,
             24,
@@ -6339,7 +6267,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_10_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a50__generated,
             account_mem_update_state_10_a,
             0x001b_7a50,
             24,
@@ -6351,7 +6278,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_14_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7a98__generated,
             account_mem_update_state_14_a,
             0x001b_7a98,
             96,
@@ -6363,7 +6289,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_16_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7bc0__generated,
             account_mem_update_state_16_a,
             0x001b_7bc0,
             24,
@@ -6375,7 +6300,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_1a_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7c28__generated,
             account_mem_update_state_1a_a,
             0x001b_7c28,
             24,
@@ -6387,7 +6311,6 @@ mod tests {
     #[test]
     fn account_mem_update_state_1b_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7c70__generated,
             account_mem_update_state_1b_a,
             0x001b_7c70,
             24,
@@ -6398,20 +6321,13 @@ mod tests {
     // every state 0..31 with the manager kind 0, 1, 2, 5 and card-slot answers 0, 1, upper-word-only
     #[test]
     fn account_mem_update_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b7cb8__generated,
-            account_mem_update_a,
-            0x001b_7cb8,
-            128,
-            &prep_acct_update,
-        );
+        boundary(account_mem_update_a, 0x001b_7cb8, 128, &prep_acct_update);
     }
 
     // every kind 0..27 (and an upper-word kind), state 3/23/9/0/17/5, busy and pending set/clear, manager state 0x16/0x15, formatted/unformatted/missing card
     #[test]
     fn account_mem_show_error_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b7e40__generated,
             account_mem_show_error_popup_a,
             0x001b_7e40,
             392,
@@ -6423,7 +6339,6 @@ mod tests {
     #[test]
     fn account_mem_format_not_detected_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8238__generated,
             account_mem_format_not_detected_text_a,
             0x001b_8238,
             34,
@@ -6435,7 +6350,6 @@ mod tests {
     #[test]
     fn account_mem_format_failed_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b83c0__generated,
             account_mem_format_failed_text_a,
             0x001b_83c0,
             34,
@@ -6447,7 +6361,6 @@ mod tests {
     #[test]
     fn account_mem_on_child_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b84d8__generated,
             account_mem_on_child_event_a,
             0x001b_84d8,
             7920,
@@ -6456,34 +6369,20 @@ mod tests {
     }
 
     // a1, a2 and the owner object forwarded to the slot-24 method
-    result_pair!(
-        old_account_mem_v24,
-        new_account_mem_v24,
-        ssx3_ee::s03::f_001b8860__generated,
-        account_mem_v24_a
-    );
+    result_pair!(new_account_mem_v24, account_mem_v24_a);
     #[test]
     fn account_mem_v24_boundary() {
-        boundary(
-            old_account_mem_v24,
-            new_account_mem_v24,
-            0x001b_8860,
-            8,
-            &prep_acct_v24,
-        );
+        boundary(new_account_mem_v24, 0x001b_8860, 8, &prep_acct_v24);
     }
 
     // 13, 21, 7, 25, others and upper-word ids
     result_pair!(
-        old_account_mem_popup_id_to_state,
         new_account_mem_popup_id_to_state,
-        ssx3_ee::s03::f_001b8890__generated,
         account_mem_popup_id_to_state_a
     );
     #[test]
     fn account_mem_popup_id_to_state_boundary() {
         leaf_boundary(
-            old_account_mem_popup_id_to_state,
             new_account_mem_popup_id_to_state,
             0x001b_8890,
             20,
@@ -6492,70 +6391,31 @@ mod tests {
     }
 
     // online 0, 1, an upper-word-only value and 2
-    result_pair!(
-        old_step1_ctor,
-        new_step1_ctor,
-        ssx3_ee::s03::f_001b88f0__generated,
-        step1_ctor_a
-    );
+    result_pair!(new_step1_ctor, step1_ctor_a);
     #[test]
     fn step1_ctor_boundary() {
-        boundary(
-            old_step1_ctor,
-            new_step1_ctor,
-            0x001b_88f0,
-            24,
-            &prep_step1_ctor,
-        );
+        boundary(new_step1_ctor, 0x001b_88f0, 24, &prep_step1_ctor);
     }
 
     // online flag 0, 1, 5; screen created or not (also upper-word-only)
-    result_pair!(
-        old_step1_init,
-        new_step1_init,
-        ssx3_ee::s03::f_001b8960__generated,
-        step1_init_a
-    );
+    result_pair!(new_step1_init, step1_init_a);
     #[test]
     fn step1_init_boundary() {
-        boundary(
-            old_step1_init,
-            new_step1_init,
-            0x001b_8960,
-            36,
-            &prep_step1_init,
-        );
+        boundary(new_step1_init, 0x001b_8960, 36, &prep_step1_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_step1_update,
-        new_step1_update,
-        ssx3_ee::s03::f_001b89e8__generated,
-        step1_update_a
-    );
+    result_pair!(new_step1_update, step1_update_a);
     #[test]
     fn step1_update_boundary() {
-        boundary(
-            old_step1_update,
-            new_step1_update,
-            0x001b_89e8,
-            8,
-            &prep_step1,
-        );
+        boundary(new_step1_update, 0x001b_89e8, 8, &prep_step1);
     }
 
     // active 0, 1, upper-word-only; confirm button present or absent; fields filled or not
-    result_pair!(
-        old_step1_transition_in,
-        new_step1_transition_in,
-        ssx3_ee::s03::f_001b8a08__generated,
-        step1_transition_in_a
-    );
+    result_pair!(new_step1_transition_in, step1_transition_in_a);
     #[test]
     fn step1_transition_in_boundary() {
         boundary(
-            old_step1_transition_in,
             new_step1_transition_in,
             0x001b_8a08,
             24,
@@ -6567,7 +6427,6 @@ mod tests {
     #[test]
     fn step1_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8aa0__generated,
             step1_on_widget_created_a,
             0x001b_8aa0,
             28,
@@ -6579,7 +6438,6 @@ mod tests {
     #[test]
     fn step1_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b8c38__generated,
             step1_on_widget_action_a,
             0x001b_8c38,
             7920,
@@ -6590,20 +6448,13 @@ mod tests {
     // ten help-popup stores/calls in order
     #[test]
     fn step1_fill_help_popup_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9088__generated,
-            step1_fill_help_popup_a,
-            0x001b_9088,
-            8,
-            &prep_step1_menu,
-        );
+        boundary(step1_fill_help_popup_a, 0x001b_9088, 8, &prep_step1_menu);
     }
 
     // kinds 15, 16, 20, 22, upper-word 17 and others
     #[test]
     fn step1_on_save_account_answer_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b91c8__generated,
             step1_on_save_account_answer_a,
             0x001b_91c8,
             33,
@@ -6615,7 +6466,6 @@ mod tests {
     #[test]
     fn step1_on_edit_done_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b92c8__generated,
             step1_on_edit_done_popup_event_a,
             0x001b_92c8,
             2900,
@@ -6626,44 +6476,21 @@ mod tests {
     // child ids 2078, 2092, 0 and 5
     #[test]
     fn step1_on_child_event_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9428__generated,
-            step1_on_child_event_a,
-            0x001b_9428,
-            44,
-            &prep_step1_kind,
-        );
+        boundary(step1_on_child_event_a, 0x001b_9428, 44, &prep_step1_kind);
     }
 
     // event 0xce, upper-word 0xce and others
-    result_pair!(
-        old_step1_on_net_event,
-        new_step1_on_net_event,
-        ssx3_ee::s03::f_001b9488__generated,
-        step1_on_net_event_a
-    );
+    result_pair!(new_step1_on_net_event, step1_on_net_event_a);
     #[test]
     fn step1_on_net_event_boundary() {
-        boundary(
-            old_step1_on_net_event,
-            new_step1_on_net_event,
-            0x001b_9488,
-            16,
-            &prep_step1_net,
-        );
+        boundary(new_step1_on_net_event, 0x001b_9488, 16, &prep_step1_net);
     }
 
     // all 16 combinations of empty/non-empty strings
-    result_pair!(
-        old_step1_all_fields_filled,
-        new_step1_all_fields_filled,
-        ssx3_ee::s03::f_001b9558__generated,
-        step1_all_fields_filled_a
-    );
+    result_pair!(new_step1_all_fields_filled, step1_all_fields_filled_a);
     #[test]
     fn step1_all_fields_filled_boundary() {
         leaf_boundary(
-            old_step1_all_fields_filled,
             new_step1_all_fields_filled,
             0x001b_9558,
             32,
@@ -6674,32 +6501,19 @@ mod tests {
     // object found or not
     #[test]
     fn step1_set_account_name_text_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b95c0__generated,
-            step1_set_account_name_text_a,
-            0x001b_95c0,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_account_name_text_a, 0x001b_95c0, 24, &prep_step1);
     }
 
     // object found or not
     #[test]
     fn step1_set_password_text_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9610__generated,
-            step1_set_password_text_a,
-            0x001b_9610,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_password_text_a, 0x001b_9610, 24, &prep_step1);
     }
 
     // object found or not
     #[test]
     fn step1_set_confirm_password_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b9678__generated,
             step1_set_confirm_password_text_a,
             0x001b_9678,
             24,
@@ -6711,7 +6525,6 @@ mod tests {
     #[test]
     fn step1_set_email_text_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b96e0__generated,
             step1_set_email_text_a,
             0x001b_96e0,
             24,
@@ -6722,20 +6535,13 @@ mod tests {
     // list found or not; answer zero/non-zero; the byte the callee wrote
     #[test]
     fn step1_set_inform_selection_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001b9740__generated,
-            step1_set_inform_selection_a,
-            0x001b_9740,
-            24,
-            &prep_step1,
-        );
+        boundary(step1_set_inform_selection_a, 0x001b_9740, 24, &prep_step1);
     }
 
     // list found or not; answer zero/non-zero; the byte the callee wrote
     #[test]
     fn step1_set_share_info_selection_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b97b0__generated,
             step1_set_share_info_selection_a,
             0x001b_97b0,
             24,
@@ -6747,7 +6553,6 @@ mod tests {
     #[test]
     fn step1_on_keyboard_done_boundary() {
         boundary(
-            ssx3_ee::s03::f_001b9820__generated,
             step1_on_keyboard_done_a,
             0x001b_9820,
             48,
@@ -6758,25 +6563,14 @@ mod tests {
     // five strings from empty to long, five widget widths, four scales: texts that fit and texts that are cut
     #[test]
     fn step1_set_truncated_text_boundary() {
-        truncate_boundary(
-            ssx3_ee::s03::f_001b9950__generated,
-            step1_set_truncated_text_a,
-            0x001b_9950,
-            100,
-        );
+        truncate_boundary(step1_set_truncated_text_a, 0x001b_9950, 100);
     }
 
     // nine addresses: empty (both popups), short, long without @ or ., valid
-    result_pair!(
-        old_step1_validate_email,
-        new_step1_validate_email,
-        ssx3_ee::s03::f_001b9b18__generated,
-        step1_validate_email_a
-    );
+    result_pair!(new_step1_validate_email, step1_validate_email_a);
     #[test]
     fn step1_validate_email_boundary() {
         boundary(
-            old_step1_validate_email,
             new_step1_validate_email,
             0x001b_9b18,
             36,
@@ -6786,15 +6580,12 @@ mod tests {
 
     // nine addresses with and without @ and .
     result_pair!(
-        old_step1_is_email_format_valid,
         new_step1_is_email_format_valid,
-        ssx3_ee::s03::f_001b9cd8__generated,
         step1_is_email_format_valid_a
     );
     #[test]
     fn step1_is_email_format_valid_boundary() {
         boundary(
-            old_step1_is_email_format_valid,
             new_step1_is_email_format_valid,
             0x001b_9cd8,
             36,
@@ -6804,15 +6595,12 @@ mod tests {
 
     // eleven names: empty, short, long, digit start, spaces, invalid character, valid
     result_pair!(
-        old_step1_validate_account_name,
         new_step1_validate_account_name,
-        ssx3_ee::s03::f_001b9d68__generated,
         step1_validate_account_name_a
     );
     #[test]
     fn step1_validate_account_name_boundary() {
         boundary(
-            old_step1_validate_account_name,
             new_step1_validate_account_name,
             0x001b_9d68,
             44,
@@ -6821,34 +6609,17 @@ mod tests {
     }
 
     // signed-byte boundaries and whole-word values
-    result_pair!(
-        old_step1_char_in_range,
-        new_step1_char_in_range,
-        ssx3_ee::s03::f_001b9f68__generated,
-        step1_char_in_range_a
-    );
+    result_pair!(new_step1_char_in_range, step1_char_in_range_a);
     #[test]
     fn step1_char_in_range_boundary() {
-        leaf_boundary(
-            old_step1_char_in_range,
-            new_step1_char_in_range,
-            0x001b_9f68,
-            120,
-            &prep_char_range,
-        );
+        leaf_boundary(new_step1_char_in_range, 0x001b_9f68, 120, &prep_char_range);
     }
 
     // six passwords against matching and different confirmations
-    result_pair!(
-        old_step1_validate_password,
-        new_step1_validate_password,
-        ssx3_ee::s03::f_001b9fa0__generated,
-        step1_validate_password_a
-    );
+    result_pair!(new_step1_validate_password, step1_validate_password_a);
     #[test]
     fn step1_validate_password_boundary() {
         boundary(
-            old_step1_validate_password,
             new_step1_validate_password,
             0x001b_9fa0,
             24,
@@ -6857,16 +6628,10 @@ mod tests {
     }
 
     // all 27 combinations of the three answers (zero, one, upper-word-only)
-    result_pair!(
-        old_step1_validate_fields,
-        new_step1_validate_fields,
-        ssx3_ee::s03::f_001ba110__generated,
-        step1_validate_fields_a
-    );
+    result_pair!(new_step1_validate_fields, step1_validate_fields_a);
     #[test]
     fn step1_validate_fields_boundary() {
         boundary(
-            old_step1_validate_fields,
             new_step1_validate_fields,
             0x001b_a110,
             27,
@@ -6877,104 +6642,51 @@ mod tests {
     // online and offline
     #[test]
     fn step1_backup_account_info_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba178__generated,
-            step1_backup_account_info_a,
-            0x001b_a178,
-            32,
-            &prep_step1,
-        );
+        boundary(step1_backup_account_info_a, 0x001b_a178, 32, &prep_step1);
     }
 
     // copies the backups into the record
     #[test]
     fn step1_restore_account_info_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba218__generated,
-            step1_restore_account_info_a,
-            0x001b_a218,
-            16,
-            &prep_step1,
-        );
+        boundary(step1_restore_account_info_a, 0x001b_a218, 16, &prep_step1);
     }
 
     // all eight combinations of the three change flags
     #[test]
     fn step1_submit_edits_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba280__generated,
-            step1_submit_edits_a,
-            0x001b_a280,
-            16,
-            &prep_step1_submit,
-        );
+        boundary(step1_submit_edits_a, 0x001b_a280, 16, &prep_step1_submit);
     }
 
     // record strings equal or different from the backups; list answers equal or different
     #[test]
     fn step1_detect_changes_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001ba358__generated,
-            step1_detect_changes_a,
-            0x001b_a358,
-            64,
-            &prep_step1,
-        );
+        boundary(step1_detect_changes_a, 0x001b_a358, 64, &prep_step1);
     }
 
     // kind 74 and the vtable
-    result_pair!(
-        old_ssx_world_ctor,
-        new_ssx_world_ctor,
-        ssx3_ee::s03::f_001c1c50__generated,
-        ssx_world_ctor_a
-    );
+    result_pair!(new_ssx_world_ctor, ssx_world_ctor_a);
     #[test]
     fn ssx_world_ctor_boundary() {
-        boundary(
-            old_ssx_world_ctor,
-            new_ssx_world_ctor,
-            0x001c_1c50,
-            8,
-            &prep_step1_ctor,
-        );
+        boundary(new_ssx_world_ctor, 0x001c_1c50, 8, &prep_step1_ctor);
     }
 
     // screen created or not; lobby answer zero or not
     #[test]
     fn ssx_world_init_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c1c90__generated,
-            ssx_world_init_a,
-            0x001c_1c90,
-            24,
-            &prep_world_init,
-        );
+        boundary(ssx_world_init_a, 0x001c_1c90, 24, &prep_world_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_ssx_world_update,
-        new_ssx_world_update,
-        ssx3_ee::s03::f_001c1d10__generated,
-        ssx_world_update_a
-    );
+    result_pair!(new_ssx_world_update, ssx_world_update_a);
     #[test]
     fn ssx_world_update_boundary() {
-        boundary(
-            old_ssx_world_update,
-            new_ssx_world_update,
-            0x001c_1d10,
-            8,
-            &prep_step1,
-        );
+        boundary(new_ssx_world_update, 0x001c_1d10, 8, &prep_step1);
     }
 
     // help popup calls in order
     #[test]
     fn ssx_world_fill_help_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1d30__generated,
             ssx_world_fill_help_popup_a,
             0x001c_1d30,
             8,
@@ -6986,7 +6698,6 @@ mod tests {
     #[test]
     fn ssx_world_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1e08__generated,
             ssx_world_on_widget_created_a,
             0x001c_1e08,
             20,
@@ -6998,7 +6709,6 @@ mod tests {
     #[test]
     fn ssx_world_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c1ea8__generated,
             ssx_world_on_widget_action_a,
             0x001c_1ea8,
             264,
@@ -7007,58 +6717,29 @@ mod tests {
     }
 
     // kind 75 and the vtable
-    result_pair!(
-        old_quick_messages_ctor,
-        new_quick_messages_ctor,
-        ssx3_ee::s03::f_001c20f8__generated,
-        quick_messages_ctor_a
-    );
+    result_pair!(new_quick_messages_ctor, quick_messages_ctor_a);
     #[test]
     fn quick_messages_ctor_boundary() {
-        boundary(
-            old_quick_messages_ctor,
-            new_quick_messages_ctor,
-            0x001c_20f8,
-            8,
-            &prep_step1_ctor,
-        );
+        boundary(new_quick_messages_ctor, 0x001c_20f8, 8, &prep_step1_ctor);
     }
 
     // screen created or not; the dirty flag cleared
     #[test]
     fn quick_messages_init_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c2138__generated,
-            quick_messages_init_a,
-            0x001c_2138,
-            12,
-            &prep_world_init,
-        );
+        boundary(quick_messages_init_a, 0x001c_2138, 12, &prep_world_init);
     }
 
     // forwards to the base update
-    result_pair!(
-        old_quick_messages_update,
-        new_quick_messages_update,
-        ssx3_ee::s03::f_001c21a0__generated,
-        quick_messages_update_a
-    );
+    result_pair!(new_quick_messages_update, quick_messages_update_a);
     #[test]
     fn quick_messages_update_boundary() {
-        boundary(
-            old_quick_messages_update,
-            new_quick_messages_update,
-            0x001c_21a0,
-            8,
-            &prep_quick,
-        );
+        boundary(new_quick_messages_update, 0x001c_21a0, 8, &prep_quick);
     }
 
     // help popup calls in order
     #[test]
     fn quick_messages_fill_help_popup_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c21c0__generated,
             quick_messages_fill_help_popup_a,
             0x001c_21c0,
             8,
@@ -7070,7 +6751,6 @@ mod tests {
     #[test]
     fn quick_messages_on_widget_created_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2298__generated,
             quick_messages_on_widget_created_a,
             0x001c_2298,
             52,
@@ -7080,15 +6760,12 @@ mod tests {
 
     // active 0, 1 and upper-word-only
     result_pair!(
-        old_quick_messages_transition_in,
         new_quick_messages_transition_in,
-        ssx3_ee::s03::f_001c23c0__generated,
         quick_messages_transition_in_a
     );
     #[test]
     fn quick_messages_transition_in_boundary() {
         boundary(
-            old_quick_messages_transition_in,
             new_quick_messages_transition_in,
             0x001c_23c0,
             24,
@@ -7099,13 +6776,7 @@ mod tests {
     // ten refresh calls
     #[test]
     fn quick_messages_refresh_all_boundary() {
-        boundary(
-            ssx3_ee::s03::f_001c2418__generated,
-            quick_messages_refresh_all_a,
-            0x001c_2418,
-            16,
-            &prep_quick,
-        );
+        boundary(quick_messages_refresh_all_a, 0x001c_2418, 16, &prep_quick);
     }
 
     // rows 0..9; stored message absent (the escaped default is appended), present and
@@ -7114,7 +6785,6 @@ mod tests {
     #[test]
     fn quick_messages_refresh_message_boundary() {
         text_boundary(
-            ssx3_ee::s03::f_001c2468__generated,
             quick_messages_refresh_message_a,
             0x001c_2468,
             80,
@@ -7125,19 +6795,13 @@ mod tests {
     // as the step-1 text fitting
     #[test]
     fn quick_messages_set_text_ellipsized_boundary() {
-        truncate_boundary(
-            ssx3_ee::s03::f_001c2578__generated,
-            quick_messages_set_text_ellipsized_a,
-            0x001c_2578,
-            100,
-        );
+        truncate_boundary(quick_messages_set_text_ellipsized_a, 0x001c_2578, 100);
     }
 
     // messages 4, 5, 6, 8, 13, 7, 9, 12, upper-word 5, 0 and 99; rows 0..12 and negative; stored message absent/present; dirty and messenger flags
     #[test]
     fn quick_messages_on_widget_action_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2740__generated,
             quick_messages_on_widget_action_a,
             0x001c_2740,
             264,
@@ -7149,7 +6813,6 @@ mod tests {
     #[test]
     fn quick_messages_store_edited_message_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2a18__generated,
             quick_messages_store_edited_message_a,
             0x001c_2a18,
             72,
@@ -7161,7 +6824,6 @@ mod tests {
     #[test]
     fn quick_messages_on_child_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2b48__generated,
             quick_messages_on_child_event_a,
             0x001c_2b48,
             48,
@@ -7173,7 +6835,6 @@ mod tests {
     #[test]
     fn quick_messages_on_reset_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2ba8__generated,
             quick_messages_on_reset_popup_event_a,
             0x001c_2ba8,
             36,
@@ -7185,7 +6846,6 @@ mod tests {
     #[test]
     fn quick_messages_on_save_popup_event_boundary() {
         boundary(
-            ssx3_ee::s03::f_001c2c50__generated,
             quick_messages_on_save_popup_event_a,
             0x001c_2c50,
             36,
@@ -7194,29 +6854,13 @@ mod tests {
     }
 
     // answers 0
-    result_pair!(
-        old_account_mem_v29,
-        new_account_mem_v29,
-        ssx3_ee::s04::f_001de908__generated,
-        account_mem_v29_a
-    );
+    result_pair!(new_account_mem_v29, account_mem_v29_a);
     #[test]
     fn account_mem_v29_boundary() {
-        leaf_boundary(
-            old_account_mem_v29,
-            new_account_mem_v29,
-            0x001d_e908,
-            8,
-            &prep_acct,
-        );
+        leaf_boundary(new_account_mem_v29, 0x001d_e908, 8, &prep_acct);
     }
 
     // returns at once
-    fn old_account_mem_v32(c: &mut Cpu) {
-        ssx3_ee::s04::f_001de910__generated(c);
-        let value = c.pc;
-        w32(c, RESULT, value);
-    }
     fn new_account_mem_v32(c: &mut Cpu) {
         account_mem_v32_a(c);
         let value = c.pc;
@@ -7224,25 +6868,14 @@ mod tests {
     }
     #[test]
     fn account_mem_v32_boundary() {
-        leaf_boundary(
-            old_account_mem_v32,
-            new_account_mem_v32,
-            0x001d_e910,
-            8,
-            &|c, rng, seed| {
-                prep_acct(c, rng, seed);
-                c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
-            },
-        );
+        leaf_boundary(new_account_mem_v32, 0x001d_e910, 8, &|c, rng, seed| {
+            prep_acct(c, rng, seed);
+            c.g[RA][0] = 0x0040_0000 + 8 * seed as u64;
+        });
     }
 
     // the two named tags, formatted unknown tags, zero, upper-word tags
-    result_pair!(
-        old_lobby_man_get_error_string,
-        new_lobby_man_get_error_string,
-        ssx3_ee::s06::f_00260e50__generated,
-        lobby_man_get_error_string_a
-    );
+    result_pair!(new_lobby_man_get_error_string, lobby_man_get_error_string_a);
     // Named tags ("dupl", "time", with and without upper-word garbage) and unknown tags (the
     // formatted text with the characters). The tags have no zero byte: the old buffer keeps the
     // bytes after a NUL inside the 64-byte buffer, the owned text does not need them (an
@@ -7250,7 +6883,6 @@ mod tests {
     #[test]
     fn lobby_man_get_error_string_boundary() {
         text_boundary_with(
-            old_lobby_man_get_error_string,
             new_lobby_man_get_error_string,
             0x0026_0e50,
             28,

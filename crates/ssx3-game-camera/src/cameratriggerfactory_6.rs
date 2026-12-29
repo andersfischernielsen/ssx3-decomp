@@ -748,34 +748,16 @@ mod tests {
     }
 
     macro_rules! pair_v0 {
-        ($old:ident, $typed:ident, $old_fn:path, $typed_fn:path) => {
-            fn $old(c: &mut Cpu) {
-                store_v0(c, $old_fn);
-            }
+        ($typed:ident, $typed_fn:path) => {
             fn $typed(c: &mut Cpu) {
                 store_v0(c, $typed_fn);
             }
         };
     }
 
-    pair_v0!(
-        gather_old,
-        gather_typed,
-        ssx3_ee::s01::f_00162568__generated,
-        a_chase_camera_algorithm_gather_rider_state
-    );
-    pair_v0!(
-        update3_old,
-        update3_typed,
-        ssx3_ee::s02::f_00176e10__generated,
-        a_default_3_chase_camera_algorithm_update
-    );
-    pair_v0!(
-        read_action_old,
-        read_action_typed,
-        ssx3_ee::s02::f_001712b0__generated,
-        a_camera_trigger_read_action_2
-    );
+    pair_v0!(gather_typed, a_chase_camera_algorithm_gather_rider_state);
+    pair_v0!(update3_typed, a_default_3_chase_camera_algorithm_update);
+    pair_v0!(read_action_typed, a_camera_trigger_read_action_2);
 
     fn args(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
@@ -802,15 +784,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -841,7 +816,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -962,112 +937,106 @@ mod tests {
     /// upper word is set), boost positive and not, and random f12..f19.
     #[test]
     fn chase_camera_algorithm_gather_rider_state_boundary() {
-        run(
-            gather_old,
-            gather_typed,
-            0x0016_2568,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, G_CAM, 0x340 / 4);
-                fill(c, r, G_OUT, 0x80 / 4);
-                put32(c, G_CAM + RIG, G_TARGET);
-                put32(c, G_TARGET + TARGET_RIDER, G_RIDER);
-                for off in [POSITION, SMOOTHED_VEL, LAST_VELOCITY] {
-                    put_vec(c, G_CAM + off, [rf(r), rf(r), rf(r), rf(r)]);
-                }
-                put32(c, G_TARGET, G_VT);
-                let slots = [
-                    (SLOT_POSITION, 0x0015_f568u32),
-                    (SLOT_VELOCITY, 0x0015_f5b0),
-                    (SLOT_BOOST, 0x0015_f700),
-                    (SLOT_CROUCH, 0x0015_f710),
-                    (SLOT_SURFACE, 0x0015_f750),
-                ];
-                for (slot, f) in slots {
-                    let delta = (r.next_u32() as i16 as i32 & !3) as u16;
-                    c.bus.write16(G_VT + slot, delta);
-                    put32(c, G_VT + slot + 4, f);
-                }
+        run(gather_typed, 0x0016_2568, SEEDS, &|c, r, seed| {
+            fill(c, r, G_CAM, 0x340 / 4);
+            fill(c, r, G_OUT, 0x80 / 4);
+            put32(c, G_CAM + RIG, G_TARGET);
+            put32(c, G_TARGET + TARGET_RIDER, G_RIDER);
+            for off in [POSITION, SMOOTHED_VEL, LAST_VELOCITY] {
+                put_vec(c, G_CAM + off, [rf(r), rf(r), rf(r), rf(r)]);
+            }
+            put32(c, G_TARGET, G_VT);
+            let slots = [
+                (SLOT_POSITION, 0x0015_f568u32),
+                (SLOT_VELOCITY, 0x0015_f5b0),
+                (SLOT_BOOST, 0x0015_f700),
+                (SLOT_CROUCH, 0x0015_f710),
+                (SLOT_SURFACE, 0x0015_f750),
+            ];
+            for (slot, f) in slots {
+                let delta = (r.next_u32() as i16 as i32 & !3) as u16;
+                c.bus.write16(G_VT + slot, delta);
+                put32(c, G_VT + slot + 4, f);
+            }
 
-                // Velocity / last-velocity: slow, zero and fast with varied slopes and w lanes.
-                let slow = seed % 3 == 0;
-                let zero_last = seed % 6 == 0;
-                let slope = (seed / 6) % 3;
-                let slope_vec = match slope {
-                    0 => [40.0f32, 0.0, 0.0, 0.0],
-                    1 => [30.0, 0.0, 15.0, if seed % 11 == 0 { 10.0 } else { 0.0 }],
-                    _ => [10.0, 0.0, 30.0, 0.0],
-                };
-                let (vel, last) = if slow {
-                    (
-                        [1.0f32, 2.0, 0.5, 0.0],
-                        if zero_last { [0.0f32; 4] } else { slope_vec },
-                    )
-                } else {
-                    (
-                        slope_vec,
-                        [
-                            f32::from_bits(rf(r)),
-                            f32::from_bits(rf(r)),
-                            f32::from_bits(rf(r)),
-                            f32::from_bits(rf(r)),
-                        ],
-                    )
-                };
-                put_vec(c, G_VEL, vel.map(|x| x.to_bits()));
-                put_vec(c, G_CAM + LAST_VELOCITY, last.map(|x| x.to_bits()));
+            // Velocity / last-velocity: slow, zero and fast with varied slopes and w lanes.
+            let slow = seed % 3 == 0;
+            let zero_last = seed % 6 == 0;
+            let slope = (seed / 6) % 3;
+            let slope_vec = match slope {
+                0 => [40.0f32, 0.0, 0.0, 0.0],
+                1 => [30.0, 0.0, 15.0, if seed % 11 == 0 { 10.0 } else { 0.0 }],
+                _ => [10.0, 0.0, 30.0, 0.0],
+            };
+            let (vel, last) = if slow {
+                (
+                    [1.0f32, 2.0, 0.5, 0.0],
+                    if zero_last { [0.0f32; 4] } else { slope_vec },
+                )
+            } else {
+                (
+                    slope_vec,
+                    [
+                        f32::from_bits(rf(r)),
+                        f32::from_bits(rf(r)),
+                        f32::from_bits(rf(r)),
+                        f32::from_bits(rf(r)),
+                    ],
+                )
+            };
+            put_vec(c, G_VEL, vel.map(|x| x.to_bits()));
+            put_vec(c, G_CAM + LAST_VELOCITY, last.map(|x| x.to_bits()));
 
-                let modes = [1u64, 1 | (1 << 32), 2, 4, 5, 3, 0, 0x0000_0000_ffff_ffff];
-                c.bus
-                    .write64(G_MODE, modes[(seed % modes.len() as u32) as usize]);
-                let surfaces = [
-                    0u64,
-                    1,
-                    2,
-                    3,
-                    4,
-                    6,
-                    12,
-                    13,
-                    0xffff_ffff,
-                    0x1_0000_0002,
-                    0x1_0000_000d,
-                ];
-                c.bus
-                    .write64(G_SURF, surfaces[(seed % surfaces.len() as u32) as usize]);
-                put32(c, G_BOOST, pickf(r, &[0.0, -0.5, 0.5, 1.0, 2.0, -0.0]));
-                put32(c, G_CROUCH, rf(r));
-                put_vec(c, G_POS, [rf(r), rf(r), rf(r), rf(r)]);
-                put_vec(c, ZERO_DIRECTION, [rf(r), rf(r), rf(r), rf(r)]);
-                put32(c, GAME_GP.wrapping_sub(0x6afc), 27.777_779_f32.to_bits());
-                put32(
-                    c,
-                    GAME_GP.wrapping_sub(0x6af8),
-                    pickf(r, &[27.777_779, 20.0, 40.0]),
-                );
+            let modes = [1u64, 1 | (1 << 32), 2, 4, 5, 3, 0, 0x0000_0000_ffff_ffff];
+            c.bus
+                .write64(G_MODE, modes[(seed % modes.len() as u32) as usize]);
+            let surfaces = [
+                0u64,
+                1,
+                2,
+                3,
+                4,
+                6,
+                12,
+                13,
+                0xffff_ffff,
+                0x1_0000_0002,
+                0x1_0000_000d,
+            ];
+            c.bus
+                .write64(G_SURF, surfaces[(seed % surfaces.len() as u32) as usize]);
+            put32(c, G_BOOST, pickf(r, &[0.0, -0.5, 0.5, 1.0, 2.0, -0.0]));
+            put32(c, G_CROUCH, rf(r));
+            put_vec(c, G_POS, [rf(r), rf(r), rf(r), rf(r)]);
+            put_vec(c, ZERO_DIRECTION, [rf(r), rf(r), rf(r), rf(r)]);
+            put32(c, GAME_GP.wrapping_sub(0x6afc), 27.777_779_f32.to_bits());
+            put32(
+                c,
+                GAME_GP.wrapping_sub(0x6af8),
+                pickf(r, &[27.777_779, 20.0, 40.0]),
+            );
 
-                // a..h: normal and powder lo/hi pairs and thresholds.
-                for (i, (base, span)) in [
-                    (-5.0f32, 10.0f32),
-                    (-5.0, 10.0),
-                    (0.1, 0.0),
-                    (0.8, 0.0),
-                    (-10.0, 20.0),
-                    (-10.0, 20.0),
-                    (0.2, 0.0),
-                    (0.7, 0.0),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let u = (r.next_u32() as f32 / u32::MAX as f32) * span + base;
-                    c.f[12 + i] = u.to_bits();
-                }
-                args(c, &[G_CAM, G_OUT]);
-                // Half the seeds: the target is a live typed object with a wrong rider word.
-                maybe_stale::<RiderCameraTarget>(c, r, G_TARGET);
-            },
-        );
+            // a..h: normal and powder lo/hi pairs and thresholds.
+            for (i, (base, span)) in [
+                (-5.0f32, 10.0f32),
+                (-5.0, 10.0),
+                (0.1, 0.0),
+                (0.8, 0.0),
+                (-10.0, 20.0),
+                (-10.0, 20.0),
+                (0.2, 0.0),
+                (0.7, 0.0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let u = (r.next_u32() as f32 / u32::MAX as f32) * span + base;
+                c.f[12 + i] = u.to_bits();
+            }
+            args(c, &[G_CAM, G_OUT]);
+            // Half the seeds: the target is a live typed object with a wrong rider word.
+            maybe_stale::<RiderCameraTarget>(c, r, G_TARGET);
+        });
     }
 
     // --- Default_3ChaseCameraAlgorithm_Update ---------------------------------------------------
@@ -1084,24 +1053,18 @@ mod tests {
     /// (including the `.lit4` loads and the `f20`/`f21` saved lanes), logged by the fakes.
     #[test]
     fn default_3_chase_camera_algorithm_update_boundary() {
-        run(
-            update3_old,
-            update3_typed,
-            0x0017_6e10,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, A_OBJ, 0x40 / 4);
-                put32(c, A_PASS_N, 0);
-                for off in UPDATE3_LITS {
-                    put32(c, GAME_GP.wrapping_sub(off), rf(r));
-                }
-                // The constants the passes compare against (mostly ordinary floats).
-                for off in [0x6100u32, 0x60fc, 0x60f8] {
-                    put32(c, GAME_GP.wrapping_sub(off), 0.5f32.to_bits());
-                }
-                args(c, &[A_OBJ]);
-            },
-        );
+        run(update3_typed, 0x0017_6e10, SEEDS, &|c, r, _| {
+            fill(c, r, A_OBJ, 0x40 / 4);
+            put32(c, A_PASS_N, 0);
+            for off in UPDATE3_LITS {
+                put32(c, GAME_GP.wrapping_sub(off), rf(r));
+            }
+            // The constants the passes compare against (mostly ordinary floats).
+            for off in [0x6100u32, 0x60fc, 0x60f8] {
+                put32(c, GAME_GP.wrapping_sub(off), 0.5f32.to_bits());
+            }
+            args(c, &[A_OBJ]);
+        });
     }
 
     // --- CameraTrigger_ReadAction ---------------------------------------------------------------
@@ -1111,43 +1074,37 @@ mod tests {
     /// without upper words; a nonzero bytes-read result summed onto `get_uint`.
     #[test]
     fn camera_trigger_read_action_boundary() {
-        run(
-            read_action_old,
-            read_action_typed,
-            0x0017_12b0,
-            SEEDS,
-            &|c, r, seed| {
-                let types: [u32; 8] = [0, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000, 5];
-                put32(c, R_TYPE_VAL, types[(seed % 8) as usize]);
-                let n_raw = match seed % 4 {
-                    0 => 4u64,
-                    1 => 0x1_0000_0004u64,
-                    2 => 0x0000_0001_ffff_fffc,
-                    _ => 0x0000_0000_0000_0010,
-                };
-                c.bus.write64(R_N_RAW, n_raw);
-                let bytes = match seed % 3 {
-                    0 => 0x10u64,
-                    1 => 0xffff_fff0_0000_0016u64,
-                    _ => 0x0000_0000_0000_0000,
-                };
-                c.bus.write64(R_BYTES, bytes);
-                put32(c, R_ALLOC_N, 0);
-                let hi = if seed % 2 == 0 {
-                    0u64
-                } else {
-                    0x5a5a_0000_0000_0000u64
-                };
-                c.bus.write64(R_HI, hi);
-                fill(c, r, R_ALLOC_BASE, 0x200);
-                put32(c, R_OUTPTR, r.next_u32());
-                put32(c, 0x004f_f0d8, r.next_u32());
-                put32(c, 0x004f_f0dc, r.next_u32());
-                put32(c, 0x004f_f0e0, r.next_u32());
-                put32(c, GAME_GP.wrapping_sub(0x643c), rf(r));
-                put32(c, GAME_GP.wrapping_sub(0x6438), rf(r));
-                args(c, &[R_READER, R_OUTPTR]);
-            },
-        );
+        run(read_action_typed, 0x0017_12b0, SEEDS, &|c, r, seed| {
+            let types: [u32; 8] = [0, 1, 2, 3, 4, 0xffff_ffff, 0x8000_0000, 5];
+            put32(c, R_TYPE_VAL, types[(seed % 8) as usize]);
+            let n_raw = match seed % 4 {
+                0 => 4u64,
+                1 => 0x1_0000_0004u64,
+                2 => 0x0000_0001_ffff_fffc,
+                _ => 0x0000_0000_0000_0010,
+            };
+            c.bus.write64(R_N_RAW, n_raw);
+            let bytes = match seed % 3 {
+                0 => 0x10u64,
+                1 => 0xffff_fff0_0000_0016u64,
+                _ => 0x0000_0000_0000_0000,
+            };
+            c.bus.write64(R_BYTES, bytes);
+            put32(c, R_ALLOC_N, 0);
+            let hi = if seed % 2 == 0 {
+                0u64
+            } else {
+                0x5a5a_0000_0000_0000u64
+            };
+            c.bus.write64(R_HI, hi);
+            fill(c, r, R_ALLOC_BASE, 0x200);
+            put32(c, R_OUTPTR, r.next_u32());
+            put32(c, 0x004f_f0d8, r.next_u32());
+            put32(c, 0x004f_f0dc, r.next_u32());
+            put32(c, 0x004f_f0e0, r.next_u32());
+            put32(c, GAME_GP.wrapping_sub(0x643c), rf(r));
+            put32(c, GAME_GP.wrapping_sub(0x6438), rf(r));
+            args(c, &[R_READER, R_OUTPTR]);
+        });
     }
 }

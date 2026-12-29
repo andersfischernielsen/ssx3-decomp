@@ -1037,7 +1037,7 @@ mod tests {
             return generated(c);
         }
         if c.bus.read32(GATE) != MAGIC || (composed && fake.kind == GROUP_FN) {
-            return fall_back(c, prev, generated);
+            return fall_back(c, prev);
         }
         let n = c.bus.read32(FAKE_N);
         assert!(n < MAX_CALLS, "too many calls");
@@ -1160,15 +1160,9 @@ mod tests {
         if unwind {
             let s = snapshot(c);
             AT_UNWIND.with(|a| *a.borrow_mut() = s);
-        } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) == 2 {
-            return fall_back(c, prev, generated);
         } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) != 0 {
-            // Without the oracle (replay, record) the evaluator's port stands in for its
-            // generated body.
-            if vectors::replay() {
-                return fall_back(c, prev, generated);
-            }
-            return generated(c);
+            // Real curves: the evaluator's port.
+            return fall_back(c, prev);
         }
         for (i, r) in [AT, V1, A0, A1, A2, A3, T0, T1, T2, T3]
             .into_iter()
@@ -1700,14 +1694,13 @@ mod tests {
         }
     }
 
-    fn run(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), composed: bool, fix: &Fix) {
+    fn run(entry: u32, typed: fn(&mut Cpu), composed: bool, fix: &Fix) {
         let map: fakes::MapFn = if composed {
             composed_map
         } else {
             fakes::kernel_map
         };
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| setup(c, seed, entry, composed, fix),
@@ -1717,26 +1710,16 @@ mod tests {
     }
 
     /// Forced unwinds: for every call index below `calls` and 60 seeds, the fake at that index
-    /// unwinds. Where the run reaches that call, it must stop there on both sides: no later
-    /// call, nothing stored after it, `pc` the unwind address, and the same `v0` and fixture
-    /// range (the same calls, journalled, and stores before it). Not `sp`: the originals leave
-    /// their frames open, the typed side has none or has given back what it lent. Every index
-    /// must be reached on some seed.
-    fn unwinds(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        composed: bool,
-        fix: &Fix,
-        calls: u32,
-    ) {
-        unwinds_at(entry, old, typed, composed, fix, 0..calls);
+    /// unwinds. Where the run reaches that call, it must stop there: no later call, nothing
+    /// stored after it, `pc` the unwind address, and `v0` as recorded. Every index must be
+    /// reached on some seed.
+    fn unwinds(entry: u32, typed: fn(&mut Cpu), composed: bool, fix: &Fix, calls: u32) {
+        unwinds_at(entry, typed, composed, fix, 0..calls);
     }
 
     /// [`unwinds`] at the call indices `calls` only.
     fn unwinds_at(
         entry: u32,
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         composed: bool,
         fix: &Fix,
@@ -1746,48 +1729,29 @@ mod tests {
         let mut reached = vec![0u32; calls.end as usize];
         for seed in 0..60 {
             for n in calls.clone() {
-                let mut ends = Vec::new();
-                for (side, f) in [("old", old), ("typed", typed)] {
-                    let mut c = crate::difftest::fresh();
-                    if side == "old" && vectors::replay() {
-                        continue;
-                    }
-                    setup(&mut c, seed, entry, composed, fix);
-                    put32(&mut c, UNWIND_AT, n);
-                    AT_UNWIND.with(|a| a.borrow_mut().clear());
-                    f(&mut c);
-                    let made = c.bus.read32(FAKE_N);
-                    if made <= n {
-                        continue;
-                    }
-                    let at = format!("{side} seed {seed} unwind at call {n}");
-                    assert_eq!(made, n + 1, "{at}: calls after the unwind");
-                    assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
-                    let then = AT_UNWIND.with(|a| a.take());
-                    let now = snapshot(&mut c);
-                    let moved: Vec<u32> = (0..SPAN / 4)
-                        .filter(|&i| then[i as usize] != now[i as usize])
-                        .map(|i| BASE + 4 * i)
-                        .collect();
-                    assert!(moved.is_empty(), "{at}: stored after it at {moved:x?}");
-                    if side == "typed" {
-                        let mut d = vectors::Digest::default();
-                        d.u64(c.g[V0][0]);
-                        vectors::check_outcome(seed * MAX_CALLS + n, &d);
-                    }
-                    reached[n as usize] += 1;
-                    ends.push((c.g[V0][0], now));
+                let mut c = crate::difftest::fresh();
+                setup(&mut c, seed, entry, composed, fix);
+                put32(&mut c, UNWIND_AT, n);
+                AT_UNWIND.with(|a| a.borrow_mut().clear());
+                typed(&mut c);
+                let made = c.bus.read32(FAKE_N);
+                if made <= n {
+                    continue;
                 }
-                if let [a, b] = &ends[..] {
-                    let at = format!("seed {seed} unwind at call {n}");
-                    assert_eq!(a.0, b.0, "{at}: v0");
-                    assert!(a.1 == b.1, "{at}: old and typed memory differ");
-                } else {
-                    assert!(
-                        ends.is_empty() || vectors::replay(),
-                        "seed {seed} call {n}: one side only"
-                    );
-                }
+                let at = format!("seed {seed} unwind at call {n}");
+                assert_eq!(made, n + 1, "{at}: calls after the unwind");
+                assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
+                let then = AT_UNWIND.with(|a| a.take());
+                let now = snapshot(&mut c);
+                let moved: Vec<u32> = (0..SPAN / 4)
+                    .filter(|&i| then[i as usize] != now[i as usize])
+                    .map(|i| BASE + 4 * i)
+                    .collect();
+                assert!(moved.is_empty(), "{at}: stored after it at {moved:x?}");
+                let mut d = vectors::Digest::default();
+                d.u64(c.g[V0][0]);
+                vectors::check_outcome(seed * MAX_CALLS + n, &d);
+                reached[n as usize] += 1;
             }
         }
         assert!(
@@ -1801,8 +1765,8 @@ mod tests {
     /// put there. (For the index method that is its own address, which then is the "index".)
     fn keeps_v0(
         entry: u32,
-        [old, typed]: [fn(&mut Cpu); 2],
-        [old_kept, typed_kept]: [fn(&mut Cpu); 2],
+        typed: fn(&mut Cpu),
+        typed_kept: fn(&mut Cpu),
         composed: bool,
         kinds: &[u32],
         fix: &'static Fix,
@@ -1812,11 +1776,10 @@ mod tests {
         let keep = move |c: &mut Cpu, r: &mut Rng, seed: u32| {
             fix(c, r, seed);
             put32(c, KEEP_V0, kinds);
-            // The generated evaluator leaves values of its own in `v0`.
             put32(c, REAL_CURVES, 0);
         };
-        run(entry, old_kept, typed_kept, composed, &keep);
-        unwinds_at(entry, old, typed, composed, &keep, calls);
+        run(entry, typed_kept, composed, &keep);
+        unwinds_at(entry, typed, composed, &keep, calls);
     }
 
     // --- The calculations with guest pointers. ------------------------------------------------
@@ -1837,22 +1800,14 @@ mod tests {
         mutate(c, seed, 2, &words);
     }
 
-    with_outputs!(old_base_params, ssx3_ee::s07::f_00293168__generated);
     with_outputs!(new_base_params, a_calc_board_base_loop_params);
 
     #[test]
     fn calc_board_base_loop_params_boundary() {
         let entry = 0x0029_3168;
-        run(
-            entry,
-            old_base_params,
-            new_base_params,
-            false,
-            &base_params_fix,
-        );
+        run(entry, new_base_params, false, &base_params_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00293168__generated,
             a_calc_board_base_loop_params,
             false,
             &base_params_fix,
@@ -1860,11 +1815,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00293168__generated,
-                a_calc_board_base_loop_params,
-            ],
-            [old_base_params, new_base_params],
+            a_calc_board_base_loop_params,
+            new_base_params,
             false,
             &[CURVE],
             &base_params_fix,
@@ -1900,22 +1852,14 @@ mod tests {
         mutate(c, seed, 2, &[(VOLUME, 0x55), (PITCH, 0x66)]);
     }
 
-    with_outputs!(old_surface_params, ssx3_ee::s07::f_00293290__generated);
     with_outputs!(new_surface_params, a_calc_surface_loop_params);
 
     #[test]
     fn calc_surface_loop_params_boundary() {
         let entry = 0x0029_3290;
-        run(
-            entry,
-            old_surface_params,
-            new_surface_params,
-            false,
-            &loop_params_fix,
-        );
+        run(entry, new_surface_params, false, &loop_params_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00293290__generated,
             a_calc_surface_loop_params,
             false,
             &loop_params_fix,
@@ -1923,11 +1867,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00293290__generated,
-                a_calc_surface_loop_params,
-            ],
-            [old_surface_params, new_surface_params],
+            a_calc_surface_loop_params,
+            new_surface_params,
             false,
             &[GROUP_FN],
             &loop_params_fix,
@@ -1935,23 +1876,15 @@ mod tests {
         );
     }
 
-    with_outputs!(old_remote_params, ssx3_ee::s07::f_00293350__generated);
     with_outputs!(new_remote_params, a_calc_surface_loop_params_remote);
 
     /// `t0..t3` reach the group functions as whole registers (the scrambled ones).
     #[test]
     fn calc_surface_loop_params_remote_boundary() {
         let entry = 0x0029_3350;
-        run(
-            entry,
-            old_remote_params,
-            new_remote_params,
-            false,
-            &loop_params_fix,
-        );
+        run(entry, new_remote_params, false, &loop_params_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00293350__generated,
             a_calc_surface_loop_params_remote,
             false,
             &loop_params_fix,
@@ -1959,11 +1892,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00293350__generated,
-                a_calc_surface_loop_params_remote,
-            ],
-            [old_remote_params, new_remote_params],
+            a_calc_surface_loop_params_remote,
+            new_remote_params,
             false,
             &[GROUP_FN],
             &loop_params_fix,
@@ -1971,31 +1901,17 @@ mod tests {
         );
     }
 
-    with_outputs!(old_edge_params, ssx3_ee::s07::f_00293410__generated);
     with_outputs!(new_edge_params, a_calc_edge_loop_params);
 
     #[test]
     fn calc_edge_loop_params_boundary() {
         let entry = 0x0029_3410;
-        run(
-            entry,
-            old_edge_params,
-            new_edge_params,
-            false,
-            &loop_params_fix,
-        );
-        unwinds(
-            entry,
-            ssx3_ee::s07::f_00293410__generated,
-            a_calc_edge_loop_params,
-            false,
-            &loop_params_fix,
-            2,
-        );
+        run(entry, new_edge_params, false, &loop_params_fix);
+        unwinds(entry, a_calc_edge_loop_params, false, &loop_params_fix, 2);
         keeps_v0(
             entry,
-            [ssx3_ee::s07::f_00293410__generated, a_calc_edge_loop_params],
-            [old_edge_params, new_edge_params],
+            a_calc_edge_loop_params,
+            new_edge_params,
             false,
             &[GROUP_FN],
             &loop_params_fix,
@@ -2033,22 +1949,14 @@ mod tests {
         group_args(c, r, seed, 0);
     }
 
-    with_outputs!(old_surface_group0, ssx3_ee::s07::f_00293538__generated);
     with_outputs!(new_surface_group0, a_calc_surface_loop_group0);
 
     #[test]
     fn calc_surface_loop_group0_boundary() {
         let entry = CALC_SURFACE_LOOP_GROUP0;
-        run(
-            entry,
-            old_surface_group0,
-            new_surface_group0,
-            false,
-            &surface_group0_fix,
-        );
+        run(entry, new_surface_group0, false, &surface_group0_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00293538__generated,
             a_calc_surface_loop_group0,
             false,
             &surface_group0_fix,
@@ -2056,11 +1964,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00293538__generated,
-                a_calc_surface_loop_group0,
-            ],
-            [old_surface_group0, new_surface_group0],
+            a_calc_surface_loop_group0,
+            new_surface_group0,
             false,
             &[INDEX, CURVE],
             &surface_group0_fix,
@@ -2075,31 +1980,17 @@ mod tests {
         group_args(c, r, seed, 4);
     }
 
-    with_outputs!(old_edge_group0, ssx3_ee::s07::f_00293bb0__generated);
     with_outputs!(new_edge_group0, a_calc_edge_loop_group0);
 
     #[test]
     fn calc_edge_loop_group0_boundary() {
         let entry = CALC_EDGE_LOOP_GROUP0;
-        run(
-            entry,
-            old_edge_group0,
-            new_edge_group0,
-            false,
-            &edge_group0_fix,
-        );
-        unwinds(
-            entry,
-            ssx3_ee::s07::f_00293bb0__generated,
-            a_calc_edge_loop_group0,
-            false,
-            &edge_group0_fix,
-            3,
-        );
+        run(entry, new_edge_group0, false, &edge_group0_fix);
+        unwinds(entry, a_calc_edge_loop_group0, false, &edge_group0_fix, 3);
         keeps_v0(
             entry,
-            [ssx3_ee::s07::f_00293bb0__generated, a_calc_edge_loop_group0],
-            [old_edge_group0, new_edge_group0],
+            a_calc_edge_loop_group0,
+            new_edge_group0,
             false,
             &[INDEX, CURVE],
             &edge_group0_fix,
@@ -2107,9 +1998,9 @@ mod tests {
         );
     }
 
-    /// The guest entries of the calculations for groups 1 and 2, unwound at each call: the same
-    /// curves lent from the index method on, the same levels and outputs stored so far, and the
-    /// same `v0`, also below an evaluator that leaves it alone.
+    /// The guest entries of the calculations for groups 1 and 2, unwound at each call: nothing
+    /// stored after the unwind and `v0` as recorded, also below an evaluator that leaves it
+    /// alone.
     #[test]
     fn groups_1_and_2_keep_the_frame_and_v0() {
         fn ret_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -2157,53 +2048,28 @@ mod tests {
             edge_group0_fix(c, r, seed);
             words(c);
         }
-        use ssx3_ee::s07::*;
-        with_outputs!(old_surface1, f_00293740__generated);
         with_outputs!(new_surface1, surface1);
-        with_outputs!(old_surface2, f_00293948__generated);
         with_outputs!(new_surface2, surface2);
-        with_outputs!(old_edge1, f_00293dc0__generated);
         with_outputs!(new_edge1, edge1);
-        with_outputs!(old_edge2, f_00293fc8__generated);
         with_outputs!(new_edge2, edge2);
-        type Side = [fn(&mut Cpu); 2];
+        type Side = fn(&mut Cpu);
         let surfaces: [(u32, Side, Side, u32); 2] = [
-            (
-                CALC_SURFACE_LOOP_GROUP1,
-                [f_00293740__generated, surface1],
-                [old_surface1, new_surface1],
-                3,
-            ),
-            (
-                CALC_SURFACE_LOOP_GROUP2,
-                [f_00293948__generated, surface2],
-                [old_surface2, new_surface2],
-                3,
-            ),
+            (CALC_SURFACE_LOOP_GROUP1, surface1, new_surface1, 3),
+            (CALC_SURFACE_LOOP_GROUP2, surface2, new_surface2, 3),
         ];
         let edges: [(u32, Side, Side, u32); 2] = [
-            (
-                CALC_EDGE_LOOP_GROUP1,
-                [f_00293dc0__generated, edge1],
-                [old_edge1, new_edge1],
-                3,
-            ),
-            (
-                CALC_EDGE_LOOP_GROUP2,
-                [f_00293fc8__generated, edge2],
-                [old_edge2, new_edge2],
-                2,
-            ),
+            (CALC_EDGE_LOOP_GROUP1, edge1, new_edge1, 3),
+            (CALC_EDGE_LOOP_GROUP2, edge2, new_edge2, 2),
         ];
         // `composed`: the curve callee's stale lanes and the index method's pointers are not
         // compared, as below the updates.
-        for (entry, sides, kept, calls) in surfaces {
-            unwinds(entry, sides[0], sides[1], false, &surface, calls);
-            keeps_v0(entry, sides, kept, true, &[CURVE], &surface, 0..calls);
+        for (entry, typed, kept, calls) in surfaces {
+            unwinds(entry, typed, false, &surface, calls);
+            keeps_v0(entry, typed, kept, true, &[CURVE], &surface, 0..calls);
         }
-        for (entry, sides, kept, calls) in edges {
-            unwinds(entry, sides[0], sides[1], false, &edge, calls);
-            keeps_v0(entry, sides, kept, true, &[CURVE], &edge, 0..calls);
+        for (entry, typed, kept, calls) in edges {
+            unwinds(entry, typed, false, &edge, calls);
+            keeps_v0(entry, typed, kept, true, &[CURVE], &edge, 0..calls);
         }
     }
 
@@ -2312,28 +2178,17 @@ mod tests {
         update_fix(c, r, seed, &states, false);
     }
 
-    with_outputs!(old_base_loop, ssx3_ee::s07::f_00292cb8__generated);
     with_outputs!(new_base_loop, a_update_board_base_loop);
 
     #[test]
     fn update_board_base_loop_boundary() {
         let entry = 0x0029_2cb8;
-        run(entry, old_base_loop, new_base_loop, true, &base_loop_fix);
-        unwinds(
-            entry,
-            ssx3_ee::s07::f_00292cb8__generated,
-            a_update_board_base_loop,
-            true,
-            &base_loop_fix,
-            7,
-        );
+        run(entry, new_base_loop, true, &base_loop_fix);
+        unwinds(entry, a_update_board_base_loop, true, &base_loop_fix, 7);
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00292cb8__generated,
-                a_update_board_base_loop,
-            ],
-            [old_base_loop, new_base_loop],
+            a_update_board_base_loop,
+            new_base_loop,
             true,
             &[CURVE, SETTER],
             &base_loop_fix,
@@ -2356,22 +2211,14 @@ mod tests {
         sound_types(c, seed, RIDER_SURFACE_TYPE);
     }
 
-    with_outputs!(old_surface_loop, ssx3_ee::s07::f_00292da0__generated);
     with_outputs!(new_surface_loop, a_update_board_surface_loop);
 
     #[test]
     fn update_board_surface_loop_boundary() {
         let entry = 0x0029_2da0;
-        run(
-            entry,
-            old_surface_loop,
-            new_surface_loop,
-            true,
-            &surface_loop_fix,
-        );
+        run(entry, new_surface_loop, true, &surface_loop_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00292da0__generated,
             a_update_board_surface_loop,
             true,
             &surface_loop_fix,
@@ -2379,11 +2226,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00292da0__generated,
-                a_update_board_surface_loop,
-            ],
-            [old_surface_loop, new_surface_loop],
+            a_update_board_surface_loop,
+            new_surface_loop,
             true,
             &[CURVE, SETTER],
             &surface_loop_fix,
@@ -2398,7 +2242,7 @@ mod tests {
     /// Branches: ground and rail slide (not their low words alone) or another state; the type
     /// changed and unchanged; each group and none; paused by the flag, the replay, or neither.
     fn remote_loop_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        // Evaluate real curves with the installed function on both sides.
+        // Evaluate real curves with the installed function.
         if c.bus.read32(REAL_CURVES) != 0 {
             put32(c, REAL_CURVES, 2);
         }
@@ -2408,22 +2252,14 @@ mod tests {
         sound_types(c, seed, RIDER_SURFACE_TYPE);
     }
 
-    with_outputs!(old_remote_loop, ssx3_ee::s07::f_00292ef8__generated);
     with_outputs!(new_remote_loop, a_update_board_surface_loop_remote);
 
     #[test]
     fn update_board_surface_loop_remote_boundary() {
         let entry = 0x0029_2ef8;
-        run(
-            entry,
-            old_remote_loop,
-            new_remote_loop,
-            true,
-            &remote_loop_fix,
-        );
+        run(entry, new_remote_loop, true, &remote_loop_fix);
         unwinds(
             entry,
-            ssx3_ee::s07::f_00292ef8__generated,
             a_update_board_surface_loop_remote,
             true,
             &remote_loop_fix,
@@ -2431,11 +2267,8 @@ mod tests {
         );
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00292ef8__generated,
-                a_update_board_surface_loop_remote,
-            ],
-            [old_remote_loop, new_remote_loop],
+            a_update_board_surface_loop_remote,
+            new_remote_loop,
             true,
             &[CURVE, SETTER],
             &remote_loop_fix,
@@ -2451,28 +2284,17 @@ mod tests {
         sound_types(c, seed, RIDER_EDGE_TYPE);
     }
 
-    with_outputs!(old_edge_loop, ssx3_ee::s07::f_00293018__generated);
     with_outputs!(new_edge_loop, a_update_board_edge_loop);
 
     #[test]
     fn update_board_edge_loop_boundary() {
         let entry = 0x0029_3018;
-        run(entry, old_edge_loop, new_edge_loop, true, &edge_loop_fix);
-        unwinds(
-            entry,
-            ssx3_ee::s07::f_00293018__generated,
-            a_update_board_edge_loop,
-            true,
-            &edge_loop_fix,
-            11,
-        );
+        run(entry, new_edge_loop, true, &edge_loop_fix);
+        unwinds(entry, a_update_board_edge_loop, true, &edge_loop_fix, 11);
         keeps_v0(
             entry,
-            [
-                ssx3_ee::s07::f_00293018__generated,
-                a_update_board_edge_loop,
-            ],
-            [old_edge_loop, new_edge_loop],
+            a_update_board_edge_loop,
+            new_edge_loop,
             true,
             &[CURVE, SETTER],
             &edge_loop_fix,

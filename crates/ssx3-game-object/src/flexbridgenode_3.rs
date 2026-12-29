@@ -562,7 +562,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
 
@@ -754,10 +753,6 @@ mod tests {
         c.g[T3][0] = high_bits(&mut r, seed / 7) | OUT as u64;
     }
 
-    fn old_flex_rail_find_closest_point(c: &mut Cpu) {
-        ssx3_ee::s11::f_00348290__generated(c);
-    }
-
     fn new_flex_rail_find_closest_point(c: &mut Cpu) {
         a_flex_rail_find_closest_point(c);
     }
@@ -773,7 +768,6 @@ mod tests {
     #[test]
     fn flex_rail_find_closest_point_boundary() {
         fakes::boundary_mapped(
-            old_flex_rail_find_closest_point,
             new_flex_rail_find_closest_point,
             160,
             &|c, seed| setup(c, seed),
@@ -867,23 +861,12 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    fn old_flex_rail_render(c: &mut Cpu) {
-        ssx3_ee::s11::f_003480c8__generated(c);
-    }
-
     fn new_flex_rail_render(c: &mut Cpu) {
         a_flex_rail_render(c);
     }
 
     #[test]
     fn flex_rail_render_boundary() {
-        fakes::boundary_mapped(
-            old_flex_rail_render,
-            new_flex_rail_render,
-            96,
-            &render_setup,
-            render_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_flex_rail_render, 96, &render_setup, render_map, &[]);
     }
 }

@@ -3063,13 +3063,9 @@ mod tests {
         }
     }
 
-    fn nothing_behind(_: &mut Cpu) {
-        panic!("a gated fake runs with nothing behind it");
-    }
-
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
         }
         fake_call(c, A)
     }
@@ -3172,19 +3168,13 @@ mod tests {
         ($test:ident, $old:path, $typed:ident, $seeds:expr, $ret:expr, $setup:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $ret {
-                        keep_result(c);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $ret {
                         keep_result(c);
                     }
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &$setup, map, &[]);
+                fakes::boundary_mapped(typed, $seeds, &$setup, map, &[]);
             }
         };
     }
@@ -3237,16 +3227,11 @@ mod tests {
     // ones, each of the sixteen entries; the callbacks' results OR'ed.
     #[test]
     fn timer_service_callbacks_matches() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s14::f_003e5928__generated(c);
-            keep_result(c);
-        }
         fn typed(c: &mut Cpu) {
             adapt_timer_service_callbacks(c);
             keep_result(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             48,
             &|c, seed| {
@@ -3417,11 +3402,6 @@ mod tests {
     #[test]
     fn big_find_entry_value_matches_pointer() {
         const OUT: u32 = DATA + 0x6000;
-        fn pointer(c: &mut Cpu) {
-            let (big, name, index) = (arg(c, 0), arg(c, 1), arg(c, 2));
-            let found = big_find_entry(c, big, name, index, OUT, 0).unwrap();
-            c.bus.write32(RESULT, found);
-        }
         fn owned(c: &mut Cpu) {
             let (big, name, index) = (arg(c, 0), arg(c, 1), arg(c, 2));
             let entry = big_find_entry_value(c, big, name, index).unwrap();
@@ -3432,7 +3412,7 @@ mod tests {
             fakes::may_not_return();
             big_fixture(c, seed)
         };
-        fakes::boundary_mapped(pointer, owned, 384, &fixture, map, &[]);
+        fakes::boundary_mapped(owned, 384, &fixture, map, &[]);
     }
 
     // strchr: every alignment of the string (16-byte aligned: the quad scan; 8-byte aligned:
@@ -4155,7 +4135,7 @@ mod tests {
     /// the guarded `DisableIntc` reports a change (1), `RemoveIntcHandler` no handler left (0).
     fn timer_kernel_fake<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(TIMER_KERNEL_OFF) == 0 {
-            return fakes::fall_back(c, fakes::prev_cell(timer_kernel_fake::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(timer_kernel_fake::<A>));
         }
         let ra = c.g[RA][0] as u32;
         c.g[V0][0] = u64::from(A == 0x0042_4880);
@@ -4190,7 +4170,6 @@ mod tests {
         let installed = |seed: u32| seed % 3 != 0;
         TICK_CALLS.with(|l| l.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003e4d68__generated,
             adapt_timer_shutdown,
             SEEDS,
             &|c, seed| {

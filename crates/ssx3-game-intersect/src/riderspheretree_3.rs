@@ -1270,7 +1270,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1301,20 +1301,18 @@ mod tests {
 
     // A scrambled machine at `entry` (the game image for the `.sdata` floats, the gap table and
     // the box clip's tables), the fakes armed, the counters cleared, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
-        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+        run_mapped(typed, entry, fakes::kernel_map, fix)
     }
 
     /// [`run`] with a map of the old body's calls.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         map: fakes::MapFn,
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1356,25 +1354,15 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_aabb, ssx3_ee::s10::f_0032c928__generated);
     wrapped_v0!(new_aabb, a_sphere_tree_collide_aabb);
-    wrapped_v0!(old_triangle, ssx3_ee::s10::f_0032ca78__generated);
     wrapped_v0!(new_triangle, a_sphere_tree_collide_triangle);
-    wrapped_v0!(old_sphere, ssx3_ee::s10::f_0032cb58__generated);
     wrapped_v0!(new_sphere, a_sphere_tree_collide_sphere_tree);
-    wrapped_v0!(old_seg_ctor, ssx3_ee::s11::f_0032e100__generated);
     wrapped_v0!(new_seg_ctor, a_coll_segment_ctor);
-    wrapped_v0!(old_overlaps, ssx3_ee::s11::f_0032e288__generated);
     wrapped_v0!(new_overlaps, a_coll_segment_overlaps_aabb);
-    wrapped_v0!(old_seg_tri, ssx3_ee::s11::f_0032e4d0__generated);
     wrapped_v0!(new_seg_tri, a_coll_segment_collide_triangle);
-    wrapped_v0!(old_seg_aabb, ssx3_ee::s11::f_0032e690__generated);
     wrapped_v0!(new_seg_aabb, a_coll_segment_collide_aabb);
-    wrapped_v0!(old_hull_ctor, ssx3_ee::s11::f_0032f650__generated);
     wrapped_v0!(new_hull_ctor, a_coll_hull_ctor);
-    wrapped_v0!(old_tri2, ssx3_ee::s11::f_0032f990__generated);
     wrapped_v0!(new_tri2, a_coll_hull_collide_triangle2_sided);
-    wrapped_f0!(old_diameter, ssx3_ee::s11::f_0032f8c0__generated);
     wrapped_f0!(new_diameter, a_coll_hull_get_diameter);
 
     // --- The scripts and the tree scene. -------------------------------------------------------------
@@ -1483,7 +1471,7 @@ mod tests {
     // halves (the journal holds all 64 bits of the walk's `a0`..`a3` and `t0`..`t3`).
     #[test]
     fn sphere_tree_collide_aabb_boundary() {
-        run(old_aabb, new_aabb, 0x0032_c928, &|c, r| {
+        run(new_aabb, 0x0032_c928, &|c, r| {
             tree_scene(c, r);
             let regs = [
                 TREE_A as u64 | high(r),
@@ -1508,7 +1496,7 @@ mod tests {
     // (journalled with the leaf offset); `t0` and the others as whole 64-bit words.
     #[test]
     fn sphere_tree_collide_triangle_boundary() {
-        run(old_triangle, new_triangle, 0x0032_ca78, &|c, r| {
+        run(new_triangle, 0x0032_ca78, &|c, r| {
             tree_scene(c, r);
             let regs = [
                 TREE_A as u64 | high(r),
@@ -1532,7 +1520,7 @@ mod tests {
     // `a0`..`a3` with random upper halves (journalled whole: `a0`..`a3` and `t0`..`t2`).
     #[test]
     fn sphere_tree_collide_sphere_tree_boundary() {
-        run(old_sphere, new_sphere, 0x0032_cb58, &|c, r| {
+        run(new_sphere, 0x0032_cb58, &|c, r| {
             tree_scene(c, r);
             let other = if r.next_u32() % 6 == 0 {
                 TREE_A
@@ -1563,40 +1551,35 @@ mod tests {
     // work); the upper halves of both pointers random.
     #[test]
     fn shell_sort_desc_key_val_boundary() {
-        run(
-            ssx3_ee::s11::f_0032da40__generated,
-            a_shell_sort_desc_key_val,
-            0x0032_da40,
-            &|c, r| {
-                // The gap table the old body walks (`.data`, 0x44af98): the synthetic image holds
-                // hash words there, on which its search for the first gap never ends.
-                crate::difftest::put_words(c, 0x0044_af98, &GAPS);
-                fill(c, r, KEYS - 0x40, 0x220);
-                fill(c, r, VALS - 0x40, 0x220);
-                for i in 0..512u32 {
-                    let dup = (r.next_u32() % 8).wrapping_sub(4);
-                    let any = r.next_u32();
-                    let v = pick(
-                        r,
-                        &[dup, dup, dup, any, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff],
-                    );
-                    c.bus.write32(KEYS + 4 * i, v);
-                }
-                let small = (r.next_u32() % 300) as u64;
-                let negative = 0xffff_fff0_0000_0000 | (2 + r.next_u32() % 60) as u64;
-                let listed = pick(r, &COUNTS) as u64;
-                let count = pick(r, &[listed, listed, small, small, negative]);
-                let d = pick(r, &[-8i32, -3, -2, -1, 0, 1, 2, 3, 8]);
-                let vals = if r.next_u32() % 3 == 0 {
-                    KEYS.wrapping_add((d * 4) as u32)
-                } else {
-                    VALS
-                };
-                c.g[A0][0] = count;
-                c.g[A1][0] = KEYS as u64 | high(r);
-                c.g[A2][0] = vals as u64 | high(r);
-            },
-        );
+        run(a_shell_sort_desc_key_val, 0x0032_da40, &|c, r| {
+            // The gap table the old body walks (`.data`, 0x44af98): the synthetic image holds
+            // hash words there, on which its search for the first gap never ends.
+            crate::difftest::put_words(c, 0x0044_af98, &GAPS);
+            fill(c, r, KEYS - 0x40, 0x220);
+            fill(c, r, VALS - 0x40, 0x220);
+            for i in 0..512u32 {
+                let dup = (r.next_u32() % 8).wrapping_sub(4);
+                let any = r.next_u32();
+                let v = pick(
+                    r,
+                    &[dup, dup, dup, any, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff],
+                );
+                c.bus.write32(KEYS + 4 * i, v);
+            }
+            let small = (r.next_u32() % 300) as u64;
+            let negative = 0xffff_fff0_0000_0000 | (2 + r.next_u32() % 60) as u64;
+            let listed = pick(r, &COUNTS) as u64;
+            let count = pick(r, &[listed, listed, small, small, negative]);
+            let d = pick(r, &[-8i32, -3, -2, -1, 0, 1, 2, 3, 8]);
+            let vals = if r.next_u32() % 3 == 0 {
+                KEYS.wrapping_add((d * 4) as u32)
+            } else {
+                VALS
+            };
+            c.g[A0][0] = count;
+            c.g[A1][0] = KEYS as u64 | high(r);
+            c.g[A2][0] = vals as u64 | high(r);
+        });
     }
 
     // A count above `i32::MAX` (a positive 64-bit one, or one with only its low word's top bit)
@@ -1626,7 +1609,7 @@ mod tests {
     // upper halves of `this` and the pointers random.
     #[test]
     fn coll_segment_ctor_boundary() {
-        run(old_seg_ctor, new_seg_ctor, 0x0032_e100, &|c, r| {
+        run(new_seg_ctor, 0x0032_e100, &|c, r| {
             fill(c, r, SEG - 0x40, 0x80);
             fill(c, r, P0_Q - 0x40, 0x40);
             for i in 0..8u32 {
@@ -1682,7 +1665,7 @@ mod tests {
     // (masked): `this` unaligned one seed in three; the box pointers unaligned one seed in four.
     #[test]
     fn coll_segment_overlaps_aabb_boundary() {
-        run(old_overlaps, new_overlaps, 0x0032_e288, &|c, r| {
+        run(new_overlaps, 0x0032_e288, &|c, r| {
             fill(c, r, SEG - 0x40, 0x80);
             fill(c, r, MIN_Q - 0x40, 0x40);
             let force = r.next_u32() % 3 == 0;
@@ -1726,16 +1709,11 @@ mod tests {
     // `a0` random.
     #[test]
     fn coll_segment_reset_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_0032e4b8__generated,
-            a_coll_segment_reset_transform,
-            0x0032_e4b8,
-            &|c, r| {
-                fill(c, r, SEG - 0x40, 0x80);
-                let this = SEG + 4 * (r.next_u32() % 4);
-                c.g[A0][0] = this as u64 | high(r);
-            },
-        );
+        run(a_coll_segment_reset_transform, 0x0032_e4b8, &|c, r| {
+            fill(c, r, SEG - 0x40, 0x80);
+            let this = SEG + 4 * (r.next_u32() % 4);
+            c.g[A0][0] = this as u64 | high(r);
+        });
     }
 
     // --- CollSegment_CollideTriangle. ------------------------------------------------------------
@@ -1751,7 +1729,7 @@ mod tests {
     // the intersection's journal holds the stored quadwords; upper halves of every register random.
     #[test]
     fn coll_segment_collide_triangle_boundary() {
-        run(old_seg_tri, new_seg_tri, 0x0032_e4d0, &seg_tri_fixture);
+        run(new_seg_tri, 0x0032_e4d0, &seg_tri_fixture);
     }
 
     // The value core on the quads the pointers name, against the old body with the real triangle
@@ -1782,7 +1760,6 @@ mod tests {
     #[test]
     fn coll_segment_collide_triangle_value_boundary() {
         run_mapped(
-            old_seg_tri,
             new_seg_tri_value,
             0x0032_e4d0,
             seg_tri_value_map,
@@ -1891,7 +1868,7 @@ mod tests {
     // pointers with random upper halves.
     #[test]
     fn coll_segment_collide_aabb_boundary() {
-        run(old_seg_aabb, new_seg_aabb, 0x0032_e690, &|c, r| {
+        run(new_seg_aabb, 0x0032_e690, &|c, r| {
             fill(c, r, SEG - 0x40, 0x80);
             fill(c, r, OUT - 0x40, 0x60);
             fill(c, r, FACE_NORMALS, 24);
@@ -2001,7 +1978,7 @@ mod tests {
     // three; answers `this` whole.
     #[test]
     fn coll_hull_ctor_boundary() {
-        run(old_hull_ctor, new_hull_ctor, 0x0032_f650, &|c, r| {
+        run(new_hull_ctor, 0x0032_f650, &|c, r| {
             build_scripts(c, r, false);
             fill(c, r, HULL_OBJ - 0x40, 0x80);
             fill(c, r, HULL_TREE_OBJ - 0x40, 0x80);
@@ -2030,19 +2007,14 @@ mod tests {
     // order shows); upper half of `a0` random.
     #[test]
     fn coll_hull_dtor_boundary() {
-        run(
-            ssx3_ee::s11::f_0032f708__generated,
-            a_coll_hull_dtor,
-            0x0032_f708,
-            &|c, r| {
-                build_scripts(c, r, false);
-                fill(c, r, HULL_OBJ - 0x40, 0x80);
-                let any = word64(r);
-                let flags = pick(r, &[0, 1, 2, 3, any]);
-                c.g[A0][0] = HULL_OBJ as u64 | high(r);
-                c.g[A1][0] = flags;
-            },
-        );
+        run(a_coll_hull_dtor, 0x0032_f708, &|c, r| {
+            build_scripts(c, r, false);
+            fill(c, r, HULL_OBJ - 0x40, 0x80);
+            let any = word64(r);
+            let flags = pick(r, &[0, 1, 2, 3, any]);
+            c.g[A0][0] = HULL_OBJ as u64 | high(r);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- CollHull_GetDiameter. -------------------------------------------------------------------
@@ -2051,7 +2023,7 @@ mod tests {
     // an edge float: zero, denormals, exponent 255, ones, integers); upper half of `a0` random.
     #[test]
     fn coll_hull_get_diameter_boundary() {
-        run(old_diameter, new_diameter, 0x0032_f8c0, &|c, r| {
+        run(new_diameter, 0x0032_f8c0, &|c, r| {
             fill(c, r, HULL_OBJ - 0x40, 0x80);
             fill(c, r, HULL_TREE_OBJ - 0x40, 0x80);
             let any = r.next_u32();
@@ -2076,7 +2048,7 @@ mod tests {
     // outputs random.
     #[test]
     fn coll_hull_collide_triangle2_sided_boundary() {
-        run(old_tri2, new_tri2, 0x0032_f990, &|c, r| {
+        run(new_tri2, 0x0032_f990, &|c, r| {
             build_scripts(c, r, false);
             fill(c, r, HULL_OBJ - 0x40, 0x80);
             fill(c, r, TRI - 0x40, 0x40);

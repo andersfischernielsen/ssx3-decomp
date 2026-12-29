@@ -672,7 +672,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -731,15 +731,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed with a script of random words, the
     /// stack window zeroed (the old body reads stack words it never wrote), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -780,15 +773,10 @@ mod tests {
         };
     }
 
-    wrapped_v0!(old_trick14, ssx3_ee::s01::f_00135f30__generated);
     wrapped_v0!(new_trick14, a_rider_spin_sub_is_trick_anim14);
-    wrapped_f0!(old_hud_angle, ssx3_ee::s01::f_00135f70__generated);
     wrapped_f0!(new_hud_angle, a_rider_spin_sub_get_hud_dir_angle);
-    wrapped_f0!(old_hud_blend, ssx3_ee::s01::f_00136100__generated);
     wrapped_f0!(new_hud_blend, a_rider_spin_sub_get_spin_hud_blend);
-    wrapped_v0!(old_spin_load_state, ssx3_ee::s01::f_00136230__generated);
     wrapped_v0!(new_spin_load_state, a_rider_spin_sub_load_state);
-    wrapped_v0!(old_uber_load_state, ssx3_ee::s01::f_00136920__generated);
     wrapped_v0!(new_uber_load_state, a_rider_uber_grind_sub_load_state);
 
     /// The world of the sub-state fixtures: the object at `SELF` with the rider pointer at
@@ -809,7 +797,7 @@ mod tests {
     // Branches: the phase 4 (query, answer 1 for entry 0x14) or not (0).
     #[test]
     fn rider_spin_sub_is_trick_anim14_boundary() {
-        run(old_trick14, new_trick14, 0x0013_5f30, SEEDS, &|c, r, _| {
+        run(new_trick14, 0x0013_5f30, SEEDS, &|c, r, _| {
             world(c, r, SPIN_RIDER);
             put32(c, SELF + SPIN_PHASE, pick(r, &[4, 2, 4, 4, 0, 3]));
             put32(
@@ -843,48 +831,38 @@ mod tests {
     // negative or zero (subtracted), y positive (plain).
     #[test]
     fn rider_spin_sub_get_hud_dir_angle_boundary() {
-        run(
-            old_hud_angle,
-            new_hud_angle,
-            0x0013_5f70,
-            300,
-            &|c, r, _| hud_fixture(c, r),
-        );
+        run(new_hud_angle, 0x0013_5f70, 300, &|c, r, _| {
+            hud_fixture(c, r)
+        });
     }
 
     // Branches: the value's scaled half-shifted sum positive, negative with a fraction (the
     // floor steps down), integral or an edge case; the maximum picks the difference or zero.
     #[test]
     fn rider_spin_sub_get_spin_hud_blend_boundary() {
-        run(
-            old_hud_blend,
-            new_hud_blend,
-            0x0013_6100,
-            300,
-            &|c, r, _| {
-                put32(
-                    c,
-                    INPUT + HUD_X,
-                    fpick(r, &[0.0, 0.3, -0.3, 1.7, -1.7, 2.0, -2.0, 7.25, -0.5, 0.5]),
-                );
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(LIT_BLEND_SCALE as u32),
-                    fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.31830987]),
-                );
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(LIT_BLEND_STEP as u32),
-                    fpick(r, &[1.0, 0.5, 3.1415927, 2.0]),
-                );
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(LIT_BLEND_GAIN as u32),
-                    fpick(r, &[1.0, 2.0, 4.0, 0.318]),
-                );
-                args(c, &[INPUT]);
-            },
-        );
+        run(new_hud_blend, 0x0013_6100, 300, &|c, r, _| {
+            put32(
+                c,
+                INPUT + HUD_X,
+                fpick(r, &[0.0, 0.3, -0.3, 1.7, -1.7, 2.0, -2.0, 7.25, -0.5, 0.5]),
+            );
+            put32(
+                c,
+                GAME_GP.wrapping_add(LIT_BLEND_SCALE as u32),
+                fpick(r, &[1.0, 2.0, 0.5, -1.0, 0.31830987]),
+            );
+            put32(
+                c,
+                GAME_GP.wrapping_add(LIT_BLEND_STEP as u32),
+                fpick(r, &[1.0, 0.5, 3.1415927, 2.0]),
+            );
+            put32(
+                c,
+                GAME_GP.wrapping_add(LIT_BLEND_GAIN as u32),
+                fpick(r, &[1.0, 2.0, 4.0, 0.318]),
+            );
+            args(c, &[INPUT]);
+        });
     }
 
     /// A `LoadState` fixture: the interface object whose vtable slot 2 is a fake method with a
@@ -901,24 +879,16 @@ mod tests {
     // the callee's answer (through RAM). One branch (a tail call).
     #[test]
     fn rider_spin_sub_load_state_boundary() {
-        run(
-            old_spin_load_state,
-            new_spin_load_state,
-            0x0013_6230,
-            SEEDS,
-            &|c, r, _| load_state_fixture(c, r),
-        );
+        run(new_spin_load_state, 0x0013_6230, SEEDS, &|c, r, _| {
+            load_state_fixture(c, r)
+        });
     }
 
     #[test]
     fn rider_uber_grind_sub_load_state_boundary() {
-        run(
-            old_uber_load_state,
-            new_uber_load_state,
-            0x0013_6920,
-            SEEDS,
-            &|c, r, _| load_state_fixture(c, r),
-        );
+        run(new_uber_load_state, 0x0013_6920, SEEDS, &|c, r, _| {
+            load_state_fixture(c, r)
+        });
     }
 
     // --- Uber grind. ---------------------------------------------------------------------------
@@ -993,7 +963,6 @@ mod tests {
     #[test]
     fn rider_uber_grind_sub_handle_input_boundary() {
         run(
-            ssx3_ee::s01::f_00136508__generated,
             a_rider_uber_grind_sub_handle_input,
             0x0013_6508,
             400,

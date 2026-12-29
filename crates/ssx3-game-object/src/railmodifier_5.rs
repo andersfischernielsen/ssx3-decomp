@@ -997,7 +997,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1087,11 +1086,7 @@ mod tests {
 
     fn fake_spr_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_begin_block));
         }
         c.g[V0][0] = DEFER_HIST as u64;
         c.pc = c.g[RA][0] as u32;
@@ -1099,11 +1094,7 @@ mod tests {
 
     fn fake_spr_next_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_next_index),
-                ssx3_ee::s12::f_0038f6a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_next_index));
         }
         c.g[V0][0] = 0xdead_beef_1234_5678;
         c.pc = c.g[RA][0] as u32;
@@ -1111,11 +1102,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         for i in 0..(0x1010u32 / 4) {
@@ -1126,11 +1113,7 @@ mod tests {
 
     fn fake_invalid_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_invalid_dcache),
-                ssx3_ee::s15::f_004247d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_invalid_dcache));
         }
         c.g[V0][0] = 0x5555;
         c.pc = c.g[RA][0] as u32;
@@ -1138,11 +1121,7 @@ mod tests {
 
     fn fake_sync_dcache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sync_dcache),
-                ssx3_ee::s15::f_00424698__generated,
-            );
+            return fall_back(c, prev_cell(fake_sync_dcache));
         }
         c.g[V0][0] = 0x6666;
         c.pc = c.g[RA][0] as u32;
@@ -1150,11 +1129,7 @@ mod tests {
 
     fn fake_spr_download(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_download),
-                ssx3_ee::s12::f_0038f738__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_download));
         }
         let bytes = c.g[A1][0] as u32;
         let base = c.bus.read32(GAME_GP.wrapping_add(GP_SPR_FREE));
@@ -1170,11 +1145,7 @@ mod tests {
 
     fn fake_spr_upload(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spr_upload),
-                ssx3_ee::s12::f_0038f708__generated,
-            );
+            return fall_back(c, prev_cell(fake_spr_upload));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_UPLOAD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1182,11 +1153,7 @@ mod tests {
 
     fn fake_update_bounds(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_bounds),
-                ssx3_ee::s11::f_0035c040__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_bounds));
         }
         let this = c.g[A0][0] as u32;
         for i in 0..8u32 {
@@ -1199,11 +1166,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_nash),
-                ssx3_ee::s09::f_002d1be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_nash));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH);
         c.pc = c.g[RA][0] as u32;
@@ -1211,11 +1174,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spatial_hash_update),
-                ssx3_ee::s10::f_003291e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spatial_hash_update));
         }
         let old = c.g[T0][0] as u32;
         let mut sum = 0u32;
@@ -1231,11 +1190,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DELETE_RET);
         c.pc = if c.bus.read32(CFG + CFG_DELETE_UNWINDS) != 0 {
@@ -1247,11 +1202,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1259,11 +1210,7 @@ mod tests {
 
     fn fake_mod_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_dtor),
-                ssx3_ee::s11::f_003553c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_dtor));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1271,11 +1218,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_dtor),
-                ssx3_ee::s11::f_0034fbf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_dtor));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_DTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1375,164 +1318,91 @@ mod tests {
 
     // --- Old/new wrappers. ---------------------------------------------------------------------
 
-    fn old_defer(c: &mut Cpu) {
-        ssx3_ee::s12::f_00364050__generated(c);
-        record_v0(c);
-    }
     fn new_defer(c: &mut Cpu) {
         a_defer_man_sort_buckets(c);
         record_v0(c);
     }
 
-    fn old_update_bounds(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c040__generated(c);
-        record_v0(c);
-    }
     fn new_update_bounds(c: &mut Cpu) {
         a_rail_modifier_update_bounds(c);
         record_v0(c);
     }
 
-    fn old_tex_reset(c: &mut Cpu) {
-        ssx3_ee::s12::f_003666f8__generated(c);
-        record_v0(c);
-    }
     fn new_tex_reset(c: &mut Cpu) {
         a_tex_man_reset_usage_table(c);
         record_v0(c);
     }
 
-    fn old_v03(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c4e0__generated(c);
-        record_v0(c);
-    }
     fn new_v03(c: &mut Cpu) {
         a_rail_modifier_v03(c);
         record_v0(c);
     }
 
-    fn old_vram_to(c: &mut Cpu) {
-        ssx3_ee::s12::f_00365f68__generated(c);
-        record_v0(c);
-    }
     fn new_vram_to(c: &mut Cpu) {
         a_vram_heap_nodes_to_scratchpad(c);
         record_v0(c);
     }
 
-    fn old_vram_from(c: &mut Cpu) {
-        ssx3_ee::s12::f_00365fa8__generated(c);
-        record_v0(c);
-    }
     fn new_vram_from(c: &mut Cpu) {
         a_vram_heap_nodes_from_scratchpad(c);
         record_v0(c);
     }
 
-    fn old_uv_save(c: &mut Cpu) {
-        c.release_object(c.g[A0][0] as u32);
-        ssx3_ee::s12::f_0035fd98__generated(c);
-        record_v0(c);
-    }
     fn new_uv_save(c: &mut Cpu) {
         a_uv_scroll_modifier_save(c);
         record_v0(c);
     }
 
-    fn old_sync(c: &mut Cpu) {
-        ssx3_ee::s12::f_00360840__generated(c);
-        record_v0(c);
-    }
     fn new_sync(c: &mut Cpu) {
         a_sync_process_id_equals(c);
         record_v0(c);
     }
 
-    fn old_free_uv(c: &mut Cpu) {
-        ssx3_ee::s11::f_00353118__generated(c);
-        record_v0_and_stop(c);
-    }
     fn new_free_uv(c: &mut Cpu) {
         a_modifier_block_free_uv_scroll(c);
         record_v0_and_stop(c);
     }
 
-    fn old_free_tex(c: &mut Cpu) {
-        ssx3_ee::s11::f_00353150__generated(c);
-        record_v0_and_stop(c);
-    }
     fn new_free_tex(c: &mut Cpu) {
         a_modifier_block_free_tex_flip(c);
         record_v0_and_stop(c);
     }
 
-    fn old_v02(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c540__generated(c);
-        record_v0(c);
-    }
     fn new_v02(c: &mut Cpu) {
         a_rail_modifier_v02(c);
         record_v0(c);
     }
 
-    fn old_build(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c0e8__generated(c);
-        record_v0(c);
-    }
     fn new_build(c: &mut Cpu) {
         a_rail_modifier_build_rail_nodes(c);
         record_v0(c);
     }
 
-    fn old_object(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361038__generated(c);
-        record_v0(c);
-    }
     fn new_object(c: &mut Cpu) {
         a_object_v01(c);
         record_v0(c);
     }
 
-    fn old_intersect(c: &mut Cpu) {
-        ssx3_ee::s12::f_003612c0__generated(c);
-        record_v0(c);
-    }
     fn new_intersect(c: &mut Cpu) {
         a_intersect_info_reset_matrix(c);
         record_v0(c);
     }
 
-    fn old_particle(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361d50__generated(c);
-        record_v0(c);
-    }
     fn new_particle(c: &mut Cpu) {
         a_particle_v01(c);
         record_v0(c);
     }
 
-    fn old_restore(c: &mut Cpu) {
-        ssx3_ee::s12::f_00360ab8__generated(c);
-        record_v0(c);
-    }
     fn new_restore(c: &mut Cpu) {
         a_restore_node_dtor(c);
         record_v0(c);
     }
 
-    fn old_debounce(c: &mut Cpu) {
-        ssx3_ee::s12::f_003614d0__generated(c);
-        record_v0(c);
-    }
     fn new_debounce(c: &mut Cpu) {
         a_debounce_v01(c);
         record_v0(c);
     }
 
-    fn old_spline(c: &mut Cpu) {
-        ssx3_ee::s12::f_00361b18__generated(c);
-        record_v0(c);
-    }
     fn new_spline(c: &mut Cpu) {
         a_spline_modifier_v01(c);
         record_v0(c);
@@ -1547,7 +1417,7 @@ mod tests {
 
     #[test]
     fn defer_man_sort_buckets_boundary() {
-        fakes::boundary(old_defer, new_defer, 100, &|c, seed| {
+        fakes::boundary(new_defer, 100, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_4050);
             put32(c, GAME_GP.wrapping_add(GP_SPR_STREAM), DEFER_STREAM);
             fill(c, &mut r, DEFER_SCRATCH, 128);
@@ -1584,7 +1454,7 @@ mod tests {
 
     #[test]
     fn rail_modifier_update_bounds_boundary() {
-        fakes::boundary(old_update_bounds, new_update_bounds, 160, &|c, seed| {
+        fakes::boundary(new_update_bounds, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_c040);
             c.hooks.miss = miss_bounds;
             let this = F + 0x1_0000;
@@ -1636,7 +1506,7 @@ mod tests {
 
     #[test]
     fn tex_man_reset_usage_table_boundary() {
-        fakes::boundary(old_tex_reset, new_tex_reset, 80, &|c, seed| {
+        fakes::boundary(new_tex_reset, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_66f8);
             let free = 0x400 + (r.next_u32() % 0x3c1) * 0x10;
             put32(c, GAME_GP.wrapping_add(GP_SPR_FREE), SPR_END - free);
@@ -1656,7 +1526,7 @@ mod tests {
 
     #[test]
     fn rail_modifier_v03_boundary() {
-        fakes::boundary(old_v03, new_v03, 80, &|c, seed| {
+        fakes::boundary(new_v03, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_c4e0);
             let this = F + 0x1_1000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -1683,7 +1553,7 @@ mod tests {
 
     #[test]
     fn vram_heap_nodes_to_scratchpad_boundary() {
-        fakes::boundary(old_vram_to, new_vram_to, 64, &|c, seed| {
+        fakes::boundary(new_vram_to, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_5f68);
             let heap = F + 0x1_3000;
             fill(c, &mut r, heap, VRAM_NODES_SIZE / 4 + 4);
@@ -1706,7 +1576,7 @@ mod tests {
 
     #[test]
     fn vram_heap_nodes_from_scratchpad_boundary() {
-        fakes::boundary(old_vram_from, new_vram_from, 64, &|c, seed| {
+        fakes::boundary(new_vram_from, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_5fa8);
             let heap = F + 0x1_6000;
             fill(c, &mut r, heap, VRAM_NODES_SIZE / 4 + 4);
@@ -1737,7 +1607,7 @@ mod tests {
 
     #[test]
     fn uv_scroll_modifier_save_boundary() {
-        fakes::boundary(old_uv_save, new_uv_save, 80, &|c, seed| {
+        fakes::boundary(new_uv_save, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_fd98);
             let this = F + 0x1_9000;
             let out = F + 0x1_a000;
@@ -1769,7 +1639,7 @@ mod tests {
 
     #[test]
     fn sync_process_id_equals_boundary() {
-        fakes::boundary(old_sync, new_sync, 100, &|c, seed| {
+        fakes::boundary(new_sync, 100, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0840);
             c.hooks.miss = miss_sync;
             let this = F + 0x1_c000;
@@ -1812,7 +1682,7 @@ mod tests {
 
     #[test]
     fn modifier_block_free_uv_scroll_boundary() {
-        fakes::boundary(old_free_uv, new_free_uv, 120, &|c, seed| {
+        fakes::boundary(new_free_uv, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3118);
             let this = F + 0x1_f000;
             fill(c, &mut r, this, 0x10 / 4);
@@ -1838,7 +1708,7 @@ mod tests {
 
     #[test]
     fn modifier_block_free_tex_flip_boundary() {
-        fakes::boundary(old_free_tex, new_free_tex, 120, &|c, seed| {
+        fakes::boundary(new_free_tex, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_3150);
             let this = F + 0x2_1000;
             fill(c, &mut r, this, 0x10 / 4);
@@ -1866,7 +1736,7 @@ mod tests {
 
     #[test]
     fn rail_modifier_v02_boundary() {
-        fakes::boundary(old_v02, new_v02, 80, &|c, seed| {
+        fakes::boundary(new_v02, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_c540);
             c.hooks.miss = miss_v02;
             fill(c, &mut r, V02_SELF, 0x60 / 4);
@@ -1912,7 +1782,7 @@ mod tests {
 
     #[test]
     fn rail_modifier_build_rail_nodes_boundary() {
-        fakes::boundary(old_build, new_build, 160, &|c, seed| {
+        fakes::boundary(new_build, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_c0e8);
             let this = F + 0x4_0000;
             let rail = F + 0x4_1000;
@@ -1985,7 +1855,7 @@ mod tests {
 
     #[test]
     fn object_v01_boundary() {
-        fakes::boundary(old_object, new_object, 80, &|c, seed| {
+        fakes::boundary(new_object, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1038);
             let this = F + 0x6_1000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2004,7 +1874,6 @@ mod tests {
     #[test]
     fn intersect_info_reset_matrix_boundary() {
         fakes::boundary_mapped(
-            old_intersect,
             new_intersect,
             64,
             &|c, seed| {
@@ -2034,7 +1903,7 @@ mod tests {
 
     #[test]
     fn particle_v01_boundary() {
-        fakes::boundary(old_particle, new_particle, 80, &|c, seed| {
+        fakes::boundary(new_particle, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1d50);
             let this = F + 0x6_2000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2052,7 +1921,7 @@ mod tests {
 
     #[test]
     fn restore_node_dtor_boundary() {
-        fakes::boundary(old_restore, new_restore, 80, &|c, seed| {
+        fakes::boundary(new_restore, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0ab8);
             let this = F + 0x6_3000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2070,7 +1939,7 @@ mod tests {
 
     #[test]
     fn debounce_v01_boundary() {
-        fakes::boundary(old_debounce, new_debounce, 80, &|c, seed| {
+        fakes::boundary(new_debounce, 80, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_14d0);
             let this = F + 0x6_4000;
             fill(c, &mut r, this, 0x20 / 4);
@@ -2089,7 +1958,7 @@ mod tests {
 
     #[test]
     fn spline_modifier_v01_boundary() {
-        fakes::boundary(old_spline, new_spline, 120, &|c, seed| {
+        fakes::boundary(new_spline, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_1b18);
             let this = F + 0x6_5000;
             fill(c, &mut r, this, 0x10 / 4);

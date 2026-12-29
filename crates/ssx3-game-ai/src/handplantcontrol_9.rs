@@ -645,7 +645,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr);
                     $body
@@ -743,18 +743,8 @@ mod tests {
         c.bus.write32(RESULT, v);
     }
 
-    fn old_handplant_ctor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00141480__generated(c);
-        store_result(c);
-    }
-
     fn new_handplant_ctor(c: &mut Cpu) {
         a_rider_handplant_state_ctor(c);
-        store_result(c);
-    }
-
-    fn old_wipeout_ctor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00142388__generated(c);
         store_result(c);
     }
 
@@ -769,7 +759,6 @@ mod tests {
     #[test]
     fn rider_handplant_state_ctor_boundary() {
         fakes::boundary_mapped(
-            old_handplant_ctor,
             new_handplant_ctor,
             SEEDS,
             &|c, seed| ctor_setup(c, seed, 0x0014_1480, &HANDPLANT_LAYOUT),
@@ -782,7 +771,6 @@ mod tests {
     #[test]
     fn rider_wipeout_sub_ctor_boundary() {
         fakes::boundary_mapped(
-            old_wipeout_ctor,
             new_wipeout_ctor,
             SEEDS,
             &|c, seed| ctor_setup(c, seed, 0x0014_2388, &WIPEOUT_SUB_LAYOUT),
@@ -792,11 +780,6 @@ mod tests {
     }
 
     // --- RiderAnim_dtor. -------------------------------------------------------------------
-
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s01::f_00144610__generated(c);
-        store_result(c);
-    }
 
     fn new_dtor(c: &mut Cpu) {
         a_rider_anim_dtor(c);
@@ -808,7 +791,6 @@ mod tests {
     #[test]
     fn rider_anim_dtor_boundary() {
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             200,
             &|c, seed| {
@@ -829,10 +811,6 @@ mod tests {
 
     // --- RiderHandplantState_Exit. ---------------------------------------------------------
 
-    fn old_exit(c: &mut Cpu) {
-        ssx3_ee::s01::f_00139178__generated(c);
-    }
-
     fn new_exit(c: &mut Cpu) {
         a_rider_handplant_state_exit(c);
     }
@@ -842,7 +820,6 @@ mod tests {
     #[test]
     fn rider_handplant_state_exit_boundary() {
         fakes::boundary_mapped(
-            old_exit,
             new_exit,
             100,
             &|c, seed| {
@@ -981,10 +958,6 @@ mod tests {
         stale_vbase(c, &mut r, THIS + S_RIDER);
     }
 
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s01::f_00138ba0__generated(c);
-    }
-
     fn new_setup(c: &mut Cpu) {
         a_rider_handplant_state_setup(c);
     }
@@ -1001,14 +974,7 @@ mod tests {
     #[test]
     fn rider_handplant_state_setup_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_setup,
-            new_setup,
-            SEEDS,
-            &setup_fixture,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_setup, SEEDS, &setup_fixture, fakes::kernel_map, &[]);
         if !matches!(
             std::env::var("SSX3_DIFF_SEEDS").as_deref(),
             Err(_) | Ok("all")

@@ -909,7 +909,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier`).
@@ -983,22 +982,14 @@ mod tests {
 
     fn fake_save_body(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_save_body),
-                ssx3_ee::s11::f_0035da00__generated,
-            );
+            return fall_back(c, prev_cell(fake_save_body));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_bxrand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxrand),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_bxrand));
         }
         let v = c.bus.read32(CFG + CFG_RAND);
         c.g[V0][0] = sx(v);
@@ -1007,18 +998,14 @@ mod tests {
 
     fn fake_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_init), ssx3_ee::s12::f_0035f218__generated);
+            return fall_back(c, prev_cell(fake_init));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_translate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_translate),
-                ssx3_ee::s11::f_0035ed90__generated,
-            );
+            return fall_back(c, prev_cell(fake_translate));
         }
         if c.bus.read32(CFG + CFG_MODE) == MODE_UPDATE {
             let v = c.g[A1][0] as u32;
@@ -1032,11 +1019,7 @@ mod tests {
 
     fn fake_get_pose(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_pose),
-                ssx3_ee::s11::f_0035e770__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_pose));
         }
         match c.bus.read32(CFG + CFG_MODE) {
             MODE_UPDATE => {
@@ -1058,11 +1041,7 @@ mod tests {
 
     fn fake_integrate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_integrate),
-                ssx3_ee::s11::f_0035d340__generated,
-            );
+            return fall_back(c, prev_cell(fake_integrate));
         }
         if c.bus.read32(CFG + CFG_MODE) == MODE_UPDATE {
             let a1 = c.g[A1][0] as u32;
@@ -1080,44 +1059,28 @@ mod tests {
 
     fn fake_update_inertia(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_inertia),
-                ssx3_ee::s11::f_0035e248__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_inertia));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_update_momentum(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_momentum),
-                ssx3_ee::s11::f_0035d288__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_momentum));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_collide_world(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_collide_world),
-                ssx3_ee::s11::f_0035edc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_collide_world));
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_sphere_set_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sphere_set_transform),
-                ssx3_ee::s10::f_0032c648__generated,
-            );
+            return fall_back(c, prev_cell(fake_sphere_set_transform));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -1164,72 +1127,36 @@ mod tests {
         r
     }
 
-    fn old_set_w(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035cff0__generated(c);
-    }
-
     fn new_set_w(c: &mut Cpu) {
         a_roller_modifier_set_angular_momentum(c);
-    }
-
-    fn old_momentum(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035d288__generated(c);
     }
 
     fn new_momentum(c: &mut Cpu) {
         a_roller_modifier_update_momentum(c);
     }
 
-    fn old_save_body(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035da00__generated(c);
-    }
-
     fn new_save_body(c: &mut Cpu) {
         a_roller_modifier_save_body(c);
-    }
-
-    fn old_load_body(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035da38__generated(c);
     }
 
     fn new_load_body(c: &mut Cpu) {
         a_roller_modifier_load_body(c);
     }
 
-    fn old_save(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035e1e0__generated(c);
-    }
-
     fn new_save(c: &mut Cpu) {
         a_roller_modifier_save(c);
-    }
-
-    fn old_get_pose(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035e770__generated(c);
     }
 
     fn new_get_pose(c: &mut Cpu) {
         a_rollermodifier_get_pose(c);
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035e850__generated(c);
-    }
-
     fn new_update(c: &mut Cpu) {
         a_roller_modifier_update(c);
     }
 
-    fn old_translate(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035ed90__generated(c);
-    }
-
     fn new_translate(c: &mut Cpu) {
         a_roller_modifier_translate(c);
-    }
-
-    fn old_tex_ctor(c: &mut Cpu) {
-        ssx3_ee::s12::f_0035f0b8__generated(c);
     }
 
     fn new_tex_ctor(c: &mut Cpu) {
@@ -1245,7 +1172,6 @@ mod tests {
     #[test]
     fn roller_modifier_set_angular_momentum_boundary() {
         fakes::boundary_mapped(
-            old_set_w,
             new_set_w,
             64,
             &|c, seed| {
@@ -1286,7 +1212,6 @@ mod tests {
     #[test]
     fn roller_modifier_update_momentum_boundary() {
         fakes::boundary_mapped(
-            old_momentum,
             new_momentum,
             64,
             &|c, seed| {
@@ -1315,7 +1240,7 @@ mod tests {
 
     #[test]
     fn roller_modifier_save_body_boundary() {
-        fakes::boundary(old_save_body, new_save_body, 48, &|c, seed| {
+        fakes::boundary(new_save_body, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SAVE_BODY);
             let obj = OBJ;
             let vt = VT1;
@@ -1344,7 +1269,7 @@ mod tests {
 
     #[test]
     fn roller_modifier_load_body_boundary() {
-        fakes::boundary(old_load_body, new_load_body, 48, &|c, seed| {
+        fakes::boundary(new_load_body, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_LOAD_BODY);
             let obj = OBJ;
             let vt = VT2;
@@ -1379,7 +1304,6 @@ mod tests {
     #[test]
     fn rollermodifier_get_pose_boundary() {
         fakes::boundary_mapped(
-            old_get_pose,
             new_get_pose,
             64,
             &|c, seed| {
@@ -1418,7 +1342,7 @@ mod tests {
 
     #[test]
     fn roller_modifier_save_boundary() {
-        fakes::boundary(old_save, new_save, 48, &|c, seed| {
+        fakes::boundary(new_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SAVE);
             let (self_, obj) = (SELF, OBJ);
             put32(c, CFG + CFG_MODE, MODE_SAVE);
@@ -1468,7 +1392,7 @@ mod tests {
 
     #[test]
     fn roller_modifier_translate_boundary() {
-        fakes::boundary(old_translate, new_translate, 64, &|c, seed| {
+        fakes::boundary(new_translate, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TRANSLATE);
             let this = SELF;
             fill(c, &mut r, this, 0x200 / 4);
@@ -1495,7 +1419,7 @@ mod tests {
 
     #[test]
     fn roller_modifier_update_boundary() {
-        fakes::boundary(old_update, new_update, 144, &|c, seed| {
+        fakes::boundary(new_update, 144, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_UPDATE);
             let this = SELF;
             put32(c, CFG + CFG_MODE, MODE_UPDATE);
@@ -1587,7 +1511,7 @@ mod tests {
 
     #[test]
     fn tex_flip_modifier_ctor_boundary() {
-        fakes::boundary(old_tex_ctor, new_tex_ctor, 64, &|c, seed| {
+        fakes::boundary(new_tex_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TEX_CTOR);
             let (this, desc, owner, clock) = (THIS_CTOR, DESC, OWNER, CLOCK);
             put32(c, GAME_GP.wrapping_add(APPMAN_PTR_GP), clock);

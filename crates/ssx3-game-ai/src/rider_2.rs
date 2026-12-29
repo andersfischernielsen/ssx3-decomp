@@ -701,7 +701,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -837,11 +837,6 @@ mod tests {
         c.bus.write32(RES, v);
     }
 
-    fn old_body(c: &mut Cpu) {
-        ssx3_ee::s00::f_00106848__generated(c);
-        store_v0(c);
-    }
-
     fn new_body(c: &mut Cpu) {
         a_rider_try_start_railslide(c);
         store_v0(c);
@@ -879,7 +874,6 @@ mod tests {
     #[test]
     fn rider_try_start_railslide_boundary() {
         fakes::boundary_mapped(
-            old_body,
             new_body,
             1200,
             &|c, seed| {

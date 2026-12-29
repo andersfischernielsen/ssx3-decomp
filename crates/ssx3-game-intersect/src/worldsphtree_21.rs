@@ -596,7 +596,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> Option<u64> = $ans;
                     if let Some(v) = f(c) {
@@ -702,22 +702,10 @@ mod tests {
         }
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_003303f0__generated(c);
-        outcome(c, ra, true);
-    }
-
     fn typed_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0];
         a_coll_sphere_tree_ctor(c);
         outcome(c, ra, true);
-    }
-
-    fn old_collide(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00336d40__generated(c);
-        outcome(c, ra, false);
     }
 
     fn typed_collide(c: &mut Cpu) {
@@ -729,15 +717,9 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, the counter, the
     /// unwind and the mutations reset and the fixture area full of random words (a store that is
     /// missing or in another order shows in the RAM diff), then `fix` (with the seed).
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         SEEN.with(|s| s.set(0));
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -853,7 +835,7 @@ mod tests {
 
     #[test]
     fn coll_sphere_tree_ctor_boundary() {
-        run(old_ctor, typed_ctor, CTOR_ENTRY, &ctor_world);
+        run(typed_ctor, CTOR_ENTRY, &ctor_world);
         assert_seen(
             SEEN_RADIUS
                 | SEEN_ALLOC
@@ -1066,7 +1048,7 @@ mod tests {
 
     #[test]
     fn cell_collide_object_ex_boundary() {
-        run(old_collide, typed_collide, COLLIDE_ENTRY, &collide_world);
+        run(typed_collide, COLLIDE_ENTRY, &collide_world);
         assert_seen(
             SEEN_HAS_ZERO
                 | SEEN_HAS_HIT

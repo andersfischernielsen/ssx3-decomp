@@ -304,7 +304,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -341,11 +340,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = next_call(c);
         if idx == c.bus.read32(CFG + CFG_UNWIND) {
@@ -359,11 +354,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -400,12 +391,6 @@ mod tests {
     // a0 == 0 (early), a0 nonzero only in the high word (full), and full initialisation with the
     // source constants from the ELF `.lit4` and random pre-filled tables (so the untouched 4-byte
     // padding words after each handle stay random on both sides). `v0` is saved to RESULT.
-
-    fn old_static_init(c: &mut Cpu) {
-        ssx3_ee::s07::f_00267468__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_static_init(c: &mut Cpu) {
         a_lobby_man_static_init(c);
@@ -498,7 +483,6 @@ mod tests {
     #[test]
     fn lobby_man_static_init_boundary() {
         fakes::boundary_mapped(
-            old_static_init,
             new_static_init,
             24,
             &|c, seed| {
@@ -532,12 +516,6 @@ mod tests {
     // low pointer 4/8-byte aligned (the blob copy takes both ldl/ldr alignments), source strings
     // of varying length, and pre-filled copy memory. The old `v0` is saved whole to RESULT.
 
-    fn old_clone(c: &mut Cpu) {
-        ssx3_ee::s07::f_002687c0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_clone(c: &mut Cpu) {
         a_net_event10d_clone(c);
         let v = c.g[V0][0];
@@ -546,7 +524,7 @@ mod tests {
 
     #[test]
     fn net_event10d_clone_boundary() {
-        fakes::boundary(old_clone, new_clone, 64, &|c, seed| {
+        fakes::boundary(new_clone, 64, &|c, seed| {
             c.pc = 0x0026_87c0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x687c0, 0);
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

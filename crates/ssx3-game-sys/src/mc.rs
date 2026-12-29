@@ -824,7 +824,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng};
-    use ssx3_ee as ee;
     use std::cell::RefCell;
     use std::sync::atomic::AtomicUsize;
 
@@ -868,7 +867,7 @@ mod tests {
     static PREV_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_rpc(c: &mut Cpu) {
         if !gated(c, G_RPC) {
-            return fakes::fall_back(c, &PREV_RPC, ee::s15::f_00426d18__generated);
+            return fakes::fall_back(c, &PREV_RPC);
         }
         let sp = c.g[SP][0] as u32;
         let t3 = c.g[T3][0] as u32;
@@ -887,7 +886,7 @@ mod tests {
     static PREV_CHECK: AtomicUsize = AtomicUsize::new(0);
     fn fake_check(c: &mut Cpu) {
         if !gated(c, G_CHECK) {
-            return fakes::fall_back(c, &PREV_CHECK, ee::s15::f_00426f08__generated);
+            return fakes::fall_back(c, &PREV_CHECK);
         }
         let n = c.bus.read32(MB_CHECK_N);
         c.bus.write32(MB_CHECK_N, n + 1);
@@ -903,7 +902,7 @@ mod tests {
     static PREV_OPEN: AtomicUsize = AtomicUsize::new(0);
     fn fake_open(c: &mut Cpu) {
         if !gated(c, G_OPEN) {
-            return fakes::fall_back(c, &PREV_OPEN, ee::s15::f_00409d10__generated);
+            return fakes::fall_back(c, &PREV_OPEN);
         }
         let res = c.bus.read32(MB_OPEN_RESULT);
         fakes::fake_call(c, MC_OPEN);
@@ -913,7 +912,7 @@ mod tests {
     static PREV_SYNC: AtomicUsize = AtomicUsize::new(0);
     fn fake_sync(c: &mut Cpu) {
         if !gated(c, G_SYNC) {
-            return fakes::fall_back(c, &PREV_SYNC, ee::s15::f_0040a360__generated);
+            return fakes::fall_back(c, &PREV_SYNC);
         }
         let res = c.bus.read32(MB_SYNC_RESULT);
         fakes::fake_call(c, MC_SYNC);
@@ -923,7 +922,7 @@ mod tests {
     static PREV_INIT_RPC: AtomicUsize = AtomicUsize::new(0);
     fn fake_init_rpc(c: &mut Cpu) {
         if !gated(c, G_INIT_RPC) {
-            return fakes::fall_back(c, &PREV_INIT_RPC, ee::s15::f_00426408__generated);
+            return fakes::fall_back(c, &PREV_INIT_RPC);
         }
         fakes::fake_call(c, SIF_INIT_RPC);
     }
@@ -931,7 +930,7 @@ mod tests {
     static PREV_BIND: AtomicUsize = AtomicUsize::new(0);
     fn fake_bind(c: &mut Cpu) {
         if !gated(c, G_BIND) {
-            return fakes::fall_back(c, &PREV_BIND, ee::s15::f_00426b48__generated);
+            return fakes::fall_back(c, &PREV_BIND);
         }
         let res = c.bus.read32(MB_BIND_RESULT);
         fakes::fake_call(c, SIF_BIND_RPC);
@@ -942,7 +941,7 @@ mod tests {
     static PREV_DELAY: AtomicUsize = AtomicUsize::new(0);
     fn fake_delay(c: &mut Cpu) {
         if !gated(c, G_DELAY) {
-            return fakes::fall_back(c, &PREV_DELAY, ee::s15::f_0040a328__generated);
+            return fakes::fall_back(c, &PREV_DELAY);
         }
         let n = c.bus.read32(MB_DELAY_N);
         c.bus.write32(MB_DELAY_N, n + 1);
@@ -952,7 +951,7 @@ mod tests {
     static PREV_PRINTF: AtomicUsize = AtomicUsize::new(0);
     fn fake_printf(c: &mut Cpu) {
         if !gated(c, G_PRINTF) {
-            return fakes::fall_back(c, &PREV_PRINTF, ee::s15::f_00425c60__generated);
+            return fakes::fall_back(c, &PREV_PRINTF);
         }
         fakes::fake_call(c, SCE_PRINTF);
     }
@@ -1031,9 +1030,9 @@ mod tests {
         }
     }
 
-    fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+    fn boundary(typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
         install();
-        fakes::boundary_mapped(old, typed, seeds, setup, mc_map, SKIP);
+        fakes::boundary_mapped(typed, seeds, setup, mc_map, SKIP);
     }
 
     /// Commands with only the short block: unbound, busy, RPC starts, RPC fails.
@@ -1042,7 +1041,7 @@ mod tests {
         ($test:ident, $twin:ident, $adapter:ident, $entry:expr, $args:expr) => {
             #[test]
             fn $test() {
-                boundary(ee::s15::$twin, $adapter, 120, &|c, seed| {
+                boundary($adapter, 120, &|c, seed| {
                     base(c, seed, $entry, 0);
                     let args: fn(u32) -> Vec<u32> = $args;
                     set_args(c, &args(seed));
@@ -1106,7 +1105,7 @@ mod tests {
         ($test:ident, $twin:ident, $adapter:ident, $entry:expr, $args:expr) => {
             #[test]
             fn $test() {
-                boundary(ee::s15::$twin, $adapter, 240, &|c, seed| {
+                boundary($adapter, 240, &|c, seed| {
                     base(c, seed, $entry, 0);
                     let p = path_arg(c, NAME, seed / LEGS);
                     let args: fn(u32, u32) -> Vec<u32> = $args;
@@ -1166,93 +1165,73 @@ mod tests {
     /// random bytes at an unaligned address (the old copy used `ldl`/`ldr`).
     #[test]
     fn set_file_info_matches() {
-        boundary(
-            ee::s15::f_0040ac38__generated,
-            sce_mc_set_file_info_a,
-            240,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0040_ac38, 0);
-                let p = path_arg(c, NAME, seed / LEGS);
-                let info = BUF + 0x100 + (seed % 8);
-                for i in 0..0x20 {
-                    c.bus.write32(BUF + 0x100 + 4 * i, r.next_u32());
-                }
-                set_args(c, &[seed % 2, seed % 3, p, info, 0xfff0 | (seed % 16)]);
-            },
-        );
+        boundary(sce_mc_set_file_info_a, 240, &|c, seed| {
+            let mut r = base(c, seed, 0x0040_ac38, 0);
+            let p = path_arg(c, NAME, seed / LEGS);
+            let info = BUF + 0x100 + (seed % 8);
+            for i in 0..0x20 {
+                c.bus.write32(BUF + 0x100 + 4 * i, r.next_u32());
+            }
+            set_args(c, &[seed % 2, seed % 3, p, info, 0xfff0 | (seed % 16)]);
+        });
     }
 
     /// Rename: the path legs times null/empty/short old names and a null, a short and a 0x30-byte
     /// new name (the copy stops at 0x20).
     #[test]
     fn rename_matches() {
-        boundary(
-            ee::s15::f_0040ae00__generated,
-            sce_mc_rename_a,
-            288,
-            &|c, seed| {
-                base(c, seed, 0x0040_ae00, 0);
-                let old = path_arg(c, NAME, seed / LEGS);
-                let new = match (seed / (LEGS * 4)) % 3 {
-                    0 => 0,
-                    1 => {
-                        put_name(c, NAME2, b"NEWNAME");
-                        NAME2
-                    }
-                    _ => {
-                        put_name(c, NAME2, &[b'N'; 0x30]);
-                        NAME2
-                    }
-                };
-                set_args(c, &[seed % 2, seed % 3, old, new]);
-            },
-        );
+        boundary(sce_mc_rename_a, 288, &|c, seed| {
+            base(c, seed, 0x0040_ae00, 0);
+            let old = path_arg(c, NAME, seed / LEGS);
+            let new = match (seed / (LEGS * 4)) % 3 {
+                0 => 0,
+                1 => {
+                    put_name(c, NAME2, b"NEWNAME");
+                    NAME2
+                }
+                _ => {
+                    put_name(c, NAME2, &[b'N'; 0x30]);
+                    NAME2
+                }
+            };
+            set_args(c, &[seed % 2, seed % 3, old, new]);
+        });
     }
 
     /// Read: legs, and sizes zero and larger than a cache line (the write-back loop runs).
     #[test]
     fn read_matches() {
-        boundary(
-            ee::s15::f_0040a090__generated,
-            sce_mc_read_a,
-            120,
-            &|c, seed| {
-                base(c, seed, 0x0040_a090, 0);
-                set_args(
-                    c,
-                    &[
-                        seed,
-                        BUF + 0x40 * (seed % 5),
-                        [0, 1, 0x30, 0x1000][(seed / 6) as usize % 4],
-                    ],
-                );
-            },
-        );
+        boundary(sce_mc_read_a, 120, &|c, seed| {
+            base(c, seed, 0x0040_a090, 0);
+            set_args(
+                c,
+                &[
+                    seed,
+                    BUF + 0x40 * (seed % 5),
+                    [0, 1, 0x30, 0x1000][(seed / 6) as usize % 4],
+                ],
+            );
+        });
     }
 
     /// GetInfo: legs and every combination of the three out pointers null / not.
     #[test]
     fn get_info_matches() {
-        boundary(
-            ee::s15::f_0040a498__generated,
-            sce_mc_get_info_a,
-            240,
-            &|c, seed| {
-                base(c, seed, 0x0040_a498, 0);
-                let m = seed / LEGS;
-                let p = |bit: u32, a: u32| if m >> bit & 1 == 1 { a } else { 0 };
-                set_args(
-                    c,
-                    &[
-                        seed % 2,
-                        seed % 3,
-                        p(0, BUF + 0x10),
-                        p(1, BUF + 0x14),
-                        p(2, BUF + 0x18),
-                    ],
-                );
-            },
-        );
+        boundary(sce_mc_get_info_a, 240, &|c, seed| {
+            base(c, seed, 0x0040_a498, 0);
+            let m = seed / LEGS;
+            let p = |bit: u32, a: u32| if m >> bit & 1 == 1 { a } else { 0 };
+            set_args(
+                c,
+                &[
+                    seed % 2,
+                    seed % 3,
+                    p(0, BUF + 0x10),
+                    p(1, BUF + 0x14),
+                    p(2, BUF + 0x18),
+                ],
+            );
+        });
     }
 
     /// Write: legs; sizes below 17 (inline copy, including 0 and 16) and 17 and more with the
@@ -1260,49 +1239,34 @@ mod tests {
     /// A negative size halts in the typed body and spins in the old one: not run here.
     #[test]
     fn write_matches() {
-        boundary(
-            ee::s15::f_0040a1a8__generated,
-            sce_mc_write_a,
-            360,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x0040_a1a8, 0);
-                let n = [0, 1, 5, 16, 17, 40, 100, 0x2000][(seed / LEGS) as usize % 8];
-                let p = BUF + 0x100 + (seed / 48) % 16;
-                for i in 0..0x30 {
-                    c.bus.write32(BUF + 0x100 + 4 * i, r.next_u32());
-                }
-                set_args(c, &[seed, p, n]);
-            },
-        );
+        boundary(sce_mc_write_a, 360, &|c, seed| {
+            let mut r = base(c, seed, 0x0040_a1a8, 0);
+            let n = [0, 1, 5, 16, 17, 40, 100, 0x2000][(seed / LEGS) as usize % 8];
+            let p = BUF + 0x100 + (seed / 48) % 16;
+            for i in 0..0x30 {
+                c.bus.write32(BUF + 0x100 + 4 * i, r.next_u32());
+            }
+            set_args(c, &[seed, p, n]);
+        });
     }
 
     /// UdCheckNewCard: no lock; the RPC starts (reply word) or fails (print, -1).
     #[test]
     fn ud_check_new_card_matches() {
-        boundary(
-            ee::s15::f_0040a618__generated,
-            sce_mc_ud_check_new_card_a,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x0040_a618, G_PRINTF);
-            },
-        );
+        boundary(sce_mc_ud_check_new_card_a, 48, &|c, seed| {
+            base(c, seed, 0x0040_a618, G_PRINTF);
+        });
     }
 
     /// Mkdir: `sceMcOpen` (a fake in its slot) fails or succeeds (command 11 recorded).
     #[test]
     fn mkdir_matches() {
-        boundary(
-            ee::s15::f_00409e38__generated,
-            sce_mc_mkdir_a,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x0040_9e38, G_OPEN);
-                c.bus
-                    .write32(MB_OPEN_RESULT, [0, u32::MAX, 0, 0x55][(seed % 4) as usize]);
-                set_args(c, &[seed % 2, seed % 3, NAME]);
-            },
-        );
+        boundary(sce_mc_mkdir_a, 48, &|c, seed| {
+            base(c, seed, 0x0040_9e38, G_OPEN);
+            c.bus
+                .write32(MB_OPEN_RESULT, [0, u32::MAX, 0, 0x55][(seed % 4) as usize]);
+            set_args(c, &[seed % 2, seed % 3, NAME]);
+        });
     }
 
     /// Sync: nothing outstanding; mode 0 and 1; the status check done at once, busy once then
@@ -1311,26 +1275,21 @@ mod tests {
     /// run here; the sleeps between polls are `sync_mode_0_sleeps_matches`.)
     #[test]
     fn sync_matches() {
-        boundary(
-            ee::s15::f_0040a360__generated,
-            sce_mc_sync_a,
-            288,
-            &|c, seed| {
-                base(c, seed, 0x0040_a360, G_CHECK);
-                let mode = (seed / 3) % 2;
-                let pending = [0, 2, 5, 0x13][(seed / 6) as usize % 4];
-                c.bus.write32(PENDING, pending);
-                c.state::<McSync>().busy = pending != 0;
-                let first = [0u32, 7, 0xffff_ffff][(seed % 3) as usize];
-                c.bus.write32(MB_CHECK_N, 0);
-                c.bus.write32(MB_CHECK_1, first);
-                // Mode 0 never sees a second busy status.
-                c.bus.write32(MB_CHECK_2, if mode == 0 { 0 } else { 9 });
-                let cmd = if seed % 5 == 0 { 0 } else { BUF + 0x20 };
-                let res = if seed % 7 == 0 { 0 } else { BUF + 0x24 };
-                set_args(c, &[mode, cmd, res]);
-            },
-        );
+        boundary(sce_mc_sync_a, 288, &|c, seed| {
+            base(c, seed, 0x0040_a360, G_CHECK);
+            let mode = (seed / 3) % 2;
+            let pending = [0, 2, 5, 0x13][(seed / 6) as usize % 4];
+            c.bus.write32(PENDING, pending);
+            c.state::<McSync>().busy = pending != 0;
+            let first = [0u32, 7, 0xffff_ffff][(seed % 3) as usize];
+            c.bus.write32(MB_CHECK_N, 0);
+            c.bus.write32(MB_CHECK_1, first);
+            // Mode 0 never sees a second busy status.
+            c.bus.write32(MB_CHECK_2, if mode == 0 { 0 } else { 9 });
+            let cmd = if seed % 5 == 0 { 0 } else { BUF + 0x20 };
+            let res = if seed % 7 == 0 { 0 } else { BUF + 0x24 };
+            set_args(c, &[mode, cmd, res]);
+        });
     }
 
     /// Sync mode 0 with a command that is busy for 1 to 4 more checks: both sides sleep 60
@@ -1338,25 +1297,20 @@ mod tests {
     /// finish the command; with the cmd and result pointers null and not.
     #[test]
     fn sync_mode_0_sleeps_matches() {
-        boundary(
-            ee::s15::f_0040a360__generated,
-            sce_mc_sync_a,
-            48,
-            &|c, seed| {
-                base(c, seed, 0x0040_a360, G_CHECK | G_DELAY | G_DONE_AT);
-                let pending = [2, 5, 0x13][(seed % 3) as usize];
-                c.bus.write32(PENDING, pending);
-                c.state::<McSync>().busy = true;
-                c.bus.write32(MB_CHECK_N, 0);
-                c.bus.write32(MB_CHECK_1, 1 + seed % 5);
-                c.bus.write32(MB_CHECK_2, 7);
-                c.bus.write32(MB_CHECK_DONE_AT, 2 + (seed / 3) % 4);
-                c.bus.write32(MB_DELAY_N, 0);
-                let cmd = if seed % 2 == 0 { 0 } else { BUF + 0x20 };
-                let res = if seed % 5 == 0 { 0 } else { BUF + 0x24 };
-                set_args(c, &[0, cmd, res]);
-            },
-        );
+        boundary(sce_mc_sync_a, 48, &|c, seed| {
+            base(c, seed, 0x0040_a360, G_CHECK | G_DELAY | G_DONE_AT);
+            let pending = [2, 5, 0x13][(seed % 3) as usize];
+            c.bus.write32(PENDING, pending);
+            c.state::<McSync>().busy = true;
+            c.bus.write32(MB_CHECK_N, 0);
+            c.bus.write32(MB_CHECK_1, 1 + seed % 5);
+            c.bus.write32(MB_CHECK_2, 7);
+            c.bus.write32(MB_CHECK_DONE_AT, 2 + (seed / 3) % 4);
+            c.bus.write32(MB_DELAY_N, 0);
+            let cmd = if seed % 2 == 0 { 0 } else { BUF + 0x20 };
+            let res = if seed % 5 == 0 { 0 } else { BUF + 0x24 };
+            set_args(c, &[0, cmd, res]);
+        });
     }
 
     /// Init: lock id word below and above zero (the old code creates the semaphores); the bind
@@ -1366,49 +1320,39 @@ mod tests {
     /// below).
     #[test]
     fn init_matches() {
-        boundary(
-            ee::s15::f_00409940__generated,
-            sce_mc_init_a,
-            120,
-            &|c, seed| {
-                base(
-                    c,
-                    seed,
-                    0x0040_9940,
-                    G_SYNC | G_INIT_RPC | G_BIND | G_PRINTF,
-                );
-                c.bus.write32(CLIENT_SERVER, 1);
-                c.bus
-                    .write32(0x0045_33c4, if seed % 2 == 0 { u32::MAX } else { 0x41 });
-                c.bus.write32(MB_SYNC_RESULT, seed % 3);
-                c.bus.write32(MB_BIND_RESULT, seed % 5);
-                c.bus.write32(
-                    MB_RPC_RESULT,
-                    [0, 0, 0, 0, u32::MAX, 3][(seed / 2 % 6) as usize],
-                );
-                let (w1, w2) =
-                    [(600, 600), (500, 600), (600, 500), (522, 526)][(seed / 3 % 4) as usize];
-                c.bus.write32(RECV + 4, w1);
-                c.bus.write32(RECV + 8, w2);
-                c.state::<McSync>().busy = false;
-            },
-        );
+        boundary(sce_mc_init_a, 120, &|c, seed| {
+            base(
+                c,
+                seed,
+                0x0040_9940,
+                G_SYNC | G_INIT_RPC | G_BIND | G_PRINTF,
+            );
+            c.bus.write32(CLIENT_SERVER, 1);
+            c.bus
+                .write32(0x0045_33c4, if seed % 2 == 0 { u32::MAX } else { 0x41 });
+            c.bus.write32(MB_SYNC_RESULT, seed % 3);
+            c.bus.write32(MB_BIND_RESULT, seed % 5);
+            c.bus.write32(
+                MB_RPC_RESULT,
+                [0, 0, 0, 0, u32::MAX, 3][(seed / 2 % 6) as usize],
+            );
+            let (w1, w2) =
+                [(600, 600), (500, 600), (600, 500), (522, 526)][(seed / 3 % 4) as usize];
+            c.bus.write32(RECV + 4, w1);
+            c.bus.write32(RECV + 8, w2);
+            c.state::<McSync>().busy = false;
+        });
     }
 
     /// End: the semaphore ids below and above zero; the lock word is not written any more
     /// (skipped), the result is 1.
     #[test]
     fn end_matches() {
-        boundary(
-            ee::s15::f_00409b10__generated,
-            sce_mc_end_a,
-            16,
-            &|c, seed| {
-                base(c, seed, 0x0040_9b10, 0);
-                c.bus
-                    .write32(0x0045_33c4, if seed % 2 == 0 { u32::MAX } else { 0x41 });
-            },
-        );
+        boundary(sce_mc_end_a, 16, &|c, seed| {
+            base(c, seed, 0x0040_9b10, 0);
+            c.bus
+                .write32(0x0045_33c4, if seed % 2 == 0 { u32::MAX } else { 0x41 });
+        });
     }
 
     // --- Halts (the typed body only: the old ones spin or sleep) ------------------------------

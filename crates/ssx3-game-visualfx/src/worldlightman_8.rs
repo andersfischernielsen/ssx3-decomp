@@ -617,7 +617,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -646,11 +645,7 @@ mod tests {
 
     fn fake_emitter_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_ctor),
-                ssx3_ee::s12::f_003714b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_CTOR, ra);
@@ -658,11 +653,7 @@ mod tests {
 
     fn fake_holder_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_holder_dtor),
-                ssx3_ee::s09::f_002d56b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_holder_dtor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EMITTER_HOLDER_DTOR, ra);
@@ -675,12 +666,6 @@ mod tests {
             hook(0x002d_56b0, fake_holder_dtor, prev_cell(fake_holder_dtor));
         });
         c.bus.write32(GATE, MAGIC);
-    }
-
-    fn old_init_destroy(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f6b88__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(RESULT_PC, c.pc);
     }
 
     fn new_init_destroy(c: &mut Cpu) {
@@ -736,8 +721,6 @@ mod tests {
 
     #[test]
     fn visual_effects_man_static_init_destroy_boundary() {
-        fakes::boundary(old_init_destroy, new_init_destroy, 32, &|c, seed| {
-            setup(c, seed)
-        });
+        fakes::boundary(new_init_destroy, 32, &|c, seed| setup(c, seed));
     }
 }

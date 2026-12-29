@@ -562,7 +562,6 @@ mod tests {
     #[test]
     fn multi_spline_modifier_v22_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_0035b200__generated,
             a_multi_spline_modifier_v22,
             300,
             &|c, seed| {
@@ -665,7 +664,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -776,13 +775,6 @@ mod tests {
         put32(c, G_SVT + 0x1c, MODEL_FN);
     }
 
-    fn old_ctor_2(c: &mut Cpu) {
-        c.release_object(G_SELF + MULTI_CURSOR_AT);
-        ssx3_ee::s11::f_0035a118__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(G_RESULT, v);
-    }
-
     fn new_ctor_2(c: &mut Cpu) {
         a_multi_spline_modifier_ctor_2(c);
         let v = c.g[V0][0];
@@ -799,7 +791,6 @@ mod tests {
     fn multi_spline_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_a118;
         fakes::boundary_mapped(
-            old_ctor_2,
             new_ctor_2,
             128,
             &|c, seed| {
@@ -832,10 +823,6 @@ mod tests {
         );
     }
 
-    fn old_remove(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035a780__generated(c);
-    }
-
     fn new_remove(c: &mut Cpu) {
         a_multi_spline_modifier_remove_node_instances(c);
     }
@@ -847,7 +834,7 @@ mod tests {
     #[test]
     fn multi_spline_modifier_remove_node_instances_boundary() {
         const ENTRY: u32 = 0x0035_a780;
-        fakes::boundary(old_remove, new_remove, 128, &|c, seed| {
+        fakes::boundary(new_remove, 128, &|c, seed| {
             let mut r = prepare_g(c, seed, ENTRY);
             nash_fx::world(c, &mut r, seed);
             fill(c, &mut r, G_SELF, 0x80 / 4);
@@ -871,12 +858,6 @@ mod tests {
         });
     }
 
-    fn old_rail_ctor_2(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035ba88__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(G_RESULT, v);
-    }
-
     fn new_rail_ctor_2(c: &mut Cpu) {
         a_rail_modifier_ctor_2(c);
         let v = c.g[V0][0];
@@ -892,7 +873,6 @@ mod tests {
     fn rail_modifier_ctor_2_boundary() {
         const ENTRY: u32 = 0x0035_ba88;
         fakes::boundary_mapped(
-            old_rail_ctor_2,
             new_rail_ctor_2,
             192,
             &|c, seed| {

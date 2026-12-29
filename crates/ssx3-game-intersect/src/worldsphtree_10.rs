@@ -610,7 +610,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -653,15 +653,8 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -703,9 +696,7 @@ mod tests {
         };
     }
 
-    wrapped_f0!(old_nash, ssx3_ee::s11::f_00336850__generated);
     wrapped_f0!(new_nash, a_nash_find_closest_contact);
-    wrapped_v0!(old_teeter, ssx3_ee::s11::f_00342358__generated);
     wrapped_v0!(new_teeter, a_anim_teeter_v15);
 
     // --- Nash_FindClosestContact. ------------------------------------------------------------
@@ -725,7 +716,7 @@ mod tests {
     // One seed in seven unwinds the volume call or the reference call.
     #[test]
     fn nash_find_closest_contact_boundary() {
-        run(old_nash, new_nash, 0x0033_6850, 2, &|c, r, seed| {
+        run(new_nash, 0x0033_6850, 2, &|c, r, seed| {
             let line_ref = pick(r, &[0.0f32, 1.0, 3.5, -2.0, 100.0]);
             let half = pick(r, &[0.0f32, 0.25, 0.5, 1.0, 2.0, 3.0]);
             let active = if r.next_u32() % 4 == 0 {
@@ -880,7 +871,7 @@ mod tests {
     // script call. `a0` carries a high word.
     #[test]
     fn anim_teeter_v15_boundary() {
-        run(old_teeter, new_teeter, 0x0034_2358, 2, &|c, r, seed| {
+        run(new_teeter, 0x0034_2358, 2, &|c, r, seed| {
             fill(c, r, TEETER, 0x20);
             put32(c, SELF, TEETER);
             let min = pick(r, &[-1.0f32, -0.5, 0.0, -10.0, 3.0]);

@@ -846,7 +846,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -942,7 +941,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
                 $c.pc = $c.g[RA][0] as u32;
@@ -1635,10 +1634,6 @@ mod tests {
         arm(c);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017b4e0__generated(c);
-    }
-
     fn typed(c: &mut Cpu) {
         a_debug_menu_update(c);
     }
@@ -1672,6 +1667,6 @@ mod tests {
     /// resume path (entry is always the function start).
     #[test]
     fn debug_menu_update_boundary() {
-        fakes::boundary(old, typed, 1024, &|c, seed| setup(c, seed));
+        fakes::boundary(typed, 1024, &|c, seed| setup(c, seed));
     }
 }

@@ -1127,7 +1127,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
     /// row `boardwakefx_4`).
@@ -1211,7 +1210,7 @@ mod tests {
         ($name:ident, $gen:path, $ret:expr, $unwind:expr $(,)?) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64(CFG + $ret);
                 if c.bus.read32(CFG + $unwind) != 0 {
@@ -1292,11 +1291,7 @@ mod tests {
 
     fn fake_start(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_start),
-                ssx3_ee::s09::f_002e4370__generated,
-            );
+            return fall_back(c, prev_cell(fake_start));
         }
         c.bus.write64(JOURNAL, c.g[T0][0]);
         c.bus.write64(JOURNAL + 8, c.g[T1][0]);
@@ -1311,7 +1306,7 @@ mod tests {
 
     fn fake_virt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_virt), ssx3_ee::s09::f_002e4d70__generated);
+            return fall_back(c, prev_cell(fake_virt));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_VIRT_RET);
         if c.bus.read32(CFG + CFG_VIRT_UNWIND) != 0 {
@@ -1323,11 +1318,7 @@ mod tests {
 
     fn fake_get_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_target),
-                ssx3_ee::s07::f_0027a4a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_target));
         }
         let n = c.bus.read32(CFG + CFG_TARGET_N);
         c.bus.write32(CFG + CFG_TARGET_N, n.wrapping_add(1));
@@ -1342,11 +1333,7 @@ mod tests {
 
     fn fake_bxrand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxrand),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_bxrand));
         }
         let n = c.bus.read32(CFG + CFG_BXRAND_N);
         c.bus.write32(CFG + CFG_BXRAND_N, n.wrapping_add(1));
@@ -1447,176 +1434,97 @@ mod tests {
         }
     }
 
-    fn old_pulse(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e3930__generated(c);
-    }
     fn new_pulse(c: &mut Cpu) {
         a_c_player_pulse_fx_reset(c);
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4228__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_ctor(c: &mut Cpu) {
         a_c_transition_man_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e42d0__generated(c);
-    }
     fn new_dtor(c: &mut Cpu) {
         a_c_transition_man_dtor(c);
     }
 
-    fn old_start_out(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e44f0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_start_out(c: &mut Cpu) {
         a_c_transition_man_start_out(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_start_captured(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4540__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_start_captured(c: &mut Cpu) {
         a_c_transition_man_start_captured(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_set_paused(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4638__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_set_paused(c: &mut Cpu) {
         a_c_transition_man_set_paused(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_time(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4678__generated(c);
-        c.bus.write32(RESULT, c.f[0]);
-    }
     fn new_time(c: &mut Cpu) {
         a_c_transition_man_get_time_remaining(c);
         c.bus.write32(RESULT, c.f[0]);
     }
 
-    fn old_update(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e46c8__generated(c);
-    }
     fn new_update(c: &mut Cpu) {
         a_c_transition_man_update(c);
     }
 
-    fn old_render(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e47e8__generated(c);
-    }
     fn new_render(c: &mut Cpu) {
         a_transition_man_render(c);
     }
 
-    fn old_activate(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4b98__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_activate(c: &mut Cpu) {
         a_c_transition_man_script_activate(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_deactivate(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4c60__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_deactivate(c: &mut Cpu) {
         a_c_transition_man_script_deactivate(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_running(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4c90__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_running(c: &mut Cpu) {
         a_c_transition_man_script_is_running(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_reset_pool(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4cb0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_reset_pool(c: &mut Cpu) {
         a_c_transition_man_reset_effect_pool(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_free_data(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4d30__generated(c);
-    }
     fn new_free_data(c: &mut Cpu) {
         a_transition_effect_free_data(c);
     }
 
-    fn old_effect_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4d70__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_effect_ctor(c: &mut Cpu) {
         a_transition_effect_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_snow_ctor(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s09::f_002e4d88__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_snow_ctor(c: &mut Cpu) {
         a_snow_box_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_snow_reset(c: &mut Cpu) {
-        c.release_object(THIS);
-        ssx3_ee::s09::f_002e4f10__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_snow_reset(c: &mut Cpu) {
         a_snow_box_reset(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_snow_dtor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e4f28__generated(c);
-    }
     fn new_snow_dtor(c: &mut Cpu) {
         a_snow_box_dtor(c);
     }
@@ -1629,7 +1537,6 @@ mod tests {
     #[test]
     fn c_player_pulse_fx_reset_boundary() {
         fakes::boundary_mapped(
-            old_pulse,
             new_pulse,
             16,
             &|c, seed| {
@@ -1659,7 +1566,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 32, &|c, seed| {
+        fakes::boundary(new_ctor, 32, &|c, seed| {
             let mut r = base(c, seed, ENTRY_CTOR);
             arm(c);
             zero_cfg(c);
@@ -1687,7 +1594,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 24, &|c, seed| {
+        fakes::boundary(new_dtor, 24, &|c, seed| {
             let mut r = base(c, seed, ENTRY_DTOR);
             arm(c);
             zero_cfg(c);
@@ -1737,7 +1644,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_start_out_boundary() {
-        fakes::boundary(old_start_out, new_start_out, 24, &|c, seed| {
+        fakes::boundary(new_start_out, 24, &|c, seed| {
             let mut r = base(c, seed, ENTRY_OUT);
             arm(c);
             zero_cfg(c);
@@ -1770,7 +1677,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_start_captured_boundary() {
-        fakes::boundary(old_start_captured, new_start_captured, 16, &|c, seed| {
+        fakes::boundary(new_start_captured, 16, &|c, seed| {
             let mut r = base(c, seed, ENTRY_CAPTURED);
             arm(c);
             zero_cfg(c);
@@ -1797,7 +1704,6 @@ mod tests {
     #[test]
     fn c_transition_man_set_paused_boundary() {
         fakes::boundary_mapped(
-            old_set_paused,
             new_set_paused,
             30,
             &|c, seed| {
@@ -1838,7 +1744,6 @@ mod tests {
     #[test]
     fn c_transition_man_get_time_remaining_boundary() {
         fakes::boundary_mapped(
-            old_time,
             new_time,
             24,
             &|c, seed| {
@@ -1868,7 +1773,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_update_boundary() {
-        fakes::boundary(old_update, new_update, 32, &|c, seed| {
+        fakes::boundary(new_update, 32, &|c, seed| {
             let mut r = base(c, seed, ENTRY_UPDATE);
             arm(c);
             zero_cfg(c);
@@ -1973,7 +1878,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_render_boundary() {
-        fakes::boundary(old_render, new_render, 36, &|c, seed| {
+        fakes::boundary(new_render, 36, &|c, seed| {
             let mut r = base(c, seed, ENTRY_RENDER);
             arm(c);
             zero_cfg(c);
@@ -2181,7 +2086,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_script_activate_boundary() {
-        fakes::boundary(old_activate, new_activate, 32, &|c, seed| {
+        fakes::boundary(new_activate, 32, &|c, seed| {
             let mut r = base(c, seed, ENTRY_ACTIVATE);
             arm(c);
             zero_cfg(c);
@@ -2226,7 +2131,7 @@ mod tests {
 
     #[test]
     fn c_transition_man_script_deactivate_boundary() {
-        fakes::boundary(old_deactivate, new_deactivate, 16, &|c, seed| {
+        fakes::boundary(new_deactivate, 16, &|c, seed| {
             let mut r = base(c, seed, ENTRY_DEACTIVATE);
             arm(c);
             zero_cfg(c);
@@ -2245,7 +2150,6 @@ mod tests {
     #[test]
     fn c_transition_man_script_is_running_boundary() {
         fakes::boundary_mapped(
-            old_running,
             new_running,
             24,
             &|c, seed| {
@@ -2277,7 +2181,6 @@ mod tests {
     #[test]
     fn c_transition_man_reset_effect_pool_boundary() {
         fakes::boundary_mapped(
-            old_reset_pool,
             new_reset_pool,
             8,
             &|c, seed| {
@@ -2298,7 +2201,6 @@ mod tests {
     #[test]
     fn c_transition_effect_free_data_boundary() {
         fakes::boundary_mapped(
-            old_free_data,
             new_free_data,
             16,
             &|c, seed| {
@@ -2329,7 +2231,6 @@ mod tests {
     #[test]
     fn c_transition_effect_ctor_boundary() {
         fakes::boundary_mapped(
-            old_effect_ctor,
             new_effect_ctor,
             8,
             &|c, seed| {
@@ -2351,7 +2252,7 @@ mod tests {
 
     #[test]
     fn c_snow_box_ctor_boundary() {
-        fakes::boundary(old_snow_ctor, new_snow_ctor, 16, &|c, seed| {
+        fakes::boundary(new_snow_ctor, 16, &|c, seed| {
             let mut r = base(c, seed, ENTRY_SNOW_CTOR);
             arm(c);
             zero_cfg(c);
@@ -2380,7 +2281,6 @@ mod tests {
     #[test]
     fn c_snow_box_reset_boundary() {
         fakes::boundary_mapped(
-            old_snow_reset,
             new_snow_reset,
             8,
             &|c, seed| {
@@ -2402,7 +2302,7 @@ mod tests {
 
     #[test]
     fn c_snow_box_dtor_boundary() {
-        fakes::boundary(old_snow_dtor, new_snow_dtor, 24, &|c, seed| {
+        fakes::boundary(new_snow_dtor, 24, &|c, seed| {
             let mut r = base(c, seed, ENTRY_SNOW_DTOR);
             arm(c);
             zero_cfg(c);

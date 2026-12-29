@@ -1006,7 +1006,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n29/gates.tsv` row `bxstringctor`).
     const GATE: u32 = DATA + 0x41b0;
@@ -1070,7 +1069,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     // Keep each fake's body distinct (an identical fallback body would let the
                     // compiler merge the functions, and `hook` would skip the second slot).
@@ -1128,12 +1127,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1143,12 +1137,7 @@ mod tests {
     }
 
     macro_rules! thunk_case {
-        ($test:ident, $old:ident, $new:ident, $entry:expr, $oldf:expr, $adapter:ident, $slot:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($test:ident, $new:ident, $entry:expr, $adapter:ident, $slot:expr) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 let v = c.g[V0][0];
@@ -1157,7 +1146,7 @@ mod tests {
 
             #[test]
             fn $test() {
-                fakes::boundary($old, $new, 48, &|c, seed| {
+                fakes::boundary($new, 48, &|c, seed| {
                     let mut r = fakes::machine(c, seed, MAGIC as u64 ^ $entry as u64, 0);
                     c.pc = $entry;
                     arm(c);
@@ -1206,8 +1195,8 @@ mod tests {
         r
     }
 
-    fn path_copy_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 64, &|c, seed| {
+    fn path_copy_boundary(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             arm(c);
@@ -1242,56 +1231,33 @@ mod tests {
     // Branches: whole-64 equal pointers (no call), same low word with different high word (call),
     // and distinct fixture pointers both ways (call); RAM diff checks the copied bytes.
 
-    pair!(
-        old_path_data_read_vec3,
-        new_path_data_read_vec3,
-        ssx3_ee::s07::f_0026ba48__generated,
-        a_path_data_read_vec3
-    );
+    pair!(new_path_data_read_vec3, a_path_data_read_vec3);
 
     #[test]
     fn path_data_read_vec3_boundary() {
-        path_copy_boundary(
-            old_path_data_read_vec3,
-            new_path_data_read_vec3,
-            0x0026_ba48,
-        );
+        path_copy_boundary(new_path_data_read_vec3, 0x0026_ba48);
     }
 
     // --- PathData_ReadInt (0x26ba68). ---------------------------------------------------------
     // Branches: same as PathData_ReadVec3 (no copy when the whole pointers match, 4-byte copy
     // otherwise).
 
-    pair!(
-        old_path_data_read_int,
-        new_path_data_read_int,
-        ssx3_ee::s07::f_0026ba68__generated,
-        a_path_data_read_int
-    );
+    pair!(new_path_data_read_int, a_path_data_read_int);
 
     #[test]
     fn path_data_read_int_boundary() {
-        path_copy_boundary(old_path_data_read_int, new_path_data_read_int, 0x0026_ba68);
+        path_copy_boundary(new_path_data_read_int, 0x0026_ba68);
     }
 
     // --- PathData_ReadFloat (0x26ba88). -------------------------------------------------------
     // Branches: same as PathData_ReadVec3 (no copy when the whole pointers match, 4-byte copy
     // otherwise).
 
-    pair!(
-        old_path_data_read_float,
-        new_path_data_read_float,
-        ssx3_ee::s07::f_0026ba88__generated,
-        a_path_data_read_float
-    );
+    pair!(new_path_data_read_float, a_path_data_read_float);
 
     #[test]
     fn path_data_read_float_boundary() {
-        path_copy_boundary(
-            old_path_data_read_float,
-            new_path_data_read_float,
-            0x0026_ba88,
-        );
+        path_copy_boundary(new_path_data_read_float, 0x0026_ba88);
     }
 
     // --- cChallenger_dtor (0x268950). ---------------------------------------------------------
@@ -1299,38 +1265,28 @@ mod tests {
     // after the two destructor calls), with canonical/random/edge low words in the 64-bit flags
     // lane, incoming high-word garbage on `this`, and the `+0x3c` vtable store checked in RAM.
 
-    pair!(
-        old_c_challenger_dtor,
-        new_c_challenger_dtor,
-        ssx3_ee::s07::f_00268950__generated,
-        a_c_challenger_dtor
-    );
+    pair!(new_c_challenger_dtor, a_c_challenger_dtor);
 
     #[test]
     fn c_challenger_dtor_boundary() {
-        fakes::boundary(
-            old_c_challenger_dtor,
-            new_c_challenger_dtor,
-            48,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_8950, 0);
-                c.pc = 0x0026_8950;
-                arm(c);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                c.bus.write64(RET_CELL, full64(&mut r));
-                c.g[A0][0] = high_bits(&mut r) | SELF as u64;
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => full64(&mut r) & !1u64,
-                    _ => full64(&mut r) | 1u64,
-                };
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_c_challenger_dtor, 48, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_8950, 0);
+            c.pc = 0x0026_8950;
+            arm(c);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            c.bus.write64(RET_CELL, full64(&mut r));
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => full64(&mut r) & !1u64,
+                _ => full64(&mut r) | 1u64,
+            };
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- LobbyMan / BuddyMan functor thunks. --------------------------------------------------
@@ -1341,340 +1297,272 @@ mod tests {
 
     thunk_case!(
         lobby_man_on_user_list_changed_thunk_boundary,
-        old_lobby_man_on_user_list_changed_thunk,
         new_lobby_man_on_user_list_changed_thunk,
         0x0026_8a90,
-        ssx3_ee::s07::f_00268a90__generated,
         a_lobby_man_on_user_list_changed_thunk,
         0x2fb0
     );
 
     thunk_case!(
         lobby_man_on_room_list_changed_thunk_boundary,
-        old_lobby_man_on_room_list_changed_thunk,
         new_lobby_man_on_room_list_changed_thunk,
         0x0026_8ab8,
-        ssx3_ee::s07::f_00268ab8__generated,
         a_lobby_man_on_room_list_changed_thunk,
         0x2fb8
     );
 
     thunk_case!(
         lobby_man_on_rank_list_changed_thunk_boundary,
-        old_lobby_man_on_rank_list_changed_thunk,
         new_lobby_man_on_rank_list_changed_thunk,
         0x0026_8ae0,
-        ssx3_ee::s07::f_00268ae0__generated,
         a_lobby_man_on_rank_list_changed_thunk,
         0x2fc0
     );
 
     thunk_case!(
         lobby_man_on_recv_debug_thunk_boundary,
-        old_lobby_man_on_recv_debug_thunk,
         new_lobby_man_on_recv_debug_thunk,
         0x0026_8b08,
-        ssx3_ee::s07::f_00268b08__generated,
         a_lobby_man_on_recv_debug_thunk,
         0x2ff0
     );
 
     thunk_case!(
         lobby_man_on_message_thunk_boundary,
-        old_lobby_man_on_message_thunk,
         new_lobby_man_on_message_thunk,
         0x0026_8b30,
-        ssx3_ee::s07::f_00268b30__generated,
         a_lobby_man_on_message_thunk,
         0x2ff8
     );
 
     thunk_case!(
         lobby_man_on_disconnect_thunk_boundary,
-        old_lobby_man_on_disconnect_thunk,
         new_lobby_man_on_disconnect_thunk,
         0x0026_8b58,
-        ssx3_ee::s07::f_00268b58__generated,
         a_lobby_man_on_disconnect_thunk,
         0x3000
     );
 
     thunk_case!(
         lobby_man_on_game_start_thunk_boundary,
-        old_lobby_man_on_game_start_thunk,
         new_lobby_man_on_game_start_thunk,
         0x0026_8b80,
-        ssx3_ee::s07::f_00268b80__generated,
         a_lobby_man_on_game_start_thunk,
         0x3008
     );
 
     thunk_case!(
         lobby_man_on_connect_reply_thunk_boundary,
-        old_lobby_man_on_connect_reply_thunk,
         new_lobby_man_on_connect_reply_thunk,
         0x0026_8ba8,
-        ssx3_ee::s07::f_00268ba8__generated,
         a_lobby_man_on_connect_reply_thunk,
         0x3020
     );
 
     thunk_case!(
         lobby_man_on_create_account_reply_thunk_boundary,
-        old_lobby_man_on_create_account_reply_thunk,
         new_lobby_man_on_create_account_reply_thunk,
         0x0026_8bd0,
-        ssx3_ee::s07::f_00268bd0__generated,
         a_lobby_man_on_create_account_reply_thunk,
         0x3088
     );
 
     thunk_case!(
         lobby_man_on_edit_account_reply_thunk_boundary,
-        old_lobby_man_on_edit_account_reply_thunk,
         new_lobby_man_on_edit_account_reply_thunk,
         0x0026_8bf8,
-        ssx3_ee::s07::f_00268bf8__generated,
         a_lobby_man_on_edit_account_reply_thunk,
         0x30a8
     );
 
     thunk_case!(
         lobby_man_on_lost_by_email_reply_thunk_boundary,
-        old_lobby_man_on_lost_by_email_reply_thunk,
         new_lobby_man_on_lost_by_email_reply_thunk,
         0x0026_8c20,
-        ssx3_ee::s07::f_00268c20__generated,
         a_lobby_man_on_lost_by_email_reply_thunk,
         0x30b0
     );
 
     thunk_case!(
         lobby_man_on_lost_by_name_reply_thunk_boundary,
-        old_lobby_man_on_lost_by_name_reply_thunk,
         new_lobby_man_on_lost_by_name_reply_thunk,
         0x0026_8c48,
-        ssx3_ee::s07::f_00268c48__generated,
         a_lobby_man_on_lost_by_name_reply_thunk,
         0x30b8
     );
 
     thunk_case!(
         lobby_man_on_login_reply_thunk_boundary,
-        old_lobby_man_on_login_reply_thunk,
         new_lobby_man_on_login_reply_thunk,
         0x0026_8c70,
-        ssx3_ee::s07::f_00268c70__generated,
         a_lobby_man_on_login_reply_thunk,
         0x30e8
     );
 
     thunk_case!(
         lobby_man_on_select_persona_reply_thunk_boundary,
-        old_lobby_man_on_select_persona_reply_thunk,
         new_lobby_man_on_select_persona_reply_thunk,
         0x0026_8c98,
-        ssx3_ee::s07::f_00268c98__generated,
         a_lobby_man_on_select_persona_reply_thunk,
         0x3118
     );
 
     thunk_case!(
         lobby_man_on_own_stats_reply_thunk_boundary,
-        old_lobby_man_on_own_stats_reply_thunk,
         new_lobby_man_on_own_stats_reply_thunk,
         0x0026_8cc0,
-        ssx3_ee::s07::f_00268cc0__generated,
         a_lobby_man_on_own_stats_reply_thunk,
         0x3120
     );
 
     thunk_case!(
         lobby_man_on_create_persona_reply_thunk_boundary,
-        old_lobby_man_on_create_persona_reply_thunk,
         new_lobby_man_on_create_persona_reply_thunk,
         0x0026_8ce8,
-        ssx3_ee::s07::f_00268ce8__generated,
         a_lobby_man_on_create_persona_reply_thunk,
         0x3138
     );
 
     thunk_case!(
         lobby_man_on_delete_persona_reply_thunk_boundary,
-        old_lobby_man_on_delete_persona_reply_thunk,
         new_lobby_man_on_delete_persona_reply_thunk,
         0x0026_8d10,
-        ssx3_ee::s07::f_00268d10__generated,
         a_lobby_man_on_delete_persona_reply_thunk,
         0x3140
     );
 
     thunk_case!(
         lobby_man_on_move_to_room_reply_thunk_boundary,
-        old_lobby_man_on_move_to_room_reply_thunk,
         new_lobby_man_on_move_to_room_reply_thunk,
         0x0026_8d38,
-        ssx3_ee::s07::f_00268d38__generated,
         a_lobby_man_on_move_to_room_reply_thunk,
         0x3148
     );
 
     thunk_case!(
         lobby_man_on_create_room_reply_thunk_boundary,
-        old_lobby_man_on_create_room_reply_thunk,
         new_lobby_man_on_create_room_reply_thunk,
         0x0026_8d60,
-        ssx3_ee::s07::f_00268d60__generated,
         a_lobby_man_on_create_room_reply_thunk,
         0x3158
     );
 
     thunk_case!(
         lobby_man_on_ping_reply_thunk_boundary,
-        old_lobby_man_on_ping_reply_thunk,
         new_lobby_man_on_ping_reply_thunk,
         0x0026_8d88,
-        ssx3_ee::s07::f_00268d88__generated,
         a_lobby_man_on_ping_reply_thunk,
         0x3160
     );
 
     thunk_case!(
         lobby_man_on_report_user_reply_thunk_boundary,
-        old_lobby_man_on_report_user_reply_thunk,
         new_lobby_man_on_report_user_reply_thunk,
         0x0026_8db0,
-        ssx3_ee::s07::f_00268db0__generated,
         a_lobby_man_on_report_user_reply_thunk,
         0x3170
     );
 
     thunk_case!(
         lobby_man_on_news_reply_thunk_boundary,
-        old_lobby_man_on_news_reply_thunk,
         new_lobby_man_on_news_reply_thunk,
         0x0026_8dd8,
-        ssx3_ee::s07::f_00268dd8__generated,
         a_lobby_man_on_news_reply_thunk,
         0x3178
     );
 
     thunk_case!(
         lobby_man_on_snapshot_reply_thunk_boundary,
-        old_lobby_man_on_snapshot_reply_thunk,
         new_lobby_man_on_snapshot_reply_thunk,
         0x0026_8e00,
-        ssx3_ee::s07::f_00268e00__generated,
         a_lobby_man_on_snapshot_reply_thunk,
         0x31b0
     );
 
     thunk_case!(
         lobby_man_on_lookup_user_reply_thunk_boundary,
-        old_lobby_man_on_lookup_user_reply_thunk,
         new_lobby_man_on_lookup_user_reply_thunk,
         0x0026_8e28,
-        ssx3_ee::s07::f_00268e28__generated,
         a_lobby_man_on_lookup_user_reply_thunk,
         0x31b8
     );
 
     thunk_case!(
         lobby_man_on_quick_play_reply_thunk_boundary,
-        old_lobby_man_on_quick_play_reply_thunk,
         new_lobby_man_on_quick_play_reply_thunk,
         0x0026_8e78,
-        ssx3_ee::s07::f_00268e78__generated,
         a_lobby_man_on_quick_play_reply_thunk,
         0x3210
     );
 
     thunk_case!(
         lobby_man_on_chal_reply_thunk_boundary,
-        old_lobby_man_on_chal_reply_thunk,
         new_lobby_man_on_chal_reply_thunk,
         0x0026_8ea0,
-        ssx3_ee::s07::f_00268ea0__generated,
         a_lobby_man_on_chal_reply_thunk,
         0x3248
     );
 
     thunk_case!(
         lobby_man_on_mesg_reply_thunk_boundary,
-        old_lobby_man_on_mesg_reply_thunk,
         new_lobby_man_on_mesg_reply_thunk,
         0x0026_8ec8,
-        ssx3_ee::s07::f_00268ec8__generated,
         a_lobby_man_on_mesg_reply_thunk,
         0x3268
     );
 
     thunk_case!(
         lobby_man_on_rank_reply_thunk_boundary,
-        old_lobby_man_on_rank_reply_thunk,
         new_lobby_man_on_rank_reply_thunk,
         0x0026_8ef0,
-        ssx3_ee::s07::f_00268ef0__generated,
         a_lobby_man_on_rank_reply_thunk,
         0x3318
     );
 
     thunk_case!(
         buddy_man_on_connect_event_thunk_boundary,
-        old_buddy_man_on_connect_event_thunk,
         new_buddy_man_on_connect_event_thunk,
         0x0026_8f18,
-        ssx3_ee::s07::f_00268f18__generated,
         a_buddy_man_on_connect_event_thunk,
         0x3340
     );
 
     thunk_case!(
         buddy_man_on_message_received_thunk_boundary,
-        old_buddy_man_on_message_received_thunk,
         new_buddy_man_on_message_received_thunk,
         0x0026_8f40,
-        ssx3_ee::s07::f_00268f40__generated,
         a_buddy_man_on_message_received_thunk,
         0x3348
     );
 
     thunk_case!(
         buddy_man_on_roster_event_thunk_boundary,
-        old_buddy_man_on_roster_event_thunk,
         new_buddy_man_on_roster_event_thunk,
         0x0026_8f68,
-        ssx3_ee::s07::f_00268f68__generated,
         a_buddy_man_on_roster_event_thunk,
         0x3350
     );
 
     thunk_case!(
         buddy_man_on_roster_remove_reply_thunk_boundary,
-        old_buddy_man_on_roster_remove_reply_thunk,
         new_buddy_man_on_roster_remove_reply_thunk,
         0x0026_8f90,
-        ssx3_ee::s07::f_00268f90__generated,
         a_buddy_man_on_roster_remove_reply_thunk,
         0x3380
     );
 
     thunk_case!(
         buddy_man_on_roster_add_reply_thunk_boundary,
-        old_buddy_man_on_roster_add_reply_thunk,
         new_buddy_man_on_roster_add_reply_thunk,
         0x0026_8fb8,
-        ssx3_ee::s07::f_00268fb8__generated,
         a_buddy_man_on_roster_add_reply_thunk,
         0x3388
     );
 
     thunk_case!(
         buddy_man_on_send_message_reply_thunk_boundary,
-        old_buddy_man_on_send_message_reply_thunk,
         new_buddy_man_on_send_message_reply_thunk,
         0x0026_8fe0,
-        ssx3_ee::s07::f_00268fe0__generated,
         a_buddy_man_on_send_message_reply_thunk,
         0x33a0
     );
@@ -1685,29 +1573,19 @@ mod tests {
     // first allocation (CFG modes 0..3) so a wrong read order shows in RAM. The defensive
     // `list + 8 == 0` skip is unreachable with a real allocator.
 
-    pair!(
-        old_setup_man_client_recv_msg5,
-        new_setup_man_client_recv_msg5,
-        ssx3_ee::s07::f_00269188__generated,
-        a_setup_man_client_recv_msg5
-    );
+    pair!(new_setup_man_client_recv_msg5, a_setup_man_client_recv_msg5);
 
     #[test]
     fn setup_man_client_recv_msg5_boundary() {
-        fakes::boundary(
-            old_setup_man_client_recv_msg5,
-            new_setup_man_client_recv_msg5,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9188);
-                c.g[A0][0] = high_bits(&mut r) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_setup_man_client_recv_msg5, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9188);
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- setup_man_client_recv_msg4 (0x002693c0). --------------------------------------------
@@ -1716,29 +1594,19 @@ mod tests {
     // first allocation (CFG modes 0..3) so a wrong read order shows in RAM. The defensive
     // `list + 8 == 0` skip is unreachable with a real allocator.
 
-    pair!(
-        old_setup_man_client_recv_msg4,
-        new_setup_man_client_recv_msg4,
-        ssx3_ee::s07::f_002693c0__generated,
-        a_setup_man_client_recv_msg4
-    );
+    pair!(new_setup_man_client_recv_msg4, a_setup_man_client_recv_msg4);
 
     #[test]
     fn setup_man_client_recv_msg4_boundary() {
-        fakes::boundary(
-            old_setup_man_client_recv_msg4,
-            new_setup_man_client_recv_msg4,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_93c0);
-                c.g[A0][0] = high_bits(&mut r) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_setup_man_client_recv_msg4, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_93c0);
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- csetup_man_host_recv_msg9 (0x00269538). ---------------------------------------------
@@ -1746,29 +1614,19 @@ mod tests {
     // message stores). CFG modes 0..3 mutate the manager head / gp slot on the first allocation
     // to check that order. The defensive `list + 8 == 0` skip is unreachable with a real allocator.
 
-    pair!(
-        old_csetup_man_host_recv_msg9,
-        new_csetup_man_host_recv_msg9,
-        ssx3_ee::s07::f_00269538__generated,
-        a_csetup_man_host_recv_msg9
-    );
+    pair!(new_csetup_man_host_recv_msg9, a_csetup_man_host_recv_msg9);
 
     #[test]
     fn csetup_man_host_recv_msg9_boundary() {
-        fakes::boundary(
-            old_csetup_man_host_recv_msg9,
-            new_csetup_man_host_recv_msg9,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9538);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetup_man_host_recv_msg9, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9538);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- csetupman_host_recv_msg11 (0x00269608). ---------------------------------------------
@@ -1776,31 +1634,21 @@ mod tests {
     // no store, and negative 0xffff_ffff (signed < 6); plus CFG modes 0..3 mutating the manager
     // head / gp slot on the first allocation. The `list + 8 == 0` skip is unreachable.
 
-    pair!(
-        old_csetupman_host_recv_msg11,
-        new_csetupman_host_recv_msg11,
-        ssx3_ee::s07::f_00269608__generated,
-        a_csetupman_host_recv_msg11
-    );
+    pair!(new_csetupman_host_recv_msg11, a_csetupman_host_recv_msg11);
 
     #[test]
     fn csetupman_host_recv_msg11_boundary() {
-        fakes::boundary(
-            old_csetupman_host_recv_msg11,
-            new_csetupman_host_recv_msg11,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9608);
-                let kinds = [0u32, 5, 6, 7, 8, 9, 10, 11, 0xffff_ffff];
-                c.bus.write32(MSG, kinds[(seed % 9) as usize]);
-                c.g[A0][0] = high_bits(&mut r) | MSG as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetupman_host_recv_msg11, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9608);
+            let kinds = [0u32, 5, 6, 7, 8, 9, 10, 11, 0xffff_ffff];
+            c.bus.write32(MSG, kinds[(seed % 9) as usize]);
+            c.g[A0][0] = high_bits(&mut r) | MSG as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- setup_man_client_recv_msg7 (0x00269890). --------------------------------------------
@@ -1808,29 +1656,19 @@ mod tests {
     // message stores. CFG modes 0..3 mutate the manager head / gp slot on the first allocation.
     // The defensive `list + 8 == 0` skip is unreachable with a real allocator.
 
-    pair!(
-        old_setup_man_client_recv_msg7,
-        new_setup_man_client_recv_msg7,
-        ssx3_ee::s07::f_00269890__generated,
-        a_setup_man_client_recv_msg7
-    );
+    pair!(new_setup_man_client_recv_msg7, a_setup_man_client_recv_msg7);
 
     #[test]
     fn setup_man_client_recv_msg7_boundary() {
-        fakes::boundary(
-            old_setup_man_client_recv_msg7,
-            new_setup_man_client_recv_msg7,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9890);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_setup_man_client_recv_msg7, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9890);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- csetup_man_client_recv_msg8 (0x00269948). -------------------------------------------
@@ -1839,28 +1677,21 @@ mod tests {
     // to check that order. The defensive `list + 8 == 0` skip is unreachable with a real allocator.
 
     pair!(
-        old_csetup_man_client_recv_msg8,
         new_csetup_man_client_recv_msg8,
-        ssx3_ee::s07::f_00269948__generated,
         a_csetup_man_client_recv_msg8
     );
 
     #[test]
     fn csetup_man_client_recv_msg8_boundary() {
-        fakes::boundary(
-            old_csetup_man_client_recv_msg8,
-            new_csetup_man_client_recv_msg8,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9948);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetup_man_client_recv_msg8, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9948);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- csetup_man_client_recv_msg9 (0x00269a18). --------------------------------------------
@@ -1869,28 +1700,21 @@ mod tests {
     // The defensive `list + 8 == 0` skip is unreachable with a real allocator.
 
     pair!(
-        old_csetup_man_client_recv_msg9,
         new_csetup_man_client_recv_msg9,
-        ssx3_ee::s07::f_00269a18__generated,
         a_csetup_man_client_recv_msg9
     );
 
     #[test]
     fn csetup_man_client_recv_msg9_boundary() {
-        fakes::boundary(
-            old_csetup_man_client_recv_msg9,
-            new_csetup_man_client_recv_msg9,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9a18);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetup_man_client_recv_msg9, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9a18);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 
     // --- csetup_man_client_recv_msg10 (0x00269ae0). -------------------------------------------
@@ -1899,27 +1723,20 @@ mod tests {
     // allocation. The defensive `list + 8 == 0` skip is unreachable with a real allocator.
 
     pair!(
-        old_csetup_man_client_recv_msg10,
         new_csetup_man_client_recv_msg10,
-        ssx3_ee::s07::f_00269ae0__generated,
         a_csetup_man_client_recv_msg10
     );
 
     #[test]
     fn csetup_man_client_recv_msg10_boundary() {
-        fakes::boundary(
-            old_csetup_man_client_recv_msg10,
-            new_csetup_man_client_recv_msg10,
-            36,
-            &|c, seed| {
-                let mut r = setup_fixture(c, seed, 0x0026_9ae0);
-                c.g[A0][0] = high_bits(&mut r) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
-        );
+        fakes::boundary(new_csetup_man_client_recv_msg10, 36, &|c, seed| {
+            let mut r = setup_fixture(c, seed, 0x0026_9ae0);
+            c.g[A0][0] = high_bits(&mut r) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+        });
     }
 }

@@ -1070,7 +1070,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1158,11 +1157,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         if fake_unwind(c) {
             return;
@@ -1173,11 +1168,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         if fake_unwind(c) {
             return;
@@ -1188,11 +1179,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         if fake_unwind(c) {
             return;
@@ -1203,11 +1190,7 @@ mod tests {
 
     fn fake_get_alt_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_alt_character),
-                ssx3_ee::s01::f_0014a0b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_alt_character));
         }
         if fake_unwind(c) {
             return;
@@ -1218,11 +1201,7 @@ mod tests {
 
     fn fake_get_be(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_be),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_be));
         }
         if fake_unwind(c) {
             return;
@@ -1233,11 +1212,7 @@ mod tests {
 
     fn fake_get_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_interface));
         }
         if fake_unwind(c) {
             return;
@@ -1254,11 +1229,7 @@ mod tests {
 
     fn fake_copy_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_copy_profile),
-                ssx3_ee::s01::f_0014e9c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_copy_profile));
         }
         if fake_unwind(c) {
             return;
@@ -1269,7 +1240,7 @@ mod tests {
 
     fn fake_swap(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_swap), ssx3_ee::s01::f_0014eb08__generated);
+            return fall_back(c, prev_cell(fake_swap));
         }
         if fake_unwind(c) {
             return;
@@ -1280,11 +1251,7 @@ mod tests {
 
     fn fake_reset_profile_characters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_profile_characters),
-                ssx3_ee::s01::f_001567b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_profile_characters));
         }
         if fake_unwind(c) {
             return;
@@ -1295,11 +1262,7 @@ mod tests {
 
     fn fake_copy_profile_characters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_copy_profile_characters),
-                ssx3_ee::s01::f_00156858__generated,
-            );
+            return fall_back(c, prev_cell(fake_copy_profile_characters));
         }
         if fake_unwind(c) {
             return;
@@ -1310,11 +1273,7 @@ mod tests {
 
     fn fake_backup_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_backup_character),
-                ssx3_ee::s01::f_00156950__generated,
-            );
+            return fall_back(c, prev_cell(fake_backup_character));
         }
         if fake_unwind(c) {
             return;
@@ -1325,11 +1284,7 @@ mod tests {
 
     fn fake_restore_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_restore_character),
-                ssx3_ee::s01::f_00156988__generated,
-            );
+            return fall_back(c, prev_cell(fake_restore_character));
         }
         if fake_unwind(c) {
             return;
@@ -1340,11 +1295,7 @@ mod tests {
 
     fn fake_strcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcpy),
-                ssx3_ee::s15::f_004166f4__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcpy));
         }
         if fake_unwind(c) {
             return;
@@ -1355,11 +1306,7 @@ mod tests {
 
     fn fake_purge_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_purge_interface),
-                ssx3_ee::s01::f_0015c250__generated,
-            );
+            return fall_back(c, prev_cell(fake_purge_interface));
         }
         if fake_unwind(c) {
             return;
@@ -1439,12 +1386,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1471,16 +1413,11 @@ mod tests {
     // (whole lane truncated/stored low word and returned via sign-extended lw); alloc unwind
     // (early return, no stores).
 
-    pair!(
-        old_get_instance,
-        new_get_instance,
-        ssx3_ee::s01::f_0014e0e0__generated,
-        a_be_network_int_get_instance
-    );
+    pair!(new_get_instance, a_be_network_int_get_instance);
 
     #[test]
     fn be_network_int_get_instance_boundary() {
-        fakes::boundary(old_get_instance, new_get_instance, 48, &|c, seed| {
+        fakes::boundary(new_get_instance, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_e0e0);
             let slot = GAME_GP.wrapping_sub(GP_NETWORK_INSTANCE);
             fill(c, &mut r, ALLOC_OBJ, 0x20 / 4);
@@ -1511,17 +1448,11 @@ mod tests {
     // both option blocks are hardcoded 8-aligned, so the old unaligned branch is unreachable.
     // Not reached: event back-edge (60 Hz fixtures); unaligned source/dest branch.
 
-    pair!(
-        old_commit,
-        new_commit,
-        ssx3_ee::s01::f_0014e130__generated,
-        a_be_network_int_commit
-    );
+    pair!(new_commit, a_be_network_int_commit);
 
     #[test]
     fn be_network_int_commit_boundary() {
         fakes::boundary_mapped(
-            old_commit,
             new_commit,
             16,
             &|c, seed| {
@@ -1539,17 +1470,11 @@ mod tests {
     // both option blocks are hardcoded 8-aligned, so the old unaligned branch is unreachable.
     // Not reached: event back-edge (60 Hz fixtures); unaligned source/dest branch.
 
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_0014e1f8__generated,
-        a_be_network_int_reset
-    );
+    pair!(new_reset, a_be_network_int_reset);
 
     #[test]
     fn be_network_int_reset_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             16,
             &|c, seed| {
@@ -1567,16 +1492,11 @@ mod tests {
     // (high garbage ignored by the signed 32-bit multiply), both record pointers sign-extended
     // in a0/a1, whole 64-bit callee result passed through, and an unwind out of the call.
 
-    pair!(
-        old_copy_profile,
-        new_copy_profile,
-        ssx3_ee::s01::f_0014e9c0__generated,
-        a_be_copy_profile
-    );
+    pair!(new_copy_profile, a_be_copy_profile);
 
     #[test]
     fn be_copy_profile_boundary() {
-        fakes::boundary(old_copy_profile, new_copy_profile, 48, &|c, seed| {
+        fakes::boundary(new_copy_profile, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_e9c0);
             put64(
                 c,
@@ -1611,45 +1531,35 @@ mod tests {
     // BE_CopyProfile(self, 0, 1)) and nonzero (skip); final swap call with whole self lane;
     // unwinds at each of the three call positions for both ready states.
 
-    pair!(
-        old_prepare_profiles,
-        new_prepare_profiles,
-        ssx3_ee::s01::f_0014e9f8__generated,
-        a_be_prepare_net_profiles
-    );
+    pair!(new_prepare_profiles, a_be_prepare_net_profiles);
 
     #[test]
     fn be_prepare_net_profiles_boundary() {
-        fakes::boundary(
-            old_prepare_profiles,
-            new_prepare_profiles,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_e9f8);
-                fill(c, &mut r, 0x0053_5b00, 0x80 / 4);
-                let have_net = (seed / 32) % 2 == 1;
-                put32(
-                    c,
-                    0x0053_4b38,
-                    if have_net {
-                        if seed % 2 == 0 { 1 } else { 0x8000_0000 }
-                    } else {
-                        0
-                    },
-                );
-                let unwind = match (seed / 8) % 4 {
-                    0 => NEVER,
-                    1 => 0,
-                    2 => 1,
-                    _ => 2,
-                };
-                put32(c, CFG_UNWIND_CALL, unwind);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_prepare_profiles, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_e9f8);
+            fill(c, &mut r, 0x0053_5b00, 0x80 / 4);
+            let have_net = (seed / 32) % 2 == 1;
+            put32(
+                c,
+                0x0053_4b38,
+                if have_net {
+                    if seed % 2 == 0 { 1 } else { 0x8000_0000 }
+                } else {
+                    0
+                },
+            );
+            let unwind = match (seed / 8) % 4 {
+                0 => NEVER,
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            put32(c, CFG_UNWIND_CALL, unwind);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_ResetNetInterfaces. ---------------------------------------------------------------
@@ -1657,75 +1567,59 @@ mod tests {
     // sequences with varied signed deltas, final swap with whole self lane, and unwinds at
     // each of the seven call positions.
 
-    pair!(
-        old_reset_net_interfaces,
-        new_reset_net_interfaces,
-        ssx3_ee::s01::f_0014ea90__generated,
-        a_be_reset_net_interfaces
-    );
+    pair!(new_reset_net_interfaces, a_be_reset_net_interfaces);
 
     #[test]
     fn be_reset_net_interfaces_boundary() {
-        fakes::boundary(
-            old_reset_net_interfaces,
-            new_reset_net_interfaces,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ea90);
-                fill(c, &mut r, IFACE_TABLE, 0x80 / 4);
-                put64(c, CFG_LIBRARY_RET, high_bits(&mut r, seed) | LIB as u64);
-                put64(
-                    c,
-                    IFACE_TABLE + 8 * 3,
-                    high_bits(&mut r, seed.wrapping_add(1)) | IFACE3 as u64,
-                );
-                put64(
-                    c,
-                    IFACE_TABLE + 8 * 12,
-                    high_bits(&mut r, seed.wrapping_add(2)) | IFACE12 as u64,
-                );
-                for (iface, vt, salt) in [(IFACE3, VT3, 3u32), (IFACE12, VT12, 12u32)] {
-                    fill(c, &mut r, iface, 0x40 / 4);
-                    put32(c, iface.wrapping_add(IFACE_VTABLE), vt);
-                    fill(c, &mut r, vt, 0x20 / 4);
-                    let delta: u16 = match (seed / salt as u32) % 5 {
-                        0 => 0,
-                        1 => 8,
-                        2 => (-8i16) as u16,
-                        3 => 0x7ff8,
-                        _ => (r.next_u32() as i16 as i32 & !3) as u16,
-                    };
-                    put16(c, vt.wrapping_add(0x10), delta);
-                    put32(c, vt.wrapping_add(0x14), PURGE_INTERFACE);
-                }
-                let unwind = match (seed / 8) % 8 {
-                    0 => NEVER,
-                    n => n - 1,
+        fakes::boundary(new_reset_net_interfaces, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ea90);
+            fill(c, &mut r, IFACE_TABLE, 0x80 / 4);
+            put64(c, CFG_LIBRARY_RET, high_bits(&mut r, seed) | LIB as u64);
+            put64(
+                c,
+                IFACE_TABLE + 8 * 3,
+                high_bits(&mut r, seed.wrapping_add(1)) | IFACE3 as u64,
+            );
+            put64(
+                c,
+                IFACE_TABLE + 8 * 12,
+                high_bits(&mut r, seed.wrapping_add(2)) | IFACE12 as u64,
+            );
+            for (iface, vt, salt) in [(IFACE3, VT3, 3u32), (IFACE12, VT12, 12u32)] {
+                fill(c, &mut r, iface, 0x40 / 4);
+                put32(c, iface.wrapping_add(IFACE_VTABLE), vt);
+                fill(c, &mut r, vt, 0x20 / 4);
+                let delta: u16 = match (seed / salt as u32) % 5 {
+                    0 => 0,
+                    1 => 8,
+                    2 => (-8i16) as u16,
+                    3 => 0x7ff8,
+                    _ => (r.next_u32() as i16 as i32 & !3) as u16,
                 };
-                put32(c, CFG_UNWIND_CALL, unwind);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put16(c, vt.wrapping_add(0x10), delta);
+                put32(c, vt.wrapping_add(0x14), PURGE_INTERFACE);
+            }
+            let unwind = match (seed / 8) % 8 {
+                0 => NEVER,
+                n => n - 1,
+            };
+            put32(c, CFG_UNWIND_CALL, unwind);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEOptionInt_SwapPlayerFlags. ---------------------------------------------------------
     // Branches: none (straight-line bit/word exchange); edge patterns of the six words exercise
     // the bit 0/3 exchange and the word 1<->4, 2<->5 swap; surrounding bytes stay unchanged.
 
-    pair!(
-        old_swap_player_flags,
-        new_swap_player_flags,
-        ssx3_ee::s01::f_0014eb08__generated,
-        a_beoption_int_swap_player_flags
-    );
+    pair!(new_swap_player_flags, a_beoption_int_swap_player_flags);
 
     #[test]
     fn beoption_int_swap_player_flags_boundary() {
         fakes::boundary_mapped(
-            old_swap_player_flags,
             new_swap_player_flags,
             64,
             &|c, seed| {
@@ -1748,16 +1642,11 @@ mod tests {
     // Branches: one strcpy call with the fixed destination in a0 and the whole incoming src
     // lane in a1 (including noncanonical high bits and zero), and an unwind out of the call.
 
-    pair!(
-        old_set_string_fc8,
-        new_set_string_fc8,
-        ssx3_ee::s01::f_0014ebb8__generated,
-        a_be_set_net_string_534fc8
-    );
+    pair!(new_set_string_fc8, a_be_set_net_string_534fc8);
 
     #[test]
     fn be_set_net_string_534fc8_boundary() {
-        fakes::boundary(old_set_string_fc8, new_set_string_fc8, 32, &|c, seed| {
+        fakes::boundary(new_set_string_fc8, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_ebb8);
             put_name(c, F + 0x4000, seed % NET_STRING_SIZE);
             if seed % 6 == 5 {
@@ -1774,16 +1663,11 @@ mod tests {
         });
     }
 
-    pair!(
-        old_set_string_fb8,
-        new_set_string_fb8,
-        ssx3_ee::s01::f_0014ebd8__generated,
-        a_be_set_net_string_534fb8
-    );
+    pair!(new_set_string_fb8, a_be_set_net_string_534fb8);
 
     #[test]
     fn be_set_net_string_534fb8_boundary() {
-        fakes::boundary(old_set_string_fb8, new_set_string_fb8, 32, &|c, seed| {
+        fakes::boundary(new_set_string_fb8, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_ebd8);
             put_name(c, F + 0x4100, seed % NET_STRING_SIZE);
             if seed % 6 == 5 {
@@ -1852,53 +1736,42 @@ mod tests {
     // record pointer), six-iteration 0x1c-byte copy loop from 0x535b20 to 0x534a88, and an
     // unwind out of the call.
 
-    pair!(
-        old_backup_player_setup,
-        new_backup_player_setup,
-        ssx3_ee::s01::f_0014ebf8__generated,
-        a_be_backup_player_setup
-    );
+    pair!(new_backup_player_setup, a_be_backup_player_setup);
 
     #[test]
     fn be_backup_player_setup_boundary() {
-        fakes::boundary(
-            old_backup_player_setup,
-            new_backup_player_setup,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ebf8);
-                fill(c, &mut r, BE_PLAYER_BACKUP - 0x20, 0x100 / 4);
-                fill(c, &mut r, BE_PLAYER_ENTRIES - 0x20, 0x140 / 4);
-                for k in 0..7u32 {
-                    let b =
-                        [0u8, 1, 0x7f, 0x80, 0xff, 0x55, 0xaa][(k as usize + seed as usize) % 7];
-                    put8(
-                        c,
-                        BE_PLAYER_ENTRIES
-                            .wrapping_add(k * BE_PLAYER_ENTRY_STRIDE)
-                            .wrapping_add(BE_PLAYER_CHAR_ID),
-                        b,
-                    );
-                }
-                if seed % 9 == 8 {
-                    put32(c, CFG_UNWIND_CALL, 0);
-                }
-                let idx: u32 = match seed % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 5,
-                    3 => 6,
-                    4 => 0xffff_ffff,
-                    5 => 0x8000_0000,
-                    6 => 0x4000_0000,
-                    _ => 0x7fff_ffff,
-                };
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_backup_player_setup, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ebf8);
+            fill(c, &mut r, BE_PLAYER_BACKUP - 0x20, 0x100 / 4);
+            fill(c, &mut r, BE_PLAYER_ENTRIES - 0x20, 0x140 / 4);
+            for k in 0..7u32 {
+                let b = [0u8, 1, 0x7f, 0x80, 0xff, 0x55, 0xaa][(k as usize + seed as usize) % 7];
+                put8(
+                    c,
+                    BE_PLAYER_ENTRIES
+                        .wrapping_add(k * BE_PLAYER_ENTRY_STRIDE)
+                        .wrapping_add(BE_PLAYER_CHAR_ID),
+                    b,
+                );
+            }
+            if seed % 9 == 8 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            let idx: u32 = match seed % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 5,
+                3 => 6,
+                4 => 0xffff_ffff,
+                5 => 0x8000_0000,
+                6 => 0x4000_0000,
+                _ => 0x7fff_ffff,
+            };
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_RestorePlayerSetup. ---------------------------------------------------------------
@@ -1907,71 +1780,61 @@ mod tests {
     // GetInstance/GetInterface(id 1, id 6)/virtual purge sequences with signed deltas; unwinds
     // at each of the seven call positions.
 
-    pair!(
-        old_restore_player_setup,
-        new_restore_player_setup,
-        ssx3_ee::s01::f_0014eca0__generated,
-        a_be_restore_player_setup
-    );
+    pair!(new_restore_player_setup, a_be_restore_player_setup);
 
     #[test]
     fn be_restore_player_setup_boundary() {
-        fakes::boundary(
-            old_restore_player_setup,
-            new_restore_player_setup,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_eca0);
-                fill(c, &mut r, BE_PLAYER_BACKUP - 0x20, 0x140 / 4);
-                fill(c, &mut r, BE_PLAYER_ENTRIES - 0x20, 0x160 / 4);
-                let have_net = (seed / 32) % 2 == 1;
-                put32(
-                    c,
-                    BE_NET_PROFILE_READY,
-                    if have_net {
-                        if seed % 2 == 0 { 1 } else { 0x8000_0000 }
-                    } else {
-                        0
-                    },
-                );
-                fill(c, &mut r, IFACE_TABLE, 0x80 / 4);
-                put64(c, CFG_LIBRARY_RET, high_bits(&mut r, seed) | LIB as u64);
-                put64(
-                    c,
-                    IFACE_TABLE + 8 * 1,
-                    high_bits(&mut r, seed.wrapping_add(1)) | IFACE1 as u64,
-                );
-                put64(
-                    c,
-                    IFACE_TABLE + 8 * 6,
-                    high_bits(&mut r, seed.wrapping_add(2)) | IFACE6 as u64,
-                );
-                for (iface, vt, salt) in [(IFACE1, VT1, 1u32), (IFACE6, VT6, 6u32)] {
-                    fill(c, &mut r, iface, 0x40 / 4);
-                    put32(c, iface.wrapping_add(IFACE_VTABLE), vt);
-                    fill(c, &mut r, vt, 0x20 / 4);
-                    let delta: u16 = match (seed / salt as u32) % 5 {
-                        0 => 0,
-                        1 => 8,
-                        2 => (-8i16) as u16,
-                        3 => 0x7ff8,
-                        _ => (r.next_u32() as i16 as i32 & !3) as u16,
-                    };
-                    put16(c, vt.wrapping_add(0x10), delta);
-                    put32(c, vt.wrapping_add(0x14), PURGE_INTERFACE);
-                }
-                let unwind = match (seed / 8) % 8 {
-                    0 => NEVER,
-                    n => n - 1,
+        fakes::boundary(new_restore_player_setup, 128, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_eca0);
+            fill(c, &mut r, BE_PLAYER_BACKUP - 0x20, 0x140 / 4);
+            fill(c, &mut r, BE_PLAYER_ENTRIES - 0x20, 0x160 / 4);
+            let have_net = (seed / 32) % 2 == 1;
+            put32(
+                c,
+                BE_NET_PROFILE_READY,
+                if have_net {
+                    if seed % 2 == 0 { 1 } else { 0x8000_0000 }
+                } else {
+                    0
+                },
+            );
+            fill(c, &mut r, IFACE_TABLE, 0x80 / 4);
+            put64(c, CFG_LIBRARY_RET, high_bits(&mut r, seed) | LIB as u64);
+            put64(
+                c,
+                IFACE_TABLE + 8 * 1,
+                high_bits(&mut r, seed.wrapping_add(1)) | IFACE1 as u64,
+            );
+            put64(
+                c,
+                IFACE_TABLE + 8 * 6,
+                high_bits(&mut r, seed.wrapping_add(2)) | IFACE6 as u64,
+            );
+            for (iface, vt, salt) in [(IFACE1, VT1, 1u32), (IFACE6, VT6, 6u32)] {
+                fill(c, &mut r, iface, 0x40 / 4);
+                put32(c, iface.wrapping_add(IFACE_VTABLE), vt);
+                fill(c, &mut r, vt, 0x20 / 4);
+                let delta: u16 = match (seed / salt as u32) % 5 {
+                    0 => 0,
+                    1 => 8,
+                    2 => (-8i16) as u16,
+                    3 => 0x7ff8,
+                    _ => (r.next_u32() as i16 as i32 & !3) as u16,
                 };
-                put32(c, CFG_UNWIND_CALL, unwind);
-                let idx = (seed / 4) % 4;
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put16(c, vt.wrapping_add(0x10), delta);
+                put32(c, vt.wrapping_add(0x14), PURGE_INTERFACE);
+            }
+            let unwind = match (seed / 8) % 8 {
+                0 => NEVER,
+                n => n - 1,
+            };
+            put32(c, CFG_UNWIND_CALL, unwind);
+            let idx = (seed / 4) % 4;
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_GetCharDBInterface. ---------------------------------------------------------------
@@ -1979,44 +1842,34 @@ mod tests {
     // stores, global store); noncanonical high bits on the alloc result; sign-extended cached
     // return; alloc unwind (early return, no stores).
 
-    pair!(
-        old_get_char_db_interface,
-        new_get_char_db_interface,
-        ssx3_ee::s01::f_0014edd8__generated,
-        a_be_get_char_db_interface
-    );
+    pair!(new_get_char_db_interface, a_be_get_char_db_interface);
 
     #[test]
     fn be_get_char_db_interface_boundary() {
-        fakes::boundary(
-            old_get_char_db_interface,
-            new_get_char_db_interface,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_edd8);
-                let slot = GAME_GP.wrapping_sub(GP_CHAR_DB_INSTANCE);
-                fill(c, &mut r, ALLOC_OBJ, 0x20 / 4);
-                put64(c, CFG_ALLOC_RET, high_bits(&mut r, seed) | ALLOC_OBJ as u64);
-                let cached = if seed % 2 == 0 {
-                    0
-                } else {
-                    match (seed / 2) % 4 {
-                        0 => DATA + 0x7f_3230,
-                        1 => 0x8000_1234,
-                        2 => 0xffff_ffff,
-                        _ => r.next_u32() | 1,
-                    }
-                };
-                put32(c, slot, cached);
-                if cached == 0 && seed % 7 == 0 {
-                    put32(c, CFG_UNWIND_CALL, 0);
+        fakes::boundary(new_get_char_db_interface, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_edd8);
+            let slot = GAME_GP.wrapping_sub(GP_CHAR_DB_INSTANCE);
+            fill(c, &mut r, ALLOC_OBJ, 0x20 / 4);
+            put64(c, CFG_ALLOC_RET, high_bits(&mut r, seed) | ALLOC_OBJ as u64);
+            let cached = if seed % 2 == 0 {
+                0
+            } else {
+                match (seed / 2) % 4 {
+                    0 => DATA + 0x7f_3230,
+                    1 => 0x8000_1234,
+                    2 => 0xffff_ffff,
+                    _ => r.next_u32() | 1,
                 }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put32(c, slot, cached);
+            if cached == 0 && seed % 7 == 0 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_GetRiderCharName. -----------------------------------------------------------------
@@ -2024,49 +1877,39 @@ mod tests {
     // character answers (0, 1, 15, 0x7f, 0x80, 0xff, high-garbage noncanonical), the
     // 0x88-stride address sum, and an unwind out of the call.
 
-    pair!(
-        old_get_rider_char_name,
-        new_get_rider_char_name,
-        ssx3_ee::s01::f_0014ee28__generated,
-        a_be_get_rider_char_name
-    );
+    pair!(new_get_rider_char_name, a_be_get_rider_char_name);
 
     #[test]
     fn be_get_rider_char_name_boundary() {
-        fakes::boundary(
-            old_get_rider_char_name,
-            new_get_rider_char_name,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ee28);
-                let ch = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 15,
-                    3 => 0x7f,
-                    4 => 0x80,
-                    5 => 0xff,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xdead_beef_0000_0000u64 | (r.next_u32() & 0xff) as u64
-                        } else {
-                            r.next_u32() as u64
-                        }
+        fakes::boundary(new_get_rider_char_name, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ee28);
+            let ch = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 15,
+                3 => 0x7f,
+                4 => 0x80,
+                5 => 0xff,
+                _ => {
+                    if seed % 2 == 0 {
+                        0xdead_beef_0000_0000u64 | (r.next_u32() & 0xff) as u64
+                    } else {
+                        r.next_u32() as u64
                     }
-                };
-                put64(c, CFG_CHARACTER_RET, ch);
-                if seed % 8 == 7 {
-                    put32(c, CFG_UNWIND_CALL, 0);
                 }
-                c.g[A0][0] = full64(&mut r);
-                {
-                    let hi = high_bits(&mut r, seed);
-                    c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
-                }
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put64(c, CFG_CHARACTER_RET, ch);
+            if seed % 8 == 7 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            {
+                let hi = high_bits(&mut r, seed);
+                c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
+            }
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_GetRiderDisplayName. --------------------------------------------------------------
@@ -2074,61 +1917,51 @@ mod tests {
     // base 0x43fa38 + index*8) and out-of-range (9/30/-1/0x80000000/random, base
     // 0x530990 + character*0x88), and unwinds out of either call.
 
-    pair!(
-        old_get_rider_display_name,
-        new_get_rider_display_name,
-        ssx3_ee::s01::f_0014ee58__generated,
-        a_be_get_rider_display_name
-    );
+    pair!(new_get_rider_display_name, a_be_get_rider_display_name);
 
     #[test]
     fn be_get_rider_display_name_boundary() {
-        fakes::boundary(
-            old_get_rider_display_name,
-            new_get_rider_display_name,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ee58);
-                let ch = match (seed / 3) % 6 {
-                    0 => 0u64,
-                    1 => 5,
-                    2 => 15,
-                    3 => 0x80,
-                    4 => 0xff,
-                    _ => {
-                        let hi = high_bits(&mut r, seed / 2);
-                        hi | r.next_u32() as u64
-                    }
-                };
-                put64(c, CFG_CHARACTER_RET, ch);
-                let alt_low: u32 = match (seed / 6) % 12 {
-                    0 => 0,
-                    1 => 9,
-                    2 => 10,
-                    3 => 15,
-                    4 => 29,
-                    5 => 30,
-                    6 => 0xffff_ffff,
-                    7 => 0x8000_0000,
-                    8 => r.next_u32(),
-                    _ => (10 + ((seed / 6) % 20)) as u32,
-                };
-                put64(c, CFG_ALT_RET, high_bits(&mut r, seed / 3) | alt_low as u64);
-                let unwind = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    _ => NEVER,
-                };
-                put32(c, CFG_UNWIND_CALL, unwind);
-                c.g[A0][0] = full64(&mut r);
-                {
-                    let hi = high_bits(&mut r, seed);
-                    c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
+        fakes::boundary(new_get_rider_display_name, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ee58);
+            let ch = match (seed / 3) % 6 {
+                0 => 0u64,
+                1 => 5,
+                2 => 15,
+                3 => 0x80,
+                4 => 0xff,
+                _ => {
+                    let hi = high_bits(&mut r, seed / 2);
+                    hi | r.next_u32() as u64
                 }
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put64(c, CFG_CHARACTER_RET, ch);
+            let alt_low: u32 = match (seed / 6) % 12 {
+                0 => 0,
+                1 => 9,
+                2 => 10,
+                3 => 15,
+                4 => 29,
+                5 => 30,
+                6 => 0xffff_ffff,
+                7 => 0x8000_0000,
+                8 => r.next_u32(),
+                _ => (10 + ((seed / 6) % 20)) as u32,
+            };
+            put64(c, CFG_ALT_RET, high_bits(&mut r, seed / 3) | alt_low as u64);
+            let unwind = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                _ => NEVER,
+            };
+            put32(c, CFG_UNWIND_CALL, unwind);
+            c.g[A0][0] = full64(&mut r);
+            {
+                let hi = high_bits(&mut r, seed);
+                c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
+            }
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_GetRiderCharDBFlag14. -------------------------------------------------------------
@@ -2136,111 +1969,85 @@ mod tests {
     // the +0x44 word zero (returns 0) versus nonzero positive/negative/extreme (returns 1),
     // and an unwind out of the call.
 
-    pair!(
-        old_get_rider_char_db_flag14,
-        new_get_rider_char_db_flag14,
-        ssx3_ee::s01::f_0014ef70__generated,
-        a_be_get_rider_char_db_flag14
-    );
+    pair!(new_get_rider_char_db_flag14, a_be_get_rider_char_db_flag14);
 
     #[test]
     fn be_get_rider_char_db_flag14_boundary() {
-        fakes::boundary(
-            old_get_rider_char_db_flag14,
-            new_get_rider_char_db_flag14,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ef70);
-                fill(c, &mut r, CHARACTER_DB, 16 * CHARACTER_RECORD / 4);
-                let ch = (seed / 4) % 16;
-                put64(
-                    c,
-                    CFG_CHARACTER_RET,
-                    high_bits(&mut r, seed / 3) | ch as u64,
-                );
-                let word = match seed % 10 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x8000_0000,
-                    4 => 0x7fff_ffff,
-                    5 => 0x0001_0000,
-                    _ => r.next_u32(),
-                };
-                put32(
-                    c,
-                    CHARACTER_DB
-                        .wrapping_add(ch * CHARACTER_RECORD)
-                        .wrapping_add(CHARACTER_FLAG14),
-                    word,
-                );
-                if seed % 8 == 7 {
-                    put32(c, CFG_UNWIND_CALL, 0);
-                }
-                c.g[A0][0] = full64(&mut r);
-                {
-                    let hi = high_bits(&mut r, seed);
-                    c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
-                }
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_get_rider_char_db_flag14, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ef70);
+            fill(c, &mut r, CHARACTER_DB, 16 * CHARACTER_RECORD / 4);
+            let ch = (seed / 4) % 16;
+            put64(
+                c,
+                CFG_CHARACTER_RET,
+                high_bits(&mut r, seed / 3) | ch as u64,
+            );
+            let word = match seed % 10 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x8000_0000,
+                4 => 0x7fff_ffff,
+                5 => 0x0001_0000,
+                _ => r.next_u32(),
+            };
+            put32(
+                c,
+                CHARACTER_DB
+                    .wrapping_add(ch * CHARACTER_RECORD)
+                    .wrapping_add(CHARACTER_FLAG14),
+                word,
+            );
+            if seed % 8 == 7 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            {
+                let hi = high_bits(&mut r, seed);
+                c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
+            }
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENetworkInt_DestroyInstance. -------------------------------------------------------
     // Branches: singleton pointer zero, fixture pointer, sign-extended negative/random low
     // word; delete call forwarded whole; global cleared after the call; unwind leaves it set.
 
-    pair!(
-        old_destroy_instance,
-        new_destroy_instance,
-        ssx3_ee::s01::f_0015c250__generated,
-        a_be_network_int_destroy_instance
-    );
+    pair!(new_destroy_instance, a_be_network_int_destroy_instance);
 
     #[test]
     fn be_network_int_destroy_instance_boundary() {
-        fakes::boundary(
-            old_destroy_instance,
-            new_destroy_instance,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_c250);
-                let slot = GAME_GP.wrapping_sub(GP_NETWORK_INSTANCE);
-                let value = match seed % 5 {
-                    0 => 0,
-                    1 => F + 0x2000,
-                    2 => 0x8000_1234,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                put32(c, slot, value);
-                if seed % 5 == 4 {
-                    put32(c, CFG_UNWIND_CALL, 0);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_destroy_instance, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_c250);
+            let slot = GAME_GP.wrapping_sub(GP_NETWORK_INSTANCE);
+            let value = match seed % 5 {
+                0 => 0,
+                1 => F + 0x2000,
+                2 => 0x8000_1234,
+                3 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            put32(c, slot, value);
+            if seed % 5 == 4 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENetworkInt_GetSyncDataSize. -------------------------------------------------------
     // Straight line, no branches and no guest calls: returns 0xc44.
 
-    pair!(
-        old_get_sync_data_size,
-        new_get_sync_data_size,
-        ssx3_ee::s01::f_0014e2c0__generated,
-        a_be_network_int_get_sync_data_size
-    );
+    pair!(new_get_sync_data_size, a_be_network_int_get_sync_data_size);
 
     #[test]
     fn be_network_int_get_sync_data_size_boundary() {
         fakes::boundary_mapped(
-            old_get_sync_data_size,
             new_get_sync_data_size,
             16,
             &|c, seed| {
@@ -2256,49 +2063,39 @@ mod tests {
     // Branches: the character call with the whole rider lane, signed/unsigned/noncanonical
     // character answers, the 0x88-stride sum on base 0x5309a0, and an unwind out of the call.
 
-    pair!(
-        old_get_rider_char_db_entry,
-        new_get_rider_char_db_entry,
-        ssx3_ee::s01::f_0014ef00__generated,
-        a_be_get_rider_char_db_entry
-    );
+    pair!(new_get_rider_char_db_entry, a_be_get_rider_char_db_entry);
 
     #[test]
     fn be_get_rider_char_db_entry_boundary() {
-        fakes::boundary(
-            old_get_rider_char_db_entry,
-            new_get_rider_char_db_entry,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ef00);
-                let ch = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 15,
-                    3 => 0x7f,
-                    4 => 0x80,
-                    5 => 0xff,
-                    _ => {
-                        if seed % 2 == 0 {
-                            0xdead_beef_0000_0000u64 | (r.next_u32() & 0xff) as u64
-                        } else {
-                            r.next_u32() as u64
-                        }
+        fakes::boundary(new_get_rider_char_db_entry, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ef00);
+            let ch = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 15,
+                3 => 0x7f,
+                4 => 0x80,
+                5 => 0xff,
+                _ => {
+                    if seed % 2 == 0 {
+                        0xdead_beef_0000_0000u64 | (r.next_u32() & 0xff) as u64
+                    } else {
+                        r.next_u32() as u64
                     }
-                };
-                put64(c, CFG_CHARACTER_RET, ch);
-                if seed % 8 == 7 {
-                    put32(c, CFG_UNWIND_CALL, 0);
                 }
-                c.g[A0][0] = full64(&mut r);
-                {
-                    let hi = high_bits(&mut r, seed);
-                    c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
-                }
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            put64(c, CFG_CHARACTER_RET, ch);
+            if seed % 8 == 7 {
+                put32(c, CFG_UNWIND_CALL, 0);
+            }
+            c.g[A0][0] = full64(&mut r);
+            {
+                let hi = high_bits(&mut r, seed);
+                c.g[A1][0] = hi | (r.next_u32() % 8) as u64;
+            }
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BENetworkInt_PackPlayerData. --------------------------------------------------------
@@ -2308,17 +2105,11 @@ mod tests {
     // high bits on player/out lanes ignored by the low-word arithmetic. Not reached: event
     // back-edge delivery (60 Hz fixtures).
 
-    pair!(
-        old_pack_player_data,
-        new_pack_player_data,
-        ssx3_ee::s01::f_0014e2c8__generated,
-        a_be_network_int_pack_player_data
-    );
+    pair!(new_pack_player_data, a_be_network_int_pack_player_data);
 
     #[test]
     fn be_network_int_pack_player_data_boundary() {
         fakes::boundary_mapped(
-            old_pack_player_data,
             new_pack_player_data,
             96,
             &|c, seed| {

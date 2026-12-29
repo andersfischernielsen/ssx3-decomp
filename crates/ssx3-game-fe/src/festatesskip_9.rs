@@ -1181,7 +1181,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     log_call(c, $address);
                 }
@@ -1240,11 +1240,7 @@ mod tests {
 
     fn fake_get_ai(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_ai),
-                ssx3_ee::s01::f_001406c0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_ai));
         }
         log_call(c, GET_AI_INDEX);
         let me = c.bus.read32(ME_WORD);
@@ -1253,11 +1249,7 @@ mod tests {
 
     fn fake_is_human(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_is_human),
-                ssx3_ee::s01::f_001406c8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_is_human));
         }
         let n = c.bus.read32(HUMAN_COUNT);
         c.bus.write32(HUMAN_COUNT, n.wrapping_add(1));
@@ -1269,11 +1261,7 @@ mod tests {
 
     fn fake_rand_next_main(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_rand_next_main),
-                ssx3_ee::s10::f_003177f0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_rand_next_main));
         }
         let n = c.bus.read32(RNG_COUNT);
         c.bus.write32(RNG_COUNT, n.wrapping_add(1));
@@ -1284,11 +1272,7 @@ mod tests {
 
     fn fake_get_viewport(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_get_viewport),
-                ssx3_ee::s12::f_00376b90__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_get_viewport));
         }
         // The typed body calls the owned-result core directly: run the real getter folded, so
         // both sides do the same work and the RAM diff checks its effects.
@@ -1297,11 +1281,7 @@ mod tests {
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_draw_tri_strip),
-                ssx3_ee::s12::f_00379860__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_draw_tri_strip));
         }
         log_call(c, DRAW_TRI_STRIP);
         let n = c.bus.read32(STRIP_COUNT);
@@ -1332,11 +1312,7 @@ mod tests {
 
     fn fake_render_drop(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_render_drop),
-                ssx3_ee::s09::f_002f2c30__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_render_drop));
         }
         log_call(c, 0x002f_2c30);
         journal_camera(c);
@@ -1344,11 +1320,7 @@ mod tests {
 
     fn fake_render_crystal(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_render_crystal),
-                ssx3_ee::s09::f_002f3418__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_render_crystal));
         }
         log_call(c, 0x002f_3418);
         journal_camera(c);
@@ -1380,15 +1352,11 @@ mod tests {
         ($name:ident, $old:path, $adapter:path, $seeds:expr, $setup:path) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
+                fakes::boundary_mapped(typed, $seeds, &|c, seed| $setup(c, seed), keep, &[]);
             }
         };
     }

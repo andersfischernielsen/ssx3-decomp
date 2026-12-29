@@ -4160,15 +4160,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`) with a
     /// zeroed stack window (both frames read the same), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -4194,11 +4187,7 @@ mod tests {
     /// `operator delete`: answers a constant.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         answer(c, 0x1234);
     }
@@ -4206,11 +4195,7 @@ mod tests {
     /// The items' measure method: writes the next rectangle of the script at `a0`.
     fn fake_measure(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_measure),
-                ssx3_ee::s09::f_002ca988__generated,
-            );
+            return fall_back(c, prev_cell(fake_measure));
         }
         let n = c.bus.read32(MSR_N);
         c.bus.write32(MSR_N, n + 1);
@@ -4225,10 +4210,12 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 2] =
-            [(0x0031_7e50, fake_delete), (0x002c_a988, fake_measure)];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 2] = [
+            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
+            (0x002c_a988, fake_measure, prev_cell(fake_measure)),
+        ];
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -4289,9 +4276,8 @@ mod tests {
     /// leaves the owner alone.
     #[test]
     fn item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca258__generated);
         store_v0!(t, a_item_ctor);
-        run(o, t, 0x002c_a258, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a258, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             let id = r.next_u32();
             args(c, &[ITEM, id]);
@@ -4302,9 +4288,8 @@ mod tests {
     /// answers a constant (`a1` is the masked flag).
     #[test]
     fn item_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca280__generated);
         store_v0!(t, a_item_dtor);
-        run(o, t, 0x002c_a280, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a280, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, ITEM, 8);
             let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x100]);
@@ -4315,9 +4300,8 @@ mod tests {
     /// Every key code of the table (down, up, cancel, back, others, negative).
     #[test]
     fn item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca2b0__generated);
         store_v0!(t, a_item_handle_input);
-        run(o, t, 0x002c_a2b0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a2b0, SEEDS, &|c, r, _| {
             world(c, r);
             let it = item_of(r);
             args(c, &[it]);
@@ -4327,9 +4311,8 @@ mod tests {
     /// Visible or not, locked or not (flags random).
     #[test]
     fn item_is_selectable_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca320__generated);
         store_v0!(t, a_item_is_selectable);
-        run(o, t, 0x002c_a320, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a320, SEEDS, &|c, r, _| {
             world(c, r);
             let it = item_of(r);
             args(c, &[it]);
@@ -4338,9 +4321,8 @@ mod tests {
 
     #[test]
     fn item_is_visible_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca378__generated);
         store_v0!(t, a_item_is_visible);
-        run(o, t, 0x002c_a378, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a378, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             args(c, &[ITEM]);
         });
@@ -4349,9 +4331,8 @@ mod tests {
     /// Clear (0) and set (1, and other non-zero) over random flags.
     #[test]
     fn item_set_visible_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca388__generated);
         store_v0!(t, a_item_set_visible);
-        run(o, t, 0x002c_a388, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a388, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             let on = pick(r, &[0, 1, 0, 0x100]);
             args(c, &[ITEM, on]);
@@ -4360,9 +4341,8 @@ mod tests {
 
     #[test]
     fn item_is_disabled_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca3b0__generated);
         store_v0!(t, a_item_is_disabled);
-        run(o, t, 0x002c_a3b0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a3b0, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             args(c, &[ITEM]);
         });
@@ -4370,9 +4350,8 @@ mod tests {
 
     #[test]
     fn item_get_input_code_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca3e8__generated);
         store_v0!(t, a_item_get_input_code);
-        run(o, t, 0x002c_a3e8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a3e8, SEEDS, &|c, r, _| {
             world(c, r);
             let it = item_of(r);
             args(c, &[it]);
@@ -4383,9 +4362,8 @@ mod tests {
 
     #[test]
     fn page_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002caa58__generated);
         store_v0!(t, a_page_ctor);
-        run(o, t, 0x002c_aa58, SEEDS, &|c, r, _| {
+        run(t, 0x002c_aa58, SEEDS, &|c, r, _| {
             fill(c, r, PAGE, 0x4c);
             args(c, &[PAGE]);
         });
@@ -4393,9 +4371,8 @@ mod tests {
 
     #[test]
     fn page_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002caa80__generated);
         store_v0!(t, a_page_dtor);
-        run(o, t, 0x002c_aa80, SEEDS, &|c, r, _| {
+        run(t, 0x002c_aa80, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, PAGE, 0x4c);
             let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
@@ -4407,9 +4384,8 @@ mod tests {
     /// wraps to a focusable item, or comes back to the start).
     #[test]
     fn page_validate_selection_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002caab0__generated);
         store_v0!(t, a_page_validate_selection);
-        run(o, t, 0x002c_aab0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_aab0, SEEDS, &|c, r, _| {
             world(c, r);
             args(c, &[PAGE]);
         });
@@ -4419,9 +4395,8 @@ mod tests {
     /// focus), none (wraps back to the start), a single item (back at once).
     #[test]
     fn page_select_next_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cab08__generated);
         store_v0!(t, a_page_select_next);
-        run(o, t, 0x002c_ab08, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ab08, SEEDS, &|c, r, _| {
             world(c, r);
             args(c, &[PAGE]);
         });
@@ -4429,9 +4404,8 @@ mod tests {
 
     #[test]
     fn page_select_prev_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cabe0__generated);
         store_v0!(t, a_page_select_prev);
-        run(o, t, 0x002c_abe0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_abe0, SEEDS, &|c, r, _| {
             world(c, r);
             args(c, &[PAGE]);
         });
@@ -4441,9 +4415,8 @@ mod tests {
     /// returned.
     #[test]
     fn page_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cacc0__generated);
         store_v0!(t, a_page_handle_input);
-        run(o, t, 0x002c_acc0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_acc0, SEEDS, &|c, r, _| {
             world(c, r);
             args(c, &[PAGE]);
         });
@@ -4454,9 +4427,8 @@ mod tests {
     /// empty menu; a closed menu.
     #[test]
     fn page_insert_item_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cbcc8__generated);
         store_v0!(t, a_page_insert_item);
-        run(o, t, 0x002c_bcc8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_bcc8, SEEDS, &|c, r, _| {
             fill(c, r, PAGE, 0x4c);
             fill(c, r, ITEM, 8);
             let n = pick(r, &[0, 1, 2, 3, 5, 4]);
@@ -4473,9 +4445,8 @@ mod tests {
     /// "On" and "off" (and another non-zero) colours; the row word passes through.
     #[test]
     fn page_set_row_color_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cb880__generated);
         store_v0!(t, a_page_set_row_color);
-        run(o, t, 0x002c_b880, SEEDS, &|c, r, _| {
+        run(t, 0x002c_b880, SEEDS, &|c, r, _| {
             world(c, r);
             let row = r.next_u32();
             let on = pick(r, &[0, 1, 0, 0x40]);
@@ -4510,18 +4481,16 @@ mod tests {
     /// Random draw states (all bit patterns of the fields), the copy and the bit fields.
     #[test]
     fn page_begin_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cb180__generated);
         store_v0!(t, a_page_begin_draw);
-        run(o, t, 0x002c_b180, SEEDS, &|c, r, _| {
+        run(t, 0x002c_b180, SEEDS, &|c, r, _| {
             graphics(c, r);
         });
     }
 
     #[test]
     fn page_end_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cb2f8__generated);
         store_v0!(t, a_page_end_draw);
-        run(o, t, 0x002c_b2f8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_b2f8, SEEDS, &|c, r, _| {
             graphics(c, r);
         });
     }
@@ -4530,9 +4499,8 @@ mod tests {
     /// random vertex memory around the written words.
     #[test]
     fn build_quad_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cb350__generated);
         store_v0!(t, a_build_quad);
-        run(o, t, 0x002c_b350, SEEDS, &|c, r, _| {
+        run(t, 0x002c_b350, SEEDS, &|c, r, _| {
             graphics(c, r);
             fill(c, r, QUAD, 0x40);
             for k in 0..4 {
@@ -4552,9 +4520,8 @@ mod tests {
     /// not; the shown item is one of the rows, or none.
     #[test]
     fn group_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cfb58__generated);
         store_v0!(t, a_group_item_measure);
-        run(o, t, 0x002c_fb58, SEEDS, &|c, r, _| {
+        run(t, 0x002c_fb58, SEEDS, &|c, r, _| {
             world(c, r);
             fill(c, r, GROUP, 0x180);
             fill(c, r, OUT, 4);
@@ -4611,7 +4578,7 @@ mod tests {
     /// `InputBinding_EvalFloat`: answers the float in `EVAL_RES` in `f0`.
     fn fake_eval(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_eval), ssx3_ee::s10::f_00320bf0__generated);
+            return fall_back(c, prev_cell(fake_eval));
         }
         c.f[0] = c.bus.read32(EVAL_RES);
         answer(c, 0x77);
@@ -4620,7 +4587,7 @@ mod tests {
     /// `cUsbKeyboard_GetKey`: writes the scripted key and character through `a2` / `a3`.
     fn fake_key(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_key), ssx3_ee::s07::f_00266ba8__generated);
+            return fall_back(c, prev_cell(fake_key));
         }
         let (key, chr) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let (k, h) = (c.bus.read32(KB_KEY), c.bus.read32(KB_CHR));
@@ -4633,11 +4600,7 @@ mod tests {
     /// The page's input slot (a real function of this unit's neighbourhood): the scripted answer.
     fn fake_page_input(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_input),
-                ssx3_ee::s09::f_002cad50__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_input));
         }
         let v = c.bus.read32(IN_RES);
         answer(c, v);
@@ -4646,11 +4609,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: answers its first argument.
     fn fake_measure_row(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_measure_row),
-                ssx3_ee::s09::f_002ca4c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_measure_row));
         }
         let out = c.g[A0][0] as u32;
         answer(c, out);
@@ -4659,14 +4618,14 @@ mod tests {
     /// [`arm`] and the fakes of this list.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(u32, fn(&mut Cpu)); 4] = [
-            (0x0032_0bf0, fake_eval),
-            (0x0026_6ba8, fake_key),
-            (0x002c_ad50, fake_page_input),
-            (0x002c_a4c8, fake_measure_row),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 4] = [
+            (0x0032_0bf0, fake_eval, prev_cell(fake_eval)),
+            (0x0026_6ba8, fake_key, prev_cell(fake_key)),
+            (0x002c_ad50, fake_page_input, prev_cell(fake_page_input)),
+            (0x002c_a4c8, fake_measure_row, prev_cell(fake_measure_row)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -4738,16 +4697,10 @@ mod tests {
     /// No effect but two words.
     #[test]
     fn page_remove_all_items_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbe10__generated,
-            a_page_remove_all_items,
-            0x002c_be10,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, PAGE, 0x4c);
-                args(c, &[PAGE]);
-            },
-        );
+        run(a_page_remove_all_items, 0x002c_be10, SEEDS, &|c, r, _| {
+            fill(c, r, PAGE, 0x4c);
+            args(c, &[PAGE]);
+        });
     }
 
     /// Positive and negative (from the end) indices, the current selection (nothing happens) and
@@ -4755,31 +4708,24 @@ mod tests {
     /// item array (the old body then calls through whatever the array holds there).
     #[test]
     fn page_set_selection_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbe68__generated,
-            a_page_set_selection,
-            0x002c_be68,
-            SEEDS,
-            &|c, r, _| {
-                world2(c, r, 1);
-                let n = rd(c, PAGE + PG_COUNT);
-                let target = r.next_u32() % n;
-                let index = if r.next_u32() % 2 == 0 {
-                    target
-                } else {
-                    target.wrapping_sub(n)
-                };
-                args(c, &[PAGE, index]);
-            },
-        );
+        run(a_page_set_selection, 0x002c_be68, SEEDS, &|c, r, _| {
+            world2(c, r, 1);
+            let n = rd(c, PAGE + PG_COUNT);
+            let target = r.next_u32() % n;
+            let index = if r.next_u32() % 2 == 0 {
+                target
+            } else {
+                target.wrapping_sub(n)
+            };
+            args(c, &[PAGE, index]);
+        });
     }
 
     /// `checkFocus` (the selected item can or cannot hold the focus), then the selection.
     #[test]
     fn page_get_selected_index_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cbf08__generated);
         store_v0!(t, a_page_get_selected_index);
-        run(o, t, 0x002c_bf08, SEEDS, &|c, r, _| {
+        run(t, 0x002c_bf08, SEEDS, &|c, r, _| {
             world2(c, r, 1);
             args(c, &[PAGE]);
         });
@@ -4787,9 +4733,8 @@ mod tests {
 
     #[test]
     fn page_get_selected_item_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cbf30__generated);
         store_v0!(t, a_page_get_selected_item);
-        run(o, t, 0x002c_bf30, SEEDS, &|c, r, _| {
+        run(t, 0x002c_bf30, SEEDS, &|c, r, _| {
             world2(c, r, 1);
             args(c, &[PAGE]);
         });
@@ -4798,65 +4743,41 @@ mod tests {
     /// The selection in range, at the count and beyond it (clamped to the last item).
     #[test]
     fn page_on_activate_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbf60__generated,
-            a_page_on_activate,
-            0x002c_bf60,
-            SEEDS,
-            &|c, r, _| {
-                world2(c, r, 1);
-                let n = rd(c, PAGE + PG_COUNT);
-                let sel = rd(c, PAGE + PG_SELECTED);
-                let sel = pick(r, &[sel, n - 1, n, n + 3]);
-                put32(c, PAGE + PG_SELECTED, sel);
-                args(c, &[PAGE, SYS]);
-            },
-        );
+        run(a_page_on_activate, 0x002c_bf60, SEEDS, &|c, r, _| {
+            world2(c, r, 1);
+            let n = rd(c, PAGE + PG_COUNT);
+            let sel = rd(c, PAGE + PG_SELECTED);
+            let sel = pick(r, &[sel, n - 1, n, n + 3]);
+            put32(c, PAGE + PG_SELECTED, sel);
+            args(c, &[PAGE, SYS]);
+        });
     }
 
     #[test]
     fn page_on_deactivate_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbfd0__generated,
-            a_page_on_deactivate,
-            0x002c_bfd0,
-            SEEDS,
-            &|c, r, _| {
-                world2(c, r, 1);
-                args(c, &[PAGE]);
-            },
-        );
+        run(a_page_on_deactivate, 0x002c_bfd0, SEEDS, &|c, r, _| {
+            world2(c, r, 1);
+            args(c, &[PAGE]);
+        });
     }
 
     /// Flags with and without bit 0 (the faked delete answers a constant).
     #[test]
     fn sys_dtor_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc048__generated,
-            a_sys_dtor,
-            0x002c_c048,
-            SEEDS,
-            &|c, r, _| {
-                arm2(c);
-                fill(c, r, SYS, 0x1c);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x100]);
-                args(c, &[SYS, flags]);
-            },
-        );
+        run(a_sys_dtor, 0x002c_c048, SEEDS, &|c, r, _| {
+            arm2(c);
+            fill(c, r, SYS, 0x1c);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x100]);
+            args(c, &[SYS, flags]);
+        });
     }
 
     #[test]
     fn sys_reset_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc070__generated,
-            a_sys_reset,
-            0x002c_c070,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, SYS, 0x1c);
-                args(c, &[SYS]);
-            },
-        );
+        run(a_sys_reset, 0x002c_c070, SEEDS, &|c, r, _| {
+            fill(c, r, SYS, 0x1c);
+            args(c, &[SYS]);
+        });
     }
 
     /// The typed pad has buttons (its block still says none): the menu command is read.
@@ -4885,145 +4806,120 @@ mod tests {
     /// image.
     #[test]
     fn sys_update_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc0c0__generated,
-            a_sys_update,
-            0x002c_c0c0,
-            SEEDS * 3,
-            &|c, r, _| {
-                let depth = pick(r, &[0, 1, 1, 2, 5, 8]);
-                world2(c, r, depth);
-                key_table(c);
-                fill(c, r, SYS + SY_INPUT, 4);
-                put32(c, SYS + SY_FONT, FONT);
-                match r.next_u32() % 7 {
-                    0 => put32(c, SYS + SY_PAD, 0),
-                    1 => {
-                        put32(c, SYS + SY_PAD, PADP);
-                        put32(c, PADP, 0);
-                    }
-                    2 => {
-                        put32(c, SYS + SY_PAD, PADP);
-                        put32(c, PADP, INNER);
-                        put32(c, INNER, 0);
-                    }
-                    _ => {
-                        put32(c, SYS + SY_PAD, PADP);
-                        put32(c, PADP, INNER);
-                        let x = r.next_u32() | 1;
-                        let w = pick(r, &[1, 0xffff_ffff, x]);
-                        put32(c, INNER, w);
-                    }
+        run(a_sys_update, 0x002c_c0c0, SEEDS * 3, &|c, r, _| {
+            let depth = pick(r, &[0, 1, 1, 2, 5, 8]);
+            world2(c, r, depth);
+            key_table(c);
+            fill(c, r, SYS + SY_INPUT, 4);
+            put32(c, SYS + SY_FONT, FONT);
+            match r.next_u32() % 7 {
+                0 => put32(c, SYS + SY_PAD, 0),
+                1 => {
+                    put32(c, SYS + SY_PAD, PADP);
+                    put32(c, PADP, 0);
                 }
-                let arbitrary = rf(r);
-                let res = pick(
-                    r,
-                    &[
-                        (-1.0f32).to_bits(),
-                        (-1.0f32).to_bits(),
-                        (-1.5f32).to_bits(),
-                        (-1.0f32).to_bits(),
-                        0,
-                        2.0f32.to_bits(),
-                        arbitrary,
-                    ],
-                );
-                put32(c, EVAL_RES, res);
-                let kb = pick(r, &[0, KBOBJ, KBOBJ, KBOBJ]);
-                put32(c, GAME_GP + GP_KEYBOARD, kb);
-                let ok = pick(r, &[0, 1, 1, 0x55]);
-                put32(c, KB_OK, ok);
-                let key = pick(
-                    r,
-                    &[
-                        0x26,
-                        0x28,
-                        0x25,
-                        0x27,
-                        0x2d,
-                        0x2e,
-                        0xd,
-                        0x1b,
-                        0x10,
-                        0x100,
-                        0,
-                        0xffff_ffff,
-                        0x0c,
-                        0x2f,
-                    ],
-                );
-                put32(c, KB_KEY, key);
-                let chr = pick(r, &[0, 5, 31, 32, 100, 0xffff_ffff, 0x8000_0000]);
-                put32(c, KB_CHR, chr);
-                let ans = pick(r, &[0, 1, 2, 2, 3, 0xffff_ffff]);
-                put32(c, IN_RES, ans);
-                if r.next_u32() % 2 == 1 && c.bus.read32(SYS + SY_PAD) == PADP {
-                    // A live typed input holds the pad; the guest words are stale.
-                    c.object::<ssx3_game_base::input::Input>(PADP);
-                    put32(c, PADP, 0x1357_9bdf);
-                    put32(c, PADP + 4, 0x2468_ace0);
+                2 => {
+                    put32(c, SYS + SY_PAD, PADP);
+                    put32(c, PADP, INNER);
+                    put32(c, INNER, 0);
                 }
-                args(c, &[SYS]);
-            },
-        );
+                _ => {
+                    put32(c, SYS + SY_PAD, PADP);
+                    put32(c, PADP, INNER);
+                    let x = r.next_u32() | 1;
+                    let w = pick(r, &[1, 0xffff_ffff, x]);
+                    put32(c, INNER, w);
+                }
+            }
+            let arbitrary = rf(r);
+            let res = pick(
+                r,
+                &[
+                    (-1.0f32).to_bits(),
+                    (-1.0f32).to_bits(),
+                    (-1.5f32).to_bits(),
+                    (-1.0f32).to_bits(),
+                    0,
+                    2.0f32.to_bits(),
+                    arbitrary,
+                ],
+            );
+            put32(c, EVAL_RES, res);
+            let kb = pick(r, &[0, KBOBJ, KBOBJ, KBOBJ]);
+            put32(c, GAME_GP + GP_KEYBOARD, kb);
+            let ok = pick(r, &[0, 1, 1, 0x55]);
+            put32(c, KB_OK, ok);
+            let key = pick(
+                r,
+                &[
+                    0x26,
+                    0x28,
+                    0x25,
+                    0x27,
+                    0x2d,
+                    0x2e,
+                    0xd,
+                    0x1b,
+                    0x10,
+                    0x100,
+                    0,
+                    0xffff_ffff,
+                    0x0c,
+                    0x2f,
+                ],
+            );
+            put32(c, KB_KEY, key);
+            let chr = pick(r, &[0, 5, 31, 32, 100, 0xffff_ffff, 0x8000_0000]);
+            put32(c, KB_CHR, chr);
+            let ans = pick(r, &[0, 1, 2, 2, 3, 0xffff_ffff]);
+            put32(c, IN_RES, ans);
+            if r.next_u32() % 2 == 1 && c.bus.read32(SYS + SY_PAD) == PADP {
+                // A live typed input holds the pad; the guest words are stale.
+                c.object::<ssx3_game_base::input::Input>(PADP);
+                put32(c, PADP, 0x1357_9bdf);
+                put32(c, PADP + 4, 0x2468_ace0);
+            }
+            args(c, &[SYS]);
+        });
     }
 
     /// The font scaled (ordinary and arbitrary floats), one to eight pages.
     #[test]
     fn sys_draw_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc350__generated,
-            a_sys_draw,
-            0x002c_c350,
-            SEEDS,
-            &|c, r, _| {
-                let depth = pick(r, &[1, 2, 5, 8]);
-                world2(c, r, depth);
-                args(c, &[SYS]);
-            },
-        );
+        run(a_sys_draw, 0x002c_c350, SEEDS, &|c, r, _| {
+            let depth = pick(r, &[1, 2, 5, 8]);
+            world2(c, r, depth);
+            args(c, &[SYS]);
+        });
     }
 
     /// An empty stack (nothing deactivates) and one to seven pages.
     #[test]
     fn sys_push_page_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc3b8__generated,
-            a_sys_push_page,
-            0x002c_c3b8,
-            SEEDS,
-            &|c, r, _| {
-                let depth = r.next_u32() % 8;
-                world2(c, r, depth);
-                let page = PGS + 0x200 * (r.next_u32() % 8);
-                args(c, &[SYS, page]);
-            },
-        );
+        run(a_sys_push_page, 0x002c_c3b8, SEEDS, &|c, r, _| {
+            let depth = r.next_u32() % 8;
+            world2(c, r, depth);
+            let page = PGS + 0x200 * (r.next_u32() % 8);
+            args(c, &[SYS, page]);
+        });
     }
 
     /// One page (the system goes inactive) and two to eight (the one below activates).
     #[test]
     fn sys_pop_page_boundary() {
-        run(
-            ssx3_ee::s09::f_002cc460__generated,
-            a_sys_pop_page,
-            0x002c_c460,
-            SEEDS,
-            &|c, r, _| {
-                let depth = 1 + r.next_u32() % 8;
-                world2(c, r, depth);
-                args(c, &[SYS]);
-            },
-        );
+        run(a_sys_pop_page, 0x002c_c460, SEEDS, &|c, r, _| {
+            let depth = 1 + r.next_u32() % 8;
+            world2(c, r, depth);
+            args(c, &[SYS]);
+        });
     }
 
     /// Every key code (Left, Right, Enter, the base's navigation, others), locked and unlocked
     /// items, both labels or one missing.
     #[test]
     fn bool_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc578__generated);
         store_v0!(t, a_bool_item_handle_input);
-        run(o, t, 0x002c_c578, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002c_c578, SEEDS * 2, &|c, r, _| {
             world2(c, r, 1);
             key_code(c, r);
             let it = item_of(r);
@@ -5035,9 +4931,8 @@ mod tests {
     /// No "on" label, no "off" label, both with the word set and clear.
     #[test]
     fn bool_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc758__generated);
         store_v0!(t, a_bool_item_draw);
-        run(o, t, 0x002c_c758, SEEDS, &|c, r, _| {
+        run(t, 0x002c_c758, SEEDS, &|c, r, _| {
             world2(c, r, 1);
             let it = item_of(r);
             bool_fields(c, r, it);
@@ -5049,32 +4944,21 @@ mod tests {
     /// A table of 0..4 entries, the current value matching the first, a later or no entry.
     #[test]
     fn enum_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccc38__generated);
         store_v0!(t, a_enum_item_draw);
-        run(o, t, 0x002c_cc38, SEEDS, &|c, r, _| enum_item(c, r));
+        run(t, 0x002c_cc38, SEEDS, &|c, r, _| enum_item(c, r));
     }
 
-    /// The same with an event due at the loop over the table, delivered there or, under the
-    /// generated body, unwinding and coming back at the loop's head.
+    /// The same with an event due at the loop over the table, delivered there.
     #[test]
     fn enum_item_draw_events() {
-        use crate::difftest::events::{driven, schedule, take_resumes};
-        driven!(generated, ssx3_ee::s09::f_002ccc38__generated);
-        store_v0!(o, generated);
+        use crate::difftest::events::schedule;
         store_v0!(t, a_enum_item_draw);
-        take_resumes();
-        run(o, t, 0x002c_cc38, SEEDS, &|c, r, seed| {
+        run(t, 0x002c_cc38, SEEDS, &|c, r, seed| {
             enum_item(c, r);
             let gp = c.g[GP];
             schedule(c, r, seed, 0x002c_cc38);
             c.g[GP] = gp;
         });
-        // The old side's resumes: a replay runs the typed side alone.
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let heads: Vec<u32> = take_resumes().into_keys().collect();
-        assert_eq!(heads, [0x002c_cc58], "resumed at");
     }
 
     /// The menu world with an item over a table of 0..4 entries.
@@ -5101,9 +4985,8 @@ mod tests {
 
     #[test]
     fn submenu_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cccc8__generated);
         store_v0!(t, a_submenu_item_ctor);
-        run(o, t, 0x002c_ccc8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ccc8, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, ITEM, 12);
             let (page, text) = (r.next_u32(), r.next_u32());
@@ -5115,9 +4998,8 @@ mod tests {
     /// other keys do not.
     #[test]
     fn submenu_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccd20__generated);
         store_v0!(t, a_submenu_item_handle_input);
-        run(o, t, 0x002c_cd20, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002c_cd20, SEEDS * 2, &|c, r, _| {
             let depth = r.next_u32() % 8;
             world2(c, r, depth);
             key_code(c, r);
@@ -5130,9 +5012,8 @@ mod tests {
 
     #[test]
     fn submenu_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccd90__generated);
         store_v0!(t, a_submenu_item_measure);
-        run(o, t, 0x002c_cd90, SEEDS, &|c, r, _| {
+        run(t, 0x002c_cd90, SEEDS, &|c, r, _| {
             world2(c, r, 1);
             let it = item_of(r);
             let text = r.next_u32();
@@ -5144,9 +5025,8 @@ mod tests {
 
     #[test]
     fn back_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccdf0__generated);
         store_v0!(t, a_back_item_ctor);
-        run(o, t, 0x002c_cdf0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_cdf0, SEEDS, &|c, r, _| {
             arm2(c);
             fill(c, r, ITEM, 12);
             let text = r.next_u32();
@@ -5157,9 +5037,8 @@ mod tests {
     /// Enter pops the page (one to eight pages open); locked items and the other keys do not.
     #[test]
     fn back_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cce38__generated);
         store_v0!(t, a_back_item_handle_input);
-        run(o, t, 0x002c_ce38, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002c_ce38, SEEDS * 2, &|c, r, _| {
             let depth = 1 + r.next_u32() % 8;
             world2(c, r, depth);
             key_code(c, r);
@@ -5205,7 +5084,7 @@ mod tests {
     /// `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
     fn fake_row3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_row3), ssx3_ee::s09::f_002ca988__generated);
+            return fall_back(c, prev_cell(fake_row3));
         }
         let r = regs5(c);
         let n = log3(c, 1, r);
@@ -5215,11 +5094,7 @@ mod tests {
     /// `MenuSysItem_MeasureRow`: records its five arguments, answers a number of its call index.
     fn fake_mrow3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mrow3),
-                ssx3_ee::s09::f_002ca4c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mrow3));
         }
         let r = regs5(c);
         let n = log3(c, 2, r);
@@ -5230,7 +5105,7 @@ mod tests {
     /// value into the buffer.
     fn fake_spf3(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fall_back(c, prev_cell(fake_spf3), ssx3_ee::s15::f_00417828__generated);
+            return fall_back(c, prev_cell(fake_spf3));
         }
         let (buf, f, v) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         // `a3` is a stale register in the old body (`sprintf` takes two arguments here).
@@ -5242,13 +5117,13 @@ mod tests {
     /// [`arm2`] and the recorders of this list (hooked after it, so they run first).
     fn arm3(c: &mut Cpu) {
         arm2(c);
-        let slots: [(u32, fn(&mut Cpu)); 3] = [
-            (0x002c_a988, fake_row3),
-            (0x002c_a4c8, fake_mrow3),
-            (0x0041_7828, fake_spf3),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
+            (0x002c_a988, fake_row3, prev_cell(fake_row3)),
+            (0x002c_a4c8, fake_mrow3, prev_cell(fake_mrow3)),
+            (0x0041_7828, fake_spf3, prev_cell(fake_spf3)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE3, MAGIC);
         c.bus.write32(ROW_N, 0);
@@ -5271,9 +5146,8 @@ mod tests {
     /// argument (and the table or the zero), the result is `out`.
     macro_rules! measure_case {
         ($gen:expr, $adapter:expr, $entry:expr) => {{
-            store_v0!(old, $gen);
             store_v0!(typed, $adapter);
-            run(old, typed, $entry, SEEDS, &|c, r, _| {
+            run(typed, $entry, SEEDS, &|c, r, _| {
                 row_world(c, r);
                 let w = maybe0(r);
                 put32(c, ITEM + IT_F14, w);
@@ -5339,9 +5213,8 @@ mod tests {
     /// An icon (`+0x18`) set and clear, the text zero and not.
     #[test]
     fn action_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd090__generated);
         store_v0!(t, a_action_item_measure);
-        run(o, t, 0x002c_d090, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d090, SEEDS, &|c, r, _| {
             row_world(c, r);
             let (text, icon) = (maybe0(r), maybe0(r));
             put32(c, ITEM + IT_F14, text);
@@ -5353,9 +5226,8 @@ mod tests {
     /// An icon set and clear: the row's last argument is the icon or zero.
     #[test]
     fn action_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd0e8__generated);
         store_v0!(t, a_action_item_draw);
-        run(o, t, 0x002c_d0e8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d0e8, SEEDS, &|c, r, _| {
             row_world(c, r);
             let (text, icon, ctx) = (maybe0(r), maybe0(r), r.next_u32());
             put32(c, ITEM + IT_F14, text);
@@ -5368,9 +5240,8 @@ mod tests {
     /// word random).
     #[test]
     fn int8_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd7f0__generated);
         store_v0!(t, a_int8_item_draw);
-        run(o, t, 0x002c_d7f0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d7f0, SEEDS, &|c, r, _| {
             row_world(c, r);
             let w = r.next_u32();
             put32(c, BOOLP, w);
@@ -5382,9 +5253,8 @@ mod tests {
 
     #[test]
     fn int_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cdc28__generated);
         store_v0!(t, a_int_item_draw);
-        run(o, t, 0x002c_dc28, SEEDS, &|c, r, _| {
+        run(t, 0x002c_dc28, SEEDS, &|c, r, _| {
             row_world(c, r);
             let w = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000, 12345]);
             let w = if r.next_u32() % 2 == 0 {
@@ -5402,9 +5272,8 @@ mod tests {
     /// The rectangle (0, 0, 0, height) for integers of both signs, zero and large ones that round.
     #[test]
     fn spacer_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd3a0__generated);
         store_v0!(t, a_spacer_item_measure);
-        run(o, t, 0x002c_d3a0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d3a0, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 16);
             fill(c, r, OUT, 4);
             let v = pick(
@@ -5434,9 +5303,8 @@ mod tests {
     /// the fields and the vtable.
     #[test]
     fn action_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccf08__generated);
         store_v0!(t, a_action_item_ctor);
-        run(o, t, 0x002c_cf08, SEEDS, &|c, r, _| {
+        run(t, 0x002c_cf08, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             args(c, &[ITEM]);
@@ -5445,9 +5313,8 @@ mod tests {
 
     #[test]
     fn action_item_ctor_3_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccf98__generated);
         store_v0!(t, a_action_item_ctor_3);
-        run(o, t, 0x002c_cf98, SEEDS, &|c, r, _| {
+        run(t, 0x002c_cf98, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
@@ -5457,9 +5324,8 @@ mod tests {
 
     #[test]
     fn int_item_ctor_3_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd8f8__generated);
         store_v0!(t, a_int_item_ctor_3);
-        run(o, t, 0x002c_d8f8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d8f8, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             let (a1, a2, a3, t0, t1) = (
@@ -5476,9 +5342,8 @@ mod tests {
     /// The float arguments (`f12`, `f13`) go on to the base constructor and into the item.
     #[test]
     fn float_item_ctor_2_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cdce8__generated);
         store_v0!(t, a_float_item_ctor_2);
-        run(o, t, 0x002c_dce8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_dce8, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
@@ -5490,8 +5355,8 @@ mod tests {
 
     /// The reset values: the cell `*(+0x18)` (a word of `BOOLP`, the other bytes random) gets the
     /// minimum when it is positive, else zero.
-    fn reset_case(o: fn(&mut Cpu), t: fn(&mut Cpu), entry: u32, mins: &'static [u32], float: bool) {
-        run(o, t, entry, SEEDS * 2, &|c, r, _| {
+    fn reset_case(t: fn(&mut Cpu), entry: u32, mins: &'static [u32], float: bool) {
+        run(t, entry, SEEDS * 2, &|c, r, _| {
             fill(c, r, ITEM, 16);
             let w = r.next_u32();
             put32(c, BOOLP, w);
@@ -5512,7 +5377,6 @@ mod tests {
     #[test]
     fn int8_item_reset_value_boundary() {
         reset_case(
-            ssx3_ee::s09::f_002cd578__generated,
             a_int8_item_reset_value,
             0x002c_d578,
             &[0, 1, 5, 0x7f, 0x80, 0xff, 0x100, 0xffff_ff00],
@@ -5523,7 +5387,6 @@ mod tests {
     #[test]
     fn int_item_reset_value_boundary() {
         reset_case(
-            ssx3_ee::s09::f_002cd9b8__generated,
             a_int_item_reset_value,
             0x002c_d9b8,
             &[0, 1, 5, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff],
@@ -5534,13 +5397,7 @@ mod tests {
     /// Floats above zero, zero, negative, denormal and arbitrary bits.
     #[test]
     fn float_item_reset_value_boundary() {
-        reset_case(
-            ssx3_ee::s09::f_002cdf78__generated,
-            a_float_item_reset_value,
-            0x002c_df78,
-            &[],
-            true,
-        );
+        reset_case(a_float_item_reset_value, 0x002c_df78, &[], true);
     }
 
     /// The command item: Enter (the base handled nothing, the item unlocked) calls the page's
@@ -5548,9 +5405,8 @@ mod tests {
     /// locked items return the base's result.
     #[test]
     fn action_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd008__generated);
         store_v0!(t, a_action_item_handle_input);
-        run(o, t, 0x002c_d008, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002c_d008, SEEDS * 2, &|c, r, _| {
             world2(c, r, 1);
             key_code(c, r);
             let it = item_of(r);
@@ -5565,9 +5421,8 @@ mod tests {
     /// The callback item: Enter calls the function at `+0x18` (a fake), the result is the base's.
     #[test]
     fn callback_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd1d0__generated);
         store_v0!(t, a_callback_item_handle_input);
-        run(o, t, 0x002c_d1d0, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002c_d1d0, SEEDS * 2, &|c, r, _| {
             world2(c, r, 1);
             key_code(c, r);
             let it = item_of(r);
@@ -5632,7 +5487,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE4) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -5743,21 +5598,21 @@ mod tests {
     /// [`arm3`] and the fakes of this list (hooked after it, so they run first).
     fn arm4(c: &mut Cpu) {
         arm3(c);
-        let slots: [(u32, fn(&mut Cpu)); 11] = [
-            (0x002c_dfd8, fake_fmt4),
-            (0x002c_a988, fake_row4),
-            (0x002c_a4c8, fake_mrow4),
-            (0x0041_7828, fake_spf4),
-            (0x0041_3af8, fake_ext4),
-            (0x0031_8260, fake_dtor4),
-            (0x0039_1fb0, fake_font4),
-            (0x0030_a060, fake_w060),
-            (0x0030_a2e8, fake_w2e8),
-            (0x0030_a548, fake_w548),
-            (0x0030_a688, fake_w688),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 11] = [
+            (0x002c_dfd8, fake_fmt4, prev_cell(fake_fmt4)),
+            (0x002c_a988, fake_row4, prev_cell(fake_row4)),
+            (0x002c_a4c8, fake_mrow4, prev_cell(fake_mrow4)),
+            (0x0041_7828, fake_spf4, prev_cell(fake_spf4)),
+            (0x0041_3af8, fake_ext4, prev_cell(fake_ext4)),
+            (0x0031_8260, fake_dtor4, prev_cell(fake_dtor4)),
+            (0x0039_1fb0, fake_font4, prev_cell(fake_font4)),
+            (0x0030_a060, fake_w060, prev_cell(fake_w060)),
+            (0x0030_a2e8, fake_w2e8, prev_cell(fake_w2e8)),
+            (0x0030_a548, fake_w548, prev_cell(fake_w548)),
+            (0x0030_a688, fake_w688, prev_cell(fake_w688)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE4, MAGIC);
         c.bus.write32(LOG4_N, 0);
@@ -5767,24 +5622,18 @@ mod tests {
     /// random scale and bias, text zero or not. Reaches the one path of the function.
     #[test]
     fn float_item_draw_boundary() {
-        run(
-            ssx3_ee::s09::f_002ce100__generated,
-            a_float_item_draw,
-            0x002c_e100,
-            SEEDS,
-            &|c, r, _| {
-                arm4(c);
-                fill(c, r, ITEM, 16);
-                let (v, s, b) = (rf(r), rf(r), rf(r));
-                put32(c, BOOLP, v);
-                put32(c, ITEM + IT_F18, BOOLP);
-                put32(c, ITEM + IT_F24, s);
-                put32(c, ITEM + IT_F28, b);
-                let (text, ctx) = (maybe0(r), r.next_u32());
-                put32(c, ITEM + IT_F14, text);
-                args(c, &[ITEM, ctx]);
-            },
-        );
+        run(a_float_item_draw, 0x002c_e100, SEEDS, &|c, r, _| {
+            arm4(c);
+            fill(c, r, ITEM, 16);
+            let (v, s, b) = (rf(r), rf(r), rf(r));
+            put32(c, BOOLP, v);
+            put32(c, ITEM + IT_F18, BOOLP);
+            put32(c, ITEM + IT_F24, s);
+            put32(c, ITEM + IT_F28, b);
+            let (text, ctx) = (maybe0(r), r.next_u32());
+            put32(c, ITEM + IT_F14, text);
+            args(c, &[ITEM, ctx]);
+        });
     }
 
     #[test]
@@ -5799,9 +5648,8 @@ mod tests {
     /// The degrees factor and the value of every kind; the double (64 bits) goes to `sprintf`.
     #[test]
     fn float_range_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ce3a0__generated);
         store_v0!(t, a_float_range_item_draw);
-        run(o, t, 0x002c_e3a0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_e3a0, SEEDS, &|c, r, _| {
             arm4(c);
             put32(c, SPF_MODE, 0);
             fill(c, r, ITEM, 16);
@@ -5819,9 +5667,8 @@ mod tests {
     /// of the copy at `+0x27` is written whatever the name).
     #[test]
     fn text_edit_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ce418__generated);
         store_v0!(t, a_text_edit_item_ctor);
-        run(o, t, 0x002c_e418, SEEDS, &|c, r, _| {
+        run(t, 0x002c_e418, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             for k in 0..4 {
@@ -5835,9 +5682,8 @@ mod tests {
 
     #[test]
     fn color_channel_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ced20__generated);
         store_v0!(t, a_color_channel_item_ctor);
-        run(o, t, 0x002c_ed20, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ed20, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             let (a1, a2) = (r.next_u32(), r.next_u32());
@@ -5847,9 +5693,8 @@ mod tests {
 
     #[test]
     fn color_swatch_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cff28__generated);
         store_v0!(t, a_color_swatch_item_ctor);
-        run(o, t, 0x002c_ff28, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ff28, SEEDS, &|c, r, _| {
             arm3(c);
             fill(c, r, ITEM, 16);
             let (a1, a2) = (r.next_u32(), r.next_u32());
@@ -5861,9 +5706,8 @@ mod tests {
     /// its focused item's slot 8 (delta zero, positive and negative) is called, its result returned.
     #[test]
     fn group_item_v08_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cf8d8__generated);
         store_v0!(t, a_group_item_v08);
-        run(o, t, 0x002c_f8d8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_f8d8, SEEDS, &|c, r, _| {
             world(c, r);
             arm4(c);
             fill(c, r, GROUP, 0x180);
@@ -5884,9 +5728,8 @@ mod tests {
     /// The owning page's slot 4 (delta zero, positive, negative) called with the group.
     #[test]
     fn group_item_v10_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cfb28__generated);
         store_v0!(t, a_group_item_v10);
-        run(o, t, 0x002c_fb28, SEEDS, &|c, r, _| {
+        run(t, 0x002c_fb28, SEEDS, &|c, r, _| {
             world(c, r);
             arm4(c);
             fill(c, r, GROUP, 0x180);
@@ -5903,81 +5746,68 @@ mod tests {
     /// in. Every branch of the function.
     #[test]
     fn group_item_draw_boundary() {
-        run(
-            ssx3_ee::s09::f_002cfd28__generated,
-            a_group_item_draw,
-            0x002c_fd28,
-            SEEDS * 2,
-            &|c, r, _| {
-                world(c, r);
-                arm4(c);
-                fill(c, r, GROUP, 0x180);
-                for k in 0..16 {
-                    let v = rf(r);
-                    put32(c, GROUP + GR_RECTS + 4 * k, v);
-                }
-                for k in 0..4 {
-                    let v = rf(r);
-                    put32(c, OUT + 4 * k, v);
-                }
-                let d = pick(r, &[0, 4, 0xfff8]) as u16;
-                put_slot(c, IVT, IVT_DRAW, d, DRAW_FN);
-                let sel = rd(c, PAGE + PG_SELECTED);
-                if r.next_u32() % 2 == 0 {
-                    put32(c, PAGE + PG_ITEMS + 4 * sel, GROUP);
-                    put32(c, GROUP + IT_FLAGS, FLAG_ACTIVE);
-                    put32(c, GROUP + IT_VTABLE, IVT);
-                }
-                put32(c, GROUP + GR_OWNER, PAGE);
-                let n = pick(r, &[0, 1, 2, 3, 4, 3, 0xffff_ffff]);
-                put32(c, GROUP + GR_COUNT, n);
-                let mut its = Vec::new();
-                for i in 0..n.min(4) {
-                    let it = item_of(r);
-                    put32(c, GROUP + GR_ITEMS + 4 * i, it);
-                    its.push(it);
-                }
-                its.push(0);
-                let shown = its[r.next_u32() as usize % its.len()];
-                put32(c, GROUP + GR_CURRENT, shown);
-                args(c, &[GROUP, OUT]);
-            },
-        );
+        run(a_group_item_draw, 0x002c_fd28, SEEDS * 2, &|c, r, _| {
+            world(c, r);
+            arm4(c);
+            fill(c, r, GROUP, 0x180);
+            for k in 0..16 {
+                let v = rf(r);
+                put32(c, GROUP + GR_RECTS + 4 * k, v);
+            }
+            for k in 0..4 {
+                let v = rf(r);
+                put32(c, OUT + 4 * k, v);
+            }
+            let d = pick(r, &[0, 4, 0xfff8]) as u16;
+            put_slot(c, IVT, IVT_DRAW, d, DRAW_FN);
+            let sel = rd(c, PAGE + PG_SELECTED);
+            if r.next_u32() % 2 == 0 {
+                put32(c, PAGE + PG_ITEMS + 4 * sel, GROUP);
+                put32(c, GROUP + IT_FLAGS, FLAG_ACTIVE);
+                put32(c, GROUP + IT_VTABLE, IVT);
+            }
+            put32(c, GROUP + GR_OWNER, PAGE);
+            let n = pick(r, &[0, 1, 2, 3, 4, 3, 0xffff_ffff]);
+            put32(c, GROUP + GR_COUNT, n);
+            let mut its = Vec::new();
+            for i in 0..n.min(4) {
+                let it = item_of(r);
+                put32(c, GROUP + GR_ITEMS + 4 * i, it);
+                its.push(it);
+            }
+            its.push(0);
+            let shown = its[r.next_u32() as usize % its.len()];
+            put32(c, GROUP + GR_CURRENT, shown);
+            args(c, &[GROUP, OUT]);
+        });
     }
 
     /// Mode 0 (first), 1 (last) and others (no selection); the group's own menu of 1..4 items.
     #[test]
     fn group_item_on_focus_boundary() {
-        run(
-            ssx3_ee::s09::f_002cfe78__generated,
-            a_group_item_on_focus,
-            0x002c_fe78,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                arm4(c);
-                fill(c, r, GROUP, 0x180);
-                put32(c, GROUP + GR_OWNER, PAGE);
-                let n = 1 + r.next_u32() % 4;
-                let sel = r.next_u32() % n;
-                put32(c, GROUP + GR_MENU + PG_COUNT, n);
-                put32(c, GROUP + GR_MENU + PG_SELECTED, sel);
-                for i in 0..n {
-                    let it = item_of(r);
-                    put32(c, GROUP + GR_ITEMS + 4 * i, it);
-                }
-                let mode = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
-                args(c, &[GROUP, mode]);
-            },
-        );
+        run(a_group_item_on_focus, 0x002c_fe78, SEEDS, &|c, r, _| {
+            world(c, r);
+            arm4(c);
+            fill(c, r, GROUP, 0x180);
+            put32(c, GROUP + GR_OWNER, PAGE);
+            let n = 1 + r.next_u32() % 4;
+            let sel = r.next_u32() % n;
+            put32(c, GROUP + GR_MENU + PG_COUNT, n);
+            put32(c, GROUP + GR_MENU + PG_SELECTED, sel);
+            for i in 0..n {
+                let it = item_of(r);
+                put32(c, GROUP + GR_ITEMS + 4 * i, it);
+            }
+            let mode = pick(r, &[0, 1, 2, 5, 0xffff_ffff]);
+            args(c, &[GROUP, mode]);
+        });
     }
 
     /// The row measure's rectangle (random floats) with the width grown and the height raised.
     #[test]
     fn color_swatch_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cff88__generated);
         store_v0!(t, a_color_swatch_item_measure);
-        run(o, t, 0x002c_ff88, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ff88, SEEDS, &|c, r, _| {
             arm4(c);
             fill(c, r, ITEM, 16);
             fill(c, r, OUT, 4);
@@ -6004,9 +5834,8 @@ mod tests {
 
     #[test]
     fn vector_label_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0450__generated);
         store_v0!(t, a_vector_label_item_measure);
-        run(o, t, 0x002d_0450, SEEDS, &|c, r, _| {
+        run(t, 0x002d_0450, SEEDS, &|c, r, _| {
             vector_label_fix(c, r);
             args(c, &[OUT, ITEM]);
         });
@@ -6014,9 +5843,8 @@ mod tests {
 
     #[test]
     fn vector_label_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0500__generated);
         store_v0!(t, a_vector_label_item_draw);
-        run(o, t, 0x002d_0500, SEEDS, &|c, r, _| {
+        run(t, 0x002d_0500, SEEDS, &|c, r, _| {
             vector_label_fix(c, r);
             let ctx = r.next_u32();
             args(c, &[ITEM, ctx]);
@@ -6026,18 +5854,12 @@ mod tests {
     /// The base `onFocus` call and the edit state cleared.
     #[test]
     fn point2d_item_on_focus_boundary() {
-        run(
-            ssx3_ee::s09::f_002d08e0__generated,
-            a_point2d_item_on_focus,
-            0x002d_08e0,
-            SEEDS,
-            &|c, r, _| {
-                arm4(c);
-                fill(c, r, ITEM, 17);
-                let mode = r.next_u32();
-                args(c, &[ITEM, mode]);
-            },
-        );
+        run(a_point2d_item_on_focus, 0x002d_08e0, SEEDS, &|c, r, _| {
+            arm4(c);
+            fill(c, r, ITEM, 17);
+            let mode = r.next_u32();
+            args(c, &[ITEM, mode]);
+        });
     }
 
     /// The point item (the page's focus item or not, edit state positive, zero, negative), the
@@ -6045,9 +5867,8 @@ mod tests {
     /// above 80), the widths the fake font answers (both orders).
     #[test]
     fn point2d_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d0d48__generated);
         store_v0!(t, a_point2d_item_measure);
-        run(o, t, 0x002d_0d48, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002d_0d48, SEEDS * 2, &|c, r, _| {
             world(c, r);
             arm4(c);
             put32(c, SYS + SY_FONT, FONT);
@@ -6075,9 +5896,8 @@ mod tests {
     /// The manager global (random) and the three words go on.
     #[test]
     fn wscript_man_obj_trigger_hook_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d19b8__generated);
         store_v0!(t, a_wscript_man_obj_trigger_hook);
-        run(o, t, 0x002d_19b8, SEEDS, &|c, r, _| {
+        run(t, 0x002d_19b8, SEEDS, &|c, r, _| {
             arm4(c);
             let man = r.next_u32();
             put32(c, GAME_GP + GP_WSCRIPT_MAN, man);
@@ -6090,9 +5910,8 @@ mod tests {
     /// the first call left in the global.
     #[test]
     fn wscript_man_try_run_obj_script3_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1a30__generated);
         store_v0!(t, a_wscript_man_try_run_obj_script3);
-        run(o, t, 0x002d_1a30, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1a30, SEEDS, &|c, r, _| {
             arm4(c);
             let man = r.next_u32();
             put32(c, GAME_GP + GP_WSCRIPT_MAN, man);
@@ -6105,9 +5924,8 @@ mod tests {
 
     #[test]
     fn wscript_man_run_obj_script5_hook_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1ac8__generated);
         store_v0!(t, a_wscript_man_run_obj_script5_hook);
-        run(o, t, 0x002d_1ac8, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1ac8, SEEDS, &|c, r, _| {
             arm4(c);
             let man = r.next_u32();
             put32(c, GAME_GP + GP_WSCRIPT_MAN, man);
@@ -6131,9 +5949,8 @@ mod tests {
 
     #[test]
     fn world_get_rider_count_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1af0__generated);
         store_v0!(t, a_world_get_rider_count);
-        run(o, t, 0x002d_1af0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1af0, SEEDS, &|c, r, _| {
             world_fix(c, r);
         });
     }
@@ -6141,9 +5958,8 @@ mod tests {
     /// Slots 0..5 (the AI's rider table), full and empty.
     #[test]
     fn world_get_rider_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1b08__generated);
         store_v0!(t, a_world_get_rider);
-        run(o, t, 0x002d_1b08, SEEDS * 2, &|c, r, _| {
+        run(t, 0x002d_1b08, SEEDS * 2, &|c, r, _| {
             world_fix(c, r);
             let index = r.next_u32() % 6;
             args(c, &[index]);
@@ -6169,7 +5985,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE5) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -6257,26 +6073,26 @@ mod tests {
     /// [`arm4`] and the fakes of this list (hooked after it, so they run first).
     fn arm5(c: &mut Cpu) {
         arm4(c);
-        let slots: [(u32, fn(&mut Cpu)); 16] = [
-            (0x0014_dc80, fake_inst5),
-            (0x0014_dd58, fake_iface5),
-            (0x0014_4c98, fake_peak5),
-            (0x0030_a598, fake_has_kill5),
-            (0x0030_a5c0, fake_run_kill5),
-            (0x0030_a610, fake_init5),
-            (0x0010_32c0, fake_focus5),
-            (0x002c_c260, fake_left5),
-            (0x002c_c280, fake_right5),
-            (0x002c_c2a0, fake_up5),
-            (0x002c_c2c0, fake_down5),
-            (0x002c_c2e0, fake_slow5),
-            (0x002c_c318, fake_fine5),
-            (0x0039_1cb0, fake_text5),
-            (0x002c_a768, fake_drt5),
-            (0x002c_bf30, fake_sel5),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 16] = [
+            (0x0014_dc80, fake_inst5, prev_cell(fake_inst5)),
+            (0x0014_dd58, fake_iface5, prev_cell(fake_iface5)),
+            (0x0014_4c98, fake_peak5, prev_cell(fake_peak5)),
+            (0x0030_a598, fake_has_kill5, prev_cell(fake_has_kill5)),
+            (0x0030_a5c0, fake_run_kill5, prev_cell(fake_run_kill5)),
+            (0x0030_a610, fake_init5, prev_cell(fake_init5)),
+            (0x0010_32c0, fake_focus5, prev_cell(fake_focus5)),
+            (0x002c_c260, fake_left5, prev_cell(fake_left5)),
+            (0x002c_c280, fake_right5, prev_cell(fake_right5)),
+            (0x002c_c2a0, fake_up5, prev_cell(fake_up5)),
+            (0x002c_c2c0, fake_down5, prev_cell(fake_down5)),
+            (0x002c_c2e0, fake_slow5, prev_cell(fake_slow5)),
+            (0x002c_c318, fake_fine5, prev_cell(fake_fine5)),
+            (0x0039_1cb0, fake_text5, prev_cell(fake_text5)),
+            (0x002c_a768, fake_drt5, prev_cell(fake_drt5)),
+            (0x002c_bf30, fake_sel5, prev_cell(fake_sel5)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE5, MAGIC);
     }
@@ -6311,9 +6127,8 @@ mod tests {
     /// `OnFocus` and `OnBlur` do nothing, `OnAction` answers 0.
     #[test]
     fn item_on_focus_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca368__generated);
         store_v0!(t, a_item_on_focus);
-        run(o, t, 0x002c_a368, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a368, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             let mode = r.next_u32();
             args(c, &[ITEM, mode]);
@@ -6322,9 +6137,8 @@ mod tests {
 
     #[test]
     fn item_on_blur_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca370__generated);
         store_v0!(t, a_item_on_blur);
-        run(o, t, 0x002c_a370, SEEDS, &|c, r, _| {
+        run(t, 0x002c_a370, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 8);
             args(c, &[ITEM]);
         });
@@ -6332,9 +6146,8 @@ mod tests {
 
     #[test]
     fn page_on_action_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cad48__generated);
         store_v0!(t, a_page_on_action);
-        run(o, t, 0x002c_ad48, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ad48, SEEDS, &|c, r, _| {
             fill(c, r, PAGE, 8);
             let a = r.next_u32();
             args(c, &[PAGE, a]);
@@ -6344,9 +6157,8 @@ mod tests {
     /// The object's slot 7 with a zero, positive and negative `this` adjustment.
     #[test]
     fn mod_obj_call_slot7_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1b30__generated);
         store_v0!(t, a_mod_obj_call_slot7);
-        run(o, t, 0x002d_1b30, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1b30, SEEDS, &|c, r, _| {
             put32(c, OBJ5, VT5);
             let delta = pick(r, &[0, 8, 0xfffc, 0x40, 0x7ffc, 0x8000]);
             put_slot(c, VT5, 7, delta as u16, FAKE + 0x110);
@@ -6359,9 +6171,8 @@ mod tests {
     /// through the words at address `0x6c0`: not tested.)
     #[test]
     fn world_get_rider_position_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1b58__generated);
         store_v0!(t, a_world_get_rider_position);
-        run(o, t, 0x002d_1b58, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1b58, SEEDS, &|c, r, _| {
             world_fix(c, r);
             for k in 0..4u32 {
                 let rider = RIDERS5 + k * 0x800;
@@ -6377,18 +6188,16 @@ mod tests {
 
     #[test]
     fn world_get_ai_frame_count_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1c98__generated);
         store_v0!(t, a_world_get_ai_frame_count);
-        run(o, t, 0x002d_1c98, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1c98, SEEDS, &|c, r, _| {
             world_fix(c, r);
         });
     }
 
     #[test]
     fn world_get_flag_manager_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1cb0__generated);
         store_v0!(t, a_world_get_flag_manager);
-        run(o, t, 0x002d_1cb0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1cb0, SEEDS, &|c, r, _| {
             world_fix(c, r);
             let m = r.next_u32();
             put32(c, WORLD2 + WD_FLAG_MANAGER, m);
@@ -6399,9 +6208,8 @@ mod tests {
     /// positive, random.
     #[test]
     fn world_get_peak_number_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1ba0__generated);
         store_v0!(t, a_world_get_peak_number);
-        run(o, t, 0x002d_1ba0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1ba0, SEEDS, &|c, r, _| {
             arm5(c);
             let x = r.next_u32();
             let peak = pick(r, &[0, 1, 4, 0xffff_ffff, 0x7fff_ffff, x]);
@@ -6413,9 +6221,8 @@ mod tests {
     /// manager the first call left in the global.
     #[test]
     fn wscript_man_try_run_kill_script_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d19e8__generated);
         store_v0!(t, a_wscript_man_try_run_kill_script);
-        run(o, t, 0x002d_19e8, SEEDS, &|c, r, _| {
+        run(t, 0x002d_19e8, SEEDS, &|c, r, _| {
             arm5(c);
             let man = r.next_u32();
             put32(c, GAME_GP + GP_WSCRIPT_MAN, man);
@@ -6428,9 +6235,8 @@ mod tests {
 
     #[test]
     fn world_add_focus_object_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1bf0__generated);
         store_v0!(t, a_world_add_focus_object);
-        run(o, t, 0x002d_1bf0, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1bf0, SEEDS, &|c, r, _| {
             arm5(c);
             world_fix(c, r);
             let obj = r.next_u32();
@@ -6440,9 +6246,8 @@ mod tests {
 
     #[test]
     fn wscriptman_run_obj_script0_hook_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002d1a78__generated);
         store_v0!(t, a_wscriptman_run_obj_script0_hook);
-        run(o, t, 0x002d_1a78, SEEDS, &|c, r, _| {
+        run(t, 0x002d_1a78, SEEDS, &|c, r, _| {
             arm5(c);
             let man = r.next_u32();
             put32(c, GAME_GP + GP_WSCRIPT_MAN, man);
@@ -6454,9 +6259,8 @@ mod tests {
     /// The six menu-system queries behind the item wrappers (any item of the page).
     macro_rules! axis_case {
         ($gen:path, $adapter:expr, $entry:expr) => {{
-            store_v0f0!(o, $gen);
             store_v0f0!(t, $adapter);
-            run(o, t, $entry, SEEDS, &|c, r, _| {
+            run(t, $entry, SEEDS, &|c, r, _| {
                 world(c, r);
                 arm5(c);
                 let it = item_of(r);
@@ -6524,9 +6328,8 @@ mod tests {
     /// zero division included), the result rectangle at `OUT`.
     #[test]
     fn item_measure_row_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ca4c8__generated);
         store_v0!(t, a_item_measure_row);
-        run(o, t, 0x002c_a4c8, SEEDS * 4, &|c, r, _| {
+        run(t, 0x002c_a4c8, SEEDS * 4, &|c, r, _| {
             font_world(c, r);
             fill(c, r, OUT, 4);
             let it = item_of(r);
@@ -6539,46 +6342,34 @@ mod tests {
     /// the three texts present or not, a random style; the box method at the page's slot 8.
     #[test]
     fn item_draw_row_text_boundary() {
-        run(
-            ssx3_ee::s09::f_002ca768__generated,
-            a_item_draw_row_text,
-            0x002c_a768,
-            SEEDS * 4,
-            &|c, r, _| {
-                font_world(c, r);
-                for k in 0..4 {
-                    let v = rf(r);
-                    put32(c, RECT + 4 * k, v);
-                }
-                fill(c, r, COLOR5, 8);
-                let off = pick(r, &[0, 0, 0, 1, 2, 3]);
-                let it = item_of(r);
-                let (l, m, rt) = (maybe0(r), maybe0(r), maybe0(r));
-                let style = r.next_u32();
-                args(c, &[it, RECT, l, m, rt, style, COLOR5 + off]);
-            },
-        );
+        run(a_item_draw_row_text, 0x002c_a768, SEEDS * 4, &|c, r, _| {
+            font_world(c, r);
+            for k in 0..4 {
+                let v = rf(r);
+                put32(c, RECT + 4 * k, v);
+            }
+            fill(c, r, COLOR5, 8);
+            let off = pick(r, &[0, 0, 0, 1, 2, 3]);
+            let it = item_of(r);
+            let (l, m, rt) = (maybe0(r), maybe0(r), maybe0(r));
+            let style = r.next_u32();
+            args(c, &[it, RECT, l, m, rt, style, COLOR5 + off]);
+        });
     }
 
     /// The item the page's selected item (the focused colours) or not; the colour words random.
     #[test]
     fn item_draw_row_boundary() {
-        run(
-            ssx3_ee::s09::f_002ca988__generated,
-            a_item_draw_row,
-            0x002c_a988,
-            SEEDS * 2,
-            &|c, r, _| {
-                world(c, r);
-                arm5(c);
-                fill(c, r, ROW_COLOR_ON, 8);
-                let it = item_of(r);
-                let sel = pick(r, &[it, it ^ 0x40]);
-                put32(c, SEL5, sel);
-                let (l, m, rt) = (maybe0(r), maybe0(r), maybe0(r));
-                args(c, &[it, RECT, l, m, rt]);
-            },
-        );
+        run(a_item_draw_row, 0x002c_a988, SEEDS * 2, &|c, r, _| {
+            world(c, r);
+            arm5(c);
+            fill(c, r, ROW_COLOR_ON, 8);
+            let it = item_of(r);
+            let sel = pick(r, &[it, it ^ 0x40]);
+            put32(c, SEL5, sel);
+            let (l, m, rt) = (maybe0(r), maybe0(r), maybe0(r));
+            args(c, &[it, RECT, l, m, rt]);
+        });
     }
 
     // --- List `list-n6-util-menu-6`. -----------------------------------------------------------
@@ -6597,7 +6388,7 @@ mod tests {
         ($name:ident, $gen:path, $c:ident => $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE6) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -6696,16 +6487,16 @@ mod tests {
 
     /// The fakes of this list, hooked in (once per process) and gated on for this machine.
     fn arm6(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 6] = [
-            (0x002c_a370, fake_item_draw6),
-            (0x002c_b8c8, fake_above6),
-            (0x002c_bac8, fake_below6),
-            (0x002c_b350, fake_quad6),
-            (0x002c_a368, fake_strip6),
-            (0x0041_8ef8, fake_qsort6),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 6] = [
+            (0x002c_a370, fake_item_draw6, prev_cell(fake_item_draw6)),
+            (0x002c_b8c8, fake_above6, prev_cell(fake_above6)),
+            (0x002c_bac8, fake_below6, prev_cell(fake_below6)),
+            (0x002c_b350, fake_quad6, prev_cell(fake_quad6)),
+            (0x002c_a368, fake_strip6, prev_cell(fake_strip6)),
+            (0x0041_8ef8, fake_qsort6, prev_cell(fake_qsort6)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE6, MAGIC);
         c.bus.write32(LOG4_N, 0);
@@ -6761,23 +6552,16 @@ mod tests {
     /// indices (they read the old frame's garbage), more than 69 items.
     #[test]
     fn page_draw_boundary() {
-        run(
-            ssx3_ee::s09::f_002cad58__generated,
-            a_page_draw,
-            0x002c_ad58,
-            SEEDS * 4,
-            &|c, r, _| {
-                draw_world(c, r);
-                args(c, &[PAGE]);
-            },
-        );
+        run(a_page_draw, 0x002c_ad58, SEEDS * 4, &|c, r, _| {
+            draw_world(c, r);
+            args(c, &[PAGE]);
+        });
     }
 
     #[test]
     fn page_v04_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cad50__generated);
         store_v0!(t, a_page_v04);
-        run(o, t, 0x002c_ad50, SEEDS, &|c, r, _| {
+        run(t, 0x002c_ad50, SEEDS, &|c, r, _| {
             fill(c, r, PAGE, 8);
             args(c, &[PAGE]);
         });
@@ -6788,25 +6572,19 @@ mod tests {
     /// conversion saturates), the nine quads and the vertex words through the quad fake.
     #[test]
     fn page_draw_frame_boundary() {
-        run(
-            ssx3_ee::s09::f_002cb498__generated,
-            a_page_draw_frame,
-            0x002c_b498,
-            SEEDS * 2,
-            &|c, r, _| {
-                world(c, r);
-                graphics(c, r);
-                arm6(c);
-                let id = r.next_u32();
-                put32(c, SYS + SY_UNK60, id);
-                for k in 0..4 {
-                    let (a, b) = (rf(r), rf(r));
-                    put32(c, RECT + 4 * k, a);
-                    put32(c, TEX + 4 * k, b);
-                }
-                args(c, &[PAGE, RECT, TEX]);
-            },
-        );
+        run(a_page_draw_frame, 0x002c_b498, SEEDS * 2, &|c, r, _| {
+            world(c, r);
+            graphics(c, r);
+            arm6(c);
+            let id = r.next_u32();
+            put32(c, SYS + SY_UNK60, id);
+            for k in 0..4 {
+                let (a, b) = (rf(r), rf(r));
+                put32(c, RECT + 4 * k, a);
+                put32(c, TEX + 4 * k, b);
+            }
+            args(c, &[PAGE, RECT, TEX]);
+        });
     }
 
     /// The arrows: the page's box slot, the draw state, the six vertices through the tri-strip
@@ -6830,7 +6608,6 @@ mod tests {
     #[test]
     fn page_draw_scroll_arrow_down_boundary() {
         run(
-            ssx3_ee::s09::f_002cb8c8__generated,
             a_page_draw_scroll_arrow_down,
             0x002c_b8c8,
             SEEDS * 2,
@@ -6844,7 +6621,6 @@ mod tests {
     #[test]
     fn page_draw_scroll_arrow_up_boundary() {
         run(
-            ssx3_ee::s09::f_002cbac8__generated,
             a_page_draw_scroll_arrow_up,
             0x002c_bac8,
             SEEDS * 2,
@@ -6860,44 +6636,31 @@ mod tests {
     /// is the selection afterwards, a negative selection becomes 0.
     #[test]
     fn page_remove_item_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbd50__generated,
-            a_page_remove_item,
-            0x002c_bd50,
-            SEEDS * 4,
-            &|c, r, _| {
-                world(c, r);
-                let n = rd(c, PAGE + PG_COUNT);
-                let index = r.next_u32() % (n + 2);
-                args(c, &[PAGE, index]);
-            },
-        );
+        run(a_page_remove_item, 0x002c_bd50, SEEDS * 4, &|c, r, _| {
+            world(c, r);
+            let n = rd(c, PAGE + PG_COUNT);
+            let index = r.next_u32() % (n + 2);
+            args(c, &[PAGE, index]);
+        });
     }
 
     /// `qsort` through its fake (arguments, the key in the global), the key random.
     #[test]
     fn page_sort_items_boundary() {
-        run(
-            ssx3_ee::s09::f_002cbe20__generated,
-            a_page_sort_items,
-            0x002c_be20,
-            SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                arm6(c);
-                let junk = r.next_u32();
-                put32(c, GAME_GP + GP_SORT_KEY, junk);
-                let key = r.next_u32();
-                args(c, &[PAGE, key]);
-            },
-        );
+        run(a_page_sort_items, 0x002c_be20, SEEDS, &|c, r, _| {
+            world(c, r);
+            arm6(c);
+            let junk = r.next_u32();
+            put32(c, GAME_GP + GP_SORT_KEY, junk);
+            let key = r.next_u32();
+            args(c, &[PAGE, key]);
+        });
     }
 
     #[test]
     fn sys_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc018__generated);
         store_v0!(t, a_sys_ctor);
-        run(o, t, 0x002c_c018, SEEDS, &|c, r, _| {
+        run(t, 0x002c_c018, SEEDS, &|c, r, _| {
             fill(c, r, SYS, 0x1c);
             args(c, &[SYS]);
         });
@@ -6905,9 +6668,8 @@ mod tests {
 
     #[test]
     fn sys_set_active_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc0b8__generated);
         store_v0!(t, a_sys_set_active);
-        run(o, t, 0x002c_c0b8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_c0b8, SEEDS, &|c, r, _| {
             fill(c, r, SYS, 0x1c);
             let v = r.next_u32();
             args(c, &[SYS, v]);
@@ -6916,9 +6678,8 @@ mod tests {
 
     macro_rules! sys_get_case {
         ($gen:path, $adapter:expr, $entry:expr) => {{
-            store_v0!(o, $gen);
             store_v0!(t, $adapter);
-            run(o, t, $entry, SEEDS, &|c, r, _| {
+            run(t, $entry, SEEDS, &|c, r, _| {
                 fill(c, r, SYS, 0x1c);
                 args(c, &[SYS]);
             });
@@ -6956,9 +6717,8 @@ mod tests {
     /// for the modifier keys also zero, negative zero, a denormal, one, a NaN and others).
     macro_rules! sys_query_case {
         ($gen:path, $adapter:expr, $entry:expr) => {{
-            store_v0f0!(o, $gen);
             store_v0f0!(t, $adapter);
-            run(o, t, $entry, SEEDS, &|c, r, _| {
+            run(t, $entry, SEEDS, &|c, r, _| {
                 arm2(c);
                 fill(c, r, SYS, 0x1c);
                 let x = rf(r);
@@ -7029,9 +6789,8 @@ mod tests {
     /// The base constructor's four arguments as they came, the words, the vtable.
     #[test]
     fn bool_item_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc500__generated);
         store_v0!(t, a_bool_item_ctor);
-        run(o, t, 0x002c_c500, SEEDS, &|c, r, _| {
+        run(t, 0x002c_c500, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 16);
             let (a1, a2, a3, t0, t1) = (
                 r.next_u32(),
@@ -7048,9 +6807,8 @@ mod tests {
     /// measure answers rectangles of a few widths) or one of them missing (the caption alone).
     #[test]
     fn bool_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc648__generated);
         store_v0!(t, a_bool_item_measure);
-        run(o, t, 0x002c_c648, SEEDS * 4, &|c, r, _| {
+        run(t, 0x002c_c648, SEEDS * 4, &|c, r, _| {
             arm4(c);
             fill(c, r, ITEM, 16);
             fill(c, r, OUT, 4);
@@ -7068,9 +6826,8 @@ mod tests {
     /// then the fields and the vtable. `$n` arguments (the item and random words).
     macro_rules! ctor7 {
         ($gen:expr, $adapter:expr, $entry:expr, $n:expr) => {{
-            store_v0!(old, $gen);
             store_v0!(typed, $adapter);
-            run(old, typed, $entry, SEEDS, &|c, r, _| {
+            run(typed, $entry, SEEDS, &|c, r, _| {
                 arm3(c);
                 fill(c, r, ITEM, 16);
                 let mut a = [ITEM, 0, 0, 0, 0, 0];
@@ -7197,9 +6954,8 @@ mod tests {
     /// (a recorder), whose answer is the result.
     macro_rules! draw7 {
         ($gen:expr, $adapter:expr, $entry:expr) => {{
-            store_v0!(old, $gen);
             store_v0!(typed, $adapter);
-            run(old, typed, $entry, SEEDS, &|c, r, _| {
+            run(typed, $entry, SEEDS, &|c, r, _| {
                 row_world(c, r);
                 let w = maybe0(r);
                 put32(c, ITEM + IT_F14, w);
@@ -7248,9 +7004,8 @@ mod tests {
     /// The items that can never take focus answer 0; the spacer's draw does nothing.
     #[test]
     fn label_item_is_selectable_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd2e8__generated);
         store_v0!(t, a_label_item_can_focus);
-        run(o, t, 0x002c_d2e8, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d2e8, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 16);
             args(c, &[ITEM]);
         });
@@ -7258,9 +7013,8 @@ mod tests {
 
     #[test]
     fn spacer_item_is_selectable_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd398__generated);
         store_v0!(t, a_spacer_item_can_focus);
-        run(o, t, 0x002c_d398, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d398, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 16);
             args(c, &[ITEM]);
         });
@@ -7268,9 +7022,8 @@ mod tests {
 
     #[test]
     fn spacer_item_draw_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cd3f0__generated);
         store_v0!(t, a_spacer_item_draw);
-        run(o, t, 0x002c_d3f0, SEEDS, &|c, r, _| {
+        run(t, 0x002c_d3f0, SEEDS, &|c, r, _| {
             fill(c, r, ITEM, 16);
             args(c, &[ITEM]);
         });
@@ -7301,9 +7054,8 @@ mod tests {
     /// 3 / slot 4 calls with every `this` adjustment.
     #[test]
     fn enum_item_handle_input_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002cc8f0__generated);
         store_v0!(t, a_enum_item_handle_input);
-        run(o, t, 0x002c_c8f0, SEEDS * 6, &|c, r, _| {
+        run(t, 0x002c_c8f0, SEEDS * 6, &|c, r, _| {
             world2(c, r, 1);
             key_code(c, r);
             let it = item_of(r);
@@ -7319,9 +7071,8 @@ mod tests {
     /// narrower ones do not replace it).
     #[test]
     fn enum_item_measure_boundary() {
-        store_v0!(o, ssx3_ee::s09::f_002ccb18__generated);
         store_v0!(t, a_enum_item_measure);
-        run(o, t, 0x002c_cb18, SEEDS * 4, &|c, r, _| {
+        run(t, 0x002c_cb18, SEEDS * 4, &|c, r, _| {
             arm4(c);
             fill(c, r, ITEM, 16);
             fill(c, r, OUT, 4);

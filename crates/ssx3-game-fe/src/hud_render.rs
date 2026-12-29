@@ -1694,7 +1694,7 @@ pub(crate) mod tests {
                     // the real producer, on the old side as on the typed one (a replay has no
                     // generated code).
                     let port: fn(&mut Cpu) = |c| {
-                        fakes::fall_back(c, fakes::prev_cell($fake), ssx3_ee::$m::$old)
+                        fakes::fall_back(c, fakes::prev_cell($fake))
                     };
                     if c.bus.read32(GATE) != MAGIC {
                         return port(c);
@@ -2638,14 +2638,10 @@ pub(crate) mod tests {
     // the AI's rider array).
     #[test]
     fn c_ov_state_hud1p_render_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s04::f_001ec3f8__generated(c);
-        }
         fn typed(c: &mut Cpu) {
             a_c_ov_state_hud1p_render(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             1280,
             &|c, seed| {
@@ -2835,18 +2831,6 @@ pub(crate) mod tests {
     /// (panel row, recovered, banner) compared after runs that returned.
     pub(crate) fn arm_boundary(setup: &'static ArmSetup, part: ArmFn, seeds: u32) {
         ARM.with(|a| a.set(Some((setup, part))));
-        fn old(c: &mut Cpu) {
-            let (setup, _) = ARM.with(|a| a.get()).expect("arm test set up");
-            c.g[SP][0] = sx(FRAME);
-            c.pc = setup.entry;
-            ssx3_ee::s04::f_001ec3f8__generated(c);
-            if c.pc == difftest::RA {
-                let panel_row = c.bus.read32(FRAME + 0x33c);
-                let recovered = c.bus.read32(FRAME + 0x34c) != 0;
-                let banner = c.bus.read32(FRAME + 0x350);
-                store_context(c, panel_row, recovered, banner);
-            }
-        }
         fn typed(c: &mut Cpu) {
             let (setup, part) = ARM.with(|a| a.get()).expect("arm test set up");
             let (mut r, it) = context_from_frame(c);
@@ -2863,7 +2847,6 @@ pub(crate) mod tests {
             }
         }
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {

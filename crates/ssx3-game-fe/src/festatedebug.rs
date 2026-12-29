@@ -327,7 +327,7 @@ mod tests {
         ($name:ident, $old:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $old);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -866,12 +866,6 @@ mod tests {
         }
     }
 
-    fn ctor_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_00181090__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(FINAL_PC, c.pc);
-    }
-
     fn ctor_typed(c: &mut Cpu) {
         fe_state_char_select_ctor_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -883,7 +877,7 @@ mod tests {
     // None of these interfaces consumes t0-t3 or f14-f15; all consumed integer values are wide.
     #[test]
     fn fe_state_char_select_ctor_boundary() {
-        fakes::boundary(ctor_old, ctor_typed, 64, &|c, seed| {
+        fakes::boundary(ctor_typed, 64, &|c, seed| {
             let mut rng = fakes::machine(c, seed, 0x6e12_0004_0018_1090, 0);
             c.pc = 0x0018_1090;
             arm(c, seed);
@@ -902,11 +896,6 @@ mod tests {
         });
     }
 
-    fn init_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_00180b60__generated(c);
-        c.bus.write32(FINAL_PC, c.pc);
-    }
-
     fn init_typed(c: &mut Cpu) {
         keyboard_screen_init_keys_a(c);
         c.bus.write32(FINAL_PC, c.pc);
@@ -921,7 +910,6 @@ mod tests {
     #[test]
     fn keyboard_screen_init_keys_boundary() {
         fakes::boundary_mapped(
-            init_old,
             init_typed,
             80,
             &|c, seed| {
@@ -945,12 +933,6 @@ mod tests {
         );
     }
 
-    fn input_old(c: &mut Cpu) {
-        ssx3_ee::s02::f_00180ef0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write32(FINAL_PC, c.pc);
-    }
-
     fn input_typed(c: &mut Cpu) {
         keyboard_screen_handle_input_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -966,7 +948,6 @@ mod tests {
     #[test]
     fn keyboard_screen_handle_input_boundary() {
         fakes::boundary_mapped(
-            input_old,
             input_typed,
             128,
             &|c, seed| {

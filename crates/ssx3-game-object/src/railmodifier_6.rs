@@ -509,7 +509,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -561,11 +560,7 @@ mod tests {
 
     fn fake_get_world_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_world_matrix),
-                ssx3_ee::s11::f_0035c5a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_world_matrix));
         }
         let dst = c.g[A1][0] as u32;
         for i in 0..16u32 {
@@ -577,11 +572,7 @@ mod tests {
 
     fn fake_instance_get_node_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_instance_get_node_matrix),
-                ssx3_ee::s11::f_0034fed8__generated,
-            );
+            return fall_back(c, prev_cell(fake_instance_get_node_matrix));
         }
         let dst = c.g[A2][0] as u32;
         for i in 0..16u32 {
@@ -613,16 +604,8 @@ mod tests {
         r
     }
 
-    fn old_find_closest_point(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c698__generated(c);
-    }
-
     fn new_find_closest_point(c: &mut Cpu) {
         a_railmodifier_find_closest_point(c);
-    }
-
-    fn old_get_world_matrix(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035c5a0__generated(c);
     }
 
     fn new_get_world_matrix(c: &mut Cpu) {
@@ -640,164 +623,159 @@ mod tests {
 
     #[test]
     fn rail_modifier_find_closest_point_boundary() {
-        fakes::boundary(
-            old_find_closest_point,
-            new_find_closest_point,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_c698);
+        fakes::boundary(new_find_closest_point, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_c698);
 
-                // The old body's `.lit4` factors.
-                put32(c, GAME_GP.wrapping_sub(0x2a0c), 0x3ec3_910c);
-                put32(c, GAME_GP.wrapping_sub(0x2a08), 0x3f1e_377a);
-                put32(c, GAME_GP.wrapping_sub(0x2a04), 0x3a03_126f);
+            // The old body's `.lit4` factors.
+            put32(c, GAME_GP.wrapping_sub(0x2a0c), 0x3ec3_910c);
+            put32(c, GAME_GP.wrapping_sub(0x2a08), 0x3f1e_377a);
+            put32(c, GAME_GP.wrapping_sub(0x2a04), 0x3a03_126f);
 
-                // World tables: gp+0x16c8 -> cell -> world -> sets.
-                put32(c, GAME_GP.wrapping_add(0x16c8), WORLD);
-                put32(c, WORLD, WORLD + 0x10);
-                hold_live::<World>(c, WORLD);
-                put32(c, WORLD.wrapping_add(0x10 + WORLD_SETS), SETS);
+            // World tables: gp+0x16c8 -> cell -> world -> sets.
+            put32(c, GAME_GP.wrapping_add(0x16c8), WORLD);
+            put32(c, WORLD, WORLD + 0x10);
+            hold_live::<World>(c, WORLD);
+            put32(c, WORLD.wrapping_add(0x10 + WORLD_SETS), SETS);
 
-                // Identity world matrix for the fake RailModifier_GetWorldMatrix.
-                for row in 0..4u32 {
-                    for col in 0..4u32 {
-                        let v = if row == col { f32bits(1.0) } else { 0 };
-                        put32(c, CFG_MATRIX + 0x10 * row + 4 * col, v);
-                    }
+            // Identity world matrix for the fake RailModifier_GetWorldMatrix.
+            for row in 0..4u32 {
+                for col in 0..4u32 {
+                    let v = if row == col { f32bits(1.0) } else { 0 };
+                    put32(c, CFG_MATRIX + 0x10 * row + 4 * col, v);
                 }
-                for i in 0..0x40 / 4 {
-                    put32(c, SETS + 4 * i, 0);
+            }
+            for i in 0..0x40 / 4 {
+                put32(c, SETS + 4 * i, 0);
+            }
+            for i in 0..0x40 / 4 {
+                put32(c, REFS + 4 * i, 0);
+            }
+
+            let set_idx = seed % 7;
+            let ref_idx = (seed / 7) % 5;
+            let lookup_mode = seed % 8;
+            let normal = lookup_mode >= 4;
+            let n = seed / 8;
+            let slot = n * 4 + (seed & 3);
+            let qmod = slot % 6;
+            let bracket_mode = (slot / 2) % 4;
+            let num_segs = if normal { 1 + ((slot + 1) % 3) } else { 0 };
+            let found_mode = (slot / 4) % 4;
+
+            put32(c, SELF + RAIL_REF, (ref_idx << 8) | set_idx);
+            put32(c, SELF + RAIL_BONE, r.next_u32());
+            put32(c, SELF + RAIL_INSTANCE, F + 0x900);
+
+            // Query masks.
+            let (query_mask, spline_mask) = match lookup_mode {
+                2 => (0x2222_2222u32, 0x1111_1111u32),
+                3 => (0xffff_ffffu32, 0x8000_0001u32),
+                _ if normal => (0xffff_ffffu32, 0x8000_0001 | (seed as u32 & 0xfe)),
+                _ => (0xffff_ffffu32, 0x1111_1111u32),
+            };
+
+            match lookup_mode {
+                0 => {
+                    // sets[set_idx] = 0
                 }
-                for i in 0..0x40 / 4 {
-                    put32(c, REFS + 4 * i, 0);
+                1 => {
+                    put32(c, SETS + 4 * set_idx, SET);
+                    put32(c, SET + MODEL_SET_REFS, REFS);
+                    put32(c, REFS + 4 * ref_idx, 0x0000_0055);
                 }
+                _ => {
+                    put32(c, SETS + 4 * set_idx, SET);
+                    put32(c, SET + MODEL_SET_REFS, REFS);
+                    put32(c, REFS + 4 * ref_idx, ((SPLINE >> 2) << 8) | 0x33);
+                    put32(c, SPLINE + SPLINE_MASK, spline_mask);
+                    put32(c, SPLINE + SPLINE_NUM_SEGS, num_segs);
+                    put32(c, SPLINE + SPLINE_SEGS, SEGS);
+                    put32(c, SPLINE + SPLINE_ID, 0x1234_0000 ^ seed);
+                }
+            }
 
-                let set_idx = seed % 7;
-                let ref_idx = (seed / 7) % 5;
-                let lookup_mode = seed % 8;
-                let normal = lookup_mode >= 4;
-                let n = seed / 8;
-                let slot = n * 4 + (seed & 3);
-                let qmod = slot % 6;
-                let bracket_mode = (slot / 2) % 4;
-                let num_segs = if normal { 1 + ((slot + 1) % 3) } else { 0 };
-                let found_mode = (slot / 4) % 4;
-
-                put32(c, SELF + RAIL_REF, (ref_idx << 8) | set_idx);
-                put32(c, SELF + RAIL_BONE, r.next_u32());
-                put32(c, SELF + RAIL_INSTANCE, F + 0x900);
-
-                // Query masks.
-                let (query_mask, spline_mask) = match lookup_mode {
-                    2 => (0x2222_2222u32, 0x1111_1111u32),
-                    3 => (0xffff_ffffu32, 0x8000_0001u32),
-                    _ if normal => (0xffff_ffffu32, 0x8000_0001 | (seed as u32 & 0xfe)),
-                    _ => (0xffff_ffffu32, 0x1111_1111u32),
+            // Bracket tables.
+            for i in 0..5u32 {
+                let (lo, hi) = match bracket_mode {
+                    0 => (0.5f32, 0.5f32),
+                    1 => (0.0f32, 1.0f32),
+                    2 => (-1000.0f32, 1000.0f32),
+                    _ => (-0.5 + 0.1 * i as f32, 0.5 + 0.25 * i as f32),
                 };
+                put32(c, BRACKET_LO + 4 * i, f32bits(lo));
+                put32(c, BRACKET_HI + 4 * i, f32bits(hi));
+            }
+            // Non-unit zero-quad sentinel (the old body copies this 16-byte quad into the hit).
+            for i in 0..4u32 {
+                put32(c, VEC_ZERO + 4 * i, f32bits(2.0 + i as f32));
+            }
 
-                match lookup_mode {
-                    0 => {
-                        // sets[set_idx] = 0
-                    }
-                    1 => {
-                        put32(c, SETS + 4 * set_idx, SET);
-                        put32(c, SET + MODEL_SET_REFS, REFS);
-                        put32(c, REFS + 4 * ref_idx, 0x0000_0055);
-                    }
-                    _ => {
-                        put32(c, SETS + 4 * set_idx, SET);
-                        put32(c, SET + MODEL_SET_REFS, REFS);
-                        put32(c, REFS + 4 * ref_idx, ((SPLINE >> 2) << 8) | 0x33);
-                        put32(c, SPLINE + SPLINE_MASK, spline_mask);
-                        put32(c, SPLINE + SPLINE_NUM_SEGS, num_segs);
-                        put32(c, SPLINE + SPLINE_SEGS, SEGS);
-                        put32(c, SPLINE + SPLINE_ID, 0x1234_0000 ^ seed);
-                    }
+            // Query point, lying on segment 0's line through the origin.
+            let qx = match qmod {
+                0 => -1.0f32,
+                1 => 0.3,
+                2 => 0.7,
+                3 => 2.0,
+                4 => 12.0,
+                _ => 0.1,
+            };
+            put32(c, POINT, f32bits(qx));
+            put32(c, POINT + 4, f32bits(0.5 * qx));
+            put32(c, POINT + 8, f32bits(-0.25 * qx));
+            put32(c, POINT + 12, f32bits(1.0));
+
+            // Segments: p(t) = [t + 10*s, 0.5t, -0.25t, 1], every other time with random
+            // square and cubic terms (a curved rail).
+            let curved = r.next_u32() & 1 == 1;
+            for s in 0..3u32 {
+                let seg = SEGS + 0x100 * s;
+                for col in 0..4u32 {
+                    let bend = curved && col < 3;
+                    let cubic = if bend { r.f32(4.0) } else { 0 };
+                    let square = if bend { r.f32(4.0) } else { 0 };
+                    put32(c, seg + SEG_COEF + 4 * col, cubic);
+                    put32(c, seg + SEG_COEF + 0x10 + 4 * col, square);
                 }
+                put32(c, seg + SEG_COEF + 0x20, f32bits(1.0));
+                put32(c, seg + SEG_COEF + 0x24, f32bits(0.5));
+                put32(c, seg + SEG_COEF + 0x28, f32bits(-0.25));
+                put32(c, seg + SEG_COEF + 0x2c, 0);
+                put32(c, seg + SEG_COEF + 0x30, f32bits(10.0 * s as f32));
+                put32(c, seg + SEG_COEF + 0x34, 0);
+                put32(c, seg + SEG_COEF + 0x38, 0);
+                put32(c, seg + SEG_COEF + 0x3c, f32bits(1.0));
+                put32(c, seg + SEG_NEXT, seg + 0x100);
+            }
 
-                // Bracket tables.
-                for i in 0..5u32 {
-                    let (lo, hi) = match bracket_mode {
-                        0 => (0.5f32, 0.5f32),
-                        1 => (0.0f32, 1.0f32),
-                        2 => (-1000.0f32, 1000.0f32),
-                        _ => (-0.5 + 0.1 * i as f32, 0.5 + 0.25 * i as f32),
-                    };
-                    put32(c, BRACKET_LO + 4 * i, f32bits(lo));
-                    put32(c, BRACKET_HI + 4 * i, f32bits(hi));
+            fill(c, &mut r, HIT, 0x80 / 4);
+            match found_mode {
+                0 => {
+                    put32(c, FOUND, 0);
+                    put32(c, DIST, r.next_u32());
                 }
-                // Non-unit zero-quad sentinel (the old body copies this 16-byte quad into the hit).
-                for i in 0..4u32 {
-                    put32(c, VEC_ZERO + 4 * i, f32bits(2.0 + i as f32));
+                1 => {
+                    put32(c, FOUND, 1);
+                    put32(c, DIST, f32bits(0.01));
                 }
-
-                // Query point, lying on segment 0's line through the origin.
-                let qx = match qmod {
-                    0 => -1.0f32,
-                    1 => 0.3,
-                    2 => 0.7,
-                    3 => 2.0,
-                    4 => 12.0,
-                    _ => 0.1,
-                };
-                put32(c, POINT, f32bits(qx));
-                put32(c, POINT + 4, f32bits(0.5 * qx));
-                put32(c, POINT + 8, f32bits(-0.25 * qx));
-                put32(c, POINT + 12, f32bits(1.0));
-
-                // Segments: p(t) = [t + 10*s, 0.5t, -0.25t, 1], every other time with random
-                // square and cubic terms (a curved rail).
-                let curved = r.next_u32() & 1 == 1;
-                for s in 0..3u32 {
-                    let seg = SEGS + 0x100 * s;
-                    for col in 0..4u32 {
-                        let bend = curved && col < 3;
-                        let cubic = if bend { r.f32(4.0) } else { 0 };
-                        let square = if bend { r.f32(4.0) } else { 0 };
-                        put32(c, seg + SEG_COEF + 4 * col, cubic);
-                        put32(c, seg + SEG_COEF + 0x10 + 4 * col, square);
-                    }
-                    put32(c, seg + SEG_COEF + 0x20, f32bits(1.0));
-                    put32(c, seg + SEG_COEF + 0x24, f32bits(0.5));
-                    put32(c, seg + SEG_COEF + 0x28, f32bits(-0.25));
-                    put32(c, seg + SEG_COEF + 0x2c, 0);
-                    put32(c, seg + SEG_COEF + 0x30, f32bits(10.0 * s as f32));
-                    put32(c, seg + SEG_COEF + 0x34, 0);
-                    put32(c, seg + SEG_COEF + 0x38, 0);
-                    put32(c, seg + SEG_COEF + 0x3c, f32bits(1.0));
-                    put32(c, seg + SEG_NEXT, seg + 0x100);
+                2 => {
+                    put32(c, FOUND, 1);
+                    put32(c, DIST, f32bits(1.0e6));
                 }
-
-                fill(c, &mut r, HIT, 0x80 / 4);
-                match found_mode {
-                    0 => {
-                        put32(c, FOUND, 0);
-                        put32(c, DIST, r.next_u32());
-                    }
-                    1 => {
-                        put32(c, FOUND, 1);
-                        put32(c, DIST, f32bits(0.01));
-                    }
-                    2 => {
-                        put32(c, FOUND, 1);
-                        put32(c, DIST, f32bits(1.0e6));
-                    }
-                    _ => {
-                        put32(c, FOUND, 1);
-                        put32(c, DIST, 0);
-                    }
+                _ => {
+                    put32(c, FOUND, 1);
+                    put32(c, DIST, 0);
                 }
+            }
 
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = high_bits(&mut r, seed / 2) | POINT as u64;
-                c.g[T0][0] = sx(query_mask);
-                c.g[T1][0] = sx(FOUND);
-                c.g[T2][0] = sx(DIST);
-                c.g[T3][0] = sx(HIT);
-            },
-        );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = high_bits(&mut r, seed / 2) | POINT as u64;
+            c.g[T0][0] = sx(query_mask);
+            c.g[T1][0] = sx(FOUND);
+            c.g[T2][0] = sx(DIST);
+            c.g[T3][0] = sx(HIT);
+        });
     }
 
     // --- RailModifier_GetWorldMatrix. ----------------------------------------------------------
@@ -808,42 +786,37 @@ mod tests {
 
     #[test]
     fn rail_modifier_get_world_matrix_boundary() {
-        fakes::boundary(
-            old_get_world_matrix,
-            new_get_world_matrix,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_c5a0);
+        fakes::boundary(new_get_world_matrix, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_c5a0);
 
-                for i in 0..16u32 {
-                    put32(c, CFG_MATRIX + 4 * i, r.edge_f32());
-                }
-                fill(c, &mut r, SELF_WM, 0x100 / 4);
-                for i in 0..16u32 {
-                    put32(c, SELF_WM + RAIL_LOCAL_MATRIX + 4 * i, r.edge_f32());
-                }
-                let bone = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u32::MAX,
-                    3 => 0x8000_0000,
-                    4 => 0x7fff_ffff,
-                    _ => r.next_u32(),
-                };
-                let inst = match seed % 3 {
-                    0 => F + 0x900,
-                    1 => 0x8000_0000 | (F + 0x900),
-                    _ => r.next_u32(),
-                };
-                put32(c, SELF_WM + RAIL_BONE, bone);
-                put32(c, SELF_WM + RAIL_INSTANCE, inst);
-                fill(c, &mut r, OUT, 0x40 / 4);
+            for i in 0..16u32 {
+                put32(c, CFG_MATRIX + 4 * i, r.edge_f32());
+            }
+            fill(c, &mut r, SELF_WM, 0x100 / 4);
+            for i in 0..16u32 {
+                put32(c, SELF_WM + RAIL_LOCAL_MATRIX + 4 * i, r.edge_f32());
+            }
+            let bone = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u32::MAX,
+                3 => 0x8000_0000,
+                4 => 0x7fff_ffff,
+                _ => r.next_u32(),
+            };
+            let inst = match seed % 3 {
+                0 => F + 0x900,
+                1 => 0x8000_0000 | (F + 0x900),
+                _ => r.next_u32(),
+            };
+            put32(c, SELF_WM + RAIL_BONE, bone);
+            put32(c, SELF_WM + RAIL_INSTANCE, inst);
+            fill(c, &mut r, OUT, 0x40 / 4);
 
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF_WM as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | OUT as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF_WM as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | OUT as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

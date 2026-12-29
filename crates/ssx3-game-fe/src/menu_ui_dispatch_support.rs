@@ -104,7 +104,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f240;
@@ -134,7 +133,7 @@ mod tests {
 
     fn get_parameters(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(get_parameters), ee::s13::f_003953b0__generated);
+            return fall_back(c, prev_cell(get_parameters));
         }
         let seed = c.bus.read32(SEED);
         let globals = c.bus.read32(GLOBALS);
@@ -151,7 +150,7 @@ mod tests {
         c.bus.write64(JOURNAL, c.g[A0][0]);
         if c.bus.read32(REAL_GETTER) != 0 {
             // The real getter: its port, on both sides (a replay has no generated code).
-            return fall_back(c, prev_cell(get_parameters), ee::s13::f_003953b0__generated);
+            return fall_back(c, prev_cell(get_parameters));
         }
         if seed & 8 != 0 {
             c.bus
@@ -252,10 +251,6 @@ mod tests {
         c.bus.write32(OUTCOME_PC, c.pc);
     }
 
-    fn old(c: &mut Cpu) {
-        record_outcome(c, ee::s09::f_002eaa28__generated);
-    }
-
     fn native(c: &mut Cpu) {
         record_outcome(c, find_tv_parameters_adapter);
     }
@@ -274,7 +269,6 @@ mod tests {
         // alignment; overlapping copies; a coefficient changed by the copy
         // or getter; singleton/vtable mutation; preserving real leaf; unwind.
         fakes::boundary_mapped(
-            old,
             native,
             160,
             &|c, seed| setup(c, seed, false),
@@ -284,7 +278,6 @@ mod tests {
         // This composes the actual no-call getter rather than adding fake calls
         // to satisfy boundary's minimum-call threshold.
         fakes::boundary_mapped(
-            old,
             native,
             16,
             &|c, seed| setup(c, seed, true),

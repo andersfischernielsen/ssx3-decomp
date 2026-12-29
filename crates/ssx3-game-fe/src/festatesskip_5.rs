@@ -1240,7 +1240,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake_body(c, $address);
                 }
@@ -1589,7 +1589,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     $old(c);
                 }
@@ -1813,7 +1813,6 @@ mod tests {
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             192,
             &|c, seed| preview_setup(c, seed, false),
@@ -1821,7 +1820,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old,
             typed,
             48,
             &|c, seed| preview_setup(c, seed, true),
@@ -1962,7 +1960,6 @@ mod tests {
             char_equip_update_preview_camera_a(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             192,
             &|c, seed| camera_setup(c, seed, false),
@@ -1970,7 +1967,6 @@ mod tests {
             &[],
         );
         fakes::boundary_mapped(
-            old,
             typed,
             64,
             &|c, seed| camera_setup(c, seed, true),
@@ -2035,13 +2031,6 @@ mod tests {
             char_options_apply_cheat_code_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary_mapped(
-            old,
-            typed,
-            260,
-            &|c, seed| cheat_setup(c, seed),
-            cheat_map,
-            &[],
-        );
+        fakes::boundary_mapped(typed, 260, &|c, seed| cheat_setup(c, seed), cheat_map, &[]);
     }
 }

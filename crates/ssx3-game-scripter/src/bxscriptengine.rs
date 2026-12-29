@@ -2175,15 +2175,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2211,13 +2204,12 @@ mod tests {
 
     /// [`run`] with [`stale`] after the fixture.
     fn run_engine(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run(old, typed, entry, seeds, &|c, r, seed| {
+        run(typed, entry, seeds, &|c, r, seed| {
             fix(c, r, seed);
             stale(c, r);
         });
@@ -2257,7 +2249,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -2401,9 +2393,8 @@ mod tests {
     /// Records 0..3 and the one before the table (an index of -1); the use flag set or not.
     #[test]
     fn in_seq_get_instance_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00272cc0__generated);
         store_v0!(t, a_in_seq_get_instance);
-        run(o, t, 0x0027_2cc0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2cc0, SEEDS, &|c, r, _| {
             put32(c, CH + CH_TABLE, CH_RECORDS);
             for w in 0..0x58 * 5 / 4 {
                 let v = r.next_u32();
@@ -2428,29 +2419,22 @@ mod tests {
     /// Objects set or not (random words), the listener's release slot called with each index.
     #[test]
     fn remove_all_script_objs_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_0027d050__generated,
-            a_remove_all_script_objs,
-            0x0027_d050,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                for i in 0..OBJECT_COUNT {
-                    let any = r.next_u32();
-                    let v = pick(r, &[0, 0, any]);
-                    put32(c, ENGINE + 4 * i, v);
-                }
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_remove_all_script_objs, 0x0027_d050, SEEDS, &|c, r, _| {
+            engine(c, r);
+            for i in 0..OBJECT_COUNT {
+                let any = r.next_u32();
+                let v = pick(r, &[0, 0, any]);
+                put32(c, ENGINE + 4 * i, v);
+            }
+            args(c, &[ENGINE]);
+        });
     }
 
     /// A free and a taken slot, a few indices.
     #[test]
     fn register_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282150__generated);
         store_v0!(t, a_register_script);
-        run_engine(o, t, 0x0028_2150, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2150, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 5, 19, 31]);
             let obj = r.next_u32();
@@ -2461,9 +2445,8 @@ mod tests {
     /// An empty and a set slot.
     #[test]
     fn unregister_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282178__generated);
         store_v0!(t, a_unregister_script);
-        run_engine(o, t, 0x0028_2178, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2178, SEEDS, &|c, r, _| {
             engine(c, r);
             let index = pick(r, &[0, 1, 5, 19, 31]);
             args(c, &[ENGINE, index]);
@@ -2474,9 +2457,8 @@ mod tests {
     /// refuses (0, the slot is cleared and -1 returned); a script argument that is never zero.
     #[test]
     fn start_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002821a0__generated);
         store_v0!(t, a_start_script);
-        run_engine(o, t, 0x0028_21a0, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_21a0, SEEDS, &|c, r, _| {
             engine(c, r);
             let key = pick(r, &[0, 1, 2, 3, 7]);
             let data = pick(r, &[0, 0x0082_0000, 0x0082_0000]);
@@ -2490,9 +2472,8 @@ mod tests {
     /// started one of another kind; random speed halfwords and argument words.
     #[test]
     fn run_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002822a0__generated);
         store_v0!(t, a_run_process);
-        run_engine(o, t, 0x0028_22a0, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_22a0, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let state = pick(r, &[1, 2, 2, 2, 3]);
@@ -2508,60 +2489,41 @@ mod tests {
     /// No process; an instance of 0; an instance whose field is 0; kinds other than 1; the stop.
     #[test]
     fn stop_process_seq_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282338__generated,
-            a_stop_process_seq,
-            0x0028_2338,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let k = r.next_u32() % 16;
-                let kind = pick(r, &[0, 1, 1, 1, 2]);
-                set_proc(c, k, 2, kind);
-                let proc = slot_or_null(r, k);
-                put32(c, ANS_PROC, proc);
-                let id = r.next_u32();
-                args(c, &[ENGINE, id]);
-            },
-        );
+        run_engine(a_stop_process_seq, 0x0028_2338, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let k = r.next_u32() % 16;
+            let kind = pick(r, &[0, 1, 1, 1, 2]);
+            set_proc(c, k, 2, kind);
+            let proc = slot_or_null(r, k);
+            put32(c, ANS_PROC, proc);
+            let id = r.next_u32();
+            args(c, &[ENGINE, id]);
+        });
     }
 
     /// Sixteen slots, instances set or not.
     #[test]
     fn stop_all_process_seqs_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282390__generated,
-            a_stop_all_process_seqs,
-            0x0028_2390,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_stop_all_process_seqs, 0x0028_2390, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// Sixteen slots, kinds set or not.
     #[test]
     fn kill_all_processes_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002823f0__generated,
-            a_kill_all_processes,
-            0x0028_23f0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_kill_all_processes, 0x0028_23f0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// No process; a process in states 0..7 (3 and 4 are updated); a random id (kept in `a1`).
     #[test]
     fn tick_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282450__generated);
         store_v0!(t, a_tick_process);
-        run_engine(o, t, 0x0028_2450, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2450, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let state = pick(r, &[0, 2, 3, 3, 4, 4, 5]);
@@ -2576,44 +2538,31 @@ mod tests {
     /// Slots 0..15; the instance's pending count negative, zero or positive.
     #[test]
     fn pause_process_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002826d8__generated,
-            a_pause_process,
-            0x0028_26d8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = r.next_u32() % 16;
-                args(c, &[ENGINE, index]);
-            },
-        );
+        run_engine(a_pause_process, 0x0028_26d8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % 16;
+            args(c, &[ENGINE, index]);
+        });
     }
 
     /// Slots 0..15; paused or not; pending count negative, zero or positive; the instance's
     /// field 3, 4 or other (state 4 or 3).
     #[test]
     fn resume_process_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282720__generated,
-            a_resume_process,
-            0x0028_2720,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let index = r.next_u32() % 16;
-                let state = pick(r, &[5, 5, 5, 4]);
-                put32(c, slot_at(index) + P_STATE, state);
-                args(c, &[ENGINE, index]);
-            },
-        );
+        run_engine(a_resume_process, 0x0028_2720, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let index = r.next_u32() % 16;
+            let state = pick(r, &[5, 5, 5, 4]);
+            put32(c, slot_at(index) + P_STATE, state);
+            args(c, &[ENGINE, index]);
+        });
     }
 
     /// No process; pending (launched, leaving the scripted state) and other states.
     #[test]
     fn get_process_state_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282798__generated);
         store_v0!(t, a_get_process_state);
-        run_engine(o, t, 0x0028_2798, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2798, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let state = pick(r, &[0, 1, 1, 2, 3, 5]);
@@ -2628,9 +2577,8 @@ mod tests {
     /// No process; pending (launched) and the other states; the instance's field 4 or not.
     #[test]
     fn is_process_finished_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282838__generated);
         store_v0!(t, a_is_process_finished);
-        run_engine(o, t, 0x0028_2838, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2838, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let state = pick(r, &[0, 1, 1, 2, 3, 4, 4, 5, 5]);
@@ -2648,106 +2596,70 @@ mod tests {
     /// A random engine.
     #[test]
     fn reset_process_table_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002828b8__generated,
-            a_reset_process_table,
-            0x0028_28b8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_reset_process_table, 0x0028_28b8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// An entry without data (nothing happens) or with; positive, zero, negative and arbitrary
     /// speeds (the speed setter is called and the speed cleared for the positive ones).
     #[test]
     fn launch_pending_process_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282908__generated,
-            a_launch_pending_process,
-            0x0028_2908,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let k = r.next_u32() % 16;
-                let key = pick(r, &[0, 1, 2, 3]);
-                put32(c, slot_at(k) + P_KEY, key);
-                let data = pick(r, &[0, 0x0082_0000, 0x0082_0000, 0x0082_0000]);
-                put32(c, TABLE_SCRIPTS + 8 * key, data);
-                let speed = rf(r);
-                put32(c, slot_at(k) + P_SPEED, speed);
-                args(c, &[ENGINE, slot_at(k)]);
-            },
-        );
+        run_engine(a_launch_pending_process, 0x0028_2908, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let k = r.next_u32() % 16;
+            let key = pick(r, &[0, 1, 2, 3]);
+            put32(c, slot_at(k) + P_KEY, key);
+            let data = pick(r, &[0, 0x0082_0000, 0x0082_0000, 0x0082_0000]);
+            put32(c, TABLE_SCRIPTS + 8 * key, data);
+            let speed = rf(r);
+            put32(c, slot_at(k) + P_SPEED, speed);
+            args(c, &[ENGINE, slot_at(k)]);
+        });
     }
 
     /// A message whose payload is a slot record with random listener words.
     #[test]
     fn seq_listener_on_start_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002829d0__generated,
-            a_seq_listener_on_start,
-            0x0028_29d0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let msg = message(c, r);
-                args(c, &[ENGINE, msg]);
-            },
-        );
+        run_engine(a_seq_listener_on_start, 0x0028_29d0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let msg = message(c, r);
+            args(c, &[ENGINE, msg]);
+        });
     }
 
     /// The record's halfword at `+0x10` zero (no kill), set, negative.
     #[test]
     fn seq_listener_on_stop_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282a18__generated,
-            a_seq_listener_on_stop,
-            0x0028_2a18,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let msg = message(c, r);
-                let record = c.bus.read32(msg + MSG_PAYLOAD);
-                let half = pick(r, &[0, 0, 1, 0xffff, 0x8000]);
-                c.bus.write16(record + P_SPEED_HALF, half as u16);
-                args(c, &[ENGINE, msg]);
-            },
-        );
+        run_engine(a_seq_listener_on_stop, 0x0028_2a18, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let msg = message(c, r);
+            let record = c.bus.read32(msg + MSG_PAYLOAD);
+            let half = pick(r, &[0, 0, 1, 0xffff, 0x8000]);
+            c.bus.write16(record + P_SPEED_HALF, half as u16);
+            args(c, &[ENGINE, msg]);
+        });
     }
 
     /// A random object; the allocator answers a slot.
     #[test]
     fn seq_listener_on_create_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282b40__generated,
-            a_seq_listener_on_create,
-            0x0028_2b40,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let obj = r.next_u32() | 1;
-                args(c, &[ENGINE, obj]);
-            },
-        );
+        run_engine(a_seq_listener_on_create, 0x0028_2b40, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let obj = r.next_u32() | 1;
+            args(c, &[ENGINE, obj]);
+        });
     }
 
     /// A message whose payload is a slot record with random words.
     #[test]
     fn seq_listener_on_destroy_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282b88__generated,
-            a_seq_listener_on_destroy,
-            0x0028_2b88,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let msg = message(c, r);
-                args(c, &[ENGINE, msg]);
-            },
-        );
+        run_engine(a_seq_listener_on_destroy, 0x0028_2b88, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let msg = message(c, r);
+            args(c, &[ENGINE, msg]);
+        });
     }
 
     use crate::difftest::GAME_GP;
@@ -2800,7 +2712,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer2(c, $addr);
                 }
@@ -2866,9 +2778,8 @@ mod tests {
     /// No process (a null answer) and a process (its instance word, set or not).
     #[test]
     fn get_process_in_seq_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282bf0__generated);
         store_v0!(t, a_get_process_in_seq);
-        run_engine(o, t, 0x0028_2bf0, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2bf0, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let proc = slot_or_null(r, k);
@@ -2882,9 +2793,8 @@ mod tests {
     /// kind 1 (the script id becomes -1) or another.
     #[test]
     fn alloc_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282c38__generated);
         store_v0!(t, a_alloc_process);
-        run_engine(o, t, 0x0028_2c38, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2c38, SEEDS, &|c, r, _| {
             engine(c, r);
             let free = pick(r, &[0, 3, 15, 16, 7]);
             for k in 0..16 {
@@ -2905,27 +2815,20 @@ mod tests {
     /// A random slot record.
     #[test]
     fn clear_process_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282c88__generated,
-            a_clear_process,
-            0x0028_2c88,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                let k = r.next_u32() % 16;
-                let wild = r.next_u32();
-                put32(c, slot_at(k) + P_USER, wild);
-                args(c, &[ENGINE, slot_at(k)]);
-            },
-        );
+        run_engine(a_clear_process, 0x0028_2c88, SEEDS, &|c, r, _| {
+            engine(c, r);
+            let k = r.next_u32() % 16;
+            let wild = r.next_u32();
+            put32(c, slot_at(k) + P_USER, wild);
+            args(c, &[ENGINE, slot_at(k)]);
+        });
     }
 
     /// Slots in use or free, indices past the table and -1.
     #[test]
     fn get_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282cb0__generated);
         store_v0!(t, a_get_process);
-        run_engine(o, t, 0x0028_2cb0, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2cb0, SEEDS, &|c, r, _| {
             engine(c, r);
             let k = r.next_u32() % 16;
             let index = pick(r, &[k, k, k, 16, 19, 0xffff_ffff]);
@@ -2936,9 +2839,8 @@ mod tests {
     /// A random object; the base constructor runs for real.
     #[test]
     fn transition_script_obj_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282cd0__generated);
         store_v0!(t, a_transition_script_obj_ctor);
-        run(o, t, 0x0028_2cd0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_2cd0, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 16);
             args(c, &[OBJ]);
         });
@@ -2950,7 +2852,6 @@ mod tests {
     #[test]
     fn transition_advance_timer_boundary() {
         run(
-            ssx3_ee::s07::f_00282d30__generated,
             a_transition_advance_timer,
             0x0028_2d30,
             SEEDS,
@@ -2976,9 +2877,8 @@ mod tests {
     /// The id equal to the camera's and not.
     #[test]
     fn cam_has_binding_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282ef0__generated);
         store_v0!(t, a_cam_has_binding);
-        run(o, t, 0x0028_2ef0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_2ef0, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 16);
             let same = c.bus.read32(OBJ + CAM_BINDING_ID);
             let any = r.next_u32();
@@ -2990,23 +2890,16 @@ mod tests {
     /// Slot 2 of the binding's vtable with a random delta (the binding passes itself on).
     #[test]
     fn transition_script_pause_boundary() {
-        run(
-            ssx3_ee::s07::f_00282f00__generated,
-            a_transition_script_pause,
-            0x0028_2f00,
-            SEEDS,
-            &|c, r, _| {
-                binding_vtable(c, r);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_transition_script_pause, 0x0028_2f00, SEEDS, &|c, r, _| {
+            binding_vtable(c, r);
+            args(c, &[THIS]);
+        });
     }
 
     /// Slot 3 of the binding's vtable.
     #[test]
     fn transition_script_resume_boundary() {
         run(
-            ssx3_ee::s07::f_00282f30__generated,
             a_transition_script_resume,
             0x0028_2f30,
             SEEDS,
@@ -3020,108 +2913,77 @@ mod tests {
     /// A binding with a channel (the listener is cleared) and without.
     #[test]
     fn binding_clear_listener_boundary() {
-        run(
-            ssx3_ee::s07::f_00282f90__generated,
-            a_binding_clear_listener,
-            0x0028_2f90,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                let channel = pick(r, &[0, CHP, CHP]);
-                put32(c, THIS + B_CHANNEL, channel);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_binding_clear_listener, 0x0028_2f90, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            let channel = pick(r, &[0, CHP, CHP]);
+            put32(c, THIS + B_CHANNEL, channel);
+            args(c, &[THIS]);
+        });
     }
 
     /// A random binding and channel; the engine answers a random record.
     #[test]
     fn binding_bind_boundary() {
-        run(
-            ssx3_ee::s07::f_00282fb8__generated,
-            a_binding_bind,
-            0x0028_2fb8,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                fill_words(c, r, BIND, 8);
-                put32(c, BIND + CH_INSTANCE, WORD);
-                fill_words(c, r, WORD, 2);
-                let engine = r.next_u32() | 1;
-                put32(c, ANS_INST, engine);
-                args(c, &[THIS, BIND]);
-                maybe_stale::<ScriptPlayerEntity>(c, r, BIND);
-                maybe_stale::<ScriptMainNode>(c, r, WORD - NODE_PLAYER);
-            },
-        );
+        run(a_binding_bind, 0x0028_2fb8, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            fill_words(c, r, BIND, 8);
+            put32(c, BIND + CH_INSTANCE, WORD);
+            fill_words(c, r, WORD, 2);
+            let engine = r.next_u32() | 1;
+            put32(c, ANS_INST, engine);
+            args(c, &[THIS, BIND]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, BIND);
+            maybe_stale::<ScriptMainNode>(c, r, WORD - NODE_PLAYER);
+        });
     }
 
     /// A bound binding; the engine answers a random record.
     #[test]
     fn binding_unbind_boundary() {
-        run(
-            ssx3_ee::s07::f_00283000__generated,
-            a_binding_unbind,
-            0x0028_3000,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                let engine = r.next_u32() | 1;
-                put32(c, ANS_INST, engine);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_binding_unbind, 0x0028_3000, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            let engine = r.next_u32() | 1;
+            put32(c, ANS_INST, engine);
+            args(c, &[THIS]);
+        });
     }
 
     /// A binding with a channel (its instance paused) and without.
     #[test]
     fn binding_pause_seq_boundary() {
-        run(
-            ssx3_ee::s07::f_00283038__generated,
-            a_binding_pause_seq,
-            0x0028_3038,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                let channel = pick(r, &[0, CHP, CHP]);
-                put32(c, THIS + B_CHANNEL, channel);
-                fill_words(c, r, CHP, 4);
-                args(c, &[THIS]);
-                maybe_stale::<ScriptPlayerEntity>(c, r, CHP);
-            },
-        );
+        run(a_binding_pause_seq, 0x0028_3038, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            let channel = pick(r, &[0, CHP, CHP]);
+            put32(c, THIS + B_CHANNEL, channel);
+            fill_words(c, r, CHP, 4);
+            args(c, &[THIS]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, CHP);
+        });
     }
 
     /// As the pause: with and without a channel.
     #[test]
     fn binding_resume_seq_boundary() {
-        run(
-            ssx3_ee::s07::f_00283060__generated,
-            a_binding_resume_seq,
-            0x0028_3060,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                let channel = pick(r, &[0, CHP, CHP]);
-                put32(c, THIS + B_CHANNEL, channel);
-                fill_words(c, r, CHP, 4);
-                args(c, &[THIS]);
-                maybe_stale::<ScriptPlayerEntity>(c, r, CHP);
-            },
-        );
+        run(a_binding_resume_seq, 0x0028_3060, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            let channel = pick(r, &[0, CHP, CHP]);
+            put32(c, THIS + B_CHANNEL, channel);
+            fill_words(c, r, CHP, 4);
+            args(c, &[THIS]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, CHP);
+        });
     }
 
     /// A random object; the base constructor runs for real.
     #[test]
     fn cam_binding_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283088__generated);
         store_v0!(t, a_cam_binding_ctor);
-        run(o, t, 0x0028_3088, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3088, SEEDS, &|c, r, _| {
             fill_words(c, r, THIS, 8);
             args(c, &[THIS]);
         });
@@ -3131,30 +2993,23 @@ mod tests {
     /// and a large one (nothing stored).
     #[test]
     fn cam_binding_bind_boundary() {
-        run(
-            ssx3_ee::s07::f_002830c8__generated,
-            a_cam_binding_bind,
-            0x0028_30c8,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                let id = pick(r, &[0, 1, 2, 3, 3, 4, 5, 0xffff_ffff, 0x7fff_ffff, 0, 1, 2]);
-                put32(c, ANS_ID, id);
-                fill_words(c, r, PARAMS_REC, 12);
-                put32(c, ANS_PARAMS, PARAMS_REC);
-                args(c, &[THIS, CHP]);
-            },
-        );
+        run(a_cam_binding_bind, 0x0028_30c8, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            let id = pick(r, &[0, 1, 2, 3, 3, 4, 5, 0xffff_ffff, 0x7fff_ffff, 0, 1, 2]);
+            put32(c, ANS_ID, id);
+            fill_words(c, r, PARAMS_REC, 12);
+            put32(c, ANS_PARAMS, PARAMS_REC);
+            args(c, &[THIS, CHP]);
+        });
     }
 
     /// `n` below and not below 4 (negative, 3, 4, larger); the script's owner word equal to the
     /// binding owner's `+0xf8` or not.
     #[test]
     fn cam_binding_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002831b0__generated);
         store_v0!(t, a_cam_binding_accept_command);
-        run(o, t, 0x0028_31b0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_31b0, SEEDS, &|c, r, _| {
             arm_all(c);
             fill_words(c, r, THIS, 8);
             put32(c, THIS + B_CAM_OWNER, OWNER);
@@ -3178,9 +3033,8 @@ mod tests {
     /// A random object and handle.
     #[test]
     fn script_obj_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283200__generated);
         store_v0!(t, a_script_obj_ctor);
-        run(o, t, 0x0028_3200, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3200, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 8);
             let handle = r.next_u32();
             args(c, &[OBJ, handle]);
@@ -3191,45 +3045,33 @@ mod tests {
     /// reset); the flags with bit 0 clear and set (delete).
     #[test]
     fn script_obj_dtor_boundary() {
-        run(
-            ssx3_ee::s07::f_00283228__generated,
-            a_script_obj_dtor,
-            0x0028_3228,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, OBJ, 8);
-                let any = r.next_u32();
-                let id = pick(r, &[0xffff_ffff, 0, 1, 7, 0xffff_fffe, any]);
-                put32(c, OBJ + O_ID, id);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                args(c, &[OBJ, flags]);
-            },
-        );
+        run(a_script_obj_dtor, 0x0028_3228, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, OBJ, 8);
+            let any = r.next_u32();
+            let id = pick(r, &[0xffff_ffff, 0, 1, 7, 0xffff_fffe, any]);
+            put32(c, OBJ + O_ID, id);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            args(c, &[OBJ, flags]);
+        });
     }
 
     /// The engine's listener registers the object (a random delta, a scripted answer stored as
     /// the object's id).
     #[test]
     fn script_obj_register_boundary() {
-        run(
-            ssx3_ee::s07::f_00283298__generated,
-            a_script_obj_register,
-            0x0028_3298,
-            SEEDS,
-            &|c, r, _| {
-                arm_all(c);
-                fill_words(c, r, THIS, 8);
-                put32(c, ANS_INST, INST);
-                put32(c, INST + LISTENER, VT3);
-                let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
-                c.bus.write16(VT3 + 0x10, delta as u16);
-                put32(c, VT3 + 0x14, fakes::FAKE);
-                let v = pick(r, &[0, 1, 2, 0x1234]);
-                put32(c, ANS_VCALL, v);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_script_obj_register, 0x0028_3298, SEEDS, &|c, r, _| {
+            arm_all(c);
+            fill_words(c, r, THIS, 8);
+            put32(c, ANS_INST, INST);
+            put32(c, INST + LISTENER, VT3);
+            let delta = pick(r, &[0, 8, 0x10, 0xfff8, 0xffe0, 0x7ffc]);
+            c.bus.write16(VT3 + 0x10, delta as u16);
+            put32(c, VT3 + 0x14, fakes::FAKE);
+            let v = pick(r, &[0, 1, 2, 0x1234]);
+            put32(c, ANS_VCALL, v);
+            args(c, &[THIS]);
+        });
     }
 
     // --- List 3: the third gate's fakes. ---------------------------------------------------------
@@ -3240,7 +3082,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer2(c, $addr);
                 }
@@ -3323,51 +3165,38 @@ mod tests {
     /// gets its pause call with `a1` = its index; random delta in both slots.
     #[test]
     fn script_obj_pause_boundary() {
-        run(
-            ssx3_ee::s07::f_00283320__generated,
-            a_script_obj_pause,
-            0x0028_3320,
-            SEEDS,
-            &|c, r, _| {
-                object_with_slots(
-                    c,
-                    r,
-                    THIS,
-                    &[SLOT_OBJ_BINDING_COUNT, SLOT_OBJ_BINDING_AT],
-                    &[0, 1, 2, 3],
-                );
-                args(c, &[THIS]);
-            },
-        );
+        run(a_script_obj_pause, 0x0028_3320, SEEDS, &|c, r, _| {
+            object_with_slots(
+                c,
+                r,
+                THIS,
+                &[SLOT_OBJ_BINDING_COUNT, SLOT_OBJ_BINDING_AT],
+                &[0, 1, 2, 3],
+            );
+            args(c, &[THIS]);
+        });
     }
 
     /// As the pause test, with the resume call.
     #[test]
     fn script_obj_resume_boundary() {
-        run(
-            ssx3_ee::s07::f_002833a8__generated,
-            a_script_obj_resume,
-            0x0028_33a8,
-            SEEDS,
-            &|c, r, _| {
-                object_with_slots(
-                    c,
-                    r,
-                    THIS,
-                    &[SLOT_OBJ_BINDING_COUNT, SLOT_OBJ_BINDING_AT],
-                    &[0, 1, 2, 3],
-                );
-                args(c, &[THIS]);
-            },
-        );
+        run(a_script_obj_resume, 0x0028_33a8, SEEDS, &|c, r, _| {
+            object_with_slots(
+                c,
+                r,
+                THIS,
+                &[SLOT_OBJ_BINDING_COUNT, SLOT_OBJ_BINDING_AT],
+                &[0, 1, 2, 3],
+            );
+            args(c, &[THIS]);
+        });
     }
 
     /// Random reference counts, including 0 and -1 (wrap).
     #[test]
     fn script_obj_activate_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283430__generated);
         store_v0!(t, a_script_obj_activate);
-        run(o, t, 0x0028_3430, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3430, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 8);
             let any = r.next_u32();
             let refs = pick(r, &[0, 0xffff_ffff, 0x7fff_ffff, any]);
@@ -3379,9 +3208,8 @@ mod tests {
     /// As the activate test.
     #[test]
     fn script_obj_deactivate_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00283440__generated);
         store_v0!(t, a_script_obj_deactivate);
-        run(o, t, 0x0028_3440, SEEDS, &|c, r, _| {
+        run(t, 0x0028_3440, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 8);
             let any = r.next_u32();
             let refs = pick(r, &[0, 1, 0x8000_0000, any]);
@@ -3394,18 +3222,12 @@ mod tests {
     /// sequence slots are launched (the launch fake leaves a scripted state).
     #[test]
     fn update_processes_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002820b0__generated,
-            a_update_processes,
-            0x0028_20b0,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_3(c);
-                jump_tables(c);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_update_processes, 0x0028_20b0, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_3(c);
+            jump_tables(c);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// A player (sequence instance 0) whose user data is a request of the engine or a record,
@@ -3422,29 +3244,22 @@ mod tests {
     /// The request's handle.
     #[test]
     fn get_seq_process_id_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282be0__generated);
         store_v0!(t, a_get_seq_process_id);
-        run_engine(o, t, 0x0028_2be0, SEEDS, &|c, r, _| {
-            seq_player_fixture(c, r)
-        });
+        run_engine(t, 0x0028_2be0, SEEDS, &|c, r, _| seq_player_fixture(c, r));
     }
 
     /// The request's user data.
     #[test]
     fn get_seq_process_script_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282bb0__generated);
         store_v0!(t, a_get_seq_process_script);
-        run_engine(o, t, 0x0028_2bb0, SEEDS, &|c, r, _| {
-            seq_player_fixture(c, r)
-        });
+        run_engine(t, 0x0028_2bb0, SEEDS, &|c, r, _| seq_player_fixture(c, r));
     }
 
     /// A random engine (the sequence player word random) and instance index.
     #[test]
     fn get_seq_instance_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282c18__generated);
         store_v0!(t, a_get_seq_instance);
-        run_engine(o, t, 0x0028_2c18, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2c18, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_3(c);
             let index = r.next_u32();
@@ -3458,9 +3273,8 @@ mod tests {
     /// word; the listener answers 0, 1 or 2.
     #[test]
     fn kill_process_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282540__generated);
         store_v0!(t, a_kill_process);
-        run_engine(o, t, 0x0028_2540, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2540, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_3(c);
             jump_tables(c);
@@ -3485,38 +3299,31 @@ mod tests {
     /// negatives, arbitrary bits) both ways; the begin slot told only on the full path.
     #[test]
     fn start_transition_boundary() {
-        run(
-            ssx3_ee::s07::f_00282dd0__generated,
-            a_start_transition,
-            0x0028_2dd0,
-            SEEDS,
-            &|c, r, _| {
-                object_with_slots(
-                    c,
-                    r,
-                    OBJ,
-                    &[SLOT_TRANSITION_BEGIN, SLOT_TRANSITION_STOP],
-                    &[0, 1, 2],
-                );
-                let kind = pick(r, &[9, 9, 0, 3, 0xffff_ffff, 5]);
-                put32(c, OBJ + T_KIND, kind);
-                float_args(c, r);
-                let scale = rf(r);
-                put32(c, GAME_GP - GP_TRANSITION_START_SCALE, scale);
-                let timer = r.next_u32();
-                let mode = pick(r, &[9, 0, 1, 5, 2, 9]);
-                let spare = r.next_u32();
-                args(c, &[OBJ, timer, mode, spare]);
-            },
-        );
+        run(a_start_transition, 0x0028_2dd0, SEEDS, &|c, r, _| {
+            object_with_slots(
+                c,
+                r,
+                OBJ,
+                &[SLOT_TRANSITION_BEGIN, SLOT_TRANSITION_STOP],
+                &[0, 1, 2],
+            );
+            let kind = pick(r, &[9, 9, 0, 3, 0xffff_ffff, 5]);
+            put32(c, OBJ + T_KIND, kind);
+            float_args(c, r);
+            let scale = rf(r);
+            put32(c, GAME_GP - GP_TRANSITION_START_SCALE, scale);
+            let timer = r.next_u32();
+            let mode = pick(r, &[9, 0, 1, 5, 2, 9]);
+            let spare = r.next_u32();
+            args(c, &[OBJ, timer, mode, spare]);
+        });
     }
 
     /// A random object.
     #[test]
     fn binding_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282f60__generated);
         store_v0!(t, a_binding_ctor);
-        run(o, t, 0x0028_2f60, SEEDS, &|c, r, _| {
+        run(t, 0x0028_2f60, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 8);
             args(c, &[OBJ]);
         });
@@ -3526,20 +3333,14 @@ mod tests {
     /// allocations answer hashed addresses.
     #[test]
     fn create_script_database_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00281f30__generated,
-            a_create_script_database,
-            0x0028_1f30,
-            SEEDS,
-            &|c, r, _| {
-                arm_3(c);
-                fill_words(c, r, ENGINE, 0xb4);
-                let count = pick(r, &[0xffff_ffff, 0x8000_0000, 0, 1, 3, 8]);
-                let a = r.next_u32();
-                let size = r.next_u32();
-                args(c, &[ENGINE, count, a, size]);
-            },
-        );
+        run_engine(a_create_script_database, 0x0028_1f30, SEEDS, &|c, r, _| {
+            arm_3(c);
+            fill_words(c, r, ENGINE, 0xb4);
+            let count = pick(r, &[0xffff_ffff, 0x8000_0000, 0, 1, 3, 8]);
+            let a = r.next_u32();
+            let size = r.next_u32();
+            args(c, &[ENGINE, count, a, size]);
+        });
     }
 
     /// No table (nothing happens) and a table, with the sequence player and its buffer each set
@@ -3547,67 +3348,48 @@ mod tests {
     /// destructor).
     #[test]
     fn destroy_script_database_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282020__generated,
-            a_destroy_script_database,
-            0x0028_2020,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_3(c);
-                let table = pick(r, &[0, TABLE_SCRIPTS, TABLE_SCRIPTS]);
-                put32(c, ENGINE + SCRIPTS, table);
-                let player = pick(r, &[0, 0x0081_0000]);
-                put32(c, ENGINE + SEQ_PLAYER, player);
-                let buffer = pick(r, &[0, 0x0082_0000]);
-                put32(c, ENGINE + E_SEQ_BUFFER, buffer);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_destroy_script_database, 0x0028_2020, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_3(c);
+            let table = pick(r, &[0, TABLE_SCRIPTS, TABLE_SCRIPTS]);
+            put32(c, ENGINE + SCRIPTS, table);
+            let player = pick(r, &[0, 0x0081_0000]);
+            put32(c, ENGINE + SEQ_PLAYER, player);
+            let buffer = pick(r, &[0, 0x0082_0000]);
+            put32(c, ENGINE + E_SEQ_BUFFER, buffer);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// A random object and owner word.
     #[test]
     fn transition_set_owner_boundary() {
-        run(
-            ssx3_ee::s07::f_00282da8__generated,
-            a_transition_set_owner,
-            0x0028_2da8,
-            SEEDS,
-            &|c, r, _| {
-                fill_words(c, r, OBJ, 16);
-                let owner = r.next_u32();
-                args(c, &[OBJ, owner]);
-            },
-        );
+        run(a_transition_set_owner, 0x0028_2da8, SEEDS, &|c, r, _| {
+            fill_words(c, r, OBJ, 16);
+            let owner = r.next_u32();
+            args(c, &[OBJ, owner]);
+        });
     }
 
     /// Random timer and mode; the float registers are the caller's and must reach the start
     /// call untouched.
     #[test]
     fn stop_transition_boundary() {
-        run(
-            ssx3_ee::s07::f_00282db0__generated,
-            a_stop_transition,
-            0x0028_2db0,
-            SEEDS,
-            &|c, r, _| {
-                arm_3(c);
-                fill_words(c, r, OBJ, 16);
-                float_args(c, r);
-                let timer = r.next_u32();
-                let mode = r.next_u32();
-                args(c, &[OBJ, timer, mode]);
-            },
-        );
+        run(a_stop_transition, 0x0028_2db0, SEEDS, &|c, r, _| {
+            arm_3(c);
+            fill_words(c, r, OBJ, 16);
+            float_args(c, r);
+            let timer = r.next_u32();
+            let mode = r.next_u32();
+            args(c, &[OBJ, timer, mode]);
+        });
     }
 
     /// The channel word 0, 1, -1 and random.
     #[test]
     fn binding_is_bound_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282f80__generated);
         store_v0!(t, a_binding_is_bound);
-        run(o, t, 0x0028_2f80, SEEDS, &|c, r, _| {
+        run(t, 0x0028_2f80, SEEDS, &|c, r, _| {
             fill_words(c, r, OBJ, 8);
             let any = r.next_u32();
             let channel = pick(r, &[0, 1, 0xffff_ffff, any]);
@@ -3619,17 +3401,11 @@ mod tests {
     /// A random camera binding; the base unbind is faked.
     #[test]
     fn cam_binding_unbind_boundary() {
-        run(
-            ssx3_ee::s07::f_00283180__generated,
-            a_cam_binding_unbind,
-            0x0028_3180,
-            SEEDS,
-            &|c, r, _| {
-                arm_3(c);
-                fill_words(c, r, OBJ, 8);
-                args(c, &[OBJ]);
-            },
-        );
+        run(a_cam_binding_unbind, 0x0028_3180, SEEDS, &|c, r, _| {
+            arm_3(c);
+            fill_words(c, r, OBJ, 8);
+            args(c, &[OBJ]);
+        });
     }
 
     /// Rates below the minimum (0, negative, 0.0078125; refused with 0), above it; no process
@@ -3637,9 +3413,8 @@ mod tests {
     /// the minimum is 0.01.
     #[test]
     fn set_process_speed_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282498__generated);
         store_v0!(t, a_set_process_speed);
-        run_engine(o, t, 0x0028_2498, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2498, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_3(c);
             let k = r.next_u32() % 16;
@@ -3657,9 +3432,8 @@ mod tests {
     /// A process (always found) with a random user word, swapped for a random value.
     #[test]
     fn set_process_user_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282510__generated);
         store_v0!(t, a_set_process_user_data);
-        run_engine(o, t, 0x0028_2510, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2510, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_3(c);
             let k = r.next_u32() % 16;
@@ -3674,17 +3448,11 @@ mod tests {
     /// A random engine (the sequence player word random).
     #[test]
     fn pause_all_seqs_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00282698__generated,
-            a_pause_all_seqs,
-            0x0028_2698,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_3(c);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_pause_all_seqs, 0x0028_2698, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_3(c);
+            args(c, &[ENGINE]);
+        });
     }
 
     // --- List 4: the fourth gate's fakes. ---------------------------------------------------------
@@ -3734,7 +3502,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer4(c, $addr);
                 }
@@ -3779,26 +3547,19 @@ mod tests {
     /// A random engine (the sequence player word random).
     #[test]
     fn resume_all_seqs_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_002826b8__generated,
-            a_resume_all_seqs,
-            0x0028_26b8,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_4(c);
-                args(c, &[ENGINE]);
-            },
-        );
+        run_engine(a_resume_all_seqs, 0x0028_26b8, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_4(c);
+            args(c, &[ENGINE]);
+        });
     }
 
     /// No process (-1), a pending process (the key) and the other states (the id word); a random
     /// id.
     #[test]
     fn get_process_script_id_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002827f8__generated);
         store_v0!(t, a_get_process_script_id);
-        run_engine(o, t, 0x0028_27f8, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_27f8, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_4(c);
             let k = r.next_u32() % 16;
@@ -3815,9 +3576,8 @@ mod tests {
     /// A process (always found) with a random user word.
     #[test]
     fn get_process_user_data_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282bc0__generated);
         store_v0!(t, a_get_process_user_data);
-        run_engine(o, t, 0x0028_2bc0, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_2bc0, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_4(c);
             let k = r.next_u32() % 16;
@@ -3834,10 +3594,8 @@ mod tests {
     /// is read through the object's pointer.
     #[test]
     fn find_command_handler_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00282a80__generated);
         store_v0!(t, a_find_command_handler);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| {
@@ -3875,40 +3633,27 @@ mod tests {
     /// The base class's stubs: nothing happens.
     #[test]
     fn binding_apply_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00284878__generated,
-            a_binding_apply,
-            0x0028_4878,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_4(c);
-                args(c, &[ENGINE, OBJ, 7]);
-            },
-        );
+        run_engine(a_binding_apply, 0x0028_4878, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_4(c);
+            args(c, &[ENGINE, OBJ, 7]);
+        });
     }
 
     #[test]
     fn binding_tick_boundary() {
-        run_engine(
-            ssx3_ee::s07::f_00284880__generated,
-            a_binding_tick,
-            0x0028_4880,
-            SEEDS,
-            &|c, r, _| {
-                engine(c, r);
-                arm_4(c);
-                args(c, &[ENGINE, OBJ, 7]);
-            },
-        );
+        run_engine(a_binding_tick, 0x0028_4880, SEEDS, &|c, r, _| {
+            engine(c, r);
+            arm_4(c);
+            args(c, &[ENGINE, OBJ, 7]);
+        });
     }
 
     /// The base class accepts every command.
     #[test]
     fn binding_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00284888__generated);
         store_v0!(t, a_binding_accept_command);
-        run_engine(o, t, 0x0028_4888, SEEDS, &|c, r, _| {
+        run_engine(t, 0x0028_4888, SEEDS, &|c, r, _| {
             engine(c, r);
             arm_4(c);
             args(c, &[ENGINE, OBJ, 7]);

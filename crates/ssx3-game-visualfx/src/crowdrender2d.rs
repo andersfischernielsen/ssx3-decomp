@@ -601,7 +601,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -668,11 +667,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_load),
-                ssx3_ee::s14::f_003e18c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_load));
         }
         let n = c.bus.read32(CFG_N_FILE).wrapping_add(1);
         c.bus.write32(CFG_N_FILE, n);
@@ -686,11 +681,7 @@ mod tests {
 
     fn fake_shape_locate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_shape_locate),
-                ssx3_ee::s13::f_003b39b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_shape_locate));
         }
         let n = c.bus.read32(CFG_N_SHAPE).wrapping_add(1);
         c.bus.write32(CFG_N_SHAPE, n);
@@ -704,11 +695,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc_named));
         }
         let n = c.bus.read32(CFG_N_ALLOC).wrapping_add(1);
         c.bus.write32(CFG_N_ALLOC, n);
@@ -727,11 +714,7 @@ mod tests {
 
     fn fake_anim_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_ctor),
-                ssx3_ee::s09::f_002db9c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_ctor));
         }
         let n = c.bus.read32(CFG_N_CTOR).wrapping_add(1);
         c.bus.write32(CFG_N_CTOR, n);
@@ -745,11 +728,7 @@ mod tests {
 
     fn fake_step_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_step_frame),
-                ssx3_ee::s09::f_002dba08__generated,
-            );
+            return fall_back(c, prev_cell(fake_step_frame));
         }
         let n = c.bus.read32(CFG_N_STEP).wrapping_add(1);
         c.bus.write32(CFG_N_STEP, n);
@@ -763,11 +742,7 @@ mod tests {
 
     fn fake_load_textures(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_load_textures),
-                ssx3_ee::s09::f_002db748__generated,
-            );
+            return fall_back(c, prev_cell(fake_load_textures));
         }
         let n = c.bus.read32(CFG_N_LOADTEX).wrapping_add(1);
         c.bus.write32(CFG_N_LOADTEX, n);
@@ -781,11 +756,7 @@ mod tests {
 
     fn fake_release_textures(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_release_textures),
-                ssx3_ee::s09::f_002db890__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_textures));
         }
         let n = c.bus.read32(CFG_N_RELTEX).wrapping_add(1);
         c.bus.write32(CFG_N_RELTEX, n);
@@ -799,11 +770,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         let n = c.bus.read32(CFG_N_DELETE).wrapping_add(1);
         c.bus.write32(CFG_N_DELETE, n);
@@ -817,11 +784,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_002523a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         let n = c.bus.read32(CFG_N_UNLOAD).wrapping_add(1);
         c.bus.write32(CFG_N_UNLOAD, n);
@@ -865,12 +828,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -880,10 +838,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident $(,)?) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -924,17 +879,11 @@ mod tests {
     // the app-manager pointer with `this` (reads the data just stored at +0x1c), whole `this`
     // returned with noncanonical high bits, full 64-bit data stored low word.
 
-    pair_u64!(
-        old_anim_ctor,
-        new_anim_ctor,
-        ssx3_ee::s09::f_002db9c8__generated,
-        a_c_crowd_anim2d_ctor
-    );
+    pair_u64!(new_anim_ctor, a_c_crowd_anim2d_ctor);
 
     #[test]
     fn c_crowd_anim2d_ctor_boundary() {
         fakes::boundary_mapped(
-            old_anim_ctor,
             new_anim_ctor,
             64,
             &|c, seed| {
@@ -975,16 +924,11 @@ mod tests {
     // `this` forwarding, and unwinds of StepFrame. The rate-conversion branch is typed-only
     // below (boundary runs at 60 Hz).
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s09::f_002dbac0__generated,
-        a_c_crowd_anim2d_update
-    );
+    pair_void!(new_update, a_c_crowd_anim2d_update);
 
     #[test]
     fn c_crowd_anim2d_update_boundary() {
-        fakes::boundary(old_update, new_update, 240, &|c, seed| {
+        fakes::boundary(new_update, 240, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_bac0, 0);
             c.pc = 0x002d_bac0;
             reset(c);
@@ -1229,17 +1173,11 @@ mod tests {
     // clamp, ping-pong turn-around stores of both modes, loop wrap, and whole-frame return for
     // out-of-range modes.
 
-    pair_u64!(
-        old_step_frame,
-        new_step_frame,
-        ssx3_ee::s09::f_002dba08__generated,
-        a_crowd_anim2d_step_frame
-    );
+    pair_u64!(new_step_frame, a_crowd_anim2d_step_frame);
 
     #[test]
     fn c_crowd_anim2d_step_frame_boundary() {
         fakes::boundary_mapped(
-            old_step_frame,
             new_step_frame,
             160,
             &|c, seed| {
@@ -1297,16 +1235,11 @@ mod tests {
     // forwarded to the virtual call, shape size/format fields (negative shorts, max, zero),
     // whole `this`, and unwinds of FILE_load and the second SHAPE_locate call.
 
-    pair_void!(
-        old_load_textures,
-        new_load_textures,
-        ssx3_ee::s09::f_002db748__generated,
-        a_ccrowd_render2d_load_textures
-    );
+    pair_void!(new_load_textures, a_ccrowd_render2d_load_textures);
 
     #[test]
     fn ccrowd_render2d_load_textures_boundary() {
-        fakes::boundary(old_load_textures, new_load_textures, 160, &|c, seed| {
+        fakes::boundary(new_load_textures, 160, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b748, 0);
             c.pc = 0x002d_b748;
             reset(c);
@@ -1364,16 +1297,11 @@ mod tests {
     // unwinds of both calls; whole 64-bit data passed through to the constructor and whole 64-bit
     // constructor result returned.
 
-    pair_u64!(
-        old_create,
-        new_create,
-        ssx3_ee::s09::f_002db980__generated,
-        a_ccrowd_anim2d_create
-    );
+    pair_u64!(new_create, a_ccrowd_anim2d_create);
 
     #[test]
     fn ccrowd_anim2d_create_boundary() {
-        fakes::boundary(old_create, new_create, 96, &|c, seed| {
+        fakes::boundary(new_create, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b980, 0);
             c.pc = 0x002d_b980;
             reset(c);
@@ -1414,16 +1342,11 @@ mod tests {
     // Gated LoadTextures fake. Branches: normal return and unwind; whole 64-bit `this` forwarded
     // to LoadTextures and returned by the constructor.
 
-    pair_u64!(
-        old_render_ctor,
-        new_render_ctor,
-        ssx3_ee::s09::f_002db6d8__generated,
-        a_crowd_render_2d_ctor
-    );
+    pair_u64!(new_render_ctor, a_crowd_render_2d_ctor);
 
     #[test]
     fn crowd_render_2d_ctor_boundary() {
-        fakes::boundary(old_render_ctor, new_render_ctor, 64, &|c, seed| {
+        fakes::boundary(new_render_ctor, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b6d8, 0);
             c.pc = 0x002d_b6d8;
             reset(c);
@@ -1447,16 +1370,11 @@ mod tests {
     // 2, 3, high-bit-only, 1<<32, 1<<32|1, random), delete/no delete path, whole `this` passed to
     // both callees, and unwinds of ReleaseTextures and delete.
 
-    pair_void!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s09::f_002db700__generated,
-        a_ccrowd_render2d_dtor
-    );
+    pair_void!(new_dtor, a_ccrowd_render2d_dtor);
 
     #[test]
     fn ccrowd_render2d_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 128, &|c, seed| {
+        fakes::boundary(new_dtor, 128, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b700, 0);
             c.pc = 0x002d_b700;
             reset(c);
@@ -1501,87 +1419,76 @@ mod tests {
     // (second manager/vtable with another delta); whole file pointer passed to MEM_Free; unwinds
     // of the virtual call (first/second) and MEM_Free.
 
-    pair_void!(
-        old_release_textures,
-        new_release_textures,
-        ssx3_ee::s09::f_002db890__generated,
-        a_ccrowd_render2d_release_textures
-    );
+    pair_void!(new_release_textures, a_ccrowd_render2d_release_textures);
 
     #[test]
     fn ccrowd_render2d_release_textures_boundary() {
-        fakes::boundary(
-            old_release_textures,
-            new_release_textures,
-            192,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b890, 0);
-                c.pc = 0x002d_b890;
-                reset(c);
-                arm();
-                c.bus.write32(GATE, MAGIC);
-                let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
-                c.bus
-                    .write32(CROWD_RENDER_TABLE + CROWD_RENDER_COUNT, count);
-                for i in 0..4u32 {
-                    let handle = match (seed / 6 + i as u32) % 4 {
-                        0 => FILE + 0x10 * i,
-                        1 => 0x8000_0000u32 | (FILE + 4 * i),
-                        2 => 0,
-                        _ => r.next_u32(),
-                    };
-                    c.bus
-                        .write32(CROWD_RENDER_TABLE + CROWD_RENDER_HANDLES + 4 * i, handle);
-                }
-                c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, MANAGER);
-                c.bus.write32(MANAGER + GRAPHICS_MAN_VT, VT);
-                let delta1 =
-                    [0i16, 4, -4, 0x7ffc, i16::MIN, r.next_u32() as i16][(seed % 6) as usize];
-                c.bus.write16(VT + RELEASE_TEXTURE_SLOT, delta1 as u16);
-                c.bus
-                    .write32(VT + RELEASE_TEXTURE_SLOT + SLOT_FN, MEM_ALLOC_NAMED);
-                c.bus.write32(MANAGER2 + GRAPHICS_MAN_VT, VT2);
-                let delta2 = delta1.wrapping_add(0x20);
-                c.bus.write16(VT2 + RELEASE_TEXTURE_SLOT, delta2 as u16);
-                c.bus
-                    .write32(VT2 + RELEASE_TEXTURE_SLOT + SLOT_FN, MEM_ALLOC_NAMED);
-                if seed % 7 == 3 && count > 1 {
-                    c.bus.write32(CFG_MUT_ADDR, GAME_GP + GP_GRAPHICS_MAN);
-                    c.bus.write32(CFG_MUT_VAL, MANAGER2);
-                }
-                c.bus.write64(CFG_RET_ALLOC, full64(&mut r));
-                c.bus.write64(CFG_RET_UNLOAD, full64(&mut r));
-                match seed % 16 {
-                    13 => {
-                        c.bus.write32(CFG_U_UNLOAD, 1);
-                    }
-                    14 => {
-                        if count > 0 {
-                            c.bus.write32(CFG_U_ALLOC, 2);
-                        }
-                    }
-                    15 => {
-                        if count > 0 {
-                            c.bus.write32(CFG_U_ALLOC, 1);
-                        }
-                    }
-                    _ => {}
-                }
-                fill(c, &mut r, CROWD, 0x20 / 4);
-                let file_word = match seed % 4 {
-                    0 => 0x8000_0000u32 | 0x1234,
-                    1 => 0,
-                    2 => FILE,
+        fakes::boundary(new_release_textures, 192, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_b890, 0);
+            c.pc = 0x002d_b890;
+            reset(c);
+            arm();
+            c.bus.write32(GATE, MAGIC);
+            let count = [0u32, 1, 2, 3, 4, 0xffff_ffff][(seed % 6) as usize];
+            c.bus
+                .write32(CROWD_RENDER_TABLE + CROWD_RENDER_COUNT, count);
+            for i in 0..4u32 {
+                let handle = match (seed / 6 + i as u32) % 4 {
+                    0 => FILE + 0x10 * i,
+                    1 => 0x8000_0000u32 | (FILE + 4 * i),
+                    2 => 0,
                     _ => r.next_u32(),
                 };
-                c.bus.write32(CROWD + RENDER_FILE, file_word);
-                let hi = if seed % 3 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | CROWD as u64;
-            },
-        );
+                c.bus
+                    .write32(CROWD_RENDER_TABLE + CROWD_RENDER_HANDLES + 4 * i, handle);
+            }
+            c.bus.write32(GAME_GP + GP_GRAPHICS_MAN, MANAGER);
+            c.bus.write32(MANAGER + GRAPHICS_MAN_VT, VT);
+            let delta1 = [0i16, 4, -4, 0x7ffc, i16::MIN, r.next_u32() as i16][(seed % 6) as usize];
+            c.bus.write16(VT + RELEASE_TEXTURE_SLOT, delta1 as u16);
+            c.bus
+                .write32(VT + RELEASE_TEXTURE_SLOT + SLOT_FN, MEM_ALLOC_NAMED);
+            c.bus.write32(MANAGER2 + GRAPHICS_MAN_VT, VT2);
+            let delta2 = delta1.wrapping_add(0x20);
+            c.bus.write16(VT2 + RELEASE_TEXTURE_SLOT, delta2 as u16);
+            c.bus
+                .write32(VT2 + RELEASE_TEXTURE_SLOT + SLOT_FN, MEM_ALLOC_NAMED);
+            if seed % 7 == 3 && count > 1 {
+                c.bus.write32(CFG_MUT_ADDR, GAME_GP + GP_GRAPHICS_MAN);
+                c.bus.write32(CFG_MUT_VAL, MANAGER2);
+            }
+            c.bus.write64(CFG_RET_ALLOC, full64(&mut r));
+            c.bus.write64(CFG_RET_UNLOAD, full64(&mut r));
+            match seed % 16 {
+                13 => {
+                    c.bus.write32(CFG_U_UNLOAD, 1);
+                }
+                14 => {
+                    if count > 0 {
+                        c.bus.write32(CFG_U_ALLOC, 2);
+                    }
+                }
+                15 => {
+                    if count > 0 {
+                        c.bus.write32(CFG_U_ALLOC, 1);
+                    }
+                }
+                _ => {}
+            }
+            fill(c, &mut r, CROWD, 0x20 / 4);
+            let file_word = match seed % 4 {
+                0 => 0x8000_0000u32 | 0x1234,
+                1 => 0,
+                2 => FILE,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(CROWD + RENDER_FILE, file_word);
+            let hi = if seed % 3 == 0 {
+                0xdead_beef_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | CROWD as u64;
+        });
     }
 }

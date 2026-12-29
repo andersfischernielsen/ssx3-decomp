@@ -967,7 +967,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $ans:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = $ans(c);
                 finish(c, v);
@@ -1013,7 +1013,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 if c.bus.read32(FOLD_FLAG) != 0 {
                     fakes::fold(c, ssx3_ee::$module::$gen);
@@ -1063,14 +1063,8 @@ mod tests {
         ((r.next_u32() as u64) << 32) | r.next_u32() as u64
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1081,12 +1075,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1098,12 +1087,7 @@ mod tests {
     // --- LobbyApi_ResetServerPing. -------------------------------------------------------------
     // Branches: leaf, no calls; all three server-ping words written around a prefilled object.
 
-    v0_pair!(
-        old_reset_ping,
-        new_reset_ping,
-        ssx3_ee::s14::f_003e7f58__generated,
-        a_lobby_api_reset_server_ping
-    );
+    v0_pair!(new_reset_ping, a_lobby_api_reset_server_ping);
 
     fn setup_reset_server_ping(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e7f58, 0);
@@ -1116,7 +1100,6 @@ mod tests {
     #[test]
     fn lobby_api_reset_server_ping_boundary() {
         fakes::boundary_mapped(
-            old_reset_ping,
             new_reset_ping,
             32,
             &setup_reset_server_ping,
@@ -1132,12 +1115,7 @@ mod tests {
     // unnamed slots (0-2 named by the string table, 3-7 unnamed, a named slot with an empty
     // name); the returned list word.
 
-    v0_pair!(
-        old_select_list,
-        new_select_list,
-        ssx3_ee::s14::f_003e8368__generated,
-        a_lobby_api_select_list
-    );
+    v0_pair!(new_select_list, a_lobby_api_select_list);
 
     fn put_str(c: &mut Cpu, at: u32, text: &str) {
         for (i, b) in text.bytes().enumerate() {
@@ -1201,13 +1179,7 @@ mod tests {
 
     #[test]
     fn lobby_api_select_list_boundary() {
-        run(
-            old_select_list,
-            new_select_list,
-            0x003e_8368,
-            264,
-            setup_select_list,
-        );
+        run(new_select_list, 0x003e_8368, 264, setup_select_list);
     }
 
     // --- LobbyApi_Terminate. -------------------------------------------------------------------
@@ -1215,12 +1187,7 @@ mod tests {
     // called with api/event/term_arg/callback lanes; v0 is the callback's answer); state tag and
     // events OR with zero, low and high-word flags; reason full-width and sign/zero-extended.
 
-    v0_pair!(
-        old_terminate,
-        new_terminate,
-        ssx3_ee::s14::f_003e7f70__generated,
-        a_lobby_api_terminate
-    );
+    v0_pair!(new_terminate, a_lobby_api_terminate);
 
     fn setup_terminate(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, API, 0x560 / 4);
@@ -1264,13 +1231,7 @@ mod tests {
 
     #[test]
     fn lobby_api_terminate_boundary() {
-        run(
-            old_terminate,
-            new_terminate,
-            0x003e_7f70,
-            64,
-            setup_terminate,
-        );
+        run(new_terminate, 0x003e_7f70, 64, setup_terminate);
     }
 
     // --- LobbyApi_Create. ----------------------------------------------------------------------
@@ -1280,12 +1241,7 @@ mod tests {
     // ping words stored; reset called with the full allocation result; returns the allocation
     // pointer whole 64 bits.
 
-    v0_pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s14::f_003e7ff0__generated,
-        a_lobby_api_create
-    );
+    v0_pair!(new_create, a_lobby_api_create);
 
     fn setup_create(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, ALLOC, 0x560 / 4);
@@ -1332,7 +1288,7 @@ mod tests {
 
     #[test]
     fn lobby_api_create_boundary() {
-        run(old_create, new_create, 0x003e_7ff0, 128, setup_create);
+        run(new_create, 0x003e_7ff0, 128, setup_create);
     }
 
     // --- LobbyApi_Reset. -----------------------------------------------------------------------
@@ -1341,12 +1297,7 @@ mod tests {
     // values, ending in zero), null/non-null list slots, request queue empty and chains of 1..3
     // nodes, full-width aries/api lanes, final ResetServerPing return value.
 
-    v0_pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s14::f_003e80c0__generated,
-        a_lobby_api_reset
-    );
+    v0_pair!(new_reset, a_lobby_api_reset);
 
     fn setup_reset(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, API, 0x560 / 4);
@@ -1426,7 +1377,7 @@ mod tests {
 
     #[test]
     fn lobby_api_reset_boundary() {
-        run(old_reset, new_reset, 0x003e_80c0, 96, setup_reset);
+        run(new_reset, 0x003e_80c0, 96, setup_reset);
     }
 
     // --- LobbyApi_Destroy. ---------------------------------------------------------------------
@@ -1434,12 +1385,7 @@ mod tests {
     // its hash then reloads and destroys its list; ping/aries full-width words; final MemFree's
     // full-width answer returned (also the leftover v0); event loop check not due at 60 Hz.
 
-    v0_pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s14::f_003e81c8__generated,
-        a_lobby_api_destroy
-    );
+    v0_pair!(new_destroy, a_lobby_api_destroy);
 
     fn setup_destroy(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, API, 0x560 / 4);
@@ -1481,19 +1427,14 @@ mod tests {
 
     #[test]
     fn lobby_api_destroy_boundary() {
-        run(old_destroy, new_destroy, 0x003e_81c8, 64, setup_destroy);
+        run(new_destroy, 0x003e_81c8, 64, setup_destroy);
     }
 
     // --- LobbyApi_SetCallback. -----------------------------------------------------------------
     // Branches: leaf, no calls; index 0..7, 0x20 and 0xffffffff (wrapping address), high-word-only
     // bits in a1 ignored (32-bit shift), full random func/arg stored low, v0 slot base.
 
-    v0_pair!(
-        old_set_callback,
-        new_set_callback,
-        ssx3_ee::s14::f_003e8248__generated,
-        a_lobby_api_set_callback
-    );
+    v0_pair!(new_set_callback, a_lobby_api_set_callback);
 
     fn setup_set_callback(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x3e8248, 0);
@@ -1515,7 +1456,6 @@ mod tests {
     #[test]
     fn lobby_api_set_callback_boundary() {
         fakes::boundary_mapped(
-            old_set_callback,
             new_set_callback,
             40,
             &setup_set_callback,
@@ -1530,12 +1470,7 @@ mod tests {
     // (zero, canonical, high-word-only, high bits set), list reloaded after ListSetHash and
     // returned sign-extended.
 
-    v0_pair!(
-        old_create_list,
-        new_create_list,
-        ssx3_ee::s14::f_003e85b0__generated,
-        a_lobby_api_create_list
-    );
+    v0_pair!(new_create_list, a_lobby_api_create_list);
 
     fn setup_create_list(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, API, 0x800 / 4);
@@ -1574,13 +1509,7 @@ mod tests {
 
     #[test]
     fn lobby_api_create_list_boundary() {
-        run(
-            old_create_list,
-            new_create_list,
-            0x003e_85b0,
-            160,
-            setup_create_list,
-        );
+        run(new_create_list, 0x003e_85b0, 160, setup_create_list);
     }
 
     // --- LobbyApi_DestroyList. -----------------------------------------------------------------
@@ -1590,12 +1519,7 @@ mod tests {
     // ending in zero with full-width nonzero entries; GetHash/ListRemove/MemFree full-width values;
     // returns notify slot address.
 
-    v0_pair!(
-        old_destroy_list,
-        new_destroy_list,
-        ssx3_ee::s14::f_003e8688__generated,
-        a_lobby_api_destroy_list
-    );
+    v0_pair!(new_destroy_list, a_lobby_api_destroy_list);
 
     fn setup_destroy_list(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, API, 0x560 / 4);
@@ -1685,13 +1609,7 @@ mod tests {
 
     #[test]
     fn lobby_api_destroy_list_boundary() {
-        run(
-            old_destroy_list,
-            new_destroy_list,
-            0x003e_8688,
-            96,
-            setup_destroy_list,
-        );
+        run(new_destroy_list, 0x003e_8688, 96, setup_destroy_list);
     }
 }
 
@@ -1701,7 +1619,6 @@ mod connection_tests {
     use crate::buddyapi::guest_text;
     use crate::difftest::Rng;
     use crate::lobby_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
     const ROOM_ENTRIES: u32 = OBJECT;
@@ -1828,7 +1745,6 @@ mod connection_tests {
 
     const PROCESS_PINGS_ROW: Row = Row {
         entry: 0x003e_7c40,
-        old: s14::f_003e7c40__generated,
         table: TYPED,
         seeds: 96,
         fixture: short_times,
@@ -1932,7 +1848,6 @@ mod connection_tests {
         ];
         check(Row {
             entry: 0x003e_8260,
-            old: s14::f_003e8260__generated,
             table: TYPED,
             seeds: 24,
             fixture: connect,

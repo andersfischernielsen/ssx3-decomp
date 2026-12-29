@@ -925,7 +925,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx, $float);
                 }
@@ -1047,15 +1047,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1116,20 +1109,14 @@ mod tests {
     /// delta (the receiver is `stream + delta`).
     #[test]
     fn save_state_boundary() {
-        run(
-            ssx3_ee::s00::f_001174b0__generated,
-            a_save_state,
-            0x0011_74b0,
-            SEEDS,
-            &|c, r, _| {
-                metrix(c, r);
-                let delta = (r.next_u32() as i16 as i32 & !3) as u32;
-                c.bus.write16(VT + 8, delta as u16);
-                c.bus.write32(VT + 0xc, fakes::FAKE + 0x10);
-                c.bus.write32(OBJ, VT);
-                set_args(c, &[M, OBJ]);
-            },
-        );
+        run(a_save_state, 0x0011_74b0, SEEDS, &|c, r, _| {
+            metrix(c, r);
+            let delta = (r.next_u32() as i16 as i32 & !3) as u32;
+            c.bus.write16(VT + 8, delta as u16);
+            c.bus.write32(VT + 0xc, fakes::FAKE + 0x10);
+            c.bus.write32(OBJ, VT);
+            set_args(c, &[M, OBJ]);
+        });
     }
 
     /// `AddComboPoints`: points not above zero and positive (small, large, saturating); the
@@ -1137,47 +1124,41 @@ mod tests {
     /// bank and a bank whose combo slot has the money id (0x34) or another.
     #[test]
     fn add_combo_points_boundary() {
-        run(
-            ssx3_ee::s00::f_00117638__generated,
-            a_add_combo_points,
-            0x0011_7638,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let n = pick(
-                    r,
-                    &[
-                        -20i32, -11, -10, -5, 0, 1, 5, 9, 10, 11, 20, 29, 30, 31, 50, 1000,
-                    ],
-                );
-                put32(c, M + M_NUM_COMBOS, n as u32);
-                let held = pick(r, &[0i32, 100, -100, 50_000, i32::MAX - 5]);
-                put32(c, M + M_COMBO_POINTS, held as u32);
-                let bank = if seed % 4 == 0 { 0 } else { BANK };
-                put32(c, M + M_HUDFX, bank);
-                if bank != 0 {
-                    fill(c, r, BANK, 0x1f0 / 4);
-                    let id = pick(r, &[0x34u32, 0x34, 3, 0, 7]);
-                    put32(c, BANK + HUDFX_COMBO_SLOT, id);
-                }
-                let points = pick(
-                    r,
-                    &[
-                        -3i32,
-                        0,
-                        1,
-                        2,
-                        7,
-                        100,
-                        12_345,
-                        1_000_000,
-                        i32::MAX,
-                        0x4000_0000,
-                    ],
-                );
-                set_args(c, &[M, points as u32]);
-            },
-        );
+        run(a_add_combo_points, 0x0011_7638, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let n = pick(
+                r,
+                &[
+                    -20i32, -11, -10, -5, 0, 1, 5, 9, 10, 11, 20, 29, 30, 31, 50, 1000,
+                ],
+            );
+            put32(c, M + M_NUM_COMBOS, n as u32);
+            let held = pick(r, &[0i32, 100, -100, 50_000, i32::MAX - 5]);
+            put32(c, M + M_COMBO_POINTS, held as u32);
+            let bank = if seed % 4 == 0 { 0 } else { BANK };
+            put32(c, M + M_HUDFX, bank);
+            if bank != 0 {
+                fill(c, r, BANK, 0x1f0 / 4);
+                let id = pick(r, &[0x34u32, 0x34, 3, 0, 7]);
+                put32(c, BANK + HUDFX_COMBO_SLOT, id);
+            }
+            let points = pick(
+                r,
+                &[
+                    -3i32,
+                    0,
+                    1,
+                    2,
+                    7,
+                    100,
+                    12_345,
+                    1_000_000,
+                    i32::MAX,
+                    0x4000_0000,
+                ],
+            );
+            set_args(c, &[M, points as u32]);
+        });
     }
 
     /// `BankCombo`: counts below and above two, points not above zero and positive; the best
@@ -1185,72 +1166,59 @@ mod tests {
     /// cash below and above the clamp of 20; unwinds at one of the calls.
     #[test]
     fn bank_combo_boundary() {
-        run(
-            ssx3_ee::s00::f_00117718__generated,
-            a_bank_combo,
-            0x0011_7718,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let n = pick(r, &[-1i32, 0, 1, 2, 2, 3, 5, 40]);
-                let points = pick(
-                    r,
-                    &[
-                        -5i32,
-                        0,
-                        1,
-                        100,
-                        499,
-                        500,
-                        999,
-                        10_000,
-                        10_001,
-                        1_000_000,
-                        i32::MAX,
-                    ],
-                );
-                put32(c, M + M_NUM_COMBOS, n as u32);
-                put32(c, M + M_COMBO_POINTS, points as u32);
-                let best = pick(
-                    r,
-                    &[points.wrapping_sub(1), points, points.wrapping_add(1), 7],
-                );
-                put32(c, M + T_BEST_COMBO_POINTS, best as u32);
-                let longest = pick(r, &[n - 1, n, n + 1, 0]);
-                put32(c, M + T_LONGEST_COMBO, longest as u32);
-                career(c, r);
-                unwind_at(c, r, seed, 5, 6);
-                set_args(c, &[M]);
-            },
-        );
+        run(a_bank_combo, 0x0011_7718, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let n = pick(r, &[-1i32, 0, 1, 2, 2, 3, 5, 40]);
+            let points = pick(
+                r,
+                &[
+                    -5i32,
+                    0,
+                    1,
+                    100,
+                    499,
+                    500,
+                    999,
+                    10_000,
+                    10_001,
+                    1_000_000,
+                    i32::MAX,
+                ],
+            );
+            put32(c, M + M_NUM_COMBOS, n as u32);
+            put32(c, M + M_COMBO_POINTS, points as u32);
+            let best = pick(
+                r,
+                &[points.wrapping_sub(1), points, points.wrapping_add(1), 7],
+            );
+            put32(c, M + T_BEST_COMBO_POINTS, best as u32);
+            let longest = pick(r, &[n - 1, n, n + 1, 0]);
+            put32(c, M + T_LONGEST_COMBO, longest as u32);
+            career(c, r);
+            unwind_at(c, r, seed, 5, 6);
+            set_args(c, &[M]);
+        });
     }
 
     /// `AddTrickHistory`: the three grabs empty, filled in all patterns of small ids; an id
     /// equal to the first or second slot, with the next slot free or not; all three taken.
     #[test]
     fn add_trick_history_boundary() {
-        run(
-            ssx3_ee::s00::f_00119068__generated,
-            a_add_trick_history,
-            0x0011_9068,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                for i in 0..3u32 {
-                    let v = pick(r, &[0u32, 1, 2, 3]);
-                    put32(c, M + M_GRABS + 4 * i, v);
-                }
-                if seed % 5 == 0 {
-                    put32(c, M + M_GRABS, 0);
-                }
-                let id = pick(r, &[1u32, 2, 3, 4]);
-                set_args(c, &[M, id]);
-            },
-        );
+        run(a_add_trick_history, 0x0011_9068, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            for i in 0..3u32 {
+                let v = pick(r, &[0u32, 1, 2, 3]);
+                put32(c, M + M_GRABS + 4 * i, v);
+            }
+            if seed % 5 == 0 {
+                put32(c, M + M_GRABS, 0);
+            }
+            let id = pick(r, &[1u32, 2, 3, 4]);
+            set_args(c, &[M, id]);
+        });
     }
 
     // `CountTrickRepeats`: the result.
-    store_v0!(repeats_old, ssx3_ee::s00::f_001190f0__generated);
     store_v0!(repeats_new, a_count_trick_repeats);
 
     /// `CountTrickRepeats`: a running trick (each of the five words in turn); the two excluded
@@ -1258,69 +1226,59 @@ mod tests {
     /// entries; the write position 0..=11 (10 and 11 reach the position word itself).
     #[test]
     fn count_trick_repeats_boundary() {
-        run(
-            repeats_old,
-            repeats_new,
-            0x0011_90f0,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                for off in [0x8u32, 0x20, 0x70, 0x7c, 0x28] {
-                    put32(c, M + off, 0);
+        run(repeats_new, 0x0011_90f0, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            for off in [0x8u32, 0x20, 0x70, 0x7c, 0x28] {
+                put32(c, M + off, 0);
+            }
+            if seed % 4 == 0 {
+                let off = pick(r, &[0x8u32, 0x20, 0x70, 0x7c, 0x28]);
+                put32(c, M + off, 1 + r.next_u32() % 3);
+            }
+            let def = if seed % 2 == 0 { DEF } else { DEF + 4 };
+            let mut w0 = r.next_u32();
+            let mut w1 = r.next_u32();
+            match seed % 3 {
+                // Excluded by the flag word.
+                0 => w1 = (w1 & !0x3_f800) | 0x800,
+                // Excluded by the kind bits.
+                1 => {
+                    w0 = (w0 & !0x0fc0_0000) | 0x0040_0000;
+                    w1 = (w1 & !0x3_f800) | 0x1000;
                 }
-                if seed % 4 == 0 {
-                    let off = pick(r, &[0x8u32, 0x20, 0x70, 0x7c, 0x28]);
-                    put32(c, M + off, 1 + r.next_u32() % 3);
+                // Searched.
+                _ => {
+                    w0 &= !0x0fc0_0000;
+                    w1 = (w1 & !0x3_f800) | 0x1000;
                 }
-                let def = if seed % 2 == 0 { DEF } else { DEF + 4 };
-                let mut w0 = r.next_u32();
-                let mut w1 = r.next_u32();
-                match seed % 3 {
-                    // Excluded by the flag word.
-                    0 => w1 = (w1 & !0x3_f800) | 0x800,
-                    // Excluded by the kind bits.
-                    1 => {
-                        w0 = (w0 & !0x0fc0_0000) | 0x0040_0000;
-                        w1 = (w1 & !0x3_f800) | 0x1000;
+            }
+            put32(c, def, w0);
+            put32(c, def + 4, w1);
+            for i in 0..10u32 {
+                let at = M + M_HISTORY + 8 * i;
+                match r.next_u32() % 4 {
+                    0 | 1 => {
+                        put32(c, at, w0);
+                        put32(c, at + 4, w1);
                     }
-                    // Searched.
-                    _ => {
-                        w0 &= !0x0fc0_0000;
-                        w1 = (w1 & !0x3_f800) | 0x1000;
+                    2 => {
+                        // Equal but for the last byte.
+                        put32(c, at, w0);
+                        put32(c, at + 4, w1 ^ 0x8000_0000);
                     }
+                    _ => {}
                 }
-                put32(c, def, w0);
-                put32(c, def + 4, w1);
-                for i in 0..10u32 {
-                    let at = M + M_HISTORY + 8 * i;
-                    match r.next_u32() % 4 {
-                        0 | 1 => {
-                            put32(c, at, w0);
-                            put32(c, at + 4, w1);
-                        }
-                        2 => {
-                            // Equal but for the last byte.
-                            put32(c, at, w0);
-                            put32(c, at + 4, w1 ^ 0x8000_0000);
-                        }
-                        _ => {}
-                    }
-                }
-                let pos = r.next_u32() % 12;
-                put32(c, M + M_HISTORY_POS, pos);
-                set_args(c, &[M, def]);
-            },
-        );
+            }
+            let pos = r.next_u32() % 12;
+            put32(c, M + M_HISTORY_POS, pos);
+            set_args(c, &[M, def]);
+        });
     }
 
     // `AddTrick`, `LandTrick`, `InterruptTrick`, `FinishTrick`: the float result.
-    store_f0!(add_trick_old, ssx3_ee::s00::f_00119708__generated);
     store_f0!(add_trick_new, a_add_trick);
-    store_f0!(land_old, ssx3_ee::s00::f_00119d40__generated);
     store_f0!(land_new, a_land_trick);
-    store_f0!(interrupt_old, ssx3_ee::s00::f_00119e38__generated);
     store_f0!(interrupt_new, a_interrupt_trick);
-    store_f0!(finish_old, ssx3_ee::s00::f_0011a228__generated);
     store_f0!(finish_new, a_finish_trick);
 
     /// `AddTrick`: ids below, at and above the uber threshold (35), negative; the power and the
@@ -1328,32 +1286,26 @@ mod tests {
     /// zero and negative; unwinds at one of the five calls.
     #[test]
     fn add_trick_boundary() {
-        run(
-            add_trick_old,
-            add_trick_new,
-            0x0011_9708,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let power = r.f32(5.0);
-                put32(c, M + M_CUR_TRICK_POWER, power);
-                let timer = pf(r, &[-1.0, -0.5, 0.0, -0.0, 0.5, 2.0]);
-                put32(c, M + M_CUR_GRAB_HOLD_SEC, timer);
-                put32(c, M + M_IS_UBER, r.next_u32() % 2);
-                ans(c, r, F_POINTS, &[-7, 0, 1, 13, 5000, 100_000]);
-                ans(c, r, F_POINTS_2, &[-7, 0, 1, 13, 5000, 100_000]);
-                let id = pick(r, &[-1i32, 0, 5, 34, 35, 36, 60]);
-                unwind_at(c, r, seed, 5, 5);
-                set_args(c, &[M, id as u32]);
-            },
-        );
+        run(add_trick_new, 0x0011_9708, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let power = r.f32(5.0);
+            put32(c, M + M_CUR_TRICK_POWER, power);
+            let timer = pf(r, &[-1.0, -0.5, 0.0, -0.0, 0.5, 2.0]);
+            put32(c, M + M_CUR_GRAB_HOLD_SEC, timer);
+            put32(c, M + M_IS_UBER, r.next_u32() % 2);
+            ans(c, r, F_POINTS, &[-7, 0, 1, 13, 5000, 100_000]);
+            ans(c, r, F_POINTS_2, &[-7, 0, 1, 13, 5000, 100_000]);
+            let id = pick(r, &[-1i32, 0, 5, 34, 35, 36, 60]);
+            unwind_at(c, r, seed, 5, 5);
+            set_args(c, &[M, id as u32]);
+        });
     }
 
     /// `LandTrick`: styled and unstyled landings; the power positive, zero, negative, negative
     /// zero; flags set and clear; an uber grind running or not; unwinds at the two calls.
     #[test]
     fn land_trick_boundary() {
-        run(land_old, land_new, 0x0011_9d40, SEEDS, &|c, r, seed| {
+        run(land_new, 0x0011_9d40, SEEDS, &|c, r, seed| {
             metrix(c, r);
             let power = pf(r, &[-1.0, 0.0, -0.0, 0.5, 3.0]);
             put32(c, M + M_CUR_TRICK_POWER, power);
@@ -1373,22 +1325,16 @@ mod tests {
     /// random rail, press, stance and pipe words; unwinds at the two calls.
     #[test]
     fn interrupt_trick_boundary() {
-        run(
-            interrupt_old,
-            interrupt_new,
-            0x0011_9e38,
-            SEEDS,
-            &|c, r, seed| {
-                metrix(c, r);
-                let grind = pick(r, &[0u32, 0, 1, 5]);
-                put32(c, M + M_UBER_GRIND, grind);
-                ansf(c, r, F_FINISH, &[0.0, 1.5, -2.0, 0.25, 7.0]);
-                unwind_at(c, r, seed, 4, 2);
-                let stance = pick(r, &[0u32, 1, 2]);
-                let alt = pick(r, &[0u32, 1]);
-                set_args(c, &[M, stance, alt]);
-            },
-        );
+        run(interrupt_new, 0x0011_9e38, SEEDS, &|c, r, seed| {
+            metrix(c, r);
+            let grind = pick(r, &[0u32, 0, 1, 5]);
+            put32(c, M + M_UBER_GRIND, grind);
+            ansf(c, r, F_FINISH, &[0.0, 1.5, -2.0, 0.25, 7.0]);
+            unwind_at(c, r, seed, 4, 2);
+            let stance = pick(r, &[0u32, 1, 2]);
+            let alt = pick(r, &[0u32, 1]);
+            set_args(c, &[M, stance, alt]);
+        });
     }
 
     /// `FinishTrick`: players finished (one in five: 0.0); a named and an unnamed trick;
@@ -1401,7 +1347,7 @@ mod tests {
     /// power above zero or the combo clock stopped or neither); unwinds at one of the calls.
     #[test]
     fn finish_trick_boundary() {
-        run(finish_old, finish_new, 0x0011_a228, 400, &|c, r, seed| {
+        run(finish_new, 0x0011_a228, 400, &|c, r, seed| {
             metrix(c, r);
             let small = [0u32, 0, 1, 2, 3];
             put32(

@@ -1166,7 +1166,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2820;
     const MAGIC: u32 = 0x5e21_0013;
@@ -1237,11 +1236,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s06::f_002591e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_COUNT);
         c.bus.write32(CFG + CFG_ALLOC_COUNT, n.wrapping_add(1));
@@ -1252,22 +1247,14 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s06::f_00259210__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         answer(c, 0);
     }
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst_full = c.g[A0][0];
         let dst = dst_full as u32;
@@ -1283,11 +1270,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -1301,11 +1284,7 @@ mod tests {
 
     fn fake_list_grow(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_list_grow),
-                ssx3_ee::s14::f_003ee028__generated,
-            );
+            return fall_back(c, prev_cell(fake_list_grow));
         }
         let ret = c.bus.read32(CFG + CFG_GROW_RET);
         if (ret as i32) > 0 {
@@ -1318,11 +1297,7 @@ mod tests {
 
     fn fake_hash_string(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_string),
-                ssx3_ee::s14::f_003eea48__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_string));
         }
         let v = c.bus.read32(CFG + CFG_HASH_INDEX);
         answer(c, v);
@@ -1330,11 +1305,7 @@ mod tests {
 
     fn fake_hash_grow_pool(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_grow_pool),
-                ssx3_ee::s14::f_003ee900__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_grow_pool));
         }
         c.bus.write64(JOURNAL + 0x10, c.g[A1][0]);
         let ret = c.bus.read32(CFG + CFG_HASH_GROW_RET);
@@ -1348,11 +1319,7 @@ mod tests {
 
     fn fake_merge_sort(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_merge_sort),
-                ssx3_ee::s14::f_003ef210__generated,
-            );
+            return fall_back(c, prev_cell(fake_merge_sort));
         }
         c.bus.write64(JOURNAL, c.g[T0][0]);
         answer(c, 0);
@@ -1360,11 +1327,7 @@ mod tests {
 
     fn fake_filter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_filter),
-                ssx3_ee::s14::f_003ee3e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_filter));
         }
         c.bus.write64(JOURNAL + 0x20, c.g[A2][0]);
         let n = c.bus.read32(CFG + CFG_FILTER_COUNT);
@@ -1375,11 +1338,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compare),
-                ssx3_ee::s14::f_003eeab8__generated,
-            );
+            return fall_back(c, prev_cell(fake_compare));
         }
         let n = c.bus.read32(CFG + CFG_COMPARE_COUNT);
         c.bus.write32(CFG + CFG_COMPARE_COUNT, n.wrapping_add(1));
@@ -1416,11 +1375,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1428,14 +1383,8 @@ mod tests {
         };
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1446,14 +1395,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1475,12 +1422,7 @@ mod tests {
     // linking loop), zeroed chunk (links one or more entries until the -1 sentinel); old entries
     // zero (copy/free skipped) or nonzero (MemCpy + MemFree); free_count wrap and return value.
 
-    result_pair!(
-        old_list_grow,
-        new_list_grow,
-        ssx3_ee::s14::f_003ee028__generated,
-        a_lobby_list_grow
-    );
+    result_pair!(new_list_grow, a_lobby_list_grow);
 
     #[test]
     fn lobby_list_grow_boundary() {
@@ -1488,83 +1430,72 @@ mod tests {
         const CHUNK: u32 = DATA + 0x28000;
         const OLD_ENTRIES: u32 = DATA + 0x20000;
         const NEW_ENTRIES: u32 = DATA + 0x30000;
-        run(
-            old_list_grow,
-            new_list_grow,
-            0x003e_e028,
-            200,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x80 / 4);
-                fill(c, r, CHUNK, 0x100 / 4);
-                fill(c, r, OLD_ENTRIES, 0x40 / 4);
-                fill(c, r, NEW_ENTRIES, 0x40 / 4);
-                let variant = seed % 16;
-                let (grow, initial, count, noop, fail_first, old_entries_ptr) = match variant {
-                    0 => (0i32, 0i32, 0i32, false, false, OLD_ENTRIES),
-                    1 => (-1, -3, 2, false, false, 0),
-                    2 => (0, 1, 1, false, false, OLD_ENTRIES),
-                    3 => (-5, 4, 3, false, false, OLD_ENTRIES),
-                    4 => (100, 0, 0, false, false, OLD_ENTRIES),
-                    5 => (200, 0, 2, false, false, OLD_ENTRIES),
-                    6 => (50, 3, 1, false, false, 0),
-                    7 => (150, 8, 5, false, false, OLD_ENTRIES),
-                    8 => (100, 0, 2, false, true, OLD_ENTRIES),
-                    9 => (100, 3, 3, true, false, OLD_ENTRIES),
-                    10 => (100, 5, 3, false, false, 0),
-                    11 => (100, 6, 2, false, false, OLD_ENTRIES),
-                    12 => (-5, 0x8000_0000u32 as i32, 1, false, false, OLD_ENTRIES),
-                    13 => (100, 5, 0x8000_0000u32 as i32, false, false, OLD_ENTRIES),
-                    _ => (
-                        75 + (r.next_u32() % 100) as i32,
-                        (r.next_u32() % 6) as i32,
-                        (r.next_u32() % 5) as i32,
-                        false,
-                        false,
-                        if seed % 3 == 0 { 0 } else { OLD_ENTRIES },
-                    ),
-                };
-                put32(c, LIST + LIST_GROW_PERCENT, grow as u32);
-                put32(c, LIST + LIST_INITIAL_SIZE, initial as u32);
-                put32(c, LIST + LIST_ENTRY_COUNT, count as u32);
-                let free_count = if seed % 7 == 0 {
-                    0u32
-                } else {
-                    (r.next_u32() & 0xff) as u32
-                };
-                put32(c, LIST + LIST_FREE_COUNT, free_count);
-                put32(c, LIST + LIST_ENTRIES, old_entries_ptr);
-                put32(
-                    c,
-                    LIST + LIST_CHUNKS,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x13000 },
-                );
-                put32(c, LIST + LIST_FREE_HEAD, r.next_u32());
-                put32(c, CFG + CFG_MEMSET_NOOP, noop as u32);
-                if noop {
-                    put32(c, CHUNK + 4, 0x1234_5678);
-                }
-                let first = if fail_first { 0 } else { CHUNK };
-                let second = if variant == 10 { 0 } else { NEW_ENTRIES };
-                put32(c, CFG + CFG_GROW_RET, 0);
-                set_alloc_script(c, &[first, second, NEW_ENTRIES, NEW_ENTRIES]);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_list_grow, 0x003e_e028, 200, &|c, r, seed| {
+            fill(c, r, LIST, 0x80 / 4);
+            fill(c, r, CHUNK, 0x100 / 4);
+            fill(c, r, OLD_ENTRIES, 0x40 / 4);
+            fill(c, r, NEW_ENTRIES, 0x40 / 4);
+            let variant = seed % 16;
+            let (grow, initial, count, noop, fail_first, old_entries_ptr) = match variant {
+                0 => (0i32, 0i32, 0i32, false, false, OLD_ENTRIES),
+                1 => (-1, -3, 2, false, false, 0),
+                2 => (0, 1, 1, false, false, OLD_ENTRIES),
+                3 => (-5, 4, 3, false, false, OLD_ENTRIES),
+                4 => (100, 0, 0, false, false, OLD_ENTRIES),
+                5 => (200, 0, 2, false, false, OLD_ENTRIES),
+                6 => (50, 3, 1, false, false, 0),
+                7 => (150, 8, 5, false, false, OLD_ENTRIES),
+                8 => (100, 0, 2, false, true, OLD_ENTRIES),
+                9 => (100, 3, 3, true, false, OLD_ENTRIES),
+                10 => (100, 5, 3, false, false, 0),
+                11 => (100, 6, 2, false, false, OLD_ENTRIES),
+                12 => (-5, 0x8000_0000u32 as i32, 1, false, false, OLD_ENTRIES),
+                13 => (100, 5, 0x8000_0000u32 as i32, false, false, OLD_ENTRIES),
+                _ => (
+                    75 + (r.next_u32() % 100) as i32,
+                    (r.next_u32() % 6) as i32,
+                    (r.next_u32() % 5) as i32,
+                    false,
+                    false,
+                    if seed % 3 == 0 { 0 } else { OLD_ENTRIES },
+                ),
+            };
+            put32(c, LIST + LIST_GROW_PERCENT, grow as u32);
+            put32(c, LIST + LIST_INITIAL_SIZE, initial as u32);
+            put32(c, LIST + LIST_ENTRY_COUNT, count as u32);
+            let free_count = if seed % 7 == 0 {
+                0u32
+            } else {
+                (r.next_u32() & 0xff) as u32
+            };
+            put32(c, LIST + LIST_FREE_COUNT, free_count);
+            put32(c, LIST + LIST_ENTRIES, old_entries_ptr);
+            put32(
+                c,
+                LIST + LIST_CHUNKS,
+                if seed % 2 == 0 { 0 } else { DATA + 0x13000 },
+            );
+            put32(c, LIST + LIST_FREE_HEAD, r.next_u32());
+            put32(c, CFG + CFG_MEMSET_NOOP, noop as u32);
+            if noop {
+                put32(c, CHUNK + 4, 0x1234_5678);
+            }
+            let first = if fail_first { 0 } else { CHUNK };
+            let second = if variant == 10 { 0 } else { NEW_ENTRIES };
+            put32(c, CFG + CFG_GROW_RET, 0);
+            set_alloc_script(c, &[first, second, NEW_ENTRIES, NEW_ENTRIES]);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListCompareThunk. ---------------------------------------------------------------
     // Branches: comparator called with the stored sort arg0/arg1 and the two entry data words;
     // its full result is returned. The fixture varies the two entries and sort arguments.
 
-    result_pair!(
-        old_list_compare_thunk,
-        new_list_compare_thunk,
-        ssx3_ee::s14::f_003ee1b0__generated,
-        a_lobby_list_compare_thunk
-    );
+    result_pair!(new_list_compare_thunk, a_lobby_list_compare_thunk);
 
     #[test]
     fn lobby_list_compare_thunk_boundary() {
@@ -1573,73 +1504,51 @@ mod tests {
         const SLOT2: u32 = DATA + 0x12100;
         const DATA1: u32 = DATA + 0x12200;
         const DATA2: u32 = DATA + 0x12300;
-        run(
-            old_list_compare_thunk,
-            new_list_compare_thunk,
-            0x003e_e1b0,
-            64,
-            &|c, r, _seed| {
-                fill(c, r, LIST, 0x80 / 4);
-                fill(c, r, DATA1, 0x10 / 4);
-                fill(c, r, DATA2, 0x10 / 4);
-                put32(c, SLOT1, DATA1);
-                put32(c, SLOT2, DATA2);
-                put32(c, LIST + LIST_SORT_ARG0, r.next_u32());
-                put32(c, LIST + LIST_SORT_ARG1, r.next_u32());
-                put32(c, LIST + LIST_COMPARE, HASH_STR_CMP_NO_CASE);
-                set_compare_script(c, &[r.next_u32() | 1]);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(SLOT1);
-                c.g[A2][0] = sx(SLOT2);
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_list_compare_thunk, 0x003e_e1b0, 64, &|c, r, _seed| {
+            fill(c, r, LIST, 0x80 / 4);
+            fill(c, r, DATA1, 0x10 / 4);
+            fill(c, r, DATA2, 0x10 / 4);
+            put32(c, SLOT1, DATA1);
+            put32(c, SLOT2, DATA2);
+            put32(c, LIST + LIST_SORT_ARG0, r.next_u32());
+            put32(c, LIST + LIST_SORT_ARG1, r.next_u32());
+            put32(c, LIST + LIST_COMPARE, HASH_STR_CMP_NO_CASE);
+            set_compare_script(c, &[r.next_u32() | 1]);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = sx(SLOT1);
+            c.g[A2][0] = sx(SLOT2);
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListCreate. ---------------------------------------------------------------------
     // Branches: allocation, clear, grow call (the grow callback answer is varied, ignored by
     // the function), then the two trailing stores and full pointer return.
 
-    result_pair!(
-        old_list_create,
-        new_list_create,
-        ssx3_ee::s14::f_003ee1e8__generated,
-        a_lobby_list_create
-    );
+    result_pair!(new_list_create, a_lobby_list_create);
 
     #[test]
     fn lobby_list_create_boundary() {
         const OBJ: u32 = DATA + 0x11000;
         const FREE: u32 = DATA + 0x11500;
-        run(
-            old_list_create,
-            new_list_create,
-            0x003e_e1e8,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x80 / 4);
-                fill(c, r, FREE, 0x10 / 4);
-                set_alloc_script(c, &[OBJ]);
-                put32(c, CFG + CFG_GROW_RET, (seed % 2) as u32);
-                put32(c, CFG + CFG_GROW_FREE, FREE);
-                c.g[A0][0] = sx((r.next_u32() % 16) as u32) | ((r.next_u32() as u64) << 32);
-                c.g[A1][0] = sx(r.next_u32() & 0xff);
-                c.g[A2][0] = sx(r.next_u32() & 0xff);
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_list_create, 0x003e_e1e8, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x80 / 4);
+            fill(c, r, FREE, 0x10 / 4);
+            set_alloc_script(c, &[OBJ]);
+            put32(c, CFG + CFG_GROW_RET, (seed % 2) as u32);
+            put32(c, CFG + CFG_GROW_FREE, FREE);
+            c.g[A0][0] = sx((r.next_u32() % 16) as u32) | ((r.next_u32() as u64) << 32);
+            c.g[A1][0] = sx(r.next_u32() & 0xff);
+            c.g[A2][0] = sx(r.next_u32() & 0xff);
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListDestroy. --------------------------------------------------------------------
     // Branches: no chunks; 1, 2 and 3 chunks in the chain (each freed with its next stored into
     // the header); the entry array and header always freed; old v0 is the last free's answer.
 
-    result_pair!(
-        old_list_destroy,
-        new_list_destroy,
-        ssx3_ee::s14::f_003ee260__generated,
-        a_lobby_list_destroy
-    );
+    result_pair!(new_list_destroy, a_lobby_list_destroy);
 
     #[test]
     fn lobby_list_destroy_boundary() {
@@ -1648,39 +1557,33 @@ mod tests {
         const CHUNK2: u32 = DATA + 0x12100;
         const CHUNK3: u32 = DATA + 0x12200;
         const ENTRIES: u32 = DATA + 0x13000;
-        run(
-            old_list_destroy,
-            new_list_destroy,
-            0x003e_e260,
-            120,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                put32(
-                    c,
-                    LIST + LIST_ENTRIES,
-                    if seed % 5 == 0 { 0 } else { ENTRIES },
-                );
-                put32(c, CHUNK1, CHUNK2);
-                put32(c, CHUNK2, CHUNK3);
-                put32(c, CHUNK3, 0);
-                match seed % 4 {
-                    0 => put32(c, LIST + LIST_CHUNKS, 0),
-                    1 => {
-                        put32(c, CHUNK1, 0);
-                        put32(c, LIST + LIST_CHUNKS, CHUNK1);
-                    }
-                    2 => {
-                        put32(c, CHUNK2, 0);
-                        put32(c, LIST + LIST_CHUNKS, CHUNK1);
-                    }
-                    _ => put32(c, LIST + LIST_CHUNKS, CHUNK1),
+        run(new_list_destroy, 0x003e_e260, 120, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            put32(
+                c,
+                LIST + LIST_ENTRIES,
+                if seed % 5 == 0 { 0 } else { ENTRIES },
+            );
+            put32(c, CHUNK1, CHUNK2);
+            put32(c, CHUNK2, CHUNK3);
+            put32(c, CHUNK3, 0);
+            match seed % 4 {
+                0 => put32(c, LIST + LIST_CHUNKS, 0),
+                1 => {
+                    put32(c, CHUNK1, 0);
+                    put32(c, LIST + LIST_CHUNKS, CHUNK1);
                 }
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    put32(c, CHUNK2, 0);
+                    put32(c, LIST + LIST_CHUNKS, CHUNK1);
+                }
+                _ => put32(c, LIST + LIST_CHUNKS, CHUNK1),
+            }
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListAdd. ------------------------------------------------------------------------
@@ -1688,12 +1591,7 @@ mod tests {
     // fake repopulates the free head); filter absent (marks), filter present returning >0
     // (marks) or <=0 (no mark); sort_dirty wraps; returns the entry pointer.
 
-    result_pair!(
-        old_list_add,
-        new_list_add,
-        ssx3_ee::s14::f_003ee320__generated,
-        a_lobby_list_add
-    );
+    result_pair!(new_list_add, a_lobby_list_add);
 
     #[test]
     fn lobby_list_add_boundary() {
@@ -1701,55 +1599,49 @@ mod tests {
         const ENTRIES: u32 = DATA + 0x12000;
         const ENTRY: u32 = DATA + 0x13000;
         const NEXT: u32 = DATA + 0x13100;
-        run(
-            old_list_add,
-            new_list_add,
-            0x003e_e320,
-            200,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                fill(c, r, ENTRIES, 0x80 / 4);
-                fill(c, r, ENTRY, 0x10 / 4);
-                let use_grow = seed % 3 == 0;
-                let filter_zero = (seed / 3) % 4 == 0;
-                let ret: i32 = match (seed / 5) % 4 {
-                    0 => 0,
-                    1 => -1,
-                    _ => 1 + (seed % 3) as i32,
-                };
-                put32(c, LIST + LIST_ENTRY_COUNT, (seed % 5) as u32);
-                put32(c, LIST + LIST_FREE_COUNT, (r.next_u32() & 0xff) as u32);
-                put32(c, LIST + LIST_ENTRIES, ENTRIES);
-                put32(c, LIST + LIST_FREE_HEAD, if use_grow { 0 } else { ENTRY });
-                put32(
-                    c,
-                    LIST + LIST_FILTER,
-                    if filter_zero { 0 } else { 0x003e_e3e0 },
-                );
-                put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
-                put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
-                put32(
-                    c,
-                    LIST + LIST_SORT_DIRTY,
-                    if seed % 11 == 0 {
-                        0x7fff_ffff
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                put32(c, ENTRY, NEXT);
-                put32(c, NEXT, 0);
-                put32(c, CFG + CFG_GROW_RET, ret as u32);
-                put32(c, CFG + CFG_GROW_FREE, ENTRY);
-                let fr = [1u32, 0, 0xffff_ffff, 3][((seed / 7) % 4) as usize];
-                set_filter_script(c, &[fr, fr, fr, fr]);
-                let data = r.next_u32();
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(data);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_list_add, 0x003e_e320, 200, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            fill(c, r, ENTRIES, 0x80 / 4);
+            fill(c, r, ENTRY, 0x10 / 4);
+            let use_grow = seed % 3 == 0;
+            let filter_zero = (seed / 3) % 4 == 0;
+            let ret: i32 = match (seed / 5) % 4 {
+                0 => 0,
+                1 => -1,
+                _ => 1 + (seed % 3) as i32,
+            };
+            put32(c, LIST + LIST_ENTRY_COUNT, (seed % 5) as u32);
+            put32(c, LIST + LIST_FREE_COUNT, (r.next_u32() & 0xff) as u32);
+            put32(c, LIST + LIST_ENTRIES, ENTRIES);
+            put32(c, LIST + LIST_FREE_HEAD, if use_grow { 0 } else { ENTRY });
+            put32(
+                c,
+                LIST + LIST_FILTER,
+                if filter_zero { 0 } else { 0x003e_e3e0 },
+            );
+            put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
+            put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
+            put32(
+                c,
+                LIST + LIST_SORT_DIRTY,
+                if seed % 11 == 0 {
+                    0x7fff_ffff
+                } else {
+                    r.next_u32()
+                },
+            );
+            put32(c, ENTRY, NEXT);
+            put32(c, NEXT, 0);
+            put32(c, CFG + CFG_GROW_RET, ret as u32);
+            put32(c, CFG + CFG_GROW_FREE, ENTRY);
+            let fr = [1u32, 0, 0xffff_ffff, 3][((seed / 7) % 4) as usize];
+            set_filter_script(c, &[fr, fr, fr, fr]);
+            let data = r.next_u32();
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = sx(data);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListUpdate. ---------------------------------------------------------------------
@@ -1757,96 +1649,74 @@ mod tests {
     // (marks); both <=0 (stores data without mark and returns the filter answer); dirty counter
     // wrap; new data full 64-bit lane forwarded to the second filter call.
 
-    result_pair!(
-        old_list_update,
-        new_list_update,
-        ssx3_ee::s14::f_003ee3e0__generated,
-        a_lobby_list_update
-    );
+    result_pair!(new_list_update, a_lobby_list_update);
 
     #[test]
     fn lobby_list_update_boundary() {
         const LIST: u32 = DATA + 0x11000;
         const ENTRY: u32 = DATA + 0x12000;
-        run(
-            old_list_update,
-            new_list_update,
-            0x003e_e3e0,
-            200,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                fill(c, r, ENTRY, 0x10 / 4);
-                let variant = seed % 10;
-                put32(
-                    c,
-                    LIST + LIST_FILTER,
-                    if variant == 0 { 0 } else { 0x003e_e3e0 },
-                );
-                put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
-                put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
-                put32(
-                    c,
-                    LIST + LIST_SORT_DIRTY,
-                    if variant == 9 {
-                        0x7fff_ffff
-                    } else {
-                        r.next_u32()
-                    },
-                );
-                let (first, second): (u32, u32) = match variant {
-                    1 | 2 | 3 | 9 => (1 + (seed % 4) as u32, 0),
-                    4 => (0, 1),
-                    5 => (0xffff_ffff, 5),
-                    6 => (0x8000_0000, 1),
-                    7 => (0, 0),
-                    8 => (0xffff_ffff, 0xffff_ffff),
-                    _ => (0xffff_ffff, 0),
-                };
-                set_filter_script(c, &[first, second]);
-                let new_data = if seed % 3 == 0 {
-                    ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+        run(new_list_update, 0x003e_e3e0, 200, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            fill(c, r, ENTRY, 0x10 / 4);
+            let variant = seed % 10;
+            put32(
+                c,
+                LIST + LIST_FILTER,
+                if variant == 0 { 0 } else { 0x003e_e3e0 },
+            );
+            put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
+            put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
+            put32(
+                c,
+                LIST + LIST_SORT_DIRTY,
+                if variant == 9 {
+                    0x7fff_ffff
                 } else {
-                    sx(r.next_u32()) as u64
-                };
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(ENTRY);
-                c.g[A2][0] = new_data;
-                c.g[A3][0] = 0;
-            },
-        );
+                    r.next_u32()
+                },
+            );
+            let (first, second): (u32, u32) = match variant {
+                1 | 2 | 3 | 9 => (1 + (seed % 4) as u32, 0),
+                4 => (0, 1),
+                5 => (0xffff_ffff, 5),
+                6 => (0x8000_0000, 1),
+                7 => (0, 0),
+                8 => (0xffff_ffff, 0xffff_ffff),
+                _ => (0xffff_ffff, 0),
+            };
+            set_filter_script(c, &[first, second]);
+            let new_data = if seed % 3 == 0 {
+                ((r.next_u32() as u64) << 32) | r.next_u32() as u64
+            } else {
+                sx(r.next_u32()) as u64
+            };
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = sx(ENTRY);
+            c.g[A2][0] = new_data;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListGetData. --------------------------------------------------------------------
     // Branches: null entry (full 64-bit zero) returns 0; nonzero entry returns its data word.
 
-    result_pair!(
-        old_list_get_data,
-        new_list_get_data,
-        ssx3_ee::s14::f_003ee468__generated,
-        a_lobby_list_get_data
-    );
+    result_pair!(new_list_get_data, a_lobby_list_get_data);
 
     #[test]
     fn lobby_list_get_data_boundary() {
         const ENTRY: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_get_data,
-            new_list_get_data,
-            0x003e_e468,
-            64,
-            &|c, r, seed| {
-                fill(c, r, ENTRY, 0x10 / 4);
-                c.g[A0][0] = sx(DATA + 0x12000);
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0u64,
-                    1 => sx(ENTRY) as u64,
-                    2 => ((r.next_u32() as u64) << 32) | sx(ENTRY) as u64,
-                    _ => sx(ENTRY) as u64,
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_list_get_data, 0x003e_e468, 64, &|c, r, seed| {
+            fill(c, r, ENTRY, 0x10 / 4);
+            c.g[A0][0] = sx(DATA + 0x12000);
+            c.g[A1][0] = match seed % 4 {
+                0 => 0u64,
+                1 => sx(ENTRY) as u64,
+                2 => ((r.next_u32() as u64) << 32) | sx(ENTRY) as u64,
+                _ => sx(ENTRY) as u64,
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListRemove. ---------------------------------------------------------------------
@@ -1855,12 +1725,7 @@ mod tests {
     // (with continue/end) vs last entry; free list push and old value return; full 64-bit entry
     // pointer comparison with a noncanonical high word miss.
 
-    result_pair!(
-        old_list_remove,
-        new_list_remove,
-        ssx3_ee::s14::f_003ee480__generated,
-        a_lobby_list_remove
-    );
+    result_pair!(new_list_remove, a_lobby_list_remove);
 
     #[test]
     fn lobby_list_remove_boundary() {
@@ -1868,120 +1733,95 @@ mod tests {
         const ENTRIES: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
         const MISSING: u32 = DATA + 0x14000;
-        run_leaf(
-            old_list_remove,
-            new_list_remove,
-            0x003e_e480,
-            320,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                fill(c, r, ENTRIES, 0x40 / 4);
-                fill(c, r, POOL, 0x80 / 4);
-                let variant = seed % 10;
-                let count: i32 = match variant {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 5,
-                    7 => 3,
-                    8 => 4,
-                    _ => (r.next_u32() % 6) as i32,
-                };
-                let n = count.max(0) as u32;
-                for i in 0..n.min(8) {
-                    put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
-                }
-                let visible = match seed % 5 {
-                    0 => 0,
-                    1 => count.max(0) as u32,
-                    2 => 1,
-                    3 => (r.next_u32() % 8) as u32,
-                    _ => count.max(0) as u32 + 2,
-                };
-                put32(c, LIST + LIST_ENTRY_COUNT, count as u32);
-                put32(c, LIST + LIST_VISIBLE_COUNT, visible);
-                put32(c, LIST + LIST_SORT_DIRTY, r.next_u32());
-                put32(c, LIST + LIST_FREE_COUNT, r.next_u32() & 0xff);
-                put32(
-                    c,
-                    LIST + LIST_FREE_HEAD,
-                    if seed % 3 == 0 { 0 } else { POOL + 0x70 },
-                );
-                put32(c, LIST + LIST_ENTRIES, ENTRIES);
-                let target: u64 = if n == 0 {
-                    sx(MISSING) as u64
-                } else {
-                    match variant {
-                        2 | 6 => sx(POOL + 0x10 * (seed % n)) as u64,
-                        7 => sx(MISSING) as u64,
-                        8 => {
-                            ((r.next_u32() | 1) as u64) << 32 | sx(POOL + 0x10 * (seed % n)) as u64
-                        }
-                        _ => {
-                            let idx = match seed / 7 % 4 {
-                                0 => 0,
-                                1 => n - 1,
-                                2 => n / 2,
-                                _ => n,
-                            };
-                            if idx < n {
-                                sx(POOL + 0x10 * idx) as u64
-                            } else {
-                                sx(MISSING) as u64
-                            }
+        run_leaf(new_list_remove, 0x003e_e480, 320, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            fill(c, r, ENTRIES, 0x40 / 4);
+            fill(c, r, POOL, 0x80 / 4);
+            let variant = seed % 10;
+            let count: i32 = match variant {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 5,
+                7 => 3,
+                8 => 4,
+                _ => (r.next_u32() % 6) as i32,
+            };
+            let n = count.max(0) as u32;
+            for i in 0..n.min(8) {
+                put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
+            }
+            let visible = match seed % 5 {
+                0 => 0,
+                1 => count.max(0) as u32,
+                2 => 1,
+                3 => (r.next_u32() % 8) as u32,
+                _ => count.max(0) as u32 + 2,
+            };
+            put32(c, LIST + LIST_ENTRY_COUNT, count as u32);
+            put32(c, LIST + LIST_VISIBLE_COUNT, visible);
+            put32(c, LIST + LIST_SORT_DIRTY, r.next_u32());
+            put32(c, LIST + LIST_FREE_COUNT, r.next_u32() & 0xff);
+            put32(
+                c,
+                LIST + LIST_FREE_HEAD,
+                if seed % 3 == 0 { 0 } else { POOL + 0x70 },
+            );
+            put32(c, LIST + LIST_ENTRIES, ENTRIES);
+            let target: u64 = if n == 0 {
+                sx(MISSING) as u64
+            } else {
+                match variant {
+                    2 | 6 => sx(POOL + 0x10 * (seed % n)) as u64,
+                    7 => sx(MISSING) as u64,
+                    8 => ((r.next_u32() | 1) as u64) << 32 | sx(POOL + 0x10 * (seed % n)) as u64,
+                    _ => {
+                        let idx = match seed / 7 % 4 {
+                            0 => 0,
+                            1 => n - 1,
+                            2 => n / 2,
+                            _ => n,
+                        };
+                        if idx < n {
+                            sx(POOL + 0x10 * idx) as u64
+                        } else {
+                            sx(MISSING) as u64
                         }
                     }
-                };
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = target;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                }
+            };
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = target;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListGetCount. -------------------------------------------------------------------
 
-    result_pair!(
-        old_list_get_count,
-        new_list_get_count,
-        ssx3_ee::s14::f_003ee550__generated,
-        a_lobby_list_get_count
-    );
+    result_pair!(new_list_get_count, a_lobby_list_get_count);
 
     #[test]
     fn lobby_list_get_count_boundary() {
         const LIST: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_get_count,
-            new_list_get_count,
-            0x003e_e550,
-            40,
-            &|c, r, _seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = 0;
-            },
-        );
+        run_leaf(new_list_get_count, 0x003e_e550, 40, &|c, r, _seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = 0;
+        });
     }
 
     // --- Lobby_ListGetVisibleCount. ------------------------------------------------------------
 
-    result_pair!(
-        old_list_get_visible_count,
-        new_list_get_visible_count,
-        ssx3_ee::s14::f_003ee558__generated,
-        a_lobby_list_get_visible_count
-    );
+    result_pair!(new_list_get_visible_count, a_lobby_list_get_visible_count);
 
     #[test]
     fn lobby_list_get_visible_count_boundary() {
         const LIST: u32 = DATA + 0x11000;
         run_leaf(
-            old_list_get_visible_count,
             new_list_get_visible_count,
             0x003e_e558,
             40,
@@ -1997,140 +1837,106 @@ mod tests {
     // Branches: null list (full zero); negative index (full 64-bit, including high-word
     // negative); count negative; index in bounds vs out of bounds; data word return.
 
-    result_pair!(
-        old_list_get_at,
-        new_list_get_at,
-        ssx3_ee::s14::f_003ee560__generated,
-        a_lobby_list_get_at
-    );
+    result_pair!(new_list_get_at, a_lobby_list_get_at);
 
     #[test]
     fn lobby_list_get_at_boundary() {
         const LIST: u32 = DATA + 0x11000;
         const ENTRIES: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
-        run_leaf(
-            old_list_get_at,
-            new_list_get_at,
-            0x003e_e560,
-            160,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                fill(c, r, ENTRIES, 0x40 / 4);
-                fill(c, r, POOL, 0x80 / 4);
-                let count = match seed % 6 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 2,
-                    3 => 4,
-                    4 => 0xffff_ffff,
-                    _ => (r.next_u32() % 6) as u32,
-                };
-                for i in 0..4u32 {
-                    put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
-                }
-                put32(c, LIST + LIST_ENTRY_COUNT, count);
-                put32(c, LIST + LIST_ENTRIES, ENTRIES);
-                let list = match seed % 8 {
-                    0 => 0u64,
-                    1 => ((r.next_u32() as u64) << 32) | sx(LIST) as u64,
-                    _ => sx(LIST) as u64,
-                };
-                let index = match seed % 9 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    5 => 0xffff_ffff_ffff_ffffu64,
-                    6 => 0x0000_0000_ffff_ffffu64,
-                    7 => 0xffff_ffff_0000_0001u64,
-                    _ => 0x0000_0001_0000_0000u64,
-                };
-                c.g[A0][0] = list;
-                c.g[A1][0] = index;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_list_get_at, 0x003e_e560, 160, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            fill(c, r, ENTRIES, 0x40 / 4);
+            fill(c, r, POOL, 0x80 / 4);
+            let count = match seed % 6 {
+                0 => 0u32,
+                1 => 1,
+                2 => 2,
+                3 => 4,
+                4 => 0xffff_ffff,
+                _ => (r.next_u32() % 6) as u32,
+            };
+            for i in 0..4u32 {
+                put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
+            }
+            put32(c, LIST + LIST_ENTRY_COUNT, count);
+            put32(c, LIST + LIST_ENTRIES, ENTRIES);
+            let list = match seed % 8 {
+                0 => 0u64,
+                1 => ((r.next_u32() as u64) << 32) | sx(LIST) as u64,
+                _ => sx(LIST) as u64,
+            };
+            let index = match seed % 9 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                5 => 0xffff_ffff_ffff_ffffu64,
+                6 => 0x0000_0000_ffff_ffffu64,
+                7 => 0xffff_ffff_0000_0001u64,
+                _ => 0x0000_0001_0000_0000u64,
+            };
+            c.g[A0][0] = list;
+            c.g[A1][0] = index;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListSetSort. --------------------------------------------------------------------
     // Branches: entry count <=0 (does not set sort dirty) and >0 (sets it); always stores the
     // comparator and the two sort arguments and returns 1.
 
-    result_pair!(
-        old_list_set_sort,
-        new_list_set_sort,
-        ssx3_ee::s14::f_003ee5a0__generated,
-        a_lobby_list_set_sort
-    );
+    result_pair!(new_list_set_sort, a_lobby_list_set_sort);
 
     #[test]
     fn lobby_list_set_sort_boundary() {
         const LIST: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_set_sort,
-            new_list_set_sort,
-            0x003e_e5a0,
-            64,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                let count = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 1,
-                    _ => r.next_u32(),
-                };
-                put32(c, LIST + LIST_ENTRY_COUNT, count);
-                put32(c, LIST + LIST_SORT_DIRTY, r.next_u32());
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-            },
-        );
+        run_leaf(new_list_set_sort, 0x003e_e5a0, 64, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            let count = match seed % 5 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                3 => 1,
+                _ => r.next_u32(),
+            };
+            put32(c, LIST + LIST_ENTRY_COUNT, count);
+            put32(c, LIST + LIST_SORT_DIRTY, r.next_u32());
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+        });
     }
 
     // --- Lobby_ListMarkDirty. ------------------------------------------------------------------
     // Branches: mark is zero / nonzero (including a high-word-only nonzero full register);
     // notify counter wraps to negative and to zero; returns positive check.
 
-    result_pair!(
-        old_list_mark_dirty,
-        new_list_mark_dirty,
-        ssx3_ee::s14::f_003ee600__generated,
-        a_lobby_list_mark_dirty
-    );
+    result_pair!(new_list_mark_dirty, a_lobby_list_mark_dirty);
 
     #[test]
     fn lobby_list_mark_dirty_boundary() {
         const LIST: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_mark_dirty,
-            new_list_mark_dirty,
-            0x003e_e600,
-            120,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                let notify =
-                    [0u32, 1, 5, 0x7fff_ffff, 0xffff_ffff, 0x8000_0000][(seed % 6) as usize];
-                put32(c, LIST + LIST_NOTIFY_DIRTY, notify);
-                let mark = match seed % 7 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000u64,
-                    3 => u64::MAX,
-                    4 => 0,
-                    _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
-                };
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = mark;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_list_mark_dirty, 0x003e_e600, 120, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            let notify = [0u32, 1, 5, 0x7fff_ffff, 0xffff_ffff, 0x8000_0000][(seed % 6) as usize];
+            put32(c, LIST + LIST_NOTIFY_DIRTY, notify);
+            let mark = match seed % 7 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000u64,
+                3 => u64::MAX,
+                4 => 0,
+                _ => (r.next_u32() as u64) << 32 | r.next_u32() as u64,
+            };
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = mark;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListSort. -----------------------------------------------------------------------
@@ -2140,125 +1946,92 @@ mod tests {
     // loop skipped, one and several copies); comparator absent or present (MergeSort called and
     // its t0 thunk journaled); both dirty flags cleared.
 
-    result_pair!(
-        old_list_sort,
-        new_list_sort,
-        ssx3_ee::s14::f_003ee620__generated,
-        a_lobby_list_sort
-    );
+    result_pair!(new_list_sort, a_lobby_list_sort);
 
     #[test]
     fn lobby_list_sort_boundary() {
         const LIST: u32 = DATA + 0x11000;
         const ENTRIES: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x14000;
-        run(
-            old_list_sort,
-            new_list_sort,
-            0x003e_e620,
-            320,
-            &|c, r, seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                fill(c, r, ENTRIES, 0x100 / 4);
-                fill(c, r, POOL, 0x100 / 4);
-                let variant = seed % 16;
-                let (sort_dirty, notify_dirty, count, filter, compare, script): (
-                    u32,
-                    u32,
-                    u32,
-                    u32,
-                    u32,
-                    &[u32],
-                ) = match variant {
-                    0 => (0, 0, 2, 0, 0, &[0]),
-                    1 => (0, 7, 2, 0, 0, &[0]),
-                    2 => (1, 0, 0, 0, 0, &[0]),
-                    3 => (1, 0, 0, 0, HASH_STR_CMP_NO_CASE, &[0]),
-                    4 => (1, 0, 3, 0, 0, &[0]),
-                    5 => (1, 0, 3, 0, HASH_STR_CMP_NO_CASE, &[0]),
-                    6 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 1, 1, 1]),
-                    7 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[0, 0, 0, 0]),
-                    8 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 0, 1, 0]),
-                    9 => (1, 0, 5, 0x003e_e3e0, 0, &[0, 0, 1, 0xffff_ffff, 1]),
-                    10 => (1, 5, 2, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 0]),
-                    11 => (0x8000_0000, 0x8000_0000, 1, 0, 0, &[0]),
-                    12 => (0x8000_0000, 0, 1, 0, 0, &[0]),
-                    13 => (1, 0, 1, 0x003e_e3e0, 0, &[0]),
-                    14 => (1, 0, 2, 0x003e_e3e0, 0, &[1, 1]),
-                    _ => (1, 0, 3, 0x003e_e3e0, 0, &[0, 0, 0]),
-                };
-                put32(c, LIST + LIST_SORT_DIRTY, sort_dirty);
-                put32(c, LIST + LIST_NOTIFY_DIRTY, notify_dirty);
-                put32(c, LIST + LIST_ENTRY_COUNT, count);
-                put32(c, LIST + LIST_VISIBLE_COUNT, r.next_u32());
-                put32(c, LIST + LIST_ENTRIES, ENTRIES);
-                put32(c, LIST + LIST_FILTER, filter);
-                put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
-                put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
-                put32(c, LIST + LIST_COMPARE, compare);
-                for i in 0..count.min(8) {
-                    put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
-                }
-                set_filter_script(c, script);
-                set_compare_script(c, &[1]);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_list_sort, 0x003e_e620, 320, &|c, r, seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            fill(c, r, ENTRIES, 0x100 / 4);
+            fill(c, r, POOL, 0x100 / 4);
+            let variant = seed % 16;
+            let (sort_dirty, notify_dirty, count, filter, compare, script): (
+                u32,
+                u32,
+                u32,
+                u32,
+                u32,
+                &[u32],
+            ) = match variant {
+                0 => (0, 0, 2, 0, 0, &[0]),
+                1 => (0, 7, 2, 0, 0, &[0]),
+                2 => (1, 0, 0, 0, 0, &[0]),
+                3 => (1, 0, 0, 0, HASH_STR_CMP_NO_CASE, &[0]),
+                4 => (1, 0, 3, 0, 0, &[0]),
+                5 => (1, 0, 3, 0, HASH_STR_CMP_NO_CASE, &[0]),
+                6 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 1, 1, 1]),
+                7 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[0, 0, 0, 0]),
+                8 => (1, 0, 4, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 0, 1, 0]),
+                9 => (1, 0, 5, 0x003e_e3e0, 0, &[0, 0, 1, 0xffff_ffff, 1]),
+                10 => (1, 5, 2, 0x003e_e3e0, HASH_STR_CMP_NO_CASE, &[1, 0]),
+                11 => (0x8000_0000, 0x8000_0000, 1, 0, 0, &[0]),
+                12 => (0x8000_0000, 0, 1, 0, 0, &[0]),
+                13 => (1, 0, 1, 0x003e_e3e0, 0, &[0]),
+                14 => (1, 0, 2, 0x003e_e3e0, 0, &[1, 1]),
+                _ => (1, 0, 3, 0x003e_e3e0, 0, &[0, 0, 0]),
+            };
+            put32(c, LIST + LIST_SORT_DIRTY, sort_dirty);
+            put32(c, LIST + LIST_NOTIFY_DIRTY, notify_dirty);
+            put32(c, LIST + LIST_ENTRY_COUNT, count);
+            put32(c, LIST + LIST_VISIBLE_COUNT, r.next_u32());
+            put32(c, LIST + LIST_ENTRIES, ENTRIES);
+            put32(c, LIST + LIST_FILTER, filter);
+            put32(c, LIST + LIST_FILTER_ARG0, r.next_u32());
+            put32(c, LIST + LIST_FILTER_ARG1, r.next_u32());
+            put32(c, LIST + LIST_COMPARE, compare);
+            for i in 0..count.min(8) {
+                put32(c, ENTRIES + 4 * i, POOL + 0x10 * i);
+            }
+            set_filter_script(c, script);
+            set_compare_script(c, &[1]);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListSetHash. --------------------------------------------------------------------
 
-    result_pair!(
-        old_list_set_hash,
-        new_list_set_hash,
-        ssx3_ee::s14::f_003ee768__generated,
-        a_lobby_list_set_hash
-    );
+    result_pair!(new_list_set_hash, a_lobby_list_set_hash);
 
     #[test]
     fn lobby_list_set_hash_boundary() {
         const LIST: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_set_hash,
-            new_list_set_hash,
-            0x003e_e768,
-            48,
-            &|c, r, _seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_list_set_hash, 0x003e_e768, 48, &|c, r, _seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_ListGetHash. --------------------------------------------------------------------
 
-    result_pair!(
-        old_list_get_hash,
-        new_list_get_hash,
-        ssx3_ee::s14::f_003ee770__generated,
-        a_lobby_list_get_hash
-    );
+    result_pair!(new_list_get_hash, a_lobby_list_get_hash);
 
     #[test]
     fn lobby_list_get_hash_boundary() {
         const LIST: u32 = DATA + 0x11000;
-        run_leaf(
-            old_list_get_hash,
-            new_list_get_hash,
-            0x003e_e770,
-            48,
-            &|c, r, _seed| {
-                fill(c, r, LIST, 0x48 / 4);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = 0;
-            },
-        );
+        run_leaf(new_list_get_hash, 0x003e_e770, 48, &|c, r, _seed| {
+            fill(c, r, LIST, 0x48 / 4);
+            c.g[A0][0] = sx(LIST);
+            c.g[A1][0] = 0;
+        });
     }
 
     // --- Lobby_HashCreate. ---------------------------------------------------------------------
@@ -2269,64 +2042,48 @@ mod tests {
     // unreachable: the effective entry count is 1 when the input is nonpositive and the input
     // itself when positive.)
 
-    result_pair!(
-        old_hash_create,
-        new_hash_create,
-        ssx3_ee::s14::f_003ee778__generated,
-        a_lobby_hash_create
-    );
+    result_pair!(new_hash_create, a_lobby_hash_create);
 
     #[test]
     fn lobby_hash_create_boundary() {
         const HEADER: u32 = DATA + 0x11000;
         const BUCKETS: u32 = DATA + 0x12000;
         const GROW_FREE: u32 = DATA + 0x13000;
-        run(
-            old_hash_create,
-            new_hash_create,
-            0x003e_e778,
-            100,
-            &|c, r, seed| {
-                fill(c, r, HEADER, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x100 / 4);
-                set_alloc_script(c, &[HEADER, BUCKETS]);
-                put32(c, CFG + CFG_HASH_GROW_RET, 0);
-                put32(c, CFG + CFG_HASH_GROW_FREE, GROW_FREE);
-                let entries = match seed % 6 {
-                    0 => 0u64,
-                    1 => u64::MAX,
-                    2 => 1,
-                    3 => 5,
-                    4 => 0x0000_0002_0000_0003u64,
-                    _ => sx(r.next_u32() & 0xff) as u64,
-                };
-                let buckets = match seed % 7 {
-                    0 => 0u64,
-                    1 => 15,
-                    2 => 16,
-                    3 => 20,
-                    4 => u64::MAX,
-                    5 => 0x0000_0001_0000_0008u64,
-                    _ => 0x8000_0000_0000_0000u64,
-                };
-                c.g[A0][0] = entries;
-                c.g[A1][0] = buckets;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_hash_create, 0x003e_e778, 100, &|c, r, seed| {
+            fill(c, r, HEADER, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x100 / 4);
+            set_alloc_script(c, &[HEADER, BUCKETS]);
+            put32(c, CFG + CFG_HASH_GROW_RET, 0);
+            put32(c, CFG + CFG_HASH_GROW_FREE, GROW_FREE);
+            let entries = match seed % 6 {
+                0 => 0u64,
+                1 => u64::MAX,
+                2 => 1,
+                3 => 5,
+                4 => 0x0000_0002_0000_0003u64,
+                _ => sx(r.next_u32() & 0xff) as u64,
+            };
+            let buckets = match seed % 7 {
+                0 => 0u64,
+                1 => 15,
+                2 => 16,
+                3 => 20,
+                4 => u64::MAX,
+                5 => 0x0000_0001_0000_0008u64,
+                _ => 0x8000_0000_0000_0000u64,
+            };
+            c.g[A0][0] = entries;
+            c.g[A1][0] = buckets;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashDestroy. --------------------------------------------------------------------
     // Branches: no pool blocks; chains of one to three blocks; bucket array and header freed;
     // old v0 is the last free's answer.
 
-    result_pair!(
-        old_hash_destroy,
-        new_hash_destroy,
-        ssx3_ee::s14::f_003ee820__generated,
-        a_lobby_hash_destroy
-    );
+    result_pair!(new_hash_destroy, a_lobby_hash_destroy);
 
     #[test]
     fn lobby_hash_destroy_boundary() {
@@ -2335,39 +2092,33 @@ mod tests {
         const BLOCK1: u32 = DATA + 0x13000;
         const BLOCK2: u32 = DATA + 0x13100;
         const BLOCK3: u32 = DATA + 0x13200;
-        run(
-            old_hash_destroy,
-            new_hash_destroy,
-            0x003e_e820,
-            120,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                put32(
-                    c,
-                    HASH + HASH_BUCKETS,
-                    if seed % 5 == 0 { 0 } else { BUCKETS },
-                );
-                put32(c, BLOCK1, BLOCK2);
-                put32(c, BLOCK2, BLOCK3);
-                put32(c, BLOCK3, 0);
-                match seed % 4 {
-                    0 => put32(c, HASH + HASH_POOL_BLOCKS, 0),
-                    1 => {
-                        put32(c, BLOCK1, 0);
-                        put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1);
-                    }
-                    2 => {
-                        put32(c, BLOCK2, 0);
-                        put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1);
-                    }
-                    _ => put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1),
+        run(new_hash_destroy, 0x003e_e820, 120, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            put32(
+                c,
+                HASH + HASH_BUCKETS,
+                if seed % 5 == 0 { 0 } else { BUCKETS },
+            );
+            put32(c, BLOCK1, BLOCK2);
+            put32(c, BLOCK2, BLOCK3);
+            put32(c, BLOCK3, 0);
+            match seed % 4 {
+                0 => put32(c, HASH + HASH_POOL_BLOCKS, 0),
+                1 => {
+                    put32(c, BLOCK1, 0);
+                    put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1);
                 }
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    put32(c, BLOCK2, 0);
+                    put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1);
+                }
+                _ => put32(c, HASH + HASH_POOL_BLOCKS, BLOCK1),
+            }
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashGrowPool. -------------------------------------------------------------------
@@ -2377,55 +2128,44 @@ mod tests {
     // continue and exit); MemAlloc failure returning all-ones in v0; pool block next and header
     // pool/free head updates.
 
-    result_pair!(
-        old_hash_grow_pool,
-        new_hash_grow_pool,
-        ssx3_ee::s14::f_003ee900__generated,
-        a_lobby_hash_grow_pool
-    );
+    result_pair!(new_hash_grow_pool, a_lobby_hash_grow_pool);
 
     #[test]
     fn lobby_hash_grow_pool_boundary() {
         const HASH: u32 = DATA + 0x11000;
         const BLOCK: u32 = DATA + 0x30000;
-        run(
-            old_hash_grow_pool,
-            new_hash_grow_pool,
-            0x003e_e900,
-            160,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BLOCK, 0x100 / 4);
-                put32(
-                    c,
-                    HASH + HASH_POOL_BLOCKS,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() },
-                );
-                put32(
-                    c,
-                    HASH + HASH_FREE_HEAD,
-                    if seed % 4 == 0 { 0 } else { r.next_u32() },
-                );
-                let count: u64 = match seed % 10 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 8,
-                    6 => 0x0000_0001_0000_0000u64,
-                    7 => 0x0000_0001_0000_0003u64,
-                    8 => 0xffff_ffff_ffff_fffeu64,
-                    _ => (r.next_u32() % 10) as u64,
-                };
-                let fail = seed % 7 == 0;
-                set_alloc_script(c, &[if fail { 0 } else { BLOCK }, BLOCK, BLOCK, BLOCK]);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = count;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_hash_grow_pool, 0x003e_e900, 160, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BLOCK, 0x100 / 4);
+            put32(
+                c,
+                HASH + HASH_POOL_BLOCKS,
+                if seed % 3 == 0 { 0 } else { r.next_u32() },
+            );
+            put32(
+                c,
+                HASH + HASH_FREE_HEAD,
+                if seed % 4 == 0 { 0 } else { r.next_u32() },
+            );
+            let count: u64 = match seed % 10 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 8,
+                6 => 0x0000_0001_0000_0000u64,
+                7 => 0x0000_0001_0000_0003u64,
+                8 => 0xffff_ffff_ffff_fffeu64,
+                _ => (r.next_u32() % 10) as u64,
+            };
+            let fail = seed % 7 == 0;
+            set_alloc_script(c, &[if fail { 0 } else { BLOCK }, BLOCK, BLOCK, BLOCK]);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = count;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashPopAny. ---------------------------------------------------------------------
@@ -2433,73 +2173,62 @@ mod tests {
     // (several empty buckets and wrap-around); bucket_count zero with the increment landing on
     // an occupied bucket; unlink, free-list push, count decrement and value return.
 
-    result_pair!(
-        old_hash_pop_any,
-        new_hash_pop_any,
-        ssx3_ee::s14::f_003ee9a0__generated,
-        a_lobby_hash_pop_any
-    );
+    result_pair!(new_hash_pop_any, a_lobby_hash_pop_any);
 
     #[test]
     fn lobby_hash_pop_any_boundary() {
         const HASH: u32 = DATA + 0x11000;
         const BUCKETS: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
-        run_leaf(
-            old_hash_pop_any,
-            new_hash_pop_any,
-            0x003e_e9a0,
-            180,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x40 / 4);
-                fill(c, r, POOL, 0x80 / 4);
-                for i in 0..10u32 {
-                    put32(c, BUCKETS + 4 * i, 0);
+        run_leaf(new_hash_pop_any, 0x003e_e9a0, 180, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x40 / 4);
+            fill(c, r, POOL, 0x80 / 4);
+            for i in 0..10u32 {
+                put32(c, BUCKETS + 4 * i, 0);
+            }
+            for i in 0..4u32 {
+                let e = POOL + 0x10 * i;
+                put32(c, e + HASH_ENTRY_NEXT, 0);
+            }
+            let variant = seed % 12;
+            if variant == 0 {
+                put32(c, HASH + HASH_ENTRY_COUNT, 0);
+            } else {
+                let (bucket_count, cursor, occupied_bucket, chain) = match variant {
+                    1 => (4u32, 0u32, 0u32, 1u32),
+                    2 => (4, 1, 3, 1),
+                    3 => (5, 4, 0, 1),
+                    4 => (3, 2, 2, 2),
+                    5 => (1, 0, 0, 2),
+                    6 => (7, 2, 6, 1),
+                    7 => (0, 0, 1, 1),
+                    8 => (5, 3, 1, 2),
+                    9 => (4, 1, 2, 0),
+                    10 => (2, 0, 0, 0),
+                    _ => (6, 5, 0, 1),
+                };
+                // Variant 7 uses bucket_count 0 with an empty cursor bucket 0 and bucket 1 occupied.
+                let head_entry = POOL;
+                if chain == 2 {
+                    put32(c, head_entry + HASH_ENTRY_NEXT, POOL + 0x10);
                 }
-                for i in 0..4u32 {
-                    let e = POOL + 0x10 * i;
-                    put32(c, e + HASH_ENTRY_NEXT, 0);
-                }
-                let variant = seed % 12;
-                if variant == 0 {
-                    put32(c, HASH + HASH_ENTRY_COUNT, 0);
-                } else {
-                    let (bucket_count, cursor, occupied_bucket, chain) = match variant {
-                        1 => (4u32, 0u32, 0u32, 1u32),
-                        2 => (4, 1, 3, 1),
-                        3 => (5, 4, 0, 1),
-                        4 => (3, 2, 2, 2),
-                        5 => (1, 0, 0, 2),
-                        6 => (7, 2, 6, 1),
-                        7 => (0, 0, 1, 1),
-                        8 => (5, 3, 1, 2),
-                        9 => (4, 1, 2, 0),
-                        10 => (2, 0, 0, 0),
-                        _ => (6, 5, 0, 1),
-                    };
-                    // Variant 7 uses bucket_count 0 with an empty cursor bucket 0 and bucket 1 occupied.
-                    let head_entry = POOL;
-                    if chain == 2 {
-                        put32(c, head_entry + HASH_ENTRY_NEXT, POOL + 0x10);
-                    }
-                    put32(c, BUCKETS + 4 * occupied_bucket, head_entry);
-                    put32(c, HASH + HASH_BUCKET_COUNT, bucket_count);
-                    put32(c, HASH + HASH_POP_BUCKET, cursor);
-                    put32(c, HASH + HASH_BUCKETS, BUCKETS);
-                    put32(c, HASH + HASH_ENTRY_COUNT, 1 + (seed % 3) as u32);
-                    put32(
-                        c,
-                        HASH + HASH_FREE_HEAD,
-                        if seed % 4 == 0 { 0 } else { POOL + 0x30 },
-                    );
-                }
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                put32(c, BUCKETS + 4 * occupied_bucket, head_entry);
+                put32(c, HASH + HASH_BUCKET_COUNT, bucket_count);
+                put32(c, HASH + HASH_POP_BUCKET, cursor);
+                put32(c, HASH + HASH_BUCKETS, BUCKETS);
+                put32(c, HASH + HASH_ENTRY_COUNT, 1 + (seed % 3) as u32);
+                put32(
+                    c,
+                    HASH + HASH_FREE_HEAD,
+                    if seed % 4 == 0 { 0 } else { POOL + 0x30 },
+                );
+            }
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashString. ---------------------------------------------------------------------
@@ -2507,49 +2236,38 @@ mod tests {
     // bytes) and folding chars >= '!', including lowercase masking; terminator loop; 31-bit mask;
     // positive, zero, negative and one bucket counts (signed remainder helper).
 
-    result_pair!(
-        old_hash_string,
-        new_hash_string,
-        ssx3_ee::s14::f_003eea48__generated,
-        a_lobby_hash_string
-    );
+    result_pair!(new_hash_string, a_lobby_hash_string);
 
     #[test]
     fn lobby_hash_string_boundary() {
         const HASH: u32 = DATA + 0x11000;
         const TEXT: u32 = DATA + 0x12000;
-        run_leaf(
-            old_hash_string,
-            new_hash_string,
-            0x003e_ea48,
-            220,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, TEXT, 0x40 / 4);
-                let texts: [&[u8]; 12] = [
-                    b"",
-                    b"a",
-                    b"ABC",
-                    b"abc",
-                    b"Hello World!",
-                    b"123",
-                    b"!",
-                    b" ",
-                    b"\x01abc",
-                    b"\x80abc",
-                    b"A~z0",
-                    b"\x01\x02\x03",
-                ];
-                put_cstr(c, TEXT, texts[seed as usize % texts.len()]);
-                let bucket_count =
-                    [1u32, 3, 16, 7, 0, 0xffff_ffff, 0x8000_0000, 31][((seed / 12) % 8) as usize];
-                put32(c, HASH + HASH_BUCKET_COUNT, bucket_count);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = sx(TEXT);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        run_leaf(new_hash_string, 0x003e_ea48, 220, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, TEXT, 0x40 / 4);
+            let texts: [&[u8]; 12] = [
+                b"",
+                b"a",
+                b"ABC",
+                b"abc",
+                b"Hello World!",
+                b"123",
+                b"!",
+                b" ",
+                b"\x01abc",
+                b"\x80abc",
+                b"A~z0",
+                b"\x01\x02\x03",
+            ];
+            put_cstr(c, TEXT, texts[seed as usize % texts.len()]);
+            let bucket_count =
+                [1u32, 3, 16, 7, 0, 0xffff_ffff, 0x8000_0000, 31][((seed / 12) % 8) as usize];
+            put32(c, HASH + HASH_BUCKET_COUNT, bucket_count);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = sx(TEXT);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashAddStr. ---------------------------------------------------------------------
@@ -2557,12 +2275,7 @@ mod tests {
     // free head) or failing (returns all-ones in v0); grow request arithmetic for small and
     // wrapping entry counts; bucket head chain update and entry count increment.
 
-    result_pair!(
-        old_hash_add_str,
-        new_hash_add_str,
-        ssx3_ee::s14::f_003eeb30__generated,
-        a_lobby_hash_add_str
-    );
+    result_pair!(new_hash_add_str, a_lobby_hash_add_str);
 
     #[test]
     fn lobby_hash_add_str_boundary() {
@@ -2570,52 +2283,41 @@ mod tests {
         const BUCKETS: u32 = DATA + 0x12000;
         const ENTRY: u32 = DATA + 0x13000;
         const KEY: u32 = DATA + 0x14000;
-        run(
-            old_hash_add_str,
-            new_hash_add_str,
-            0x003e_eb30,
-            180,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x40 / 4);
-                fill(c, r, ENTRY, 0x10 / 4);
-                for i in 0..8u32 {
-                    put32(c, BUCKETS + 4 * i, 0);
-                }
-                put_cstr(c, KEY, b"rider@ea");
-                let variant = seed % 6;
-                let (entry_count, free_head, grow_ret) = match variant {
-                    0 => ((seed % 4) as u32, ENTRY, 0i32),
-                    1 => ((seed % 4) as u32, 0, 0),
-                    2 => ((seed % 4) as u32, 0, -1),
-                    3 => (0x7fff_ffff, 0, 1),
-                    4 => (r.next_u32(), 0, 1),
-                    _ => (r.next_u32(), ENTRY, 0),
-                };
-                put32(c, HASH + HASH_ENTRY_COUNT, entry_count);
-                put32(c, HASH + HASH_FREE_HEAD, free_head);
-                put32(c, HASH + HASH_BUCKETS, BUCKETS);
-                put32(c, CFG + CFG_HASH_INDEX, (seed % 8) as u32);
-                put32(c, CFG + CFG_HASH_GROW_RET, grow_ret as u32);
-                put32(c, CFG + CFG_HASH_GROW_FREE, ENTRY);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = sx(KEY);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = 0;
-            },
-        );
+        run(new_hash_add_str, 0x003e_eb30, 180, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x40 / 4);
+            fill(c, r, ENTRY, 0x10 / 4);
+            for i in 0..8u32 {
+                put32(c, BUCKETS + 4 * i, 0);
+            }
+            put_cstr(c, KEY, b"rider@ea");
+            let variant = seed % 6;
+            let (entry_count, free_head, grow_ret) = match variant {
+                0 => ((seed % 4) as u32, ENTRY, 0i32),
+                1 => ((seed % 4) as u32, 0, 0),
+                2 => ((seed % 4) as u32, 0, -1),
+                3 => (0x7fff_ffff, 0, 1),
+                4 => (r.next_u32(), 0, 1),
+                _ => (r.next_u32(), ENTRY, 0),
+            };
+            put32(c, HASH + HASH_ENTRY_COUNT, entry_count);
+            put32(c, HASH + HASH_FREE_HEAD, free_head);
+            put32(c, HASH + HASH_BUCKETS, BUCKETS);
+            put32(c, CFG + CFG_HASH_INDEX, (seed % 8) as u32);
+            put32(c, CFG + CFG_HASH_GROW_RET, grow_ret as u32);
+            put32(c, CFG + CFG_HASH_GROW_FREE, ENTRY);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = sx(KEY);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashReplaceStr. -----------------------------------------------------------------
     // Branches: empty bucket; match on the first entry; match after one/two chain steps;
     // exhausted chain (returns 0); old value sign-extended and replaced; new value low store.
 
-    result_pair!(
-        old_hash_replace_str,
-        new_hash_replace_str,
-        ssx3_ee::s14::f_003eebf8__generated,
-        a_lobby_hash_replace_str
-    );
+    result_pair!(new_hash_replace_str, a_lobby_hash_replace_str);
 
     #[test]
     fn lobby_hash_replace_str_boundary() {
@@ -2623,88 +2325,77 @@ mod tests {
         const BUCKETS: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
         const KEYS: u32 = DATA + 0x14000;
-        run(
-            old_hash_replace_str,
-            new_hash_replace_str,
-            0x003e_ebf8,
-            160,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x40 / 4);
-                fill(c, r, POOL, 0x60 / 4);
-                for i in 0..4u32 {
-                    put32(c, BUCKETS + 4 * i, 0);
-                    put32(c, KEYS + 0x20 * i, 0x4141_0000 + i);
-                }
-                let chain = match seed % 5 {
-                    0 => 0usize,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => 1 + (r.next_u32() % 3) as usize,
+        run(new_hash_replace_str, 0x003e_ebf8, 160, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x40 / 4);
+            fill(c, r, POOL, 0x60 / 4);
+            for i in 0..4u32 {
+                put32(c, BUCKETS + 4 * i, 0);
+                put32(c, KEYS + 0x20 * i, 0x4141_0000 + i);
+            }
+            let chain = match seed % 5 {
+                0 => 0usize,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 1 + (r.next_u32() % 3) as usize,
+            };
+            let head = if chain == 0 { 0 } else { POOL };
+            put32(c, BUCKETS + 4 * (seed % 4), head);
+            for i in 0..chain {
+                let e = POOL + 0x10 * i as u32;
+                let next = if i + 1 < chain {
+                    POOL + 0x10 * (i + 1) as u32
+                } else {
+                    0
                 };
-                let head = if chain == 0 { 0 } else { POOL };
-                put32(c, BUCKETS + 4 * (seed % 4), head);
-                for i in 0..chain {
-                    let e = POOL + 0x10 * i as u32;
-                    let next = if i + 1 < chain {
-                        POOL + 0x10 * (i + 1) as u32
+                put32(c, e + HASH_ENTRY_NEXT, next);
+                put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
+                put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+            }
+            let found_at: Option<usize> = match seed % 4 {
+                0 => {
+                    if chain >= 1 {
+                        Some(0)
                     } else {
-                        0
-                    };
-                    put32(c, e + HASH_ENTRY_NEXT, next);
-                    put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
-                    put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+                        None
+                    }
                 }
-                let found_at: Option<usize> = match seed % 4 {
-                    0 => {
-                        if chain >= 1 {
-                            Some(0)
-                        } else {
-                            None
-                        }
+                1 => {
+                    if chain >= 2 {
+                        Some(1)
+                    } else {
+                        None
                     }
-                    1 => {
-                        if chain >= 2 {
-                            Some(1)
-                        } else {
-                            None
-                        }
-                    }
-                    2 => {
-                        if chain >= 3 {
-                            Some(2)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                };
-                let mut script = [1u32; 8];
-                if let Some(k) = found_at {
-                    script[k.min(7)] = 0;
                 }
-                set_compare_script(c, &script);
-                put32(c, HASH + HASH_BUCKETS, BUCKETS);
-                put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
-                put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
-                put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = sx(KEYS + 0x40);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    if chain >= 3 {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let mut script = [1u32; 8];
+            if let Some(k) = found_at {
+                script[k.min(7)] = 0;
+            }
+            set_compare_script(c, &script);
+            put32(c, HASH + HASH_BUCKETS, BUCKETS);
+            put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
+            put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
+            put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = sx(KEYS + 0x40);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashFindStr. --------------------------------------------------------------------
 
-    result_pair!(
-        old_hash_find_str,
-        new_hash_find_str,
-        ssx3_ee::s14::f_003eec88__generated,
-        a_lobby_hash_find_str
-    );
+    result_pair!(new_hash_find_str, a_lobby_hash_find_str);
 
     #[test]
     fn lobby_hash_find_str_boundary() {
@@ -2712,78 +2403,72 @@ mod tests {
         const BUCKETS: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
         const KEYS: u32 = DATA + 0x14000;
-        run(
-            old_hash_find_str,
-            new_hash_find_str,
-            0x003e_ec88,
-            160,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x40 / 4);
-                fill(c, r, POOL, 0x60 / 4);
-                for i in 0..4u32 {
-                    put32(c, BUCKETS + 4 * i, 0);
-                    put32(c, KEYS + 0x20 * i, 0x4141_0000 + i);
-                }
-                let chain = match seed % 5 {
-                    0 => 0usize,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => 1 + (r.next_u32() % 3) as usize,
+        run(new_hash_find_str, 0x003e_ec88, 160, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x40 / 4);
+            fill(c, r, POOL, 0x60 / 4);
+            for i in 0..4u32 {
+                put32(c, BUCKETS + 4 * i, 0);
+                put32(c, KEYS + 0x20 * i, 0x4141_0000 + i);
+            }
+            let chain = match seed % 5 {
+                0 => 0usize,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 1 + (r.next_u32() % 3) as usize,
+            };
+            let head = if chain == 0 { 0 } else { POOL };
+            put32(c, BUCKETS + 4 * (seed % 4), head);
+            for i in 0..chain {
+                let e = POOL + 0x10 * i as u32;
+                let next = if i + 1 < chain {
+                    POOL + 0x10 * (i + 1) as u32
+                } else {
+                    0
                 };
-                let head = if chain == 0 { 0 } else { POOL };
-                put32(c, BUCKETS + 4 * (seed % 4), head);
-                for i in 0..chain {
-                    let e = POOL + 0x10 * i as u32;
-                    let next = if i + 1 < chain {
-                        POOL + 0x10 * (i + 1) as u32
+                put32(c, e + HASH_ENTRY_NEXT, next);
+                put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
+                put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+            }
+            let found_at: Option<usize> = match seed % 4 {
+                0 => {
+                    if chain >= 1 {
+                        Some(0)
                     } else {
-                        0
-                    };
-                    put32(c, e + HASH_ENTRY_NEXT, next);
-                    put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
-                    put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+                        None
+                    }
                 }
-                let found_at: Option<usize> = match seed % 4 {
-                    0 => {
-                        if chain >= 1 {
-                            Some(0)
-                        } else {
-                            None
-                        }
+                1 => {
+                    if chain >= 2 {
+                        Some(1)
+                    } else {
+                        None
                     }
-                    1 => {
-                        if chain >= 2 {
-                            Some(1)
-                        } else {
-                            None
-                        }
-                    }
-                    2 => {
-                        if chain >= 3 {
-                            Some(2)
-                        } else {
-                            None
-                        }
-                    }
-                    _ => None,
-                };
-                let mut script = [1u32; 8];
-                if let Some(k) = found_at {
-                    script[k.min(7)] = 0;
                 }
-                set_compare_script(c, &script);
-                put32(c, HASH + HASH_BUCKETS, BUCKETS);
-                put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
-                put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
-                put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = sx(KEYS + 0x40);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    if chain >= 3 {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            let mut script = [1u32; 8];
+            if let Some(k) = found_at {
+                script[k.min(7)] = 0;
+            }
+            set_compare_script(c, &script);
+            put32(c, HASH + HASH_BUCKETS, BUCKETS);
+            put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
+            put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
+            put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = sx(KEYS + 0x40);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- Lobby_HashDelStr. ---------------------------------------------------------------------
@@ -2791,12 +2476,7 @@ mod tests {
     // (link updated to the entry), exhausted chain returns 0; unlink updates bucket or previous
     // entry, recycles the entry at the free head, decrements the count and returns old value.
 
-    result_pair!(
-        old_hash_del_str,
-        new_hash_del_str,
-        ssx3_ee::s14::f_003eed08__generated,
-        a_lobby_hash_del_str
-    );
+    result_pair!(new_hash_del_str, a_lobby_hash_del_str);
 
     #[test]
     fn lobby_hash_del_str_boundary() {
@@ -2804,91 +2484,85 @@ mod tests {
         const BUCKETS: u32 = DATA + 0x12000;
         const POOL: u32 = DATA + 0x13000;
         const KEYS: u32 = DATA + 0x14000;
-        run(
-            old_hash_del_str,
-            new_hash_del_str,
-            0x003e_ed08,
-            200,
-            &|c, r, seed| {
-                fill(c, r, HASH, 0x24 / 4);
-                fill(c, r, BUCKETS, 0x40 / 4);
-                fill(c, r, POOL, 0x60 / 4);
-                for i in 0..9u32 {
-                    put32(c, BUCKETS + 4 * i, 0);
-                }
-                for i in 0..5u32 {
-                    put32(c, KEYS + 0x20 * i, 0x4242_0000 + i);
-                }
-                let chain = match seed % 5 {
-                    0 => 0usize,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => 1 + (r.next_u32() % 3) as usize,
+        run(new_hash_del_str, 0x003e_ed08, 200, &|c, r, seed| {
+            fill(c, r, HASH, 0x24 / 4);
+            fill(c, r, BUCKETS, 0x40 / 4);
+            fill(c, r, POOL, 0x60 / 4);
+            for i in 0..9u32 {
+                put32(c, BUCKETS + 4 * i, 0);
+            }
+            for i in 0..5u32 {
+                put32(c, KEYS + 0x20 * i, 0x4242_0000 + i);
+            }
+            let chain = match seed % 5 {
+                0 => 0usize,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                _ => 1 + (r.next_u32() % 3) as usize,
+            };
+            let head = if chain == 0 { 0 } else { POOL };
+            put32(c, BUCKETS + 4 * (seed % 4), head);
+            for i in 0..chain {
+                let e = POOL + 0x10 * i as u32;
+                let next = if i + 1 < chain {
+                    POOL + 0x10 * (i + 1) as u32
+                } else {
+                    0
                 };
-                let head = if chain == 0 { 0 } else { POOL };
-                put32(c, BUCKETS + 4 * (seed % 4), head);
-                for i in 0..chain {
-                    let e = POOL + 0x10 * i as u32;
-                    let next = if i + 1 < chain {
-                        POOL + 0x10 * (i + 1) as u32
+                put32(c, e + HASH_ENTRY_NEXT, next);
+                put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
+                put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+            }
+            let found_at: Option<usize> = match seed % 5 {
+                0 => {
+                    if chain >= 1 {
+                        Some(0)
                     } else {
-                        0
-                    };
-                    put32(c, e + HASH_ENTRY_NEXT, next);
-                    put32(c, e + HASH_ENTRY_VALUE, r.next_u32());
-                    put32(c, e + HASH_ENTRY_KEY, KEYS + 0x20 * i as u32);
+                        None
+                    }
                 }
-                let found_at: Option<usize> = match seed % 5 {
-                    0 => {
-                        if chain >= 1 {
-                            Some(0)
-                        } else {
-                            None
-                        }
+                1 => {
+                    if chain >= 2 {
+                        Some(1)
+                    } else {
+                        None
                     }
-                    1 => {
-                        if chain >= 2 {
-                            Some(1)
-                        } else {
-                            None
-                        }
-                    }
-                    2 => {
-                        if chain >= 3 {
-                            Some(2)
-                        } else {
-                            None
-                        }
-                    }
-                    3 => None,
-                    _ => {
-                        if chain >= 1 {
-                            Some(chain - 1)
-                        } else {
-                            None
-                        }
-                    }
-                };
-                let mut script = [1u32; 8];
-                if let Some(k) = found_at {
-                    script[k.min(7)] = 0;
                 }
-                set_compare_script(c, &script);
-                put32(c, HASH + HASH_BUCKETS, BUCKETS);
-                put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
-                put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
-                put32(
-                    c,
-                    HASH + HASH_FREE_HEAD,
-                    if seed % 3 == 0 { 0 } else { POOL + 0x50 },
-                );
-                put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
-                c.g[A0][0] = sx(HASH);
-                c.g[A1][0] = sx(KEYS + 0x60);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+                2 => {
+                    if chain >= 3 {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                }
+                3 => None,
+                _ => {
+                    if chain >= 1 {
+                        Some(chain - 1)
+                    } else {
+                        None
+                    }
+                }
+            };
+            let mut script = [1u32; 8];
+            if let Some(k) = found_at {
+                script[k.min(7)] = 0;
+            }
+            set_compare_script(c, &script);
+            put32(c, HASH + HASH_BUCKETS, BUCKETS);
+            put32(c, HASH + HASH_COMPARE, HASH_STR_CMP_NO_CASE);
+            put32(c, HASH + HASH_ENTRY_COUNT, chain as u32);
+            put32(
+                c,
+                HASH + HASH_FREE_HEAD,
+                if seed % 3 == 0 { 0 } else { POOL + 0x50 },
+            );
+            put32(c, CFG + CFG_HASH_INDEX, (seed % 4) as u32);
+            c.g[A0][0] = sx(HASH);
+            c.g[A1][0] = sx(KEYS + 0x60);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }

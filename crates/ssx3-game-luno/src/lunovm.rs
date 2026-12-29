@@ -2112,7 +2112,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let size = c.g[A0][0] as u32;
                 let p = c.bus.read32(NEXT);
@@ -2127,7 +2127,7 @@ mod tests {
         ($name:ident, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -2143,26 +2143,22 @@ mod tests {
     /// `cLunoTable_Read`, answered 0 and logged while `GATE_READ` is on.
     fn fake_table_read(c: &mut Cpu) {
         if c.bus.read32(GATE_READ) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_table_read),
-                ssx3_ee::s05::f_002259a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_table_read));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
 
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 5] = [
-            (0x0031_7d70, fake_alloc_named),
-            (0x0031_7e30, fake_new_named),
-            (0x0031_7e50, fake_delete),
-            (0x0031_7e98, fake_mem_free),
-            (0x0022_59a8, fake_table_read),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 5] = [
+            (0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named)),
+            (0x0031_7e30, fake_new_named, prev_cell(fake_new_named)),
+            (0x0031_7e50, fake_delete, prev_cell(fake_delete)),
+            (0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free)),
+            (0x0022_59a8, fake_table_read, prev_cell(fake_table_read)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(NEXT, HEAP);
@@ -2171,15 +2167,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`) with the
     /// game image loaded, the fake allocator on and a zeroed stack, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2259,35 +2248,28 @@ mod tests {
     /// Random words; the same word comes back.
     #[test]
     fn pass_through_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_002224a8__generated);
         store_v0!(t, a_pass_through);
-        run(o, t, 0x0022_24a8, 40, &|c, r, _| args(c, &[r.next_u32()]));
+        run(t, 0x0022_24a8, 40, &|c, r, _| args(c, &[r.next_u32()]));
     }
 
     #[test]
     fn as_int_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00226610__generated);
         store_v0!(t, a_pass_through);
-        run(o, t, 0x0022_6610, 40, &|c, r, _| args(c, &[r.next_u32()]));
+        run(t, 0x0022_6610, 40, &|c, r, _| args(c, &[r.next_u32()]));
     }
 
     #[test]
     fn as_float_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00226618__generated);
         store_v0!(t, a_pass_through);
-        run(o, t, 0x0022_6618, 40, &|c, r, _| args(c, &[r.next_u32()]));
+        run(t, 0x0022_6618, 40, &|c, r, _| args(c, &[r.next_u32()]));
     }
 
     /// Random value and tag stored in a register object.
     #[test]
     fn register_set_raw_boundary() {
-        run(
-            ssx3_ee::s05::f_00226600__generated,
-            a_register_set_raw,
-            0x0022_6600,
-            40,
-            &|c, r, _| args(c, &[DATA + 0x100, r.next_u32(), r.next_u32()]),
-        );
+        run(a_register_set_raw, 0x0022_6600, 40, &|c, r, _| {
+            args(c, &[DATA + 0x100, r.next_u32(), r.next_u32()])
+        });
     }
 
     /// A table reference (refcount 1, 2 or 5: the last one frees through the real
@@ -2295,33 +2277,26 @@ mod tests {
     /// and off.
     #[test]
     fn register_dtor_boundary() {
-        run(
-            ssx3_ee::s05::f_00225b90__generated,
-            a_register_dtor,
-            0x0022_5b90,
-            SEEDS,
-            &|c, r, seed| {
-                let this = DATA + 0x100;
-                let table = DATA + 0x400;
-                put32(c, this + V_TYPE, pick_of(r, &[4, 4, 4, 0, 1, 2, 5]));
-                put32(c, this, table);
-                let nodes = if seed % 2 == 0 {
-                    0
-                } else {
-                    node_block(c, DATA + 0x600, seed % 4)
-                };
-                table_obj(c, table, pick_of(r, &[1, 1, 2, 5]), nodes);
-                args(c, &[this, seed % 4]);
-            },
-        );
+        run(a_register_dtor, 0x0022_5b90, SEEDS, &|c, r, seed| {
+            let this = DATA + 0x100;
+            let table = DATA + 0x400;
+            put32(c, this + V_TYPE, pick_of(r, &[4, 4, 4, 0, 1, 2, 5]));
+            put32(c, this, table);
+            let nodes = if seed % 2 == 0 {
+                0
+            } else {
+                node_block(c, DATA + 0x600, seed % 4)
+            };
+            table_obj(c, table, pick_of(r, &[1, 1, 2, 5]), nodes);
+            args(c, &[this, seed % 4]);
+        });
     }
 
     /// The constructor over the fake allocator: 0 to 7 nodes.
     #[test]
     fn table_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00224da0__generated);
         store_v0!(t, a_table_ctor);
-        run(o, t, 0x0022_4da0, 40, &|c, _, seed| {
+        run(t, 0x0022_4da0, 40, &|c, _, seed| {
             args(c, &[DATA + 0x200, seed % 8]);
         });
     }
@@ -2329,9 +2304,8 @@ mod tests {
     /// The allocator: 0 to 7 nodes, the table pointer saved in a reference.
     #[test]
     fn table_alloc_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00224e50__generated);
         store_v0!(t, a_table_alloc);
-        run(o, t, 0x0022_4e50, 40, &|c, _, seed| {
+        run(t, 0x0022_4e50, 40, &|c, _, seed| {
             args(c, &[DATA + 0x200, seed % 8]);
         });
     }
@@ -2339,106 +2313,82 @@ mod tests {
     /// No table, or one with no nodes and with 0 to 3 (the real `LunoTable_dtor`).
     #[test]
     fn table_free_data_boundary() {
-        run(
-            ssx3_ee::s05::f_00224f30__generated,
-            a_table_free_data,
-            0x0022_4f30,
-            SEEDS,
-            &|c, _, seed| {
-                let this = DATA + 0x400;
-                if seed % 4 == 0 {
-                    put32(c, this, 0);
+        run(a_table_free_data, 0x0022_4f30, SEEDS, &|c, _, seed| {
+            let this = DATA + 0x400;
+            if seed % 4 == 0 {
+                put32(c, this, 0);
+            } else {
+                let table = DATA + 0x500;
+                put32(c, this, table);
+                let nodes = if seed % 4 == 1 {
+                    0
                 } else {
-                    let table = DATA + 0x500;
-                    put32(c, this, table);
-                    let nodes = if seed % 4 == 1 {
-                        0
-                    } else {
-                        node_block(c, DATA + 0x600, seed % 4)
-                    };
-                    table_obj(c, table, 1, nodes);
-                }
-                args(c, &[this]);
-            },
-        );
+                    node_block(c, DATA + 0x600, seed % 4)
+                };
+                table_obj(c, table, 1, nodes);
+            }
+            args(c, &[this]);
+        });
     }
 
     /// An entry with and without an owned child (a fake destructor through its vtable), the two
     /// embedded values of type 0/1/5 or a table reference, the delete flag on and off.
     #[test]
     fn table_entry_dtor_boundary() {
-        run(
-            ssx3_ee::s05::f_00226768__generated,
-            a_table_entry_dtor,
-            0x0022_6768,
-            SEEDS,
-            &|c, r, seed| {
-                let entry = DATA + 0x100;
-                let child = DATA + 0x400;
-                let table = DATA + 0x700;
-                table_obj(c, table, 5, 0);
-                if seed % 3 == 0 {
-                    put32(c, entry + ND_NEXT, 0);
-                } else {
-                    put32(c, entry + ND_NEXT, child);
-                    put32(c, child + ND_VTABLE, VT);
-                    put16(c, VT + 8, pick_of(r, &[0, 4, 0xfff8]));
-                    put32(c, VT + 0xc, FAKE + 0x20);
-                }
-                for at in [entry, entry + ND_VALUE] {
-                    let ty = pick_of(r, &[0, 1, 5, 4]);
-                    put32(c, at + V_TYPE, ty);
-                    put32(c, at, if ty == 4 { table } else { r.next_u32() });
-                }
-                args(c, &[entry, seed % 4]);
-            },
-        );
+        run(a_table_entry_dtor, 0x0022_6768, SEEDS, &|c, r, seed| {
+            let entry = DATA + 0x100;
+            let child = DATA + 0x400;
+            let table = DATA + 0x700;
+            table_obj(c, table, 5, 0);
+            if seed % 3 == 0 {
+                put32(c, entry + ND_NEXT, 0);
+            } else {
+                put32(c, entry + ND_NEXT, child);
+                put32(c, child + ND_VTABLE, VT);
+                put16(c, VT + 8, pick_of(r, &[0, 4, 0xfff8]));
+                put32(c, VT + 0xc, FAKE + 0x20);
+            }
+            for at in [entry, entry + ND_VALUE] {
+                let ty = pick_of(r, &[0, 1, 5, 4]);
+                put32(c, at + V_TYPE, ty);
+                put32(c, at, if ty == 4 { table } else { r.next_u32() });
+            }
+            args(c, &[entry, seed % 4]);
+        });
     }
 
     /// No nodes pointer, an empty block, and 1 to 3 nodes destroyed last to first, with the
     /// delete flag on and off.
     #[test]
     fn luno_table_dtor_boundary() {
-        run(
-            ssx3_ee::s05::f_00224d00__generated,
-            a_luno_table_dtor,
-            0x0022_4d00,
-            SEEDS,
-            &|c, _, seed| {
-                let table = DATA + 0x100;
-                let nodes = if seed % 5 == 0 {
-                    0
-                } else {
-                    node_block(c, DATA + 0x600, seed % 4)
-                };
-                table_obj(c, table, 1, nodes);
-                args(c, &[table, seed % 4]);
-            },
-        );
+        run(a_luno_table_dtor, 0x0022_4d00, SEEDS, &|c, _, seed| {
+            let table = DATA + 0x100;
+            let nodes = if seed % 5 == 0 {
+                0
+            } else {
+                node_block(c, DATA + 0x600, seed % 4)
+            };
+            table_obj(c, table, 1, nodes);
+            args(c, &[table, seed % 4]);
+        });
     }
 
     /// A shared table (refcount 5) and a last reference (refcount 1: the real
     /// `cLunoTable_FreeData`), the delete flag on and off.
     #[test]
     fn table_dtor_boundary() {
-        run(
-            ssx3_ee::s05::f_00224df0__generated,
-            a_table_dtor,
-            0x0022_4df0,
-            SEEDS,
-            &|c, r, seed| {
-                let this = DATA + 0x100;
-                let table = DATA + 0x400;
-                put32(c, this, table);
-                let nodes = if seed % 3 == 0 {
-                    0
-                } else {
-                    node_block(c, DATA + 0x600, seed % 3)
-                };
-                table_obj(c, table, pick_of(r, &[1, 1, 2, 5]), nodes);
-                args(c, &[this, seed % 4]);
-            },
-        );
+        run(a_table_dtor, 0x0022_4df0, SEEDS, &|c, r, seed| {
+            let this = DATA + 0x100;
+            let table = DATA + 0x400;
+            put32(c, this, table);
+            let nodes = if seed % 3 == 0 {
+                0
+            } else {
+                node_block(c, DATA + 0x600, seed % 3)
+            };
+            table_obj(c, table, pick_of(r, &[1, 1, 2, 5]), nodes);
+            args(c, &[this, seed % 4]);
+        });
     }
 
     /// The same table, no old table, an old reference that stays alive and one whose last
@@ -2449,9 +2399,8 @@ mod tests {
         const OTHER: u32 = DATA + 0x440;
         const OLD: u32 = DATA + 0x800;
         const NEW: u32 = DATA + 0x900;
-        store_v0!(o, ssx3_ee::s05::f_00225068__generated);
         store_v0!(t, a_table_assign);
-        run(o, t, 0x0022_5068, SEEDS, &|c, r, seed| {
+        run(t, 0x0022_5068, SEEDS, &|c, r, seed| {
             put32(c, NEW + TB_REFCOUNT, r.next_u32() % 50);
             put32(c, OTHER, NEW);
             match seed % 4 {
@@ -2476,40 +2425,28 @@ mod tests {
     /// Random pointer pair and base; the stream's write slot is a fake.
     #[test]
     fn register_write_ptr_boundary() {
-        run(
-            ssx3_ee::s05::f_00224c00__generated,
-            a_register_write_ptr,
-            0x0022_4c00,
-            SEEDS,
-            &|c, r, _| {
-                let this = DATA + 0x100;
-                put32(c, this, r.next_u32());
-                put32(c, this + 4, r.next_u32());
-                let s = stream(c, r, DATA + 0x400);
-                args(c, &[this, s, r.next_u32()]);
-                stack(c, r.next_u32());
-            },
-        );
+        run(a_register_write_ptr, 0x0022_4c00, SEEDS, &|c, r, _| {
+            let this = DATA + 0x100;
+            put32(c, this, r.next_u32());
+            put32(c, this + 4, r.next_u32());
+            let s = stream(c, r, DATA + 0x400);
+            args(c, &[this, s, r.next_u32()]);
+            stack(c, r.next_u32());
+        });
     }
 
     /// The stream's read slot is a fake: the words come from whatever the stack holds (the same
     /// word in both frames).
     #[test]
     fn register_read_ptr_boundary() {
-        run(
-            ssx3_ee::s05::f_00224c78__generated,
-            a_register_read_ptr,
-            0x0022_4c78,
-            SEEDS,
-            &|c, r, _| {
-                let this = DATA + 0x100;
-                put32(c, this, r.next_u32());
-                put32(c, this + 4, r.next_u32());
-                let s = stream(c, r, DATA + 0x400);
-                args(c, &[this, s, r.next_u32()]);
-                stack(c, r.next_u32());
-            },
-        );
+        run(a_register_read_ptr, 0x0022_4c78, SEEDS, &|c, r, _| {
+            let this = DATA + 0x100;
+            put32(c, this, r.next_u32());
+            put32(c, this + 4, r.next_u32());
+            let s = stream(c, r, DATA + 0x400);
+            args(c, &[this, s, r.next_u32()]);
+            stack(c, r.next_u32());
+        });
     }
 
     /// The type word comes from the stack (the stream's read is a fake): 5 (a pair through the
@@ -2517,49 +2454,37 @@ mod tests {
     /// faked), and plain types; the old value of `self` a table reference or not.
     #[test]
     fn register_read_boundary() {
-        run(
-            ssx3_ee::s05::f_00225ca0__generated,
-            a_register_read,
-            0x0022_5ca0,
-            SEEDS,
-            &|c, r, seed| {
-                let this = DATA + 0x100;
-                let old = DATA + 0x700;
-                table_obj(c, old, 5, 0);
-                let ty = pick_of(r, &[4, 4, 0, 1]);
-                put32(c, this + V_TYPE, ty);
-                put32(c, this, if ty == 4 { old } else { r.next_u32() });
-                put32(c, this + 4, r.next_u32());
-                let s = stream(c, r, DATA + 0x400);
-                put32(c, GATE_READ, MAGIC);
-                args(c, &[this, s, r.next_u32()]);
-                stack(c, [5, 4, 1, 2, 3, 0, 7][(seed % 7) as usize]);
-            },
-        );
+        run(a_register_read, 0x0022_5ca0, SEEDS, &|c, r, seed| {
+            let this = DATA + 0x100;
+            let old = DATA + 0x700;
+            table_obj(c, old, 5, 0);
+            let ty = pick_of(r, &[4, 4, 0, 1]);
+            put32(c, this + V_TYPE, ty);
+            put32(c, this, if ty == 4 { old } else { r.next_u32() });
+            put32(c, this + 4, r.next_u32());
+            let s = stream(c, r, DATA + 0x400);
+            put32(c, GATE_READ, MAGIC);
+            args(c, &[this, s, r.next_u32()]);
+            stack(c, [5, 4, 1, 2, 3, 0, 7][(seed % 7) as usize]);
+        });
     }
 
     /// Types 5 (the real `WritePtr`), 4 (the real `cLunoTable_Write` over a table with no hash
     /// part) and plain ones.
     #[test]
     fn register_write_boundary() {
-        run(
-            ssx3_ee::s05::f_00225be8__generated,
-            a_register_write,
-            0x0022_5be8,
-            SEEDS,
-            &|c, r, _| {
-                let value = DATA + 0x100;
-                let table = DATA + 0x700;
-                let ty = pick_of(r, &[4, 5, 4, 5, 0, 1, 2, 3, 6]);
-                put32(c, value + V_TYPE, ty);
-                put32(c, value, if ty == 4 { table } else { r.next_u32() });
-                put32(c, value + 4, r.next_u32());
-                put32(c, table + TB_MODULUS, u32::MAX);
-                put32(c, table + TB_NODES, DATA + 0x740);
-                let s = stream(c, r, DATA + 0x400);
-                args(c, &[value, s, r.next_u32()]);
-            },
-        );
+        run(a_register_write, 0x0022_5be8, SEEDS, &|c, r, _| {
+            let value = DATA + 0x100;
+            let table = DATA + 0x700;
+            let ty = pick_of(r, &[4, 5, 4, 5, 0, 1, 2, 3, 6]);
+            put32(c, value + V_TYPE, ty);
+            put32(c, value, if ty == 4 { table } else { r.next_u32() });
+            put32(c, value + 4, r.next_u32());
+            put32(c, table + TB_MODULUS, u32::MAX);
+            put32(c, table + TB_NODES, DATA + 0x740);
+            let s = stream(c, r, DATA + 0x400);
+            args(c, &[value, s, r.next_u32()]);
+        });
     }
 
     /// Tables without a hash part and with 1 to 4 buckets whose nodes and chains (0 to 3 links)
@@ -2567,49 +2492,43 @@ mod tests {
     /// and `WritePtr`).
     #[test]
     fn table_write_boundary() {
-        run(
-            ssx3_ee::s05::f_002257e0__generated,
-            a_table_write,
-            0x0022_57e0,
-            SEEDS,
-            &|c, r, seed| {
-                let this = DATA + 0x100;
-                let table = DATA + 0x700;
-                let nodes = DATA + 0x2000;
-                let chain = DATA + 0x3000;
-                put32(c, this, table);
-                let m: u32 = [u32::MAX, 0, 1, 2, 3][(seed % 5) as usize];
-                put32(c, table + TB_MODULUS, m);
-                put32(c, table + TB_NODES, nodes);
-                let mut next = chain;
-                for i in 0..m.wrapping_add(1).min(4) {
-                    let node = nodes + ND_SIZE * i;
-                    let links = r.next_u32() % 4;
-                    let mut prev = node;
-                    for k in 0..=links {
-                        // k == 0 is the bucket node itself.
-                        let at = if k == 0 {
-                            node
-                        } else {
-                            let at = next;
-                            next += ND_SIZE;
-                            put32(c, prev + ND_NEXT, at);
-                            at
-                        };
-                        put32(c, at + V_TYPE, pick_of(r, &[0, 1, 2, 3]));
-                        put32(c, at, r.next_u32());
-                        let vt = pick_of(r, &[0, 1, 2, 3, 5]);
-                        put32(c, at + ND_VALUE_TYPE, vt);
-                        put32(c, at + ND_VALUE, r.next_u32());
-                        put32(c, at + ND_VALUE + 4, r.next_u32());
-                        put32(c, at + ND_NEXT, 0);
-                        prev = at;
-                    }
+        run(a_table_write, 0x0022_57e0, SEEDS, &|c, r, seed| {
+            let this = DATA + 0x100;
+            let table = DATA + 0x700;
+            let nodes = DATA + 0x2000;
+            let chain = DATA + 0x3000;
+            put32(c, this, table);
+            let m: u32 = [u32::MAX, 0, 1, 2, 3][(seed % 5) as usize];
+            put32(c, table + TB_MODULUS, m);
+            put32(c, table + TB_NODES, nodes);
+            let mut next = chain;
+            for i in 0..m.wrapping_add(1).min(4) {
+                let node = nodes + ND_SIZE * i;
+                let links = r.next_u32() % 4;
+                let mut prev = node;
+                for k in 0..=links {
+                    // k == 0 is the bucket node itself.
+                    let at = if k == 0 {
+                        node
+                    } else {
+                        let at = next;
+                        next += ND_SIZE;
+                        put32(c, prev + ND_NEXT, at);
+                        at
+                    };
+                    put32(c, at + V_TYPE, pick_of(r, &[0, 1, 2, 3]));
+                    put32(c, at, r.next_u32());
+                    let vt = pick_of(r, &[0, 1, 2, 3, 5]);
+                    put32(c, at + ND_VALUE_TYPE, vt);
+                    put32(c, at + ND_VALUE, r.next_u32());
+                    put32(c, at + ND_VALUE + 4, r.next_u32());
+                    put32(c, at + ND_NEXT, 0);
+                    prev = at;
                 }
-                let s = stream(c, r, DATA + 0x400);
-                args(c, &[this, s, r.next_u32()]);
-            },
-        );
+            }
+            let s = stream(c, r, DATA + 0x400);
+            args(c, &[this, s, r.next_u32()]);
+        });
     }
 
     // --- The VM entry and the table set. ----------------------------------------------------
@@ -2633,43 +2552,37 @@ mod tests {
     /// default value of each type.
     #[test]
     fn vm_call_boundary() {
-        run(
-            ssx3_ee::s05::f_002224b8__generated,
-            a_vm_call,
-            0x0022_24b8,
-            SEEDS,
-            &|c, r, seed| {
-                let state = DATA + 0x1000;
-                let script = DATA + 0x1100;
-                let out = DATA + 0x1200;
-                let table = DATA + 0x1800;
-                let table2 = DATA + 0x1900;
-                let gc_table = DATA + 0x1a00;
-                for t in [table, table2, gc_table] {
-                    table_obj(c, t, 100, 0);
-                }
-                if seed % 2 == 0 {
-                    fill_heap(c, gc_table);
-                }
-                put32(c, state, script);
-                put32(c, state + 4, 0);
-                put32(c, script + 4, 0x10);
-                put32(c, script + 0x14, 0);
-                put32(c, script + 0x18, seed % 4);
-                put32(c, script + 0x1c, 0);
-                let arg = DATA + 0x1300;
-                put32(c, arg, table);
-                let (word0, ty) = match seed / 4 % 3 {
-                    0 => (table2, 4),
-                    1 => (r.next_u32(), 5),
-                    _ => (r.next_u32(), 2),
-                };
-                put32(c, NIL, word0);
-                put32(c, NIL + 4, r.next_u32());
-                put32(c, NIL + V_TYPE, ty);
-                args(c, &[out, state, arg, DATA + 0x1400]);
-            },
-        );
+        run(a_vm_call, 0x0022_24b8, SEEDS, &|c, r, seed| {
+            let state = DATA + 0x1000;
+            let script = DATA + 0x1100;
+            let out = DATA + 0x1200;
+            let table = DATA + 0x1800;
+            let table2 = DATA + 0x1900;
+            let gc_table = DATA + 0x1a00;
+            for t in [table, table2, gc_table] {
+                table_obj(c, t, 100, 0);
+            }
+            if seed % 2 == 0 {
+                fill_heap(c, gc_table);
+            }
+            put32(c, state, script);
+            put32(c, state + 4, 0);
+            put32(c, script + 4, 0x10);
+            put32(c, script + 0x14, 0);
+            put32(c, script + 0x18, seed % 4);
+            put32(c, script + 0x1c, 0);
+            let arg = DATA + 0x1300;
+            put32(c, arg, table);
+            let (word0, ty) = match seed / 4 % 3 {
+                0 => (table2, 4),
+                1 => (r.next_u32(), 5),
+                _ => (r.next_u32(), 2),
+            };
+            put32(c, NIL, word0);
+            put32(c, NIL + 4, r.next_u32());
+            put32(c, NIL + V_TYPE, ty);
+            args(c, &[out, state, arg, DATA + 0x1400]);
+        });
     }
 
     /// A random key and value of every type (nil keys are ignored, nil values unlink) into a
@@ -2678,58 +2591,52 @@ mod tests {
     /// node; int/float/id key equalities.
     #[test]
     fn table_set_boundary() {
-        run(
-            ssx3_ee::s05::f_00225338__generated,
-            a_table_set,
-            0x0022_5338,
-            SEEDS,
-            &|c, r, seed| {
-                let tref = DATA + 0x100;
-                let other = DATA + 0x110;
-                make_table(c, tref, 2 + seed % 3);
-                let spare = make_table(c, other, 4);
-                put32(c, spare + TB_REFCOUNT, 7);
-                let word = |r: &mut Rng| {
-                    pick_of(
-                        r,
-                        &[
-                            0,
-                            1,
-                            2,
-                            3,
-                            4,
-                            5,
-                            6,
-                            7,
-                            0x3f80_0000,
-                            0x4000_0000,
-                            0x4040_0000,
-                        ],
-                    )
-                };
-                let key = |r: &mut Rng| {
-                    let ty = pick_of(r, &[1, 1, 2, 3, 3, 0]);
-                    [word(r), r.next_u32(), ty]
-                };
-                let val = |r: &mut Rng| {
-                    let ty = pick_of(r, &[0, 1, 2, 3, 4, 5, 1]);
-                    let w = if ty == 4 { spare } else { r.next_u32() };
-                    [w, r.next_u32(), ty]
-                };
-                for _ in 0..(r.next_u32() % 8) {
-                    let (k, v) = (key(r), val(r));
-                    setup_set(c, tref, k, v);
-                }
-                let (kp, vp) = (DATA + 0x300, DATA + 0x310);
+        run(a_table_set, 0x0022_5338, SEEDS, &|c, r, seed| {
+            let tref = DATA + 0x100;
+            let other = DATA + 0x110;
+            make_table(c, tref, 2 + seed % 3);
+            let spare = make_table(c, other, 4);
+            put32(c, spare + TB_REFCOUNT, 7);
+            let word = |r: &mut Rng| {
+                pick_of(
+                    r,
+                    &[
+                        0,
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6,
+                        7,
+                        0x3f80_0000,
+                        0x4000_0000,
+                        0x4040_0000,
+                    ],
+                )
+            };
+            let key = |r: &mut Rng| {
+                let ty = pick_of(r, &[1, 1, 2, 3, 3, 0]);
+                [word(r), r.next_u32(), ty]
+            };
+            let val = |r: &mut Rng| {
+                let ty = pick_of(r, &[0, 1, 2, 3, 4, 5, 1]);
+                let w = if ty == 4 { spare } else { r.next_u32() };
+                [w, r.next_u32(), ty]
+            };
+            for _ in 0..(r.next_u32() % 8) {
                 let (k, v) = (key(r), val(r));
-                for i in 0..3 {
-                    put32(c, kp + 4 * i as u32, k[i]);
-                    put32(c, vp + 4 * i as u32, v[i]);
-                }
-                stack(c, 0);
-                args(c, &[tref, kp, vp]);
-            },
-        );
+                setup_set(c, tref, k, v);
+            }
+            let (kp, vp) = (DATA + 0x300, DATA + 0x310);
+            let (k, v) = (key(r), val(r));
+            for i in 0..3 {
+                put32(c, kp + 4 * i as u32, k[i]);
+                put32(c, vp + 4 * i as u32, v[i]);
+            }
+            stack(c, 0);
+            args(c, &[tref, kp, vp]);
+        });
     }
 
     // --- The interpreter. -------------------------------------------------------------------
@@ -2943,80 +2850,74 @@ mod tests {
     /// underneath; the C functions of op 33 are fakes).
     #[test]
     fn vm_execute_boundary() {
-        run(
-            ssx3_ee::s05::f_002227d0__generated,
-            a_vm_execute,
-            0x0022_27d0,
-            400,
-            &|c, r, seed| {
-                // The C function table: fakes.
-                for i in 0..8u32 {
-                    put32(c, C_FUNCTIONS + 4 * i, FAKE + 0x40 + 0x10 * i);
+        run(a_vm_execute, 0x0022_27d0, 400, &|c, r, seed| {
+            // The C function table: fakes.
+            for i in 0..8u32 {
+                put32(c, C_FUNCTIONS + 4 * i, FAKE + 0x40 + 0x10 * i);
+            }
+            let ops = program(r);
+            let n = ops.len() as u32;
+            put32(c, CODE, 0);
+            put32(c, CODE + 4, 0x10 + 4 * n);
+            put32(c, CODE + 8, 0x10 + 4 * n + 0x20);
+            put32(c, CODE + 12, 0);
+            for (i, w) in ops.iter().enumerate() {
+                put32(c, CODE + 0x10 + 4 * i as u32, *w);
+            }
+            // Function table: entry 0 (the program: start, registers for nested calls,
+            // 4 arguments) and entry 1 (the last op).
+            let ft = CODE + 0x10 + 4 * n;
+            put32(c, ft + 4, 0);
+            put32(c, ft + 8, 8);
+            put32(c, ft + 0xc, 4);
+            put32(c, ft + 0x10 + 4, n - 1);
+            put32(c, ft + 0x10 + 8, 8);
+            put32(c, ft + 0x10 + 0xc, 0);
+            put32(c, FUNC, CODE);
+            put32(c, FUNC + 4, 0);
+            // The register file (count header, 7 values) and the VM object.
+            put32(c, REGS, NREGS);
+            let regs = REGS + 0x10;
+            put32(c, VM, regs);
+            // Two tables with a few entries (refcount 3: a few releases keep them).
+            let t0 = make_table(c, DATA + 0x7e00, 2 + seed % 3);
+            let t1 = make_table(c, DATA + 0x7e10, 4);
+            for t in [DATA + 0x7e00, DATA + 0x7e10] {
+                for _ in 0..(r.next_u32() % 5) {
+                    let key = [r.next_u32() % 6, 0, pick_of(r, &[1, 1, 3])];
+                    let ty = pick_of(r, &[1, 2, 3, 5]);
+                    setup_set(c, t, key, [r.next_u32() % 100, 0, ty]);
                 }
-                let ops = program(r);
-                let n = ops.len() as u32;
-                put32(c, CODE, 0);
-                put32(c, CODE + 4, 0x10 + 4 * n);
-                put32(c, CODE + 8, 0x10 + 4 * n + 0x20);
-                put32(c, CODE + 12, 0);
-                for (i, w) in ops.iter().enumerate() {
-                    put32(c, CODE + 0x10 + 4 * i as u32, *w);
-                }
-                // Function table: entry 0 (the program: start, registers for nested calls,
-                // 4 arguments) and entry 1 (the last op).
-                let ft = CODE + 0x10 + 4 * n;
-                put32(c, ft + 4, 0);
-                put32(c, ft + 8, 8);
-                put32(c, ft + 0xc, 4);
-                put32(c, ft + 0x10 + 4, n - 1);
-                put32(c, ft + 0x10 + 8, 8);
-                put32(c, ft + 0x10 + 0xc, 0);
-                put32(c, FUNC, CODE);
-                put32(c, FUNC + 4, 0);
-                // The register file (count header, 7 values) and the VM object.
-                put32(c, REGS, NREGS);
-                let regs = REGS + 0x10;
-                put32(c, VM, regs);
-                // Two tables with a few entries (refcount 3: a few releases keep them).
-                let t0 = make_table(c, DATA + 0x7e00, 2 + seed % 3);
-                let t1 = make_table(c, DATA + 0x7e10, 4);
-                for t in [DATA + 0x7e00, DATA + 0x7e10] {
-                    for _ in 0..(r.next_u32() % 5) {
-                        let key = [r.next_u32() % 6, 0, pick_of(r, &[1, 1, 3])];
-                        let ty = pick_of(r, &[1, 2, 3, 5]);
-                        setup_set(c, t, key, [r.next_u32() % 100, 0, ty]);
-                    }
-                }
-                put32(c, t0 + TB_REFCOUNT, 3);
-                put32(c, t1 + TB_REFCOUNT, 3);
-                let set = |c: &mut Cpu, i: u32, w0: u32, w1: u32, ty: u32| {
-                    put32(c, regs + 12 * i, w0);
-                    put32(c, regs + 12 * i + 4, w1);
-                    put32(c, regs + 12 * i + 8, ty);
+            }
+            put32(c, t0 + TB_REFCOUNT, 3);
+            put32(c, t1 + TB_REFCOUNT, 3);
+            let set = |c: &mut Cpu, i: u32, w0: u32, w1: u32, ty: u32| {
+                put32(c, regs + 12 * i, w0);
+                put32(c, regs + 12 * i + 4, w1);
+                put32(c, regs + 12 * i + 8, ty);
+            };
+            set(c, 0, t0, 0, 4);
+            set(c, 1, t1, 0, 4);
+            set(c, 2, CODE, 1, 5);
+            for i in 3..6 {
+                let ty = pick_of(r, &[0, 1, 1, 2, 3]);
+                let w0 = if ty == 2 {
+                    r.edge_f32()
+                } else {
+                    r.next_u32() % 9
                 };
-                set(c, 0, t0, 0, 4);
-                set(c, 1, t1, 0, 4);
-                set(c, 2, CODE, 1, 5);
-                for i in 3..6 {
-                    let ty = pick_of(r, &[0, 1, 1, 2, 3]);
-                    let w0 = if ty == 2 {
-                        r.edge_f32()
-                    } else {
-                        r.next_u32() % 9
-                    };
-                    set(c, i, w0, 0, ty);
-                }
-                for i in 6..NREGS {
-                    set(c, i, 0, 0, 0);
-                }
-                put32(c, NIL, 0);
-                put32(c, NIL + 4, 0);
-                put32(c, NIL + V_TYPE, 0);
-                put32(c, RESULT + V_TYPE, pick_of(r, &[0, 1, 2]));
-                stack(c, 0);
-                args(c, &[VM, FUNC, RESULT]);
-            },
-        );
+                set(c, i, w0, 0, ty);
+            }
+            for i in 6..NREGS {
+                set(c, i, 0, 0, 0);
+            }
+            put32(c, NIL, 0);
+            put32(c, NIL + 4, 0);
+            put32(c, NIL + V_TYPE, 0);
+            put32(c, RESULT + V_TYPE, pick_of(r, &[0, 1, 2]));
+            stack(c, 0);
+            args(c, &[VM, FUNC, RESULT]);
+        });
     }
 
     // --- List n6-luno-2. --------------------------------------------------------------------
@@ -3024,16 +2925,14 @@ mod tests {
     /// Random words back from the id view.
     #[test]
     fn as_id_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00226620__generated);
         store_v0!(t, a_pass_through);
-        run(o, t, 0x0022_6620, 40, &|c, r, _| args(c, &[r.next_u32()]));
+        run(t, 0x0022_6620, 40, &|c, r, _| args(c, &[r.next_u32()]));
     }
 
     #[test]
     fn return_zero_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_002224a0__generated);
         store_v0!(t, a_return_zero);
-        run(o, t, 0x0022_24a0, 10, &|c, _, _| stack(c, 0));
+        run(t, 0x0022_24a0, 10, &|c, _, _| stack(c, 0));
     }
 
     /// The built-in constant area and the nil value filled with nonzero garbage (so every store
@@ -3056,48 +2955,33 @@ mod tests {
     /// `LunoVMRegister_dtor`); any other priority does nothing.
     #[test]
     fn static_init_destroy_boundary() {
-        run(
-            ssx3_ee::s05::f_00225de8__generated,
-            a_static_init_destroy,
-            0x0022_5de8,
-            SEEDS,
-            &|c, r, seed| {
-                static_area(c, r);
-                // First store of each GP-relative literal, in pool order.
-                let stores = [
-                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 20, 21, 22, 33, 34, 35, 36, 37,
-                    39, 40, 46, 69, 70, 80, 82, 79, 84, 85, 102, 103, 117, 123, 112, 104, 108, 107,
-                    111, 114, 124, 127, 136, 137, 138, 139, 141, 149, 150, 152, 154, 157, 171, 172,
-                    182, 184, 186, 189, 190, 204, 205, 207, 208, 211, 212, 214, 215,
-                ];
-                crate::difftest::put_words(c, 0x0049_ddec, &stores.map(|i| STATIC_INIT_WORDS[i].1));
-                let (init, prio) =
-                    [(1, 0xffff), (0, 0xffff), (1, 5), (0, 0xfffe)][(seed % 4) as usize];
-                args(c, &[init, prio]);
-            },
-        );
+        run(a_static_init_destroy, 0x0022_5de8, SEEDS, &|c, r, seed| {
+            static_area(c, r);
+            // First store of each GP-relative literal, in pool order.
+            let stores = [
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 20, 21, 22, 33, 34, 35, 36, 37, 39,
+                40, 46, 69, 70, 80, 82, 79, 84, 85, 102, 103, 117, 123, 112, 104, 108, 107, 111,
+                114, 124, 127, 136, 137, 138, 139, 141, 149, 150, 152, 154, 157, 171, 172, 182,
+                184, 186, 189, 190, 204, 205, 207, 208, 211, 212, 214, 215,
+            ];
+            crate::difftest::put_words(c, 0x0049_ddec, &stores.map(|i| STATIC_INIT_WORDS[i].1));
+            let (init, prio) = [(1, 0xffff), (0, 0xffff), (1, 5), (0, 0xfffe)][(seed % 4) as usize];
+            args(c, &[init, prio]);
+        });
     }
 
     #[test]
     fn global_ctors_boundary() {
-        run(
-            ssx3_ee::s05::f_002267f0__generated,
-            a_global_ctors,
-            0x0022_67f0,
-            40,
-            &|c, r, _| static_area(c, r),
-        );
+        run(a_global_ctors, 0x0022_67f0, 40, &|c, r, _| {
+            static_area(c, r)
+        });
     }
 
     #[test]
     fn global_dtors_boundary() {
-        run(
-            ssx3_ee::s05::f_00226810__generated,
-            a_global_dtors,
-            0x0022_6810,
-            40,
-            &|c, r, _| static_area(c, r),
-        );
+        run(a_global_dtors, 0x0022_6810, 40, &|c, r, _| {
+            static_area(c, r)
+        });
     }
 
     /// A table of 2 to 4 buckets (modulus 1 to 3: long chains) filled through the real `Set`
@@ -3135,9 +3019,8 @@ mod tests {
 
     #[test]
     fn table_find_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00225248__generated);
         store_v0!(t, a_table_find);
-        run(o, t, 0x0022_5248, SEEDS, &|c, r, seed| {
+        run(t, 0x0022_5248, SEEDS, &|c, r, seed| {
             let tref = filled_table(c, r, seed, &[1, 1, 2, 3, 3]);
             let kp = DATA + 0x300;
             let ty = pick_of(r, &[1, 2, 3, 3]);
@@ -3169,9 +3052,8 @@ mod tests {
     /// lookup of a small int: the real `AsId` and destructor of the temporary each round.
     #[test]
     fn table_find_int_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_002250e0__generated);
         store_v0!(t, a_table_find_int);
-        run(o, t, 0x0022_50e0, SEEDS, &|c, r, seed| {
+        run(t, 0x0022_50e0, SEEDS, &|c, r, seed| {
             let tref = filled_table(c, r, seed, &[3, 3, 3, 1, 2]);
             stack(c, 0);
             args(c, &[tref, r.next_u32() % 8]);
@@ -3182,30 +3064,24 @@ mod tests {
     /// 0, 1, 3, 5 or -1 (no new nodes).
     #[test]
     fn table_clear_boundary() {
-        run(
-            ssx3_ee::s05::f_00224f68__generated,
-            a_table_clear,
-            0x0022_4f68,
-            SEEDS,
-            &|c, _, seed| {
-                let tref = DATA + 0x100;
-                let table = DATA + 0x400;
-                put32(c, tref, table);
-                let nodes = if seed % 5 == 0 {
-                    0
-                } else {
-                    node_block(c, DATA + 0x600, seed % 4)
-                };
-                table_obj(c, table, 1, nodes);
-                put32(
-                    c,
-                    table + TB_MODULUS,
-                    [0, 1, 3, 5, 0xffff_ffff][(seed / 5 % 5) as usize],
-                );
-                stack(c, 0);
-                args(c, &[tref]);
-            },
-        );
+        run(a_table_clear, 0x0022_4f68, SEEDS, &|c, _, seed| {
+            let tref = DATA + 0x100;
+            let table = DATA + 0x400;
+            put32(c, tref, table);
+            let nodes = if seed % 5 == 0 {
+                0
+            } else {
+                node_block(c, DATA + 0x600, seed % 4)
+            };
+            table_obj(c, table, 1, nodes);
+            put32(
+                c,
+                table + TB_MODULUS,
+                [0, 1, 3, 5, 0xffff_ffff][(seed / 5 % 5) as usize],
+            );
+            stack(c, 0);
+            args(c, &[tref]);
+        });
     }
 
     /// Gate of the `LunoVMRegister_Read` fake of `table_read_boundary`.
@@ -3214,11 +3090,7 @@ mod tests {
     /// `LunoVMRegister_Read`, answered 0 (the value is left cleared) while `GATE_REG_READ` is on.
     fn fake_reg_read(c: &mut Cpu) {
         if c.bus.read32(GATE_REG_READ) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reg_read),
-                ssx3_ee::s05::f_00225ca0__generated,
-            );
+            return fall_back(c, prev_cell(fake_reg_read));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -3230,48 +3102,41 @@ mod tests {
     /// modulus of 1, 3, 7 or -1.
     #[test]
     fn table_read_boundary() {
-        run(
-            ssx3_ee::s05::f_002259a8__generated,
-            a_table_read,
-            0x0022_59a8,
-            SEEDS,
-            &|c, r, seed| {
-                let tref = DATA + 0x100;
-                let table = DATA + 0x1000;
-                put32(c, tref, table);
-                let nodes = if seed % 4 == 0 {
-                    0
-                } else {
-                    node_block(c, DATA + 0x1200, seed % 4)
-                };
-                table_obj(c, table, 1, nodes);
-                let modulus = [1, 3, 7, 0xffff_ffff][(seed / 4 % 4) as usize];
-                put32(c, table + TB_MODULUS, modulus);
-                let s = stream(c, r, DATA + 0x2000);
-                put32(c, GATE_READ, MAGIC);
-                args(c, &[tref, s, r.next_u32()]);
-                let fill = if modulus == 0xffff_ffff {
-                    0
-                } else {
-                    [0, 1, 2, 3, 4, 5, 7][(seed / 16 % 7) as usize]
-                };
-                // The real `LunoVMRegister_Read` of a second entry reads stale words of the
-                // earlier callees' frames (return addresses, which differ between the two
-                // sides): up to one entry runs the real reader, more entries a fake one.
-                hook(0x0022_5ca0, fake_reg_read, prev_cell(fake_reg_read));
-                put32(c, GATE_REG_READ, if fill > 1 { MAGIC } else { 0 });
-                stack(c, fill);
-            },
-        );
+        run(a_table_read, 0x0022_59a8, SEEDS, &|c, r, seed| {
+            let tref = DATA + 0x100;
+            let table = DATA + 0x1000;
+            put32(c, tref, table);
+            let nodes = if seed % 4 == 0 {
+                0
+            } else {
+                node_block(c, DATA + 0x1200, seed % 4)
+            };
+            table_obj(c, table, 1, nodes);
+            let modulus = [1, 3, 7, 0xffff_ffff][(seed / 4 % 4) as usize];
+            put32(c, table + TB_MODULUS, modulus);
+            let s = stream(c, r, DATA + 0x2000);
+            put32(c, GATE_READ, MAGIC);
+            args(c, &[tref, s, r.next_u32()]);
+            let fill = if modulus == 0xffff_ffff {
+                0
+            } else {
+                [0, 1, 2, 3, 4, 5, 7][(seed / 16 % 7) as usize]
+            };
+            // The real `LunoVMRegister_Read` of a second entry reads stale words of the
+            // earlier callees' frames (return addresses, which differ between the two
+            // sides): up to one entry runs the real reader, more entries a fake one.
+            hook(0x0022_5ca0, fake_reg_read, prev_cell(fake_reg_read));
+            put32(c, GATE_REG_READ, if fill > 1 { MAGIC } else { 0 });
+            stack(c, fill);
+        });
     }
 
     /// Every type pair (weighted to equal ones), float words from the edge cases, `out` now
     /// and then the same value as `a`.
     #[test]
     fn register_add_boundary() {
-        store_v0!(o, ssx3_ee::s05::f_00226628__generated);
         store_v0!(t, a_register_add);
-        run(o, t, 0x0022_6628, 400, &|c, r, seed| {
+        run(t, 0x0022_6628, 400, &|c, r, seed| {
             let (out, a, b) = (DATA + 0x100, DATA + 0x200, DATA + 0x300);
             for at in [out, a, b] {
                 let ty = pick_of(r, &[0, 1, 1, 2, 2, 3, 3, 4, 5]);
@@ -3299,45 +3164,39 @@ mod tests {
     /// pair, a float or an int; 0 to 3 registers.
     #[test]
     fn vm_call_with_arg_boundary() {
-        run(
-            ssx3_ee::s05::f_00222648__generated,
-            a_vm_call_with_arg,
-            0x0022_2648,
-            SEEDS,
-            &|c, r, seed| {
-                let state = DATA + 0x1000;
-                let script = DATA + 0x1100;
-                let out = DATA + 0x1200;
-                let table = DATA + 0x1800;
-                let table2 = DATA + 0x1900;
-                let gc_table = DATA + 0x1a00;
-                for t in [table, table2, gc_table] {
-                    table_obj(c, t, 100, 0);
-                }
-                if seed % 2 == 0 {
-                    fill_heap(c, gc_table);
-                }
-                put32(c, state, script);
-                put32(c, state + 4, 0);
-                put32(c, script + 4, 0x10);
-                put32(c, script + 0x14, 0);
-                put32(c, script + 0x18, seed % 4);
-                put32(c, script + 0x1c, 0);
-                let arg = DATA + 0x1300;
-                put32(c, arg, table);
-                let value = DATA + 0x1400;
-                let (word0, ty) = match seed / 4 % 4 {
-                    0 => (table2, 4),
-                    1 => (r.next_u32(), 5),
-                    2 => (r.next_u32(), 2),
-                    _ => (r.next_u32(), 1),
-                };
-                put32(c, value, word0);
-                put32(c, value + 4, r.next_u32());
-                put32(c, value + V_TYPE, ty);
-                args(c, &[out, state, arg, value, DATA + 0x1500]);
-            },
-        );
+        run(a_vm_call_with_arg, 0x0022_2648, SEEDS, &|c, r, seed| {
+            let state = DATA + 0x1000;
+            let script = DATA + 0x1100;
+            let out = DATA + 0x1200;
+            let table = DATA + 0x1800;
+            let table2 = DATA + 0x1900;
+            let gc_table = DATA + 0x1a00;
+            for t in [table, table2, gc_table] {
+                table_obj(c, t, 100, 0);
+            }
+            if seed % 2 == 0 {
+                fill_heap(c, gc_table);
+            }
+            put32(c, state, script);
+            put32(c, state + 4, 0);
+            put32(c, script + 4, 0x10);
+            put32(c, script + 0x14, 0);
+            put32(c, script + 0x18, seed % 4);
+            put32(c, script + 0x1c, 0);
+            let arg = DATA + 0x1300;
+            put32(c, arg, table);
+            let value = DATA + 0x1400;
+            let (word0, ty) = match seed / 4 % 4 {
+                0 => (table2, 4),
+                1 => (r.next_u32(), 5),
+                2 => (r.next_u32(), 2),
+                _ => (r.next_u32(), 1),
+            };
+            put32(c, value, word0);
+            put32(c, value + 4, r.next_u32());
+            put32(c, value + V_TYPE, ty);
+            args(c, &[out, state, arg, value, DATA + 0x1500]);
+        });
     }
 
     /// A script that jumps to itself: 64 cycles a jump, `pc` put back after an event, the halt

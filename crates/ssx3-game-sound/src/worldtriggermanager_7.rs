@@ -574,7 +574,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -652,38 +652,33 @@ mod tests {
 
     #[test]
     fn c_world_sound_unlink_emitters_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b6c20__generated,
-            a_c_world_sound_unlink_emitters,
-            96,
-            &|c, seed| {
-                c.pc = 0x002b_6c20;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6c20, 0);
-                arm(c);
-                let obj = FIX;
-                let count = match seed % 7 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    _ => (seed % 4) + 1,
+        fakes::boundary(a_c_world_sound_unlink_emitters, 96, &|c, seed| {
+            c.pc = 0x002b_6c20;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6c20, 0);
+            arm(c);
+            let obj = FIX;
+            let count = match seed % 7 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                _ => (seed % 4) + 1,
+            };
+            put32(c, obj.wrapping_add(0x0c), count);
+            for i in 0..4u32 {
+                let rec = obj.wrapping_add(0x10).wrapping_add(0x18 * i);
+                let emitter = if (seed + i) % 3 == 0 {
+                    0
+                } else {
+                    FIX + 0x1000 + 0x40 * i
                 };
-                put32(c, obj.wrapping_add(0x0c), count);
-                for i in 0..4u32 {
-                    let rec = obj.wrapping_add(0x10).wrapping_add(0x18 * i);
-                    let emitter = if (seed + i) % 3 == 0 {
-                        0
-                    } else {
-                        FIX + 0x1000 + 0x40 * i
-                    };
-                    put32(c, rec.wrapping_add(0x0c), emitter);
-                }
-                c.g[A0][0] = sx(FIX + 0x2000);
-                c.g[A1][0] = sx(obj);
-                c.g[A2][0] = (r.next_u32() as u64) | ((r.next_u32() as u64) << 32);
-                c.g[A3][0] = (r.next_u32() as u64) | ((r.next_u32() as u64) << 32);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
+                put32(c, rec.wrapping_add(0x0c), emitter);
+            }
+            c.g[A0][0] = sx(FIX + 0x2000);
+            c.g[A1][0] = sx(obj);
+            c.g[A2][0] = (r.next_u32() as u64) | ((r.next_u32() as u64) << 32);
+            c.g[A3][0] = (r.next_u32() as u64) | ((r.next_u32() as u64) << 32);
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        });
     }
 
     // --- cWorldSound_UnlinkEmitter. ------------------------------------------------------------
@@ -786,12 +781,7 @@ mod tests {
 
     #[test]
     fn world_sound_unlink_emitter_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b7410__generated,
-            a_world_sound_unlink_emitter,
-            384,
-            &setup_unlink_emitter,
-        );
+        fakes::boundary(a_world_sound_unlink_emitter, 384, &setup_unlink_emitter);
     }
 
     // --- cWorldSound_StaticInit. ---------------------------------------------------------------
@@ -801,7 +791,6 @@ mod tests {
     #[test]
     fn cworldsound_static_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b8818__generated,
             a_cworldsound_static_init,
             24,
             &|c, seed| {
@@ -835,40 +824,35 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_set_enabled_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002b6950__generated,
-            a_world_trigger_manager_set_enabled,
-            64,
-            &|c, seed| {
-                c.pc = 0x002b_6950;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6950, 0);
-                arm(c);
-                let obj = FIX + 0x100;
-                put32(c, obj + 0x334, r.next_u32());
-                let nz = |r: &mut Rng| (r.next_u32() | 1) as u64;
-                let (a1, a2) = match seed % 8 {
-                    0 => (0u64, nz(&mut r)),
-                    1 => (nz(&mut r), 0u64),
-                    2 => (0u64, 0u64),
-                    3 => (0x0000_0001_0000_0000u64, nz(&mut r)),
-                    4 => (nz(&mut r), 0x0000_0001_0000_0000u64),
-                    5 => (nz(&mut r), nz(&mut r)),
-                    6 => (nz(&mut r) | (0xffff_ffffu64 << 32), nz(&mut r)),
-                    _ => (nz(&mut r), nz(&mut r) | (1u64 << 40)),
-                };
-                let a3 = nz(&mut r) | ((r.next_u32() as u64) << 32);
-                put32(c, CFG + CFG_V0, FIX + 0x4000 + 4 * (seed % 16));
-                put32(c, CFG + CFG_MUT, ((seed / 8) % 2) as u32);
-                put32(c, CFG + CFG_NEW_A1, 0x1111_2222);
-                put32(c, CFG + CFG_NEW_A2, 0x3333_4444);
-                put32(c, CFG + CFG_NEW_A3, 0x5555_6666);
-                c.g[A0][0] = sx(obj);
-                c.g[A1][0] = a1;
-                c.g[A2][0] = a2;
-                c.g[A3][0] = a3;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
+        fakes::boundary(a_world_trigger_manager_set_enabled, 64, &|c, seed| {
+            c.pc = 0x002b_6950;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002b_6950, 0);
+            arm(c);
+            let obj = FIX + 0x100;
+            put32(c, obj + 0x334, r.next_u32());
+            let nz = |r: &mut Rng| (r.next_u32() | 1) as u64;
+            let (a1, a2) = match seed % 8 {
+                0 => (0u64, nz(&mut r)),
+                1 => (nz(&mut r), 0u64),
+                2 => (0u64, 0u64),
+                3 => (0x0000_0001_0000_0000u64, nz(&mut r)),
+                4 => (nz(&mut r), 0x0000_0001_0000_0000u64),
+                5 => (nz(&mut r), nz(&mut r)),
+                6 => (nz(&mut r) | (0xffff_ffffu64 << 32), nz(&mut r)),
+                _ => (nz(&mut r), nz(&mut r) | (1u64 << 40)),
+            };
+            let a3 = nz(&mut r) | ((r.next_u32() as u64) << 32);
+            put32(c, CFG + CFG_V0, FIX + 0x4000 + 4 * (seed % 16));
+            put32(c, CFG + CFG_MUT, ((seed / 8) % 2) as u32);
+            put32(c, CFG + CFG_NEW_A1, 0x1111_2222);
+            put32(c, CFG + CFG_NEW_A2, 0x3333_4444);
+            put32(c, CFG + CFG_NEW_A3, 0x5555_6666);
+            c.g[A0][0] = sx(obj);
+            c.g[A1][0] = a1;
+            c.g[A2][0] = a2;
+            c.g[A3][0] = a3;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        });
     }
 
     // --- cWorldSound_DebugPrintf. --------------------------------------------------------------
@@ -877,7 +861,6 @@ mod tests {
     #[test]
     fn c_world_sound_debug_printf_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_002b83b8__generated,
             a_c_world_sound_debug_printf,
             16,
             &|c, seed| {

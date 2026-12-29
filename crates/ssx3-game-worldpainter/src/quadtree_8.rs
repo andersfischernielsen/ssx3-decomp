@@ -1044,7 +1044,7 @@ mod tests {
         ($name:ident, $mail:expr, $fallback:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $fallback);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64($mail);
                 c.pc = c.g[RA][0] as u32;
@@ -1067,11 +1067,7 @@ mod tests {
 
     fn fake_ustr_from_ascii(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ustr_from_ascii),
-                ssx3_ee::s08::f_002c2540__generated,
-            );
+            return fall_back(c, prev_cell(fake_ustr_from_ascii));
         }
         if c.bus.read32(REAL_ASCII) != 0 {
             return fakes::fold(c, ssx3_ee::s08::f_002c2540__generated);
@@ -1141,13 +1137,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $gen:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let f: fn(&mut Cpu) = $gen;
-                f(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let f: fn(&mut Cpu) = $adapter;
                 f(c);
@@ -1158,11 +1148,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $gen:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let f: fn(&mut Cpu) = $gen;
-                f(c);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let f: fn(&mut Cpu) = $adapter;
                 f(c);
@@ -1175,16 +1161,11 @@ mod tests {
     // (sign-extended a1); GetPortError answer 0 / 1 / sign-bit / -1 / noncanonical high / random
     // (unsigned 64-bit > 0 test); a0 forwarded with high bits.
 
-    pair!(
-        old_v73,
-        new_v73,
-        ssx3_ee::s08::f_002c5230__generated,
-        a_c_ps2_mem_card_v73
-    );
+    pair!(new_v73, a_c_ps2_mem_card_v73);
 
     #[test]
     fn c_ps2_mem_card_v73_boundary() {
-        fakes::boundary(old_v73, new_v73, 64, &|c, seed| {
+        fakes::boundary(new_v73, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_5230);
             fill(c, &mut r, CARD, 0x80 / 4);
             let port = match seed % 6 {
@@ -1219,16 +1200,11 @@ mod tests {
     // GetFreeSpaceForPort answer 0 / 1 / sign-bit / noncanonical / random whole 64-bit returned;
     // a0 forwarded with high bits.
 
-    pair!(
-        old_get_free_space,
-        new_get_free_space,
-        ssx3_ee::s08::f_002c5338__generated,
-        a_c_ps2_mem_card_get_free_space
-    );
+    pair!(new_get_free_space, a_c_ps2_mem_card_get_free_space);
 
     #[test]
     fn c_ps2_mem_card_get_free_space_boundary() {
-        fakes::boundary(old_get_free_space, new_get_free_space, 64, &|c, seed| {
+        fakes::boundary(new_get_free_space, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_5338);
             fill(c, &mut r, CARD, 0x80 / 4);
             let port = match seed % 6 {
@@ -1266,80 +1242,73 @@ mod tests {
     // reached by this boundary fixture.
 
     pair_void!(
-        old_get_free_space_string,
         new_get_free_space_string,
-        ssx3_ee::s08::f_002c53e0__generated,
         a_c_ps2_mem_card_get_free_space_string
     );
 
     #[test]
     fn c_ps2_mem_card_get_free_space_string_boundary() {
-        fakes::boundary(
-            old_get_free_space_string,
-            new_get_free_space_string,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002c_53e0);
-                fill(c, &mut r, CARD, 0x300 / 4);
-                fill(c, &mut r, DST, 0x100 / 4);
-                fill(c, &mut r, GAME, 0x100 / 4);
-                fill(c, &mut r, STRINGS, 0x100 / 4);
-                fill(c, &mut r, VTABLE, 0x100 / 4);
-                let arm = seed % 4;
-                let port = seed / 4 % 2;
-                let level = CARD + MC_PORTS + port * MC_PORT_STRIDE;
-                let formatted = if arm == 0 { 0 } else { 1 + (r.next_u32() % 9) };
-                put32(c, level + MC_PORT_INFO_FORMATTED, formatted);
-                let status = match arm {
-                    0 => r.next_u32(),
-                    1 => 0xffff_fffe,
-                    2 => 0,
-                    _ => match (seed / 8) % 4 {
-                        0 => 1,
-                        1 => 0xffff_fff6,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32() | 1,
-                    },
-                };
-                put32(c, level + MC_PORT_INFO_STATUS, status);
-                let free = match (seed / 16) % 8 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => u64::MAX - 1,
-                    4 => 0x8000_0000_0000_0000,
-                    5 => 0x7fff_ffff_ffff_ffff,
-                    6 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put64(c, MAIL_FREE_SPACE, free);
-                put64(c, MAIL_FROM_ASCII, full64(&mut r));
-                put64(c, MAIL_SPRINTF, full64(&mut r));
-                let hash = match (seed / 32) % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_0000_0001,
-                    _ => full64(&mut r),
-                };
-                put64(c, MAIL_STR_HASH, hash);
-                put32(c, GAME_GP.wrapping_sub(MC_GAME_GP_OFF), GAME);
-                put32(c, GAME + MC_GAME_STRINGS, STRINGS);
-                put32(c, STRINGS + 4, VTABLE);
-                let delta: i16 = match (seed / 7) % 5 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    3 => i16::MIN,
-                    _ => (r.next_u32() as i16) & !3,
-                };
-                put16(c, VTABLE + MC_STRINGS_FIND, delta as u16);
-                put32(c, VTABLE + MC_STRINGS_FIND + 4, fakes::FAKE + 0x20);
-                c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(port, high_bits(&mut r, seed / 3));
-                c.g[A2][0] = ptr_hi(DST, high_bits(&mut r, seed / 2));
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_get_free_space_string, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x002c_53e0);
+            fill(c, &mut r, CARD, 0x300 / 4);
+            fill(c, &mut r, DST, 0x100 / 4);
+            fill(c, &mut r, GAME, 0x100 / 4);
+            fill(c, &mut r, STRINGS, 0x100 / 4);
+            fill(c, &mut r, VTABLE, 0x100 / 4);
+            let arm = seed % 4;
+            let port = seed / 4 % 2;
+            let level = CARD + MC_PORTS + port * MC_PORT_STRIDE;
+            let formatted = if arm == 0 { 0 } else { 1 + (r.next_u32() % 9) };
+            put32(c, level + MC_PORT_INFO_FORMATTED, formatted);
+            let status = match arm {
+                0 => r.next_u32(),
+                1 => 0xffff_fffe,
+                2 => 0,
+                _ => match (seed / 8) % 4 {
+                    0 => 1,
+                    1 => 0xffff_fff6,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32() | 1,
+                },
+            };
+            put32(c, level + MC_PORT_INFO_STATUS, status);
+            let free = match (seed / 16) % 8 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => u64::MAX - 1,
+                4 => 0x8000_0000_0000_0000,
+                5 => 0x7fff_ffff_ffff_ffff,
+                6 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            put64(c, MAIL_FREE_SPACE, free);
+            put64(c, MAIL_FROM_ASCII, full64(&mut r));
+            put64(c, MAIL_SPRINTF, full64(&mut r));
+            let hash = match (seed / 32) % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_0000_0001,
+                _ => full64(&mut r),
+            };
+            put64(c, MAIL_STR_HASH, hash);
+            put32(c, GAME_GP.wrapping_sub(MC_GAME_GP_OFF), GAME);
+            put32(c, GAME + MC_GAME_STRINGS, STRINGS);
+            put32(c, STRINGS + 4, VTABLE);
+            let delta: i16 = match (seed / 7) % 5 {
+                0 => 0,
+                1 => 4,
+                2 => -4,
+                3 => i16::MIN,
+                _ => (r.next_u32() as i16) & !3,
+            };
+            put16(c, VTABLE + MC_STRINGS_FIND, delta as u16);
+            put32(c, VTABLE + MC_STRINGS_FIND + 4, fakes::FAKE + 0x20);
+            c.g[A0][0] = ptr_hi(CARD, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(port, high_bits(&mut r, seed / 3));
+            c.g[A2][0] = ptr_hi(DST, high_bits(&mut r, seed / 2));
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cPS2MemCard_GetStatusString. ----------------------------------------------------------
@@ -1370,17 +1339,11 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_get_status_string,
-        new_get_status_string,
-        ssx3_ee::s08::f_002c6128__generated,
-        a_c_ps2_mem_card_get_status_string
-    );
+    pair_void!(new_get_status_string, a_c_ps2_mem_card_get_status_string);
 
     #[test]
     fn c_ps2_mem_card_get_status_string_boundary() {
         fakes::boundary_mapped(
-            old_get_status_string,
             new_get_status_string,
             112,
             &|c, seed| {
@@ -1453,16 +1416,11 @@ mod tests {
     // bits (slot*0x78 + self + 0x1b0 sign-extended); strcpy receives whole dst in a0 and whole
     // 64-bit answer returned (0 / 1 / sign-bit / -1 / noncanonical / random).
 
-    pair!(
-        old_get_save_name,
-        new_get_save_name,
-        ssx3_ee::s08::f_002c54d0__generated,
-        a_c_ps2_mem_card_get_save_name
-    );
+    pair!(new_get_save_name, a_c_ps2_mem_card_get_save_name);
 
     #[test]
     fn c_ps2_mem_card_get_save_name_boundary() {
-        fakes::boundary(old_get_save_name, new_get_save_name, 64, &|c, seed| {
+        fakes::boundary(new_get_save_name, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_54d0);
             fill(c, &mut r, CARD, 0x1000 / 4);
             fill(c, &mut r, DST, 0x100 / 4);
@@ -1496,16 +1454,11 @@ mod tests {
     // whole title pointer lane in a1; whole 64-bit answer returned (0 / 1 / sign-bit / -1 /
     // noncanonical / random).
 
-    pair!(
-        old_v45,
-        new_v45,
-        ssx3_ee::s08::f_002c5500__generated,
-        a_c_ps2_mem_card_v45
-    );
+    pair!(new_v45, a_c_ps2_mem_card_v45);
 
     #[test]
     fn c_ps2_mem_card_v45_boundary() {
-        fakes::boundary(old_v45, new_v45, 64, &|c, seed| {
+        fakes::boundary(new_v45, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x002c_5500);
             fill(c, &mut r, CARD, 0x100 / 4);
             fill(c, &mut r, DST, 0x100 / 4);
@@ -1546,7 +1499,7 @@ mod tests {
         ($name:ident, $idx:expr, $fallback:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $fallback);
+                    return fall_back(c, prev_cell($name));
                 }
                 if $idx == 15 {
                     // AsyncFile_Load: keep the text of the path it was lent.
@@ -1591,11 +1544,7 @@ mod tests {
     /// `strlen` and a dozen internal helpers the typed side's owned core has no counterpart for).
     fn fake_mc_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mc_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fake_mc_sprintf));
         }
         let dst = c.g[A0][0] as u32;
         let fmt = c.g[A1][0] as u32;
@@ -1658,12 +1607,7 @@ mod tests {
         }
     }
 
-    pair_void!(
-        old_set_state,
-        new_set_state,
-        ssx3_ee::s08::f_002c48c0__generated,
-        a_c_ps2_mem_card_set_state
-    );
+    pair_void!(new_set_state, a_c_ps2_mem_card_set_state);
 
     fn setup_set_state(c: &mut Cpu, seed: u32) {
         ssx3_ee_rt::funcs::register_functions(set_state_table());
@@ -1742,7 +1686,6 @@ mod tests {
         const CHILD_ENV: &str = "SSX3_WP_SET_STATE_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
             fakes::boundary_mapped(
-                old_set_state,
                 new_set_state,
                 0x51 * 6,
                 &|c, seed| setup_set_state(c, seed),

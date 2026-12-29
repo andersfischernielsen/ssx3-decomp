@@ -378,16 +378,8 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_box(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s02::f_001728f8__generated);
-    }
-
     fn typed_box(c: &mut Cpu) {
         store_v0(c, a_camera_box_trigger_contains_point);
-    }
-
-    fn old_dtor(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s02::f_001732b8__generated);
     }
 
     fn typed_dtor(c: &mut Cpu) {
@@ -403,11 +395,7 @@ mod tests {
     /// a zero-magnitude angle and non-trivial sine/cosine otherwise.
     fn fake_sincos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sincos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sincos));
         }
         let x = FpuF32(c.f[12]);
         let zero = x.0 & 0x7fff_ffff == 0;
@@ -431,11 +419,7 @@ mod tests {
     /// Gated `operator delete` fake: answers a 64-bit value from `a0` and `a1` only.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -575,7 +559,7 @@ mod tests {
     /// unwind fixture, not used here).
     #[test]
     fn camera_box_trigger_contains_point_boundary() {
-        fakes::boundary(old_box, typed_box, BOX_SEEDS, &|c, seed| {
+        fakes::boundary(typed_box, BOX_SEEDS, &|c, seed| {
             prepare_box(c, seed);
         });
     }
@@ -601,7 +585,7 @@ mod tests {
     /// result kept), with random upper flag bits and a garbage object.
     #[test]
     fn bounded_camera_algorithm_base_dtor_boundary() {
-        fakes::boundary(old_dtor, typed_dtor, DTOR_SEEDS, &|c, seed| {
+        fakes::boundary(typed_dtor, DTOR_SEEDS, &|c, seed| {
             prepare_dtor(c, seed);
         });
     }

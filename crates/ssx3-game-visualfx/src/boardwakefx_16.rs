@@ -808,7 +808,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -873,7 +872,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $addr, ra);
@@ -943,12 +942,6 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn old_dynamic_spray_fx_ctor(c: &mut Cpu) {
-        ssx3_ee::s09::f_002de4a8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_dynamic_spray_fx_ctor(c: &mut Cpu) {
         a_dynamic_spray_fx_ctor(c);
         let v = c.g[V0][0];
@@ -967,7 +960,6 @@ mod tests {
     #[test]
     fn dynamic_spray_fx_ctor_boundary() {
         fakes::boundary_mapped(
-            old_dynamic_spray_fx_ctor,
             new_dynamic_spray_fx_ctor,
             48,
             &|c, seed| {

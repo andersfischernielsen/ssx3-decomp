@@ -696,7 +696,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `ssxapp_4`).
@@ -839,7 +838,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if !gate_ok(c) {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -849,11 +848,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_ALLOC_NAMED, ra);
@@ -869,11 +864,7 @@ mod tests {
 
     fn fake_locale_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_locale_ctor),
-                ssx3_ee::s02::f_00195880__generated,
-            );
+            return fall_back(c, prev_cell(fake_locale_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_LOCALE_CTOR, ra);
@@ -882,11 +873,7 @@ mod tests {
 
     fn fake_be_get_instance(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_instance),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_instance));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET_INSTANCE, ra);
@@ -895,11 +882,7 @@ mod tests {
 
     fn fake_be_get_interface(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get_interface));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET_INTERFACE, ra);
@@ -915,11 +898,7 @@ mod tests {
 
     fn fake_crowd_render_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_crowd_render_ctor),
-                ssx3_ee::s09::f_002db6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_crowd_render_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CROWD_RENDER_CTOR, ra);
@@ -928,11 +907,7 @@ mod tests {
 
     fn fake_crowd_anim_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_crowd_anim_create),
-                ssx3_ee::s09::f_002db980__generated,
-            );
+            return fall_back(c, prev_cell(fake_crowd_anim_create));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CROWD_ANIM_CREATE, ra);
@@ -948,11 +923,7 @@ mod tests {
 
     fn fake_app_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_app_ctor),
-                ssx3_ee::s10::f_00316cd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_app_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, APP_CTOR, ra);
@@ -981,11 +952,7 @@ mod tests {
 
     fn fake_app_v02(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_app_v02),
-                ssx3_ee::s10::f_00317400__generated,
-            );
+            return fall_back(c, prev_cell(fake_app_v02));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, APP_V02, ra);
@@ -1013,11 +980,7 @@ mod tests {
 
     fn fake_script_engine_unload(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_script_engine_unload),
-                ssx3_ee::s07::f_00278308__generated,
-            );
+            return fall_back(c, prev_cell(fake_script_engine_unload));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SCRIPT_ENGINE_UNLOAD, ra);
@@ -1026,11 +989,7 @@ mod tests {
 
     fn fake_ea_file_unmount_big(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_file_unmount_big),
-                ssx3_ee::s14::f_003dedc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_file_unmount_big));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_FILE_UNMOUNT_BIG, ra);
@@ -1056,11 +1015,7 @@ mod tests {
 
     fn fake_fe_async_manager_dtor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_fe_async_manager_dtor),
-                ssx3_ee::s03::f_001a35e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_fe_async_manager_dtor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_ASYNC_MANAGER_DTOR, ra);
@@ -1069,11 +1024,7 @@ mod tests {
 
     fn fake_purge_target(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_purge_target),
-                ssx3_ee::s05::f_00229278__generated,
-            );
+            return fall_back(c, prev_cell(fake_purge_target));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SH_PURGE_TARGET, ra);
@@ -1082,11 +1033,7 @@ mod tests {
 
     fn fake_console_config_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_console_config_create),
-                ssx3_ee::s08::f_002c7440__generated,
-            );
+            return fall_back(c, prev_cell(fake_console_config_create));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, CONSOLE_CONFIG_CREATE, ra);
@@ -1102,11 +1049,7 @@ mod tests {
 
     fn fake_ps2_graphics_man_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_ps2_graphics_man_create),
-                ssx3_ee::s12::f_00375a08__generated,
-            );
+            return fall_back(c, prev_cell(fake_ps2_graphics_man_create));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, PS2_GRAPHICS_MAN_CREATE, ra);
@@ -1128,11 +1071,7 @@ mod tests {
 
     fn fake_parse_command_line(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_parse_command_line),
-                ssx3_ee::s05::f_00227bf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_parse_command_line));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SSX_APP_PARSE_COMMAND_LINE, ra);
@@ -1142,11 +1081,7 @@ mod tests {
 
     fn fake_shps_find(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_shps_find),
-                ssx3_ee::s13::f_003b39b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_shps_find));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SHPS_FIND, ra);
@@ -1162,11 +1097,7 @@ mod tests {
 
     fn fake_game_module_create(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_game_module_create),
-                ssx3_ee::s06::f_00232328__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_module_create));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GAME_MODULE_CREATE, ra);
@@ -1182,11 +1113,7 @@ mod tests {
 
     fn fake_game_mode_man_get_instance(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_game_mode_man_get_instance),
-                ssx3_ee::s06::f_00237cf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_mode_man_get_instance));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GAME_MODE_MAN_GET_INSTANCE, ra);
@@ -1195,11 +1122,7 @@ mod tests {
 
     fn fake_fe_async_manager_ctor(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_fe_async_manager_ctor),
-                ssx3_ee::s03::f_001a3590__generated,
-            );
+            return fall_back(c, prev_cell(fake_fe_async_manager_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, FE_ASYNC_MANAGER_CTOR, ra);
@@ -1217,11 +1140,7 @@ mod tests {
     /// oracle (which does not compare `t0`..`t3` in its call log) sees them too.
     fn fake_slot46_target(c: &mut Cpu) {
         if !gate_ok(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_slot46_target),
-                ssx3_ee::s09::f_002db700__generated,
-            );
+            return fall_back(c, prev_cell(fake_slot46_target));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, INIT_SLOT46_TARGET, ra);
@@ -1280,12 +1199,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1301,16 +1215,11 @@ mod tests {
     // `self+0x8c` to a second locale (reload check); common-table call reloads the locale.
     // The source copy (0x535610, 0x288 bytes) exercises the aligned 8-byte loop and its tail.
 
-    pair_result!(
-        old_load_locale,
-        new_load_locale,
-        ssx3_ee::s05::f_00228a78__generated,
-        a_ssx_app_load_locale
-    );
+    pair_result!(new_load_locale, a_ssx_app_load_locale);
 
     #[test]
     fn ssx_app_load_locale_boundary() {
-        fakes::boundary(old_load_locale, new_load_locale, 64, &|c, seed| {
+        fakes::boundary(new_load_locale, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_LOAD_LOCALE as u64, 0);
             c.pc = ENTRY_LOAD_LOCALE;
             reset_cfg(c);
@@ -1355,16 +1264,11 @@ mod tests {
     // anim create returning the fixture anim object, partial 16-bit animation-record stores
     // with the anim's `+0x10` word, global singleton store, reset call. Whole 64-bit self return.
 
-    pair_result!(
-        old_crowd_ctor,
-        new_crowd_ctor,
-        ssx3_ee::s05::f_00229180__generated,
-        a_crowd_man2d_ctor
-    );
+    pair_result!(new_crowd_ctor, a_crowd_man2d_ctor);
 
     #[test]
     fn crowd_man2d_ctor_boundary() {
-        fakes::boundary(old_crowd_ctor, new_crowd_ctor, 32, &|c, seed| {
+        fakes::boundary(new_crowd_ctor, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_CROWD_CTOR as u64, 0);
             c.pc = ENTRY_CROWD_CTOR;
             reset_cfg(c);
@@ -1395,16 +1299,11 @@ mod tests {
     // MEM_fill(address, 0, 8) calls; the empty-string global at gp+0xda0 is read after App_ctor
     // and optionally rewritten by that fake (reload check); returns self whole 64-bit.
 
-    pair_result!(
-        old_app_ctor,
-        new_app_ctor,
-        ssx3_ee::s05::f_00226830__generated,
-        a_ssxapp_ctor
-    );
+    pair_result!(new_app_ctor, a_ssxapp_ctor);
 
     #[test]
     fn ssxapp_ctor_boundary() {
-        fakes::boundary(old_app_ctor, new_app_ctor, 32, &|c, seed| {
+        fakes::boundary(new_app_ctor, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_APP_CTOR as u64, 0);
             c.pc = ENTRY_APP_CTOR;
             reset_cfg(c);
@@ -1426,32 +1325,22 @@ mod tests {
     // Single call to MCManager_Exists (0x23c850); the callee ignores the caller's registers and
     // reads gp-0x47c itself. The wrapper forwards the callee's whole 64-bit v0.
 
-    pair_result!(
-        old_mc_manager_exists_wrapper,
-        new_mc_manager_exists_wrapper,
-        ssx3_ee::s05::f_00227fa0__generated,
-        a_mc_manager_exists_wrapper
-    );
+    pair_result!(new_mc_manager_exists_wrapper, a_mc_manager_exists_wrapper);
 
     #[test]
     fn mc_manager_exists_wrapper_boundary() {
-        fakes::boundary(
-            old_mc_manager_exists_wrapper,
-            new_mc_manager_exists_wrapper,
-            16,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_MC_WRAPPER as u64, 0);
-                c.pc = ENTRY_MC_WRAPPER;
-                reset_cfg(c);
-                put64(c, RESULT, 0);
-                put32(c, GAME_GP.wrapping_sub(0x47c), seed);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                arm(c);
-            },
-        );
+        fakes::boundary(new_mc_manager_exists_wrapper, 16, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_MC_WRAPPER as u64, 0);
+            c.pc = ENTRY_MC_WRAPPER;
+            reset_cfg(c);
+            put64(c, RESULT, 0);
+            put32(c, GAME_GP.wrapping_sub(0x47c), seed);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            arm(c);
+        });
     }
 
     // --- SSXApp_v02. --------------------------------------------------------------------------
@@ -1460,16 +1349,11 @@ mod tests {
     // calls vtable slot 0x3b8 with the adjusted this and the object lane in a1; returns the
     // callee's whole v0.
 
-    pair_result!(
-        old_app_v02,
-        new_app_v02,
-        ssx3_ee::s05::f_00228bb8__generated,
-        a_ssxapp_v02
-    );
+    pair_result!(new_app_v02, a_ssxapp_v02);
 
     #[test]
     fn ssxapp_v02_boundary() {
-        fakes::boundary(old_app_v02, new_app_v02, 32, &|c, seed| {
+        fakes::boundary(new_app_v02, 32, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_APP_V02 as u64, 0);
             c.pc = ENTRY_APP_V02;
             reset_cfg(c);
@@ -1504,16 +1388,11 @@ mod tests {
     // rewriting the console pointer; console zero/nonzero. All global writes (gp-0x84c,
     // gp-0x854, gp-0x850, gp-0x848) and self fields compared.
 
-    pair_result!(
-        old_shutdown,
-        new_shutdown,
-        ssx3_ee::s05::f_00227fc0__generated,
-        a_ssxapp_shutdown
-    );
+    pair_result!(new_shutdown, a_ssxapp_shutdown);
 
     #[test]
     fn ssxapp_shutdown_boundary() {
-        fakes::boundary(old_shutdown, new_shutdown, 192, &|c, seed| {
+        fakes::boundary(new_shutdown, 192, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_SHUTDOWN as u64, 0);
             c.pc = ENTRY_SHUTDOWN;
             reset_cfg(c);
@@ -1693,16 +1572,11 @@ mod tests {
     // 1.0f vector (after the self+0xa4 store), module allocation/creation/install, game-mode
     // singleton store, async manager alloc/ctor/init. Leaves the last callee's v0.
 
-    pair_result!(
-        old_app_init,
-        new_app_init,
-        ssx3_ee::s05::f_00226900__generated,
-        a_ssx_app_init_3
-    );
+    pair_result!(new_app_init, a_ssx_app_init_3);
 
     #[test]
     fn ssx_app_init_3_boundary() {
-        fakes::boundary(old_app_init, new_app_init, 64, &|c, seed| {
+        fakes::boundary(new_app_init, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_APP_INIT as u64, 0);
             c.pc = ENTRY_APP_INIT;
             reset_cfg(c);

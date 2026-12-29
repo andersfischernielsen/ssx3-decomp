@@ -161,11 +161,7 @@ mod tests {
     // picked.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
@@ -228,10 +224,9 @@ mod tests {
     // low word, the delete gets the whole register: journaled whole); the delete unwinds on one
     // seed in four (no return to `ra`, the stack and return registers not restored). Not
     // exercised: a delete that changes the item (the bodies read nothing after it).
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
+    fn run(typed: fn(&mut Cpu), entry: u32) {
         REACHED.with(|r| r.set([0; 4]));
         fakes::boundary_mapped(
-            old,
             typed,
             300,
             &|c, seed| {
@@ -271,32 +266,19 @@ mod tests {
 
     // --- IntersectInfo_dtor. ---------------------------------------------------------------------
 
-    wrapped!(old_intersect_info_dtor, ssx3_ee::s12::f_003611d8__generated);
     wrapped!(typed_intersect_info_dtor, a_intersect_info_dtor);
 
     #[test]
     fn intersect_info_dtor_boundary() {
-        run(
-            old_intersect_info_dtor,
-            typed_intersect_info_dtor,
-            0x0036_11d8,
-        );
+        run(typed_intersect_info_dtor, 0x0036_11d8);
     }
 
     // --- IntersectInfo_dtor_2. -------------------------------------------------------------------
 
-    wrapped!(
-        old_intersect_info_dtor_2,
-        ssx3_ee::s12::f_00361290__generated
-    );
     wrapped!(typed_intersect_info_dtor_2, a_intersect_info_dtor_2);
 
     #[test]
     fn intersect_info_dtor_2_boundary() {
-        run(
-            old_intersect_info_dtor_2,
-            typed_intersect_info_dtor_2,
-            0x0036_1290,
-        );
+        run(typed_intersect_info_dtor_2, 0x0036_1290);
     }
 }

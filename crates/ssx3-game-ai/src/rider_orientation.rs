@@ -274,7 +274,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, GAME_GP, fakes};
-    use crate::ssx3_ee::s00;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
@@ -319,7 +318,7 @@ mod tests {
     /// The real `Rider_BuildWorldMatrix`: its port, the slot's previous occupant (both sides
     /// call the same one, so a replay without the oracle runs it too).
     fn build_world_matrix(c: &mut Cpu) {
-        fakes::fall_back(c, fakes::prev_cell(matrix_call), s00::f_0011e098__generated);
+        fakes::fall_back(c, fakes::prev_cell(matrix_call));
     }
 
     fn matrix_call(c: &mut Cpu) {
@@ -407,7 +406,6 @@ mod tests {
     #[test]
     fn rider_build_world_matrix_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s00::f_0011e098__generated),
             |c| run(c, a_rider_build_world_matrix),
             48,
             &|c, seed| setup(c, seed, 0x0011_e098, seed / 2),
@@ -424,7 +422,6 @@ mod tests {
     fn rider_rotate_around_axis_boundary() {
         fakes::hook(0x0011_e098, matrix_call, fakes::prev_cell(matrix_call));
         fakes::boundary_mapped(
-            |c| run(c, s00::f_0011dfe0__generated),
             |c| run(c, a_rider_rotate_around_axis),
             104,
             &|c, seed| {

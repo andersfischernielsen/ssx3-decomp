@@ -145,11 +145,6 @@ mod tests {
     const RESULT: u32 = DATA + 0x10f00;
     const CONTEXT_BASE: u32 = DATA + 0x10000;
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s14::f_003f2220__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn typed(c: &mut Cpu) {
         a_crypt_md5_transform(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -163,7 +158,6 @@ mod tests {
     #[test]
     fn crypt_md5_transform_boundary() {
         fakes::boundary_mapped(
-            old,
             typed,
             120,
             &|c, seed| {

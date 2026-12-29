@@ -971,7 +971,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $expr:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u32 = { $expr };
                 ret_v($c, v);
@@ -1225,11 +1225,7 @@ mod tests {
 
     fn fake_v_play_song(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_v_play_song),
-                ssx3_ee::s00::f_0011d660__generated,
-            );
+            return fall_back(c, prev_cell(fake_v_play_song));
         }
         c.bus.write32(J_PLAY_T0, c.g[T0][0] as u32);
         ret_v(c, 0);
@@ -1237,11 +1233,7 @@ mod tests {
 
     fn fake_play_song_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_play_song_entry),
-                ssx3_ee::s08::f_002b35a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_play_song_entry));
         }
         c.bus.write32(J_SONG_A1, c.g[A1][0] as u32);
         c.bus.write32(J_SONG_A2, c.g[A2][0] as u32);
@@ -1252,11 +1244,7 @@ mod tests {
 
     fn fake_snd_rand(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_snd_rand),
-                ssx3_ee::s08::f_002adf60__generated,
-            );
+            return fall_back(c, prev_cell(fake_snd_rand));
         }
         let n = c.bus.read32(RAND_COUNTER);
         c.bus.write32(RAND_COUNTER, n.wrapping_add(1));
@@ -1266,11 +1254,7 @@ mod tests {
 
     fn fake_next_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_active),
-                ssx3_ee::s08::f_002b42b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_active));
         }
         let n = c.bus.read32(NEXT_COUNTER);
         c.bus.write32(NEXT_COUNTER, n.wrapping_add(1));
@@ -1284,11 +1268,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u32;
@@ -1368,15 +1348,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1497,10 +1470,8 @@ mod tests {
 
     #[test]
     fn snd_bank_get_buffer_size_boundary() {
-        wrapped_v0!(old_buffer_size, ssx3_ee::s07::f_0028b928__generated);
         wrapped_v0!(new_buffer_size, a_snd_bank_get_buffer_size);
         fakes::boundary_mapped(
-            old_buffer_size,
             new_buffer_size,
             64,
             &|c, seed| {
@@ -1527,9 +1498,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_reset_music_fade_in_boundary() {
-        wrapped_v0!(old_fade, ssx3_ee::s07::f_0028f108__generated);
         wrapped_v0!(new_fade, a_ssx_audio_system_reset_music_fade_in);
-        run(old_fade, new_fade, 0x0028_f108, 64, &|c, r, seed| {
+        run(new_fade, 0x0028_f108, 64, &|c, r, seed| {
             c.pc = 0x0028_f108;
             base_scene(c, r);
             let tier = match seed % 6 {
@@ -1554,9 +1524,8 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_get_track_music_group_boundary() {
-        wrapped_v0!(old_group, ssx3_ee::s07::f_0028d8a0__generated);
         wrapped_v0!(new_group, a_ssx_audio_system_get_track_music_group);
-        run(old_group, new_group, 0x0028_d8a0, 96, &|c, r, seed| {
+        run(new_group, 0x0028_d8a0, 96, &|c, r, seed| {
             c.pc = 0x0028_d8a0;
             base_scene(c, r);
             let loc = match seed % 5 {
@@ -1645,7 +1614,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_event_select_enter_boundary() {
         run(
-            ssx3_ee::s07::f_0028f5b8__generated,
             a_ssx_audio_system_on_event_select_enter,
             0x0028_f5b8,
             96,
@@ -1688,7 +1656,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_load_loading_screen_bank_boundary() {
         run(
-            ssx3_ee::s07::f_0028f700__generated,
             a_ssx_audio_system_load_loading_screen_bank,
             0x0028_f700,
             64,
@@ -1744,7 +1711,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_loading_screen_loop_boundary() {
         run(
-            ssx3_ee::s07::f_0028f768__generated,
             a_ssx_audio_system_play_loading_screen_loop,
             0x0028_f768,
             72,
@@ -2037,7 +2003,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_play_music_boundary() {
         run(
-            ssx3_ee::s07::f_0028cf98__generated,
             a_ssx_audio_system_play_music,
             0x0028_cf98,
             128,
@@ -2123,7 +2088,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_select_random_song_boundary() {
         run(
-            ssx3_ee::s07::f_0028d488__generated,
             a_ssx_audio_system_select_random_song,
             0x0028_d488,
             160,
@@ -2141,7 +2105,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_on_song_changed_boundary() {
         run(
-            ssx3_ee::s07::f_0028f478__generated,
             a_ssx_audio_system_on_song_changed,
             0x0028_f478,
             96,

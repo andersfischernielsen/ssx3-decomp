@@ -94,11 +94,6 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s13::f_003adc50__generated(c);
-        journal(c);
-    }
-
     fn typed(c: &mut Cpu) {
         a_wscript_cache_get_table_entry(c);
         journal(c);
@@ -219,6 +214,6 @@ mod tests {
 
     #[test]
     fn wscript_cache_get_table_entry_boundary() {
-        fakes::boundary_mapped(old, typed, SEEDS, &setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, SEEDS, &setup, fakes::kernel_map, &[]);
     }
 }

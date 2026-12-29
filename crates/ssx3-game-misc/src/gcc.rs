@@ -96,7 +96,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `gcc`).
     const GATE: u32 = DATA + 0x4aa0;
@@ -126,11 +125,7 @@ mod tests {
     /// `v0` (the type-info store the tail made before the entry), and unwinds.
     fn fake_throw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_throw),
-                ssx3_ee::s15::f_00410f48__generated,
-            );
+            return fall_back(c, prev_cell(fake_throw));
         }
         let v0 = c.g[V0][0];
         fakes::fake_call(c, THROW);
@@ -190,12 +185,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-                c.bus.write64(RESULT_PC, c.pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -229,37 +219,27 @@ mod tests {
         c.g[S2][0] = high | low as u64;
     }
 
-    pair!(
-        old_412d4c,
-        new_412d4c,
-        ssx3_ee::s15::f_00412d4c__generated,
-        a_eh_store_typeinfo_412d4c
-    );
+    pair!(new_412d4c, a_eh_store_typeinfo_412d4c);
 
     /// In its own process: the tail jump reaches the throw entry through its slot on both sides
     /// and in both builds ([`throw_tail_table`]).
     #[test]
     fn eh_store_typeinfo_412d4c_boundary() {
         fakes::in_child(module_path!(), "eh_store_typeinfo_412d4c_boundary", || {
-            fakes::boundary(old_412d4c, new_412d4c, 64, &|c, seed| {
+            fakes::boundary(new_412d4c, 64, &|c, seed| {
                 ssx3_ee_rt::funcs::register_functions(throw_tail_table());
                 typeinfo_setup(c, seed, ENTRY_412D4C);
             });
         });
     }
 
-    pair!(
-        old_412dcc,
-        new_412dcc,
-        ssx3_ee::s15::f_00412dcc__generated,
-        a_eh_store_typeinfo_412dcc
-    );
+    pair!(new_412dcc, a_eh_store_typeinfo_412dcc);
 
     /// In its own process, as [`eh_store_typeinfo_412d4c_boundary`].
     #[test]
     fn eh_store_typeinfo_412dcc_boundary() {
         fakes::in_child(module_path!(), "eh_store_typeinfo_412dcc_boundary", || {
-            fakes::boundary(old_412dcc, new_412dcc, 64, &|c, seed| {
+            fakes::boundary(new_412dcc, 64, &|c, seed| {
                 ssx3_ee_rt::funcs::register_functions(throw_tail_table());
                 typeinfo_setup(c, seed, ENTRY_412DCC);
             });

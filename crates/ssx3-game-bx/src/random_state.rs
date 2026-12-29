@@ -137,7 +137,6 @@ mod tests {
     #[test]
     fn rand_next_boundary() {
         fakes::boundary_mapped(
-            |c| next_and_keep(c, ssx3_ee::s10::f_00317a08__generated),
             |c| next_and_keep(c, a_rand_next),
             2000,
             &|c, seed| {
@@ -173,7 +172,6 @@ mod tests {
     fn rand_seed_boundary() {
         let fifth = RandomState::seeded(0).0[4];
         fakes::boundary_mapped(
-            |c| seed_and_keep(c, ssx3_ee::s10::f_00317958__generated),
             |c| seed_and_keep(c, a_rand_seed),
             300,
             &|c, seed| {
@@ -233,24 +231,15 @@ mod tests {
     }
 
     /// 200,000 steps from each of several seeds, the three generators in turn: every result and,
-    /// after every step, every word of all three states. Without the oracle the typed side's
-    /// results and states go into one outcome per seed.
+    /// after every step, every word of all three states: the results and states go into one
+    /// outcome per seed.
     #[test]
     fn long_sequences_match_the_original() {
         const STEPS: usize = 200_000;
-        let old: [GuestFn; 2] = [
-            ssx3_ee::s10::f_00317958__generated,
-            ssx3_ee::s10::f_00317a08__generated,
-        ];
         let typed: [GuestFn; 2] = [a_rand_seed, a_rand_next];
-        let live = !vectors::replay();
-        let (mut old_machine, mut typed_machine) = (fresh(), fresh());
+        let mut typed_machine = fresh();
         let mut call = |d: &mut Digest, f: usize, at: u32, seed: u32| {
             let b = step_on(&mut typed_machine, typed[f], f == 0, at, seed);
-            if live {
-                let a = step_on(&mut old_machine, old[f], f == 0, at, seed);
-                assert_eq!(a, b, "function {f} at {at:#x}, seed {seed:#x}");
-            }
             fold(d, &b);
         };
         let seeds = [0, 1, 0x1234_5678, 0x8000_0000, 0xdead_beef, u32::MAX];
@@ -266,18 +255,15 @@ mod tests {
         }
     }
 
-    /// The carry into the fourth word fills it up exactly, so it must go on into the third. The
-    /// old body runs with the oracle, the adapter without it.
+    /// The carry into the fourth word fills it up exactly, so it must go on into the third.
     #[test]
     fn a_carry_that_fills_a_word_goes_on() {
         let mut state = RandomState([0, 0, 0, u32::MAX - 1, 3, u32::MAX - 1]);
         let mut c = fresh();
         state.write(&mut c, Addr(MAIN));
         c.g[A0][0] = MAIN as u64;
-        if vectors::replay() {
+        {
             a_rand_next(&mut c);
-        } else {
-            ssx3_ee::s10::f_00317a08__generated(&mut c);
         }
         assert_eq!(state.next(), 1);
         assert_eq!(state, RandomState([1, 1, 1, 0, 1, u32::MAX]));
@@ -285,22 +271,19 @@ mod tests {
     }
 
     /// The counter wraps in the middle of a sequence, from states whose upper words are about to.
-    /// Without the oracle the typed side's results and states go into one outcome per start.
+    /// The results and states go into one outcome per start.
     #[test]
     fn sequences_across_the_counter_wrap_match_the_original() {
-        let live = !vectors::replay();
-        let (mut old_machine, mut typed_machine) = (fresh(), fresh());
+        let mut typed_machine = fresh();
         let starts = [0, 1, u32::MAX, 0x7fff_ffff, 0x9e37_79b9];
         for (n, upper) in starts.into_iter().enumerate() {
-            for c in [&mut old_machine, &mut typed_machine] {
-                for i in 0..WORDS as u32 {
-                    let w = if i as usize == COUNTER {
-                        u32::MAX - 20
-                    } else {
-                        upper
-                    };
-                    c.bus.write32(GAME + 4 * i, w);
-                }
+            for i in 0..WORDS as u32 {
+                let w = if i as usize == COUNTER {
+                    u32::MAX - 20
+                } else {
+                    upper
+                };
+                typed_machine.bus.write32(GAME + 4 * i, w);
             }
             fn run(c: &mut Cpu, f: GuestFn) -> (u64, RandomState) {
                 c.g[A0][0] = GAME as u64;
@@ -308,12 +291,8 @@ mod tests {
                 (c.g[V0][0], RandomState::read(c, Addr(GAME)))
             }
             let mut d = Digest::default();
-            for step in 0..60 {
+            for _ in 0..60 {
                 let b = run(&mut typed_machine, a_rand_next);
-                if live {
-                    let a = run(&mut old_machine, ssx3_ee::s10::f_00317a08__generated);
-                    assert_eq!(a, b, "upper words {upper:#x}, step {step}");
-                }
                 d.u64(b.0);
                 for w in b.1.0 {
                     d.u64(w as u64);

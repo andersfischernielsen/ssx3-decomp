@@ -904,7 +904,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_game_base::wake::adopt_wake_verts;
 
@@ -963,11 +962,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         let n = c.bus.read32(CTRL_UPDATE_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE_CALLS, n);
@@ -981,11 +976,7 @@ mod tests {
 
     fn fake_ea_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_memset));
         }
         let n = c.bus.read32(CTRL_MEMSET_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_MEMSET_CALLS, n);
@@ -1001,11 +992,7 @@ mod tests {
 
     fn fake_emit_board_wake_strips(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emit_board_wake_strips),
-                ssx3_ee::s12::f_003885e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_emit_board_wake_strips));
         }
         let n = c.bus.read32(CTRL_EMIT_CALLS);
         c.bus.write32(CTRL_EMIT_CALLS, n.wrapping_add(1));
@@ -1039,28 +1026,13 @@ mod tests {
         });
     }
 
-    fn old_shadow(c: &mut Cpu) {
-        ssx3_ee::s12::f_00387ec0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_shadow(c: &mut Cpu) {
         a_ps2_graphics_man_emit_shadow_strips(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
-    fn old_draw(c: &mut Cpu) {
-        ssx3_ee::s12::f_003883b8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_draw(c: &mut Cpu) {
         a_draw_board_wake(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_wake(c: &mut Cpu) {
-        ssx3_ee::s12::f_003885e0__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -1094,7 +1066,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_shadow_strips_boundary() {
         fakes::boundary_mapped(
-            old_shadow,
             new_shadow,
             192,
             &|c, seed| {
@@ -1167,7 +1138,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_board_wake_strips_boundary() {
         fakes::boundary_mapped(
-            old_wake,
             new_wake,
             192,
             &|c, seed| {
@@ -1339,16 +1309,8 @@ mod tests {
                 _ => r.next_u32(),
             };
         };
-        fakes::boundary(old_draw, new_draw, 200, &setup);
+        fakes::boundary(new_draw, 200, &setup);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            old_draw,
-            new_draw,
-            120,
-            6,
-            &setup,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(new_draw, 120, 6, &setup, |_, _| fakes::Map::Keep, &[]);
     }
 }

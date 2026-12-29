@@ -989,7 +989,6 @@ mod tests {
     const VIEW_CLEARANCE_ALL: u32 = 0x288;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_c_str, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1089,7 +1088,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -1197,12 +1196,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1212,10 +1206,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1229,9 +1220,7 @@ mod tests {
     // hull id with bit 15 set (lhu zero-extended) and high bits in the full argument lanes.
 
     pair_void!(
-        old_world_cache_streamer_are_node_hulls_free,
         new_world_cache_streamer_are_node_hulls_free,
-        ssx3_ee::s13::f_003a95c0__generated,
         a_world_cache_streamer_are_node_hulls_free
     );
 
@@ -1239,7 +1228,6 @@ mod tests {
     fn world_cache_streamer_are_node_hulls_free_boundary() {
         const ENTRY: u32 = 0x003a_95c0;
         fakes::boundary(
-            old_world_cache_streamer_are_node_hulls_free,
             new_world_cache_streamer_are_node_hulls_free,
             64,
             &|c, seed| {
@@ -1302,9 +1290,7 @@ mod tests {
     // update call with full 64-bit self/index lanes; quad position copied verbatim.
 
     pair_u64!(
-        old_c_world_cache_streamer_get_view_clearance_all,
         new_c_world_cache_streamer_get_view_clearance_all,
-        ssx3_ee::s13::f_003a9770__generated,
         a_c_world_cache_streamer_get_view_clearance_all
     );
 
@@ -1312,7 +1298,6 @@ mod tests {
     fn c_world_cache_streamer_get_view_clearance_all_boundary() {
         const ENTRY: u32 = 0x003a_9770;
         fakes::boundary(
-            old_c_world_cache_streamer_get_view_clearance_all,
             new_c_world_cache_streamer_get_view_clearance_all,
             64,
             &|c, seed| {
@@ -1360,102 +1345,92 @@ mod tests {
     // idle manager (StreamerGetHull, MEM_ALLOC_NAMED page, ctor, page store, QueueRead, state 2).
 
     pair_void!(
-        old_world_cache_update_hull_lru,
         new_world_cache_update_hull_lru,
-        ssx3_ee::s13::f_003a8668__generated,
         a_world_cache_update_hull_lru
     );
 
     #[test]
     fn world_cache_update_hull_lru_boundary() {
         const ENTRY: u32 = 0x003a_8668;
-        fakes::boundary(
-            old_world_cache_update_hull_lru,
-            new_world_cache_update_hull_lru,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let wc = FIX + 0x4000;
-                let clock = FIX + 0x5000;
-                let cam = FIX + 0x5100;
-                let vt = FIX + 0x5200;
-                let hull = FIX + 0x5300;
-                let page = FIX + 0x5400;
-                put32(c, GAME_GP + GP_FRAME_CLOCK, clock);
-                let now = r.next_u32();
-                put32(c, clock + FRAME_CLOCK_FRAME, now);
-                put32(c, GAME_GP + GP_LENS_CAMERA, cam);
-                put32(c, cam + CAM_PROJECTOR_VT, vt);
-                set_slot(c, vt, VT_FRAME, delta_for(seed, &mut r), VS_ANSWER);
-                let frame = 1000u32 + (seed % 50);
-                put64(c, CFG + CFG_ANSWER, frame as u64);
-                put64(
+        fakes::boundary(new_world_cache_update_hull_lru, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let wc = FIX + 0x4000;
+            let clock = FIX + 0x5000;
+            let cam = FIX + 0x5100;
+            let vt = FIX + 0x5200;
+            let hull = FIX + 0x5300;
+            let page = FIX + 0x5400;
+            put32(c, GAME_GP + GP_FRAME_CLOCK, clock);
+            let now = r.next_u32();
+            put32(c, clock + FRAME_CLOCK_FRAME, now);
+            put32(c, GAME_GP + GP_LENS_CAMERA, cam);
+            put32(c, cam + CAM_PROJECTOR_VT, vt);
+            set_slot(c, vt, VT_FRAME, delta_for(seed, &mut r), VS_ANSWER);
+            let frame = 1000u32 + (seed % 50);
+            put64(c, CFG + CFG_ANSWER, frame as u64);
+            put64(
+                c,
+                CFG + CFG_MEM_ALLOC,
+                if seed % 9 == 0 {
+                    0
+                } else {
+                    high_bits(&mut r, seed) | page as u64
+                },
+            );
+            put64(c, CFG + CFG_HULL, high_bits(&mut r, seed / 2) | hull as u64);
+            put16(c, hull, [1u16, 4, 0x1234][(seed % 3) as usize]);
+            put32(c, hull + 4, r.next_u32());
+            let count = seed % 6;
+            let expiry = [30u32, 1, 0, 0xffff_ff00][(seed / 7) as usize % 4];
+            put32(c, wc + WC_SLOT_COUNT, count);
+            put32(c, wc + WC_EXPIRY, expiry);
+            put32(c, wc + WC_BUSY, ((seed / 11) % 3 == 0) as u32);
+            const STATES: [u32; 11] = [0, 1, 1, 2, 3, 4, 3, 4, 5, 7, 0xffff_ffff];
+            const PRIOS: [u32; 7] = [
+                0xbf80_0000,
+                0x0000_0000,
+                0x3f00_0000,
+                0x3f80_0000,
+                0x4040_0000,
+                0x7fc0_0000,
+                0x8000_0000,
+            ];
+            const STAMP_DELTAS: [u32; 6] = [0, 4, 5, 9, 1, 0xffff_fffe];
+            for i in 0..count {
+                let slot = wc + HULL_SLOTS + HULL_SLOT_SIZE * i;
+                let state = STATES[((seed / 6) as usize + (i as usize) * 3) % STATES.len()];
+                put32(c, slot + SLOT_STATE, state);
+                put32(c, slot + SLOT_LOCKED, (((seed / 4) + i) % 3 == 0) as u32);
+                let age = [
+                    0u32,
+                    expiry,
+                    expiry.wrapping_add(50),
+                    expiry.wrapping_sub(1),
+                ][((seed / 9) as usize + i as usize) % 4];
+                put32(c, slot + SLOT_TIME, now.wrapping_sub(age));
+                put32(
                     c,
-                    CFG + CFG_MEM_ALLOC,
-                    if seed % 9 == 0 {
-                        0
-                    } else {
-                        high_bits(&mut r, seed) | page as u64
-                    },
+                    slot + SLOT_PRIORITY,
+                    PRIOS[((seed / 3) as usize + i as usize) % PRIOS.len()],
                 );
-                put64(c, CFG + CFG_HULL, high_bits(&mut r, seed / 2) | hull as u64);
-                put16(c, hull, [1u16, 4, 0x1234][(seed % 3) as usize]);
-                put32(c, hull + 4, r.next_u32());
-                let count = seed % 6;
-                let expiry = [30u32, 1, 0, 0xffff_ff00][(seed / 7) as usize % 4];
-                put32(c, wc + WC_SLOT_COUNT, count);
-                put32(c, wc + WC_EXPIRY, expiry);
-                put32(c, wc + WC_BUSY, ((seed / 11) % 3 == 0) as u32);
-                const STATES: [u32; 11] = [0, 1, 1, 2, 3, 4, 3, 4, 5, 7, 0xffff_ffff];
-                const PRIOS: [u32; 7] = [
-                    0xbf80_0000,
-                    0x0000_0000,
-                    0x3f00_0000,
-                    0x3f80_0000,
-                    0x4040_0000,
-                    0x7fc0_0000,
-                    0x8000_0000,
-                ];
-                const STAMP_DELTAS: [u32; 6] = [0, 4, 5, 9, 1, 0xffff_fffe];
-                for i in 0..count {
-                    let slot = wc + HULL_SLOTS + HULL_SLOT_SIZE * i;
-                    let state = STATES[((seed / 6) as usize + (i as usize) * 3) % STATES.len()];
-                    put32(c, slot + SLOT_STATE, state);
-                    put32(c, slot + SLOT_LOCKED, (((seed / 4) + i) % 3 == 0) as u32);
-                    let age = [
-                        0u32,
-                        expiry,
-                        expiry.wrapping_add(50),
-                        expiry.wrapping_sub(1),
-                    ][((seed / 9) as usize + i as usize) % 4];
-                    put32(c, slot + SLOT_TIME, now.wrapping_sub(age));
-                    put32(
-                        c,
-                        slot + SLOT_PRIORITY,
-                        PRIOS[((seed / 3) as usize + i as usize) % PRIOS.len()],
-                    );
-                    let delta =
-                        STAMP_DELTAS[((seed / 5) as usize + i as usize) % STAMP_DELTAS.len()];
-                    put32(c, slot + SLOT_STAMP, frame.wrapping_sub(delta));
-                    put32(c, slot + SLOT_PAGE, r.next_u32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | wc as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                maybe_stale::<SectionCache>(c, &mut r, wc);
-                maybe_stale::<StreamReader>(c, &mut r, wc + 0x300);
-            },
-        );
+                let delta = STAMP_DELTAS[((seed / 5) as usize + i as usize) % STAMP_DELTAS.len()];
+                put32(c, slot + SLOT_STAMP, frame.wrapping_sub(delta));
+                put32(c, slot + SLOT_PAGE, r.next_u32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | wc as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, wc);
+            maybe_stale::<StreamReader>(c, &mut r, wc + 0x300);
+        });
     }
 
     // --- 5. cWorldCache_StreamerGetViewClearance (0x3a96e0). ----------------------------------
     // Branches: as the All getter, with clearance field 0x284.
 
     pair_u64!(
-        old_world_cache_streamer_get_view_clearance,
         new_world_cache_streamer_get_view_clearance,
-        ssx3_ee::s13::f_003a96e0__generated,
         a_world_cache_streamer_get_view_clearance
     );
 
@@ -1463,7 +1438,6 @@ mod tests {
     fn world_cache_streamer_get_view_clearance_boundary() {
         const ENTRY: u32 = 0x003a_96e0;
         fakes::boundary(
-            old_world_cache_streamer_get_view_clearance,
             new_world_cache_streamer_get_view_clearance,
             64,
             &|c, seed| {
@@ -1511,9 +1485,7 @@ mod tests {
     // High bits in cache/slot/type/key lanes and full 64-bit size tested.
 
     pair_u64!(
-        old_c_world_cache_alloc_resource,
         new_c_world_cache_alloc_resource,
-        ssx3_ee::s13::f_003a8a90__generated,
         a_c_world_cache_alloc_resource
     );
 
@@ -1525,125 +1497,120 @@ mod tests {
         const CASE_SHARED: u32 = 0x003a_8bec;
         const CASE_AIPATH: u32 = 0x003a_8c2c;
         const CASE_DEFAULT: u32 = 0x003a_8c3c;
-        fakes::boundary(
-            old_c_world_cache_alloc_resource,
-            new_c_world_cache_alloc_resource,
-            320,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                put_words(
+        fakes::boundary(new_c_world_cache_alloc_resource, 320, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            put_words(
+                c,
+                TYPE_TABLE,
+                &[
+                    CASE_SHARED,
+                    CASE_SHARED,
+                    CASE_SHARED,
+                    CASE_DEFAULT,
+                    CASE_DEFAULT,
+                    CASE_DEFAULT,
+                    CASE_DEFAULT,
+                    CASE_DEFAULT,
+                    CASE_STREAM,
+                    CASE_STREAM,
+                    CASE_SHARED,
+                    CASE_SHARED,
+                    CASE_DEFAULT,
+                    CASE_AIPATH,
+                ],
+            );
+            let cache = FIX + 0x10000;
+            // Past the cache's hull slots (cache + 0x3f0 .. + 0x1bf0).
+            let bank_table = FIX + 0x15100;
+            let banks = FIX + 0x15200;
+            let sections = FIX + 0x15800;
+            let allocators = FIX + 0x15900;
+            let refs = FIX + 0x16000;
+            let lists = FIX + 0x13000;
+            let items = FIX + 0x13100;
+            let alloc_ret = FIX + 0x14000;
+            put32(c, cache + CACHE_GLOBAL_BANK, banks + 0x400);
+            put32(c, cache + CACHE_BANKS, bank_table);
+            put32(c, cache + CACHE_SECTIONS, sections);
+            for k in 0..4u32 {
+                put32(c, bank_table + 4 * k, banks + 0x100 * k);
+                put32(
                     c,
-                    TYPE_TABLE,
-                    &[
-                        CASE_SHARED,
-                        CASE_SHARED,
-                        CASE_SHARED,
-                        CASE_DEFAULT,
-                        CASE_DEFAULT,
-                        CASE_DEFAULT,
-                        CASE_DEFAULT,
-                        CASE_DEFAULT,
-                        CASE_STREAM,
-                        CASE_STREAM,
-                        CASE_SHARED,
-                        CASE_SHARED,
-                        CASE_DEFAULT,
-                        CASE_AIPATH,
-                    ],
+                    sections + SECTION_ALLOCATOR + 4 * k,
+                    allocators + 0x40 * k,
                 );
-                let cache = FIX + 0x10000;
-                // Past the cache's hull slots (cache + 0x3f0 .. + 0x1bf0).
-                let bank_table = FIX + 0x15100;
-                let banks = FIX + 0x15200;
-                let sections = FIX + 0x15800;
-                let allocators = FIX + 0x15900;
-                let refs = FIX + 0x16000;
-                let lists = FIX + 0x13000;
-                let items = FIX + 0x13100;
-                let alloc_ret = FIX + 0x14000;
-                put32(c, cache + CACHE_GLOBAL_BANK, banks + 0x400);
-                put32(c, cache + CACHE_BANKS, bank_table);
-                put32(c, cache + CACHE_SECTIONS, sections);
-                for k in 0..4u32 {
-                    put32(c, bank_table + 4 * k, banks + 0x100 * k);
-                    put32(
-                        c,
-                        sections + SECTION_ALLOCATOR + 4 * k,
-                        allocators + 0x40 * k,
-                    );
+            }
+            for k in 0..5u32 {
+                let bank = banks + 0x100 * k;
+                for ty in 0..16u32 {
+                    let refs_at = refs + ((k * 16 + ty) * 0x40);
+                    put32(c, bank + BANK_TYPES + 8 * ty, refs_at);
                 }
-                for k in 0..5u32 {
-                    let bank = banks + 0x100 * k;
-                    for ty in 0..16u32 {
-                        let refs_at = refs + ((k * 16 + ty) * 0x40);
-                        put32(c, bank + BANK_TYPES + 8 * ty, refs_at);
-                    }
+            }
+            let bank_idx = (seed / 32) % 5;
+            let bank_byte = if bank_idx == 4 { 0xff } else { bank_idx as u8 };
+            let ty = (seed / 2) % 16;
+            let id = (seed / 5) % 16;
+            let key_low = (id << 8) | bank_byte as u32;
+            let refs_at = refs + ((bank_idx * 16 + ty) * 0x40);
+            let ref_addr = refs_at + 4 * id;
+            let refcount = if seed % 2 == 0 {
+                0u8
+            } else {
+                match seed % 6 {
+                    1 => 1,
+                    3 => 0xff,
+                    _ => 0x7f,
                 }
-                let bank_idx = (seed / 32) % 5;
-                let bank_byte = if bank_idx == 4 { 0xff } else { bank_idx as u8 };
-                let ty = (seed / 2) % 16;
-                let id = (seed / 5) % 16;
-                let key_low = (id << 8) | bank_byte as u32;
-                let refs_at = refs + ((bank_idx * 16 + ty) * 0x40);
-                let ref_addr = refs_at + 4 * id;
-                let refcount = if seed % 2 == 0 {
-                    0u8
-                } else {
-                    match seed % 6 {
-                        1 => 1,
-                        3 => 0xff,
-                        _ => 0x7f,
+            };
+            put32(c, ref_addr, (r.next_u32() & 0xffff_ff00) | refcount as u32);
+            fill(c, &mut r, refs, 0x1400 / 4);
+            put32(c, ref_addr, (r.next_u32() & 0xffff_ff00) | refcount as u32);
+            let slot = (seed / 13) % 4;
+            let list = lists + 0x40 * slot;
+            put32(c, cache + CACHE_SLOT_LISTS + HULL_SLOT_SIZE * slot, list);
+            put32(c, list + LIST_COUNT, (seed / 17) % 4);
+            put32(c, list + LIST_ITEMS, items + 0x100 * slot);
+            fill(c, &mut r, items, 0x400 / 4);
+            let size_low = if (seed / 3) % 4 == 0 {
+                0u32
+            } else {
+                1 + ((seed * 13) % 0xff)
+            };
+            let hi = high_bits(&mut r, seed);
+            let size = if (seed / 4) % 3 == 0 {
+                hi | size_low as u64
+            } else {
+                size_low as u64
+            };
+            let fail = (seed / 7 + seed / 13) % 2 == 0;
+            let alloc = if fail {
+                0u64
+            } else {
+                high_bits(&mut r, seed / 2) | alloc_ret as u64
+            };
+            put64(c, CFG + CFG_ALLOC_SECTION, alloc);
+            put64(c, CFG + CFG_OPERATOR_NEW, alloc);
+            if fail {
+                match (seed / 11) % 3 {
+                    1 => {
+                        put32(c, CFG + CFG_CLOBBER_ADDR, ref_addr);
+                        put32(c, CFG + CFG_CLOBBER_VALUE, 2);
                     }
-                };
-                put32(c, ref_addr, (r.next_u32() & 0xffff_ff00) | refcount as u32);
-                fill(c, &mut r, refs, 0x1400 / 4);
-                put32(c, ref_addr, (r.next_u32() & 0xffff_ff00) | refcount as u32);
-                let slot = (seed / 13) % 4;
-                let list = lists + 0x40 * slot;
-                put32(c, cache + CACHE_SLOT_LISTS + HULL_SLOT_SIZE * slot, list);
-                put32(c, list + LIST_COUNT, (seed / 17) % 4);
-                put32(c, list + LIST_ITEMS, items + 0x100 * slot);
-                fill(c, &mut r, items, 0x400 / 4);
-                let size_low = if (seed / 3) % 4 == 0 {
-                    0u32
-                } else {
-                    1 + ((seed * 13) % 0xff)
-                };
-                let hi = high_bits(&mut r, seed);
-                let size = if (seed / 4) % 3 == 0 {
-                    hi | size_low as u64
-                } else {
-                    size_low as u64
-                };
-                let fail = (seed / 7 + seed / 13) % 2 == 0;
-                let alloc = if fail {
-                    0u64
-                } else {
-                    high_bits(&mut r, seed / 2) | alloc_ret as u64
-                };
-                put64(c, CFG + CFG_ALLOC_SECTION, alloc);
-                put64(c, CFG + CFG_OPERATOR_NEW, alloc);
-                if fail {
-                    match (seed / 11) % 3 {
-                        1 => {
-                            put32(c, CFG + CFG_CLOBBER_ADDR, ref_addr);
-                            put32(c, CFG + CFG_CLOBBER_VALUE, 2);
-                        }
-                        2 => {
-                            put32(c, CFG + CFG_CLOBBER_ADDR, ref_addr);
-                            put32(c, CFG + CFG_CLOBBER_VALUE, 1);
-                        }
-                        _ => {}
+                    2 => {
+                        put32(c, CFG + CFG_CLOBBER_ADDR, ref_addr);
+                        put32(c, CFG + CFG_CLOBBER_VALUE, 1);
                     }
+                    _ => {}
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | cache as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | slot as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | ty as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
-                c.g[T0][0] = size;
-                maybe_stale::<SectionCache>(c, &mut r, cache);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | cache as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | slot as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | ty as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
+            c.g[T0][0] = size;
+            maybe_stale::<SectionCache>(c, &mut r, cache);
+        });
     }
 
     // --- 7. cWorldCache_ResolveResource (0x3a8cd0). --------------------------------------------
@@ -1654,95 +1621,88 @@ mod tests {
     // arithmetic >>2 and <<8 shift; whole id/key/handle lanes forwarded.
 
     pair_void!(
-        old_world_cache_resolve_resource,
         new_world_cache_resolve_resource,
-        ssx3_ee::s13::f_003a8cd0__generated,
         a_world_cache_resolve_resource
     );
 
     #[test]
     fn world_cache_resolve_resource_boundary() {
         const ENTRY: u32 = 0x003a_8cd0;
-        fakes::boundary(
-            old_world_cache_resolve_resource,
-            new_world_cache_resolve_resource,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = FIX + 0x10000;
-                let tables = FIX + 0x11000;
-                let table = FIX + 0x12000;
-                let default_table = table + 0x800;
-                let bits = FIX + 0x14000;
-                let lists = FIX + 0x16000;
-                let entries = FIX + 0x17000;
-                let loader = FIX + 0x18000;
-                let vt = FIX + 0x18100;
-                put32(c, this + CACHE_GLOBAL_BANK, default_table);
-                put32(c, this + CACHE_BANKS, tables);
-                for k in 0..0x100u32 {
-                    put32(c, tables + 4 * k, table + 0x100 * ((k + k / 0x40) % 4));
-                }
-                for t in 0..5u32 {
-                    let tbl = if t == 4 {
-                        default_table
-                    } else {
-                        table + 0x100 * t
-                    };
-                    for id in 0..32u32 {
-                        put32(c, tbl + 8 * id, r.next_u32());
-                        put32(c, tbl + 8 * id + 4, bits + 0x100 * ((id + t) % 8));
-                    }
-                }
-                fill(c, &mut r, bits, 0x1000 / 4);
-                let group = seed % 4;
-                for g in 0..4u32 {
-                    let list = lists + 0x100 * g;
-                    put32(c, this + WC_GROUPS + HULL_SLOT_SIZE * g, list);
-                    put32(c, list + LIST_COUNT, ((seed / 5) + g) % 4);
-                    put32(c, list + LIST_ITEMS, entries + 0x200 * g);
-                }
-                fill(c, &mut r, entries, 0x800 / 4);
-                put32(c, this + WC_LOADER, loader);
-                put32(c, loader + 8, vt);
-                set_slot(
-                    c,
-                    vt,
-                    LOADER_RESOLVE_SLOT,
-                    delta_for(seed, &mut r),
-                    VS_ANSWER,
-                );
-                let resolved = match (seed / 7) % 4 {
-                    0 => 0u64,
-                    1 => 0x8000_0000u64,
-                    2 => full64(&mut r),
-                    _ => high_bits(&mut r, seed) | 0x0000_0123,
-                };
-                put64(c, CFG + CFG_ANSWER, resolved);
-                let id_low = ((seed / 3) % 16) as u32;
-                let key_hi = ((seed / 11) % 32) as u32;
-                let bank_byte = if seed % 3 == 0 {
-                    0xffu32
+        fakes::boundary(new_world_cache_resolve_resource, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = FIX + 0x10000;
+            let tables = FIX + 0x11000;
+            let table = FIX + 0x12000;
+            let default_table = table + 0x800;
+            let bits = FIX + 0x14000;
+            let lists = FIX + 0x16000;
+            let entries = FIX + 0x17000;
+            let loader = FIX + 0x18000;
+            let vt = FIX + 0x18100;
+            put32(c, this + CACHE_GLOBAL_BANK, default_table);
+            put32(c, this + CACHE_BANKS, tables);
+            for k in 0..0x100u32 {
+                put32(c, tables + 4 * k, table + 0x100 * ((k + k / 0x40) % 4));
+            }
+            for t in 0..5u32 {
+                let tbl = if t == 4 {
+                    default_table
                 } else {
-                    (seed / 13) % 4
+                    table + 0x100 * t
                 };
-                let key_low = (key_hi << 8) | bank_byte;
-                let sentinel = GAME_GP + WC_NO_HANDLE_GP;
-                let handle = if seed % 2 == 0 {
-                    sentinel as u64
-                } else if seed % 6 == 1 {
-                    sentinel as u64 | (1u64 << 32)
-                } else {
-                    full64(&mut r)
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | group as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | id_low as u64;
-                c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
-                c.g[T0][0] = handle;
-                maybe_stale::<SectionCache>(c, &mut r, this);
-            },
-        );
+                for id in 0..32u32 {
+                    put32(c, tbl + 8 * id, r.next_u32());
+                    put32(c, tbl + 8 * id + 4, bits + 0x100 * ((id + t) % 8));
+                }
+            }
+            fill(c, &mut r, bits, 0x1000 / 4);
+            let group = seed % 4;
+            for g in 0..4u32 {
+                let list = lists + 0x100 * g;
+                put32(c, this + WC_GROUPS + HULL_SLOT_SIZE * g, list);
+                put32(c, list + LIST_COUNT, ((seed / 5) + g) % 4);
+                put32(c, list + LIST_ITEMS, entries + 0x200 * g);
+            }
+            fill(c, &mut r, entries, 0x800 / 4);
+            put32(c, this + WC_LOADER, loader);
+            put32(c, loader + 8, vt);
+            set_slot(
+                c,
+                vt,
+                LOADER_RESOLVE_SLOT,
+                delta_for(seed, &mut r),
+                VS_ANSWER,
+            );
+            let resolved = match (seed / 7) % 4 {
+                0 => 0u64,
+                1 => 0x8000_0000u64,
+                2 => full64(&mut r),
+                _ => high_bits(&mut r, seed) | 0x0000_0123,
+            };
+            put64(c, CFG + CFG_ANSWER, resolved);
+            let id_low = ((seed / 3) % 16) as u32;
+            let key_hi = ((seed / 11) % 32) as u32;
+            let bank_byte = if seed % 3 == 0 {
+                0xffu32
+            } else {
+                (seed / 13) % 4
+            };
+            let key_low = (key_hi << 8) | bank_byte;
+            let sentinel = GAME_GP + WC_NO_HANDLE_GP;
+            let handle = if seed % 2 == 0 {
+                sentinel as u64
+            } else if seed % 6 == 1 {
+                sentinel as u64 | (1u64 << 32)
+            } else {
+                full64(&mut r)
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | group as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | id_low as u64;
+            c.g[A3][0] = high_bits(&mut r, seed / 4) | key_low as u64;
+            c.g[T0][0] = handle;
+            maybe_stale::<SectionCache>(c, &mut r, this);
+        });
     }
 
     // --- 8. cWorldCache_ReleaseResource (0x3a8e20). --------------------------------------------
@@ -1753,93 +1713,86 @@ mod tests {
     // vtable delta.
 
     pair_void!(
-        old_cworld_cache_release_resource,
         new_cworld_cache_release_resource,
-        ssx3_ee::s13::f_003a8e20__generated,
         a_cworld_cache_release_resource
     );
 
     #[test]
     fn cworld_cache_release_resource_boundary() {
         const ENTRY: u32 = 0x003a_8e20;
-        fakes::boundary(
-            old_cworld_cache_release_resource,
-            new_cworld_cache_release_resource,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let cache = FIX + 0x10000;
-                let slot_tables = FIX + 0x10100;
-                let tables = FIX + 0x10200;
-                let refs = FIX + 0x11000;
-                let owner = FIX + 0x13000;
-                let vt = FIX + 0x13100;
-                for t in 0..5u32 {
-                    let tbl = tables + 0x40 * t;
-                    for k in 0..4u32 {
-                        put32(c, tbl + 8 * k, r.next_u32());
-                        put32(c, tbl + 8 * k + 4, refs + 0x400 * t + 0x40 * k);
-                    }
-                    if t < 4 {
-                        put32(c, slot_tables + 4 * t, tbl);
-                    }
+        fakes::boundary(new_cworld_cache_release_resource, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let cache = FIX + 0x10000;
+            let slot_tables = FIX + 0x10100;
+            let tables = FIX + 0x10200;
+            let refs = FIX + 0x11000;
+            let owner = FIX + 0x13000;
+            let vt = FIX + 0x13100;
+            for t in 0..5u32 {
+                let tbl = tables + 0x40 * t;
+                for k in 0..4u32 {
+                    put32(c, tbl + 8 * k, r.next_u32());
+                    put32(c, tbl + 8 * k + 4, refs + 0x400 * t + 0x40 * k);
                 }
-                fill(c, &mut r, refs, 0x1400 / 4);
-                put32(c, cache + CACHE_GLOBAL_BANK, tables + 0x40 * 4);
-                put32(c, cache + CACHE_BANKS, slot_tables);
-                put32(c, cache + WC_LOADER, owner);
-                put32(c, owner + 8, vt);
-                set_slot(
-                    c,
-                    vt,
-                    OWNER_RELEASE_SLOT,
-                    delta_for(seed, &mut r),
-                    VS_ANSWER,
-                );
-                let slot = if seed % 3 == 0 {
-                    0xffu32
-                } else {
-                    (seed / 7) % 4
-                };
-                let t = if slot == 0xff { 4 } else { slot };
-                let kind_low = (seed / 5) % 4;
-                let index_low = (seed / 11) % 16;
-                let handle_low = (index_low << 8) | slot;
-                let handle_full = if (seed / 13) % 2 == 0 {
-                    high_bits(&mut r, seed) | handle_low as u64
-                } else {
-                    handle_low as u64
-                };
-                let kind_full = high_bits(&mut r, seed / 2) | kind_low as u64;
-                let count: u32 = match seed % 4 {
-                    0 => 2 + (seed / 17) % 254,
-                    1 => 1,
-                    2 => 0,
-                    _ => 1,
-                };
-                let resource = match (seed / 4) % 5 {
-                    0 => 0u32,
-                    1 => GAME_GP + WC_NO_HANDLE_GP,
-                    _ => FIX + 0x20000 + ((r.next_u32() & 0x7ffc) & !3),
-                };
-                let word = ((resource >> 2) << 8) | count;
-                put32(
-                    c,
-                    refs + 0x400 * t + 0x40 * (kind_low as u32) + 4 * index_low,
-                    word,
-                );
-                let freed = match (seed / 19) % 3 {
-                    0 => 0u64,
-                    _ => high_bits(&mut r, seed / 3) | (FIX + 0x21000) as u64,
-                };
-                put64(c, CFG + CFG_ANSWER, freed);
-                c.g[A0][0] = high_bits(&mut r, seed) | cache as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = kind_full;
-                c.g[A3][0] = handle_full;
-                maybe_stale::<SectionCache>(c, &mut r, cache);
-            },
-        );
+                if t < 4 {
+                    put32(c, slot_tables + 4 * t, tbl);
+                }
+            }
+            fill(c, &mut r, refs, 0x1400 / 4);
+            put32(c, cache + CACHE_GLOBAL_BANK, tables + 0x40 * 4);
+            put32(c, cache + CACHE_BANKS, slot_tables);
+            put32(c, cache + WC_LOADER, owner);
+            put32(c, owner + 8, vt);
+            set_slot(
+                c,
+                vt,
+                OWNER_RELEASE_SLOT,
+                delta_for(seed, &mut r),
+                VS_ANSWER,
+            );
+            let slot = if seed % 3 == 0 {
+                0xffu32
+            } else {
+                (seed / 7) % 4
+            };
+            let t = if slot == 0xff { 4 } else { slot };
+            let kind_low = (seed / 5) % 4;
+            let index_low = (seed / 11) % 16;
+            let handle_low = (index_low << 8) | slot;
+            let handle_full = if (seed / 13) % 2 == 0 {
+                high_bits(&mut r, seed) | handle_low as u64
+            } else {
+                handle_low as u64
+            };
+            let kind_full = high_bits(&mut r, seed / 2) | kind_low as u64;
+            let count: u32 = match seed % 4 {
+                0 => 2 + (seed / 17) % 254,
+                1 => 1,
+                2 => 0,
+                _ => 1,
+            };
+            let resource = match (seed / 4) % 5 {
+                0 => 0u32,
+                1 => GAME_GP + WC_NO_HANDLE_GP,
+                _ => FIX + 0x20000 + ((r.next_u32() & 0x7ffc) & !3),
+            };
+            let word = ((resource >> 2) << 8) | count;
+            put32(
+                c,
+                refs + 0x400 * t + 0x40 * (kind_low as u32) + 4 * index_low,
+                word,
+            );
+            let freed = match (seed / 19) % 3 {
+                0 => 0u64,
+                _ => high_bits(&mut r, seed / 3) | (FIX + 0x21000) as u64,
+            };
+            put64(c, CFG + CFG_ANSWER, freed);
+            c.g[A0][0] = high_bits(&mut r, seed) | cache as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = kind_full;
+            c.g[A3][0] = handle_full;
+            maybe_stale::<SectionCache>(c, &mut r, cache);
+        });
     }
 
     // --- 9. cWorldCache_StreamerUpdate (0x3a9258). ---------------------------------------------
@@ -1861,12 +1814,7 @@ mod tests {
     const US_TREES: u32 = FIX + 0x8000;
     const US_HULLS: u32 = FIX + 0xa000;
 
-    pair_u64!(
-        old_streamer_update,
-        new_streamer_update,
-        ssx3_ee::s13::f_003a9258__generated,
-        a_world_cache_streamer_update
-    );
+    pair_u64!(new_streamer_update, a_world_cache_streamer_update);
 
     fn update_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == ARE_NODE_HULLS_FREE {
@@ -1891,7 +1839,6 @@ mod tests {
     fn world_cache_streamer_update_boundary() {
         const ENTRY: u32 = 0x003a_9258;
         fakes::boundary_mapped(
-            old_streamer_update,
             new_streamer_update,
             256,
             &|c, seed| {

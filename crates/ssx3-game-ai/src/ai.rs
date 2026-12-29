@@ -981,7 +981,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     scripted(c)
                 }
@@ -1034,15 +1034,8 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with a script of results, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1168,7 +1161,7 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, |$c:ident, $r:ident| $fix:expr) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::s00::$gen, $adapter, $addr, SEEDS, &|$c, $r| $fix);
+                run($adapter, $addr, SEEDS, &|$c, $r| $fix);
             }
         };
     }
@@ -1197,23 +1190,17 @@ mod tests {
             0x0011_3be4,
             0x0011_3bf8,
         ];
-        run(
-            ssx3_ee::s00::f_00113b48__generated,
-            a_ai_select_race_state,
-            0x0011_3b48,
-            SEEDS,
-            &|c, r| {
-                world(c, r);
-                for (i, t) in TABLE.iter().enumerate() {
-                    put32(c, 0x0045_6ca0 + 4 * i as u32, *t);
-                }
-                let state = pick(
-                    r,
-                    &[1, 2, 3, 4, 5, 6, 7, 0, 8, 0xffff_ffff, 0x8000_0001, 3, 5],
-                );
-                args(c, &[AI, state]);
-            },
-        );
+        run(a_ai_select_race_state, 0x0011_3b48, SEEDS, &|c, r| {
+            world(c, r);
+            for (i, t) in TABLE.iter().enumerate() {
+                put32(c, 0x0045_6ca0 + 4 * i as u32, *t);
+            }
+            let state = pick(
+                r,
+                &[1, 2, 3, 4, 5, 6, 7, 0, 8, 0xffff_ffff, 0x8000_0001, 3, 5],
+            );
+            args(c, &[AI, state]);
+        });
     }
 
     // --- Rider metrics, set-up. -----------------------------------------------------------------
@@ -1338,42 +1325,28 @@ mod tests {
         a_ai_reset_actor_render_slots
     );
 
-    wrapped_v0!(old_computer_have_slots, ssx3_ee::s00::f_0012abd0__generated);
     wrapped_v0!(
         new_computer_have_slots,
         a_ai_computer_riders_have_render_slots
     );
-    wrapped_v0!(old_actor_have_slots, ssx3_ee::s00::f_0012acf8__generated);
     wrapped_v0!(new_actor_have_slots, a_ai_actor_riders_have_render_slots);
 
     // Branches: the result 1 (empty list, all riders have one) and 0 (some answer zero); the
     // result goes to RAM for comparison.
     #[test]
     fn ai_computer_riders_have_render_slots_boundary() {
-        run(
-            old_computer_have_slots,
-            new_computer_have_slots,
-            0x0012_abd0,
-            SEEDS,
-            &|c, r| {
-                world(c, r);
-                args(c, &[AI]);
-            },
-        );
+        run(new_computer_have_slots, 0x0012_abd0, SEEDS, &|c, r| {
+            world(c, r);
+            args(c, &[AI]);
+        });
     }
 
     #[test]
     fn ai_actor_riders_have_render_slots_boundary() {
-        run(
-            old_actor_have_slots,
-            new_actor_have_slots,
-            0x0012_acf8,
-            SEEDS,
-            &|c, r| {
-                world(c, r);
-                args(c, &[AI]);
-            },
-        );
+        run(new_actor_have_slots, 0x0012_acf8, SEEDS, &|c, r| {
+            world(c, r);
+            args(c, &[AI]);
+        });
     }
 
     // --- Tear-down. -------------------------------------------------------------------------------

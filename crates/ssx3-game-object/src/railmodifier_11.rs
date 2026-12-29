@@ -799,7 +799,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock};
@@ -840,7 +839,7 @@ mod tests {
         ($fake:ident, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -861,11 +860,7 @@ mod tests {
 
     fn fake_uv_scroll_get_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_uv_scroll_get_matrix),
-                ssx3_ee::s12::f_0035fc20__generated,
-            );
+            return fall_back(c, prev_cell(fake_uv_scroll_get_matrix));
         }
         let v = (c.g[A0][0] ^ c.g[A1][0]).rotate_left(13) ^ 0x5a5a_a5a5_1234_5678;
         c.g[V0][0] = v;
@@ -937,12 +932,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -952,106 +942,28 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
         };
     }
 
-    pair!(
-        old_world_init,
-        new_world_init,
-        ssx3_ee::s12::f_0035fe10__generated,
-        a_world_objects_static_init
-    );
-    pair_void!(
-        old_dead_node,
-        new_dead_node,
-        ssx3_ee::s12::f_00360a28__generated,
-        a_dead_node_v01
-    );
-    pair_void!(
-        old_hide_dtor,
-        new_hide_dtor,
-        ssx3_ee::s12::f_00360a70__generated,
-        a_hide_dtor
-    );
-    pair_void!(
-        old_dynamic_particle,
-        new_dynamic_particle,
-        ssx3_ee::s12::f_00360c78__generated,
-        a_dynamic_particle_modifier_v04
-    );
-    pair!(
-        old_call_transform,
-        new_call_transform,
-        ssx3_ee::s12::f_00360de8__generated,
-        a_mod_obj_call_transform_v16
-    );
-    pair!(
-        old_get_uv_scroll,
-        new_get_uv_scroll,
-        ssx3_ee::s12::f_00360ed0__generated,
-        a_mod_obj_get_uv_scroll_matrix
-    );
-    pair_void!(
-        old_free_transform,
-        new_free_transform,
-        ssx3_ee::s12::f_00360f20__generated,
-        a_mod_obj_free_transform_modifier
-    );
-    pair_void!(
-        old_free_uv_scroll,
-        new_free_uv_scroll,
-        ssx3_ee::s12::f_00360f48__generated,
-        a_mod_obj_free_uv_scroll_modifier
-    );
-    pair_void!(
-        old_free_tex_flip,
-        new_free_tex_flip,
-        ssx3_ee::s12::f_00360f70__generated,
-        a_mod_obj_free_tex_flip_modifier
-    );
-    pair_void!(
-        old_free_boost,
-        new_free_boost,
-        ssx3_ee::s12::f_00360f98__generated,
-        a_mod_obj_free_boost_modifier
-    );
-    pair_void!(
-        old_remove_dead,
-        new_remove_dead,
-        ssx3_ee::s12::f_00360fc0__generated,
-        a_mod_obj_remove_dead_particles
-    );
-    pair_void!(
-        old_free_particles,
-        new_free_particles,
-        ssx3_ee::s12::f_00360fe8__generated,
-        a_mod_obj_free_particles
-    );
-    pair_void!(
-        old_reset_particles,
-        new_reset_particles,
-        ssx3_ee::s12::f_00361010__generated,
-        a_mod_obj_reset_particles
-    );
-    pair!(
-        old_ctor4,
-        new_ctor4,
-        ssx3_ee::s12::f_003611a0__generated,
-        a_intersect_info_ctor_4
-    );
-    pair_void!(
-        old_neg_normal,
-        new_neg_normal,
-        ssx3_ee::s12::f_00361208__generated,
-        a_intersect_info_get_neg_normal
-    );
+    pair!(new_world_init, a_world_objects_static_init);
+    pair_void!(new_dead_node, a_dead_node_v01);
+    pair_void!(new_hide_dtor, a_hide_dtor);
+    pair_void!(new_dynamic_particle, a_dynamic_particle_modifier_v04);
+    pair!(new_call_transform, a_mod_obj_call_transform_v16);
+    pair!(new_get_uv_scroll, a_mod_obj_get_uv_scroll_matrix);
+    pair_void!(new_free_transform, a_mod_obj_free_transform_modifier);
+    pair_void!(new_free_uv_scroll, a_mod_obj_free_uv_scroll_modifier);
+    pair_void!(new_free_tex_flip, a_mod_obj_free_tex_flip_modifier);
+    pair_void!(new_free_boost, a_mod_obj_free_boost_modifier);
+    pair_void!(new_remove_dead, a_mod_obj_remove_dead_particles);
+    pair_void!(new_free_particles, a_mod_obj_free_particles);
+    pair_void!(new_reset_particles, a_mod_obj_reset_particles);
+    pair!(new_ctor4, a_intersect_info_ctor_4);
+    pair_void!(new_neg_normal, a_intersect_info_get_neg_normal);
 
     // --- Tests. --------------------------------------------------------------------------------
 
@@ -1065,7 +977,7 @@ mod tests {
     /// table-register leftovers in the old body and are not forwarded.
     #[test]
     fn world_objects_static_init_boundary() {
-        fakes::boundary(old_world_init, new_world_init, 96, &|c, seed| {
+        fakes::boundary(new_world_init, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_fe10);
             for k in 0..0x180u32 {
                 put32(
@@ -1107,7 +1019,7 @@ mod tests {
     /// incoming `self` and delete flag `a1` (zero, one, sign bit, noncanonical high words).
     #[test]
     fn dead_node_v01_boundary() {
-        fakes::boundary(old_dead_node, new_dead_node, 48, &|c, seed| {
+        fakes::boundary(new_dead_node, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0a28);
             let this = BASE + 0x100;
             fill(c, &mut r, this, 0x20 / 4);
@@ -1129,7 +1041,7 @@ mod tests {
     /// whole incoming `self` and delete flag `a1`.
     #[test]
     fn hide_dtor_boundary() {
-        fakes::boundary(old_hide_dtor, new_hide_dtor, 48, &|c, seed| {
+        fakes::boundary(new_hide_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0a70);
             let this = BASE + 0x100;
             fill(c, &mut r, this, 0x20 / 4);
@@ -1151,27 +1063,22 @@ mod tests {
     /// delete flag `a1`.
     #[test]
     fn dynamic_particle_modifier_v04_boundary() {
-        fakes::boundary(
-            old_dynamic_particle,
-            new_dynamic_particle,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0036_0c78);
-                let this = BASE + 0x100;
-                fill(c, &mut r, this, 0x20 / 4);
-                let flags = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x8000_0000,
-                    _ => full64(&mut r),
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_dynamic_particle, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0036_0c78);
+            let this = BASE + 0x100;
+            fill(c, &mut r, this, 0x20 / 4);
+            let flags = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x8000_0000,
+                _ => full64(&mut r),
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// Branches: `self->+0x1c` null (return 0), holder object null (return 0), and a non-null
@@ -1180,7 +1087,7 @@ mod tests {
     /// the whole `v0` result is compared.
     #[test]
     fn mod_obj_call_transform_v16_boundary() {
-        fakes::boundary(old_call_transform, new_call_transform, 96, &|c, seed| {
+        fakes::boundary(new_call_transform, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0de8);
             let owner = BASE + 0x100;
             let holder = BASE + 0x200;
@@ -1218,7 +1125,7 @@ mod tests {
     /// whole high-word matrix pointers and the fake result is compared.
     #[test]
     fn mod_obj_get_uv_scroll_matrix_boundary() {
-        fakes::boundary(old_get_uv_scroll, new_get_uv_scroll, 96, &|c, seed| {
+        fakes::boundary(new_get_uv_scroll, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_0ed0);
             let owner = BASE + 0x100;
             let holder = BASE + 0x200;
@@ -1253,8 +1160,8 @@ mod tests {
     /// The seven `ModObj_Free*` wrappers: child pointer null vs present (including a high-bit
     /// sign-extended word); the child destructor receives the whole sign-extended pointer and
     /// the incoming owner address high words are ignored.
-    fn check_free_child(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 48, &|c, seed| {
+    fn check_free_child(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 48, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             let owner = BASE + 0x100;
             fill(c, &mut r, owner, 0x20 / 4);
@@ -1275,44 +1182,44 @@ mod tests {
 
     #[test]
     fn mod_obj_free_transform_modifier_boundary() {
-        check_free_child(old_free_transform, new_free_transform, 0x0036_0f20);
+        check_free_child(new_free_transform, 0x0036_0f20);
     }
 
     #[test]
     fn mod_obj_free_uv_scroll_modifier_boundary() {
-        check_free_child(old_free_uv_scroll, new_free_uv_scroll, 0x0036_0f48);
+        check_free_child(new_free_uv_scroll, 0x0036_0f48);
     }
 
     #[test]
     fn mod_obj_free_tex_flip_modifier_boundary() {
-        check_free_child(old_free_tex_flip, new_free_tex_flip, 0x0036_0f70);
+        check_free_child(new_free_tex_flip, 0x0036_0f70);
     }
 
     #[test]
     fn mod_obj_free_boost_modifier_boundary() {
-        check_free_child(old_free_boost, new_free_boost, 0x0036_0f98);
+        check_free_child(new_free_boost, 0x0036_0f98);
     }
 
     #[test]
     fn mod_obj_remove_dead_particles_boundary() {
-        check_free_child(old_remove_dead, new_remove_dead, 0x0036_0fc0);
+        check_free_child(new_remove_dead, 0x0036_0fc0);
     }
 
     #[test]
     fn mod_obj_free_particles_boundary() {
-        check_free_child(old_free_particles, new_free_particles, 0x0036_0fe8);
+        check_free_child(new_free_particles, 0x0036_0fe8);
     }
 
     #[test]
     fn mod_obj_reset_particles_boundary() {
-        check_free_child(old_reset_particles, new_reset_particles, 0x0036_1010);
+        check_free_child(new_reset_particles, 0x0036_1010);
     }
 
     /// Straight-line: vtable store at `self+0x84`, one `IntersectInfo_Clear` call with the whole
     /// incoming `self` (all high-word patterns), and the whole `self` returned in `v0`.
     #[test]
     fn intersect_info_ctor_4_boundary() {
-        fakes::boundary(old_ctor4, new_ctor4, 48, &|c, seed| {
+        fakes::boundary(new_ctor4, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0036_11a0);
             let this = BASE + 0x100;
             fill(c, &mut r, this, 0x60 / 4);
@@ -1331,7 +1238,6 @@ mod tests {
     #[test]
     fn intersect_info_get_neg_normal_boundary() {
         fakes::boundary_mapped(
-            old_neg_normal,
             new_neg_normal,
             48,
             &|c, seed| {

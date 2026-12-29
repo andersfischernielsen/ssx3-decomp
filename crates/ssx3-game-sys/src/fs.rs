@@ -1228,7 +1228,6 @@ mod tests {
         Map, boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
     };
     use crate::difftest::{DATA, Rng, SP};
-    use ssx3_ee::s15 as g;
     use std::ops::Range;
 
     const GATE: u32 = DATA + 0x1f_0000;
@@ -1268,7 +1267,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $post:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $old);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fake(c, $target, ra);
@@ -1325,27 +1324,27 @@ mod tests {
     gated!(f_flush, g::f_00426358__generated, 0x0042_6358, nothing);
 
     fn install() {
-        let slots: [(u32, fn(&mut Cpu)); 17] = [
-            (0x0042_6d18, f_rpc),
-            (0x0042_7498, f_alloc),
-            (0x0042_7520, f_get),
-            (0x0042_7c98, f_rebind),
-            (0x0042_7a90, f_fsinit),
-            (0x0042_c078, f_dintr),
-            (0x0042_c0c0, f_eintr),
-            (0x0042_6b48, f_bind),
-            (0x0042_6408, f_initrpc),
-            (0x0042_6020, f_addcmd),
-            (0x0041_605c, f_memcpy),
-            (0x0042_8e18, f_path),
-            (0x0042_7988, f_lock),
-            (0x0042_79b8, f_unlock),
-            (0x0042_7938, f_semainit),
-            (0x0042_7438, f_fdsema),
-            (0x0042_6358, f_flush),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 17] = [
+            (0x0042_6d18, f_rpc, prev_cell(f_rpc)),
+            (0x0042_7498, f_alloc, prev_cell(f_alloc)),
+            (0x0042_7520, f_get, prev_cell(f_get)),
+            (0x0042_7c98, f_rebind, prev_cell(f_rebind)),
+            (0x0042_7a90, f_fsinit, prev_cell(f_fsinit)),
+            (0x0042_c078, f_dintr, prev_cell(f_dintr)),
+            (0x0042_c0c0, f_eintr, prev_cell(f_eintr)),
+            (0x0042_6b48, f_bind, prev_cell(f_bind)),
+            (0x0042_6408, f_initrpc, prev_cell(f_initrpc)),
+            (0x0042_6020, f_addcmd, prev_cell(f_addcmd)),
+            (0x0041_605c, f_memcpy, prev_cell(f_memcpy)),
+            (0x0042_8e18, f_path, prev_cell(f_path)),
+            (0x0042_7988, f_lock, prev_cell(f_lock)),
+            (0x0042_79b8, f_unlock, prev_cell(f_unlock)),
+            (0x0042_7938, f_semainit, prev_cell(f_semainit)),
+            (0x0042_7438, f_fdsema, prev_cell(f_fdsema)),
+            (0x0042_6358, f_flush, prev_cell(f_flush)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -1446,7 +1445,6 @@ mod tests {
     #[test]
     fn malloc_lock_matches() {
         boundary_mapped(
-            g::f_00418ca8__generated,
             a_malloc_lock,
             60,
             &|c, seed| {
@@ -1469,7 +1467,6 @@ mod tests {
     #[test]
     fn malloc_unlock_matches() {
         boundary_mapped(
-            g::f_00418d08__generated,
             a_malloc_unlock,
             60,
             &|c, seed| {
@@ -1485,7 +1482,6 @@ mod tests {
     #[test]
     fn init_malloc_sema_matches() {
         boundary_mapped(
-            g::f_0042c0d8__generated,
             a_init_malloc_sema,
             20,
             &|c, seed| {
@@ -1499,7 +1495,6 @@ mod tests {
     #[test]
     fn fd_sema_init_matches() {
         boundary_mapped(
-            g::f_00427438__generated,
             a_fd_sema_init,
             20,
             &|c, seed| {
@@ -1517,7 +1512,6 @@ mod tests {
     #[test]
     fn sema_init_matches() {
         boundary_mapped(
-            g::f_00427938__generated,
             a_sema_init,
             20,
             &|c, seed| {
@@ -1533,7 +1527,6 @@ mod tests {
     #[test]
     fn lock_matches() {
         boundary_mapped(
-            g::f_00427988__generated,
             a_lock,
             20,
             &|c, seed| {
@@ -1549,7 +1542,6 @@ mod tests {
     #[test]
     fn unlock_matches() {
         boundary_mapped(
-            g::f_004279b8__generated,
             a_unlock,
             10,
             &|c, seed| {
@@ -1564,7 +1556,6 @@ mod tests {
     #[test]
     fn alloc_fd_matches() {
         boundary_mapped(
-            g::f_00427498__generated,
             a_alloc_fd,
             60,
             &|c, seed| {
@@ -1586,7 +1577,6 @@ mod tests {
     #[test]
     fn get_fd_matches() {
         boundary_mapped(
-            g::f_00427520__generated,
             a_get_fd,
             60,
             &|c, seed| {
@@ -1608,7 +1598,6 @@ mod tests {
     fn open_matches() {
         install();
         boundary_mapped(
-            g::f_00427d60__generated,
             a_sce_open,
             160,
             &|c, seed| {
@@ -1631,7 +1620,6 @@ mod tests {
     fn close_matches() {
         install();
         boundary_mapped(
-            g::f_00427fe8__generated,
             a_sce_close,
             120,
             &|c, seed| {
@@ -1647,7 +1635,6 @@ mod tests {
     fn lseek_matches() {
         install();
         boundary_mapped(
-            g::f_00428168__generated,
             a_sce_lseek,
             160,
             &|c, seed| {
@@ -1663,7 +1650,6 @@ mod tests {
     fn read_matches() {
         install();
         boundary_mapped(
-            g::f_004283a0__generated,
             a_sce_read,
             160,
             &|c, seed| {
@@ -1682,7 +1668,6 @@ mod tests {
     fn write_matches() {
         install();
         boundary_mapped(
-            g::f_00428600__generated,
             a_sce_write,
             200,
             &|c, seed| {
@@ -1703,7 +1688,6 @@ mod tests {
     fn lseek64_matches() {
         install();
         boundary_mapped(
-            g::f_0042a300__generated,
             a_sce_lseek64,
             160,
             &|c, seed| {
@@ -1721,7 +1705,6 @@ mod tests {
     fn ioctl_matches() {
         install();
         boundary_mapped(
-            g::f_004288c0__generated,
             a_sce_ioctl,
             200,
             &|c, seed| {
@@ -1744,7 +1727,6 @@ mod tests {
     fn ioctl2_matches() {
         install();
         boundary_mapped(
-            g::f_00428c38__generated,
             a_sce_ioctl2,
             160,
             &|c, seed| {
@@ -1774,7 +1756,6 @@ mod tests {
     fn path_cmd_matches() {
         install();
         boundary_mapped(
-            g::f_00428e18__generated,
             a_sce_fs_path_cmd,
             160,
             &|c, seed| {
@@ -1792,7 +1773,6 @@ mod tests {
     fn dopen_matches() {
         install();
         boundary_mapped(
-            g::f_00429560__generated,
             a_sce_dopen,
             120,
             &|c, seed| {
@@ -1809,7 +1789,6 @@ mod tests {
     fn dclose_matches() {
         install();
         boundary_mapped(
-            g::f_00429628__generated,
             a_sce_dclose,
             120,
             &|c, seed| {
@@ -1825,7 +1804,6 @@ mod tests {
     fn dread_matches() {
         install();
         boundary_mapped(
-            g::f_00429790__generated,
             a_sce_dread,
             120,
             &|c, seed| {
@@ -1842,7 +1820,6 @@ mod tests {
     fn getstat_matches() {
         install();
         boundary_mapped(
-            g::f_004298e8__generated,
             a_sce_getstat,
             120,
             &|c, seed| {
@@ -1859,7 +1836,6 @@ mod tests {
     fn chstat_matches() {
         install();
         boundary_mapped(
-            g::f_00429a88__generated,
             a_sce_chstat,
             120,
             &|c, seed| {
@@ -1880,7 +1856,6 @@ mod tests {
     fn rename_matches() {
         install();
         boundary_mapped(
-            g::f_00429cc8__generated,
             a_sce_rename,
             120,
             &|c, seed| {
@@ -1898,7 +1873,6 @@ mod tests {
     fn sync_matches() {
         install();
         boundary_mapped(
-            g::f_00429ed8__generated,
             a_sce_sync,
             120,
             &|c, seed| {
@@ -1917,7 +1891,6 @@ mod tests {
     fn format_matches() {
         install();
         boundary_mapped(
-            g::f_004291b0__generated,
             a_sce_format,
             160,
             &|c, seed| {
@@ -1942,7 +1915,6 @@ mod tests {
     fn fs_init_matches() {
         install();
         boundary_mapped(
-            g::f_00427a90__generated,
             a_sce_fs_init,
             120,
             &|c, seed| {
@@ -1958,7 +1930,6 @@ mod tests {
     fn call_func_cmd_handler_matches() {
         install();
         boundary_mapped(
-            g::f_00427a60__generated,
             a_sce_fs_call_func_cmd_handler,
             40,
             &|c, seed| {
@@ -1986,7 +1957,6 @@ mod tests {
     fn rcv_intr_handler_matches() {
         install();
         boundary_mapped(
-            g::f_00427590__generated,
             a_sce_fs_rcv_intr_handler,
             240,
             &|c, seed| {
@@ -2036,7 +2006,6 @@ mod tests {
     fn mkdir_matches() {
         install();
         boundary_mapped(
-            g::f_00428fe0__generated,
             a_sce_mkdir,
             120,
             &|c, seed| {
@@ -2055,7 +2024,6 @@ mod tests {
     fn add_drv_matches() {
         install();
         boundary_mapped(
-            g::f_00429420__generated,
             a_sce_add_drv,
             120,
             &|c, seed| {
@@ -2072,7 +2040,6 @@ mod tests {
     fn mount_matches() {
         install();
         boundary_mapped(
-            g::f_0042a070__generated,
             a_sce_mount,
             160,
             &|c, seed| {
@@ -2098,7 +2065,6 @@ mod tests {
     fn umount_matches() {
         install();
         boundary_mapped(
-            g::f_0042a2e0__generated,
             a_sce_umount,
             60,
             &|c, seed| {
@@ -2115,7 +2081,6 @@ mod tests {
     fn devctl_matches() {
         install();
         boundary_mapped(
-            g::f_0042a538__generated,
             a_sce_devctl,
             160,
             &|c, seed| {
@@ -2148,7 +2113,6 @@ mod tests {
     fn symlink_matches() {
         install();
         boundary_mapped(
-            g::f_0042a770__generated,
             a_sce_symlink,
             120,
             &|c, seed| {
@@ -2167,7 +2131,6 @@ mod tests {
     fn readlink_matches() {
         install();
         boundary_mapped(
-            g::f_0042a950__generated,
             a_sce_readlink,
             160,
             &|c, seed| {

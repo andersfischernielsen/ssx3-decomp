@@ -921,7 +921,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -984,7 +983,7 @@ mod tests {
         ($name:ident, $tag:expr, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_finish(c, $tag);
             }
@@ -1087,11 +1086,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1105,21 +1100,13 @@ mod tests {
     // and the complete path (odd seeds); whole 64-bit self/flags with high garbage and flag bit 0;
     // live whole 64-bit v0 from the final callee.
 
-    pair_result!(
-        old_screen_tint_menu_dtor,
-        new_screen_tint_menu_dtor,
-        ssx3_ee::s06::f_0024dd70__generated,
-        a_screen_tint_menu_dtor
-    );
+    pair_result!(new_screen_tint_menu_dtor, a_screen_tint_menu_dtor);
 
     #[test]
     fn screen_tint_menu_dtor_boundary() {
-        fakes::boundary(
-            old_screen_tint_menu_dtor,
-            new_screen_tint_menu_dtor,
-            86,
-            &|c, seed| setup_dtor(c, seed, 0x0024_dd70, TINT_CALLS),
-        );
+        fakes::boundary(new_screen_tint_menu_dtor, 86, &|c, seed| {
+            setup_dtor(c, seed, 0x0024_dd70, TINT_CALLS)
+        });
     }
 
     // --- BoardTrailMenu_dtor (0x24dfa0). ------------------------------------------------------
@@ -1127,21 +1114,13 @@ mod tests {
     // (whole self and flags); every call's unwind check (even seeds unwind at call seed/2, 0..=24)
     // and the complete path (odd seeds); whole 64-bit self/flags; live whole 64-bit v0.
 
-    pair_result!(
-        old_board_trail_menu_dtor,
-        new_board_trail_menu_dtor,
-        ssx3_ee::s06::f_0024dfa0__generated,
-        a_board_trail_menu_dtor
-    );
+    pair_result!(new_board_trail_menu_dtor, a_board_trail_menu_dtor);
 
     #[test]
     fn board_trail_menu_dtor_boundary() {
-        fakes::boundary(
-            old_board_trail_menu_dtor,
-            new_board_trail_menu_dtor,
-            50,
-            &|c, seed| setup_dtor(c, seed, 0x0024_dfa0, TRAIL_CALLS),
-        );
+        fakes::boundary(new_board_trail_menu_dtor, 50, &|c, seed| {
+            setup_dtor(c, seed, 0x0024_dfa0, TRAIL_CALLS)
+        });
     }
 
     // --- PowerUpFXTogglesMenu_dtor (0x24e0f8). ------------------------------------------------
@@ -1150,20 +1129,15 @@ mod tests {
     // and the complete path (odd seeds); whole 64-bit self/flags; live whole 64-bit v0.
 
     pair_result!(
-        old_power_up_fx_toggles_menu_dtor,
         new_power_up_fx_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024e0f8__generated,
         a_power_up_fx_toggles_menu_dtor
     );
 
     #[test]
     fn power_up_fx_toggles_menu_dtor_boundary() {
-        fakes::boundary(
-            old_power_up_fx_toggles_menu_dtor,
-            new_power_up_fx_toggles_menu_dtor,
-            36,
-            &|c, seed| setup_dtor(c, seed, 0x0024_e0f8, FX_CALLS),
-        );
+        fakes::boundary(new_power_up_fx_toggles_menu_dtor, 36, &|c, seed| {
+            setup_dtor(c, seed, 0x0024_e0f8, FX_CALLS)
+        });
     }
 
     // --- CameraSplashMenu_dtor (0x24e388). ----------------------------------------------------
@@ -1172,21 +1146,13 @@ mod tests {
     // flags); every call's unwind check (even seeds unwind at call seed/2, 0..=82) and the complete
     // path (odd seeds); whole 64-bit self/flags; live whole 64-bit v0.
 
-    pair_result!(
-        old_camera_splash_menu_dtor,
-        new_camera_splash_menu_dtor,
-        ssx3_ee::s06::f_0024e388__generated,
-        a_camera_splash_menu_dtor
-    );
+    pair_result!(new_camera_splash_menu_dtor, a_camera_splash_menu_dtor);
 
     #[test]
     fn camera_splash_menu_dtor_boundary() {
-        fakes::boundary(
-            old_camera_splash_menu_dtor,
-            new_camera_splash_menu_dtor,
-            166,
-            &|c, seed| setup_dtor(c, seed, 0x0024_e388, SPLASH_CALLS),
-        );
+        fakes::boundary(new_camera_splash_menu_dtor, 166, &|c, seed| {
+            setup_dtor(c, seed, 0x0024_e388, SPLASH_CALLS)
+        });
     }
 
     // --- PathArrowMenu_dtor (0x24e7c8). -------------------------------------------------------
@@ -1194,21 +1160,13 @@ mod tests {
     // (whole self and flags); every call's unwind check (even seeds unwind at call seed/2, 0..=18)
     // and the complete path (odd seeds); whole 64-bit self/flags; live whole 64-bit v0.
 
-    pair_result!(
-        old_path_arrow_menu_dtor,
-        new_path_arrow_menu_dtor,
-        ssx3_ee::s06::f_0024e7c8__generated,
-        a_path_arrow_menu_dtor
-    );
+    pair_result!(new_path_arrow_menu_dtor, a_path_arrow_menu_dtor);
 
     #[test]
     fn path_arrow_menu_dtor_boundary() {
-        fakes::boundary(
-            old_path_arrow_menu_dtor,
-            new_path_arrow_menu_dtor,
-            38,
-            &|c, seed| setup_dtor(c, seed, 0x0024_e7c8, ARROW_CALLS),
-        );
+        fakes::boundary(new_path_arrow_menu_dtor, 38, &|c, seed| {
+            setup_dtor(c, seed, 0x0024_e7c8, ARROW_CALLS)
+        });
     }
 
     // --- RenderTogglesMenu_OnActivate (0x24f7e0). ---------------------------------------------
@@ -1216,20 +1174,15 @@ mod tests {
     // (even seeds) and completion (odd seeds); live whole 64-bit v0 survives.
 
     pair_result!(
-        old_render_toggles_menu_on_activate,
         new_render_toggles_menu_on_activate,
-        ssx3_ee::s06::f_0024f7e0__generated,
         a_render_toggles_menu_on_activate
     );
 
     #[test]
     fn render_toggles_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_render_toggles_menu_on_activate,
-            new_render_toggles_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f7e0, true),
-        );
+        fakes::boundary(new_render_toggles_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f7e0, true)
+        });
     }
 
     // --- RenderTogglesMenu_OnDeactivate (0x24f800). -------------------------------------------
@@ -1237,20 +1190,15 @@ mod tests {
     // and completion (odd seeds); live whole 64-bit v0 survives.
 
     pair_result!(
-        old_render_toggles_menu_on_deactivate,
         new_render_toggles_menu_on_deactivate,
-        ssx3_ee::s06::f_0024f800__generated,
         a_render_toggles_menu_on_deactivate
     );
 
     #[test]
     fn render_toggles_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_render_toggles_menu_on_deactivate,
-            new_render_toggles_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f800, false),
-        );
+        fakes::boundary(new_render_toggles_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f800, false)
+        });
     }
 
     // --- VisualEffectsTestMenu_OnActivate (0x24f820). ----------------------------------------
@@ -1258,20 +1206,15 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_visual_effects_test_menu_on_activate,
         new_visual_effects_test_menu_on_activate,
-        ssx3_ee::s06::f_0024f820__generated,
         a_visual_effects_test_menu_on_activate
     );
 
     #[test]
     fn visual_effects_test_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_visual_effects_test_menu_on_activate,
-            new_visual_effects_test_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f820, true),
-        );
+        fakes::boundary(new_visual_effects_test_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f820, true)
+        });
     }
 
     // --- VisualEffectsTestMenu_OnDeactivate (0x24f840). --------------------------------------
@@ -1279,62 +1222,41 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_visual_effects_test_menu_on_deactivate,
         new_visual_effects_test_menu_on_deactivate,
-        ssx3_ee::s06::f_0024f840__generated,
         a_visual_effects_test_menu_on_deactivate
     );
 
     #[test]
     fn visual_effects_test_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_visual_effects_test_menu_on_deactivate,
-            new_visual_effects_test_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f840, false),
-        );
+        fakes::boundary(new_visual_effects_test_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f840, false)
+        });
     }
 
     // --- PlantsMenu_OnActivate (0x24f940). ----------------------------------------------------
     // Branches: one call to MenuSysPage_OnActivate(whole self, whole menuSys); unwind at call 0
     // and completion; live whole 64-bit v0 survives.
 
-    pair_result!(
-        old_plants_menu_on_activate,
-        new_plants_menu_on_activate,
-        ssx3_ee::s06::f_0024f940__generated,
-        a_plants_menu_on_activate
-    );
+    pair_result!(new_plants_menu_on_activate, a_plants_menu_on_activate);
 
     #[test]
     fn plants_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_plants_menu_on_activate,
-            new_plants_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f940, true),
-        );
+        fakes::boundary(new_plants_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f940, true)
+        });
     }
 
     // --- PlantsMenu_OnDeactivate (0x24f960). --------------------------------------------------
     // Branches: one call to MenuSysPage_OnDeactivate(whole self); unwind at call 0 and completion;
     // live whole 64-bit v0 survives.
 
-    pair_result!(
-        old_plants_menu_on_deactivate,
-        new_plants_menu_on_deactivate,
-        ssx3_ee::s06::f_0024f960__generated,
-        a_plants_menu_on_deactivate
-    );
+    pair_result!(new_plants_menu_on_deactivate, a_plants_menu_on_deactivate);
 
     #[test]
     fn plants_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_plants_menu_on_deactivate,
-            new_plants_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f960, false),
-        );
+        fakes::boundary(new_plants_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f960, false)
+        });
     }
 
     // --- LightGlowMenu_OnActivate (0x24f980). -------------------------------------------------
@@ -1342,20 +1264,15 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_light_glow_menu_on_activate,
         new_light_glow_menu_on_activate,
-        ssx3_ee::s06::f_0024f980__generated,
         a_light_glow_menu_on_activate
     );
 
     #[test]
     fn light_glow_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_light_glow_menu_on_activate,
-            new_light_glow_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f980, true),
-        );
+        fakes::boundary(new_light_glow_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f980, true)
+        });
     }
 
     // --- LightGlowMenu_OnDeactivate (0x24f9a0). -----------------------------------------------
@@ -1363,41 +1280,28 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_light_glow_menu_on_deactivate,
         new_light_glow_menu_on_deactivate,
-        ssx3_ee::s06::f_0024f9a0__generated,
         a_light_glow_menu_on_deactivate
     );
 
     #[test]
     fn light_glow_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_light_glow_menu_on_deactivate,
-            new_light_glow_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f9a0, false),
-        );
+        fakes::boundary(new_light_glow_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f9a0, false)
+        });
     }
 
     // --- DepthFogMenu_OnActivate (0x24f9c0). --------------------------------------------------
     // Branches: one call to MenuSysPage_OnActivate(whole self, whole menuSys); unwind at call 0
     // and completion; live whole 64-bit v0 survives.
 
-    pair_result!(
-        old_depth_fog_menu_on_activate,
-        new_depth_fog_menu_on_activate,
-        ssx3_ee::s06::f_0024f9c0__generated,
-        a_depth_fog_menu_on_activate
-    );
+    pair_result!(new_depth_fog_menu_on_activate, a_depth_fog_menu_on_activate);
 
     #[test]
     fn depth_fog_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_depth_fog_menu_on_activate,
-            new_depth_fog_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f9c0, true),
-        );
+        fakes::boundary(new_depth_fog_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f9c0, true)
+        });
     }
 
     // --- DepthFogMenu_OnDeactivate (0x24f9e0). ------------------------------------------------
@@ -1405,20 +1309,15 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_depth_fog_menu_on_deactivate,
         new_depth_fog_menu_on_deactivate,
-        ssx3_ee::s06::f_0024f9e0__generated,
         a_depth_fog_menu_on_deactivate
     );
 
     #[test]
     fn depth_fog_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_depth_fog_menu_on_deactivate,
-            new_depth_fog_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_f9e0, false),
-        );
+        fakes::boundary(new_depth_fog_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_f9e0, false)
+        });
     }
 
     // --- HeightFogMenu_OnActivate (0x24fa78). -------------------------------------------------
@@ -1426,20 +1325,15 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_height_fog_menu_on_activate,
         new_height_fog_menu_on_activate,
-        ssx3_ee::s06::f_0024fa78__generated,
         a_height_fog_menu_on_activate
     );
 
     #[test]
     fn height_fog_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_height_fog_menu_on_activate,
-            new_height_fog_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fa78, true),
-        );
+        fakes::boundary(new_height_fog_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fa78, true)
+        });
     }
 
     // --- HeightFogMenu_OnDeactivate (0x24fa98). -----------------------------------------------
@@ -1447,20 +1341,15 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_height_fog_menu_on_deactivate,
         new_height_fog_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fa98__generated,
         a_height_fog_menu_on_deactivate
     );
 
     #[test]
     fn height_fog_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_height_fog_menu_on_deactivate,
-            new_height_fog_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fa98, false),
-        );
+        fakes::boundary(new_height_fog_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fa98, false)
+        });
     }
 
     // --- DetailSystemMenu_OnActivate (0x24fb80). ----------------------------------------------
@@ -1468,20 +1357,15 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_detail_system_menu_on_activate,
         new_detail_system_menu_on_activate,
-        ssx3_ee::s06::f_0024fb80__generated,
         a_detail_system_menu_on_activate
     );
 
     #[test]
     fn detail_system_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_detail_system_menu_on_activate,
-            new_detail_system_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fb80, true),
-        );
+        fakes::boundary(new_detail_system_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fb80, true)
+        });
     }
 
     // --- DetailSystemMenu_OnDeactivate (0x24fba0). --------------------------------------------
@@ -1489,20 +1373,15 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_detail_system_menu_on_deactivate,
         new_detail_system_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fba0__generated,
         a_detail_system_menu_on_deactivate
     );
 
     #[test]
     fn detail_system_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_detail_system_menu_on_deactivate,
-            new_detail_system_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fba0, false),
-        );
+        fakes::boundary(new_detail_system_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fba0, false)
+        });
     }
 
     // --- ShellRendererMenu_OnActivate (0x24fc80). ---------------------------------------------
@@ -1510,20 +1389,15 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_shell_renderer_menu_on_activate,
         new_shell_renderer_menu_on_activate,
-        ssx3_ee::s06::f_0024fc80__generated,
         a_shell_renderer_menu_on_activate
     );
 
     #[test]
     fn shell_renderer_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_shell_renderer_menu_on_activate,
-            new_shell_renderer_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fc80, true),
-        );
+        fakes::boundary(new_shell_renderer_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fc80, true)
+        });
     }
 
     // --- ShellRendererMenu_OnDeactivate (0x24fca0). -------------------------------------------
@@ -1531,20 +1405,15 @@ mod tests {
     // live whole 64-bit v0 survives.
 
     pair_result!(
-        old_shell_renderer_menu_on_deactivate,
         new_shell_renderer_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fca0__generated,
         a_shell_renderer_menu_on_deactivate
     );
 
     #[test]
     fn shell_renderer_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_shell_renderer_menu_on_deactivate,
-            new_shell_renderer_menu_on_deactivate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fca0, false),
-        );
+        fakes::boundary(new_shell_renderer_menu_on_deactivate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fca0, false)
+        });
     }
 
     // --- ScreenTintMenu_OnActivate (0x24fcc0). ------------------------------------------------
@@ -1552,19 +1421,14 @@ mod tests {
     // and completion; live whole 64-bit v0 survives.
 
     pair_result!(
-        old_screen_tint_menu_on_activate,
         new_screen_tint_menu_on_activate,
-        ssx3_ee::s06::f_0024fcc0__generated,
         a_screen_tint_menu_on_activate
     );
 
     #[test]
     fn screen_tint_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_screen_tint_menu_on_activate,
-            new_screen_tint_menu_on_activate,
-            4,
-            &|c, seed| setup_thunk(c, seed, 0x0024_fcc0, true),
-        );
+        fakes::boundary(new_screen_tint_menu_on_activate, 4, &|c, seed| {
+            setup_thunk(c, seed, 0x0024_fcc0, true)
+        });
     }
 }

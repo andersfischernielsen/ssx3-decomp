@@ -529,7 +529,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -574,12 +573,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -589,10 +583,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -607,16 +598,13 @@ mod tests {
     // the maximum keeps the old value or takes the new one by signed 32-bit comparison.
 
     pair_void!(
-        old_mpeg2_update_temporal_reference_tacking_data,
         new_mpeg2_update_temporal_reference_tacking_data,
-        ssx3_ee::s13::f_003b2440__generated,
         a_mpeg2_update_temporal_reference_tacking_data
     );
 
     #[test]
     fn mpeg2_update_temporal_reference_tacking_data_boundary() {
         fakes::boundary_mapped(
-            old_mpeg2_update_temporal_reference_tacking_data,
             new_mpeg2_update_temporal_reference_tacking_data,
             128,
             &|c, seed| {
@@ -685,16 +673,13 @@ mod tests {
     // values whose low word matches 4 or 8 but whose high bits are nonzero.
 
     pair!(
-        old_shp_palette_entries_for_bpp,
         new_shp_palette_entries_for_bpp,
-        ssx3_ee::s13::f_003b2688__generated,
         a_shp_palette_entries_for_bpp
     );
 
     #[test]
     fn shp_palette_entries_for_bpp_boundary() {
         fakes::boundary_mapped(
-            old_shp_palette_entries_for_bpp,
             new_shp_palette_entries_for_bpp,
             32,
             &|c, seed| {
@@ -720,11 +705,7 @@ mod tests {
 
     fn fake_normalize_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_normalize_bpp),
-                ssx3_ee::s13::f_003b2528__generated,
-            );
+            return fall_back(c, prev_cell(fake_normalize_bpp));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NORM_RET);
         c.pc = c.g[RA][0] as u32;
@@ -732,11 +713,7 @@ mod tests {
 
     fn fake_calc_image_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_calc_image_size),
-                ssx3_ee::s13::f_003b2558__generated,
-            );
+            return fall_back(c, prev_cell(fake_calc_image_size));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_IMG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -744,11 +721,7 @@ mod tests {
 
     fn fake_palette_entries_for_bpp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_palette_entries_for_bpp),
-                ssx3_ee::s13::f_003b2688__generated,
-            );
+            return fall_back(c, prev_cell(fake_palette_entries_for_bpp));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_PAL_RET);
         c.pc = c.g[RA][0] as u32;
@@ -783,86 +756,75 @@ mod tests {
     // zero (whole 64-bit compare) or nonzero, including high-word-only values that add the
     // header size but zero low word. Fixture covers all 256 combinations of the eight branch bits.
 
-    pair!(
-        old_shp_calc_alloc_size,
-        new_shp_calc_alloc_size,
-        ssx3_ee::s13::f_003b26b8__generated,
-        a_shp_calc_alloc_size
-    );
+    pair!(new_shp_calc_alloc_size, a_shp_calc_alloc_size);
 
     #[test]
     fn shp_calc_alloc_size_boundary() {
-        fakes::boundary(
-            old_shp_calc_alloc_size,
-            new_shp_calc_alloc_size,
-            256,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003b_26b8);
-                arm(c);
-                let m = seed;
-                let norm_lt9 = (m & 1) != 0;
-                let high8 = ((m >> 7) & 1) != 0;
-                let norm = match (norm_lt9, high8) {
-                    (true, false) => 4u64,
-                    (true, true) => 0xffff_ffff_ffff_ffff,
-                    (false, false) => 16,
-                    (false, true) => 0x0000_0001_0000_0004,
-                };
-                let clut_zero = ((m >> 1) & 1) != 0;
-                let clut_f = ((m >> 2) & 1) != 0;
-                let neg_product = ((m >> 3) & 1) != 0;
-                let clut = if clut_zero {
-                    0u64
-                } else if clut_f {
-                    0xf
-                } else if neg_product {
-                    0x0080_0000
-                } else {
-                    0xdead_beef_0000_000f
-                };
-                let colours = if neg_product {
-                    0x100u64
-                } else if high8 {
-                    0xdead_beef_0000_0010
-                } else {
-                    0x10
-                };
-                let size_zero = ((m >> 4) & 1) != 0;
-                let image = if size_zero {
-                    0xffff_fff0u64
-                } else {
-                    ((r.next_u32() as u64) << 32)
-                        | (0x10u32.wrapping_add(r.next_u32() & 0x1f) as u64)
-                };
-                let extra1_zero = ((m >> 5) & 1) != 0;
-                let extra2_zero = ((m >> 6) & 1) != 0;
-                let extra1 = if extra1_zero {
-                    0
-                } else if high8 {
-                    1u64 << 32
-                } else {
-                    full64(&mut r)
-                };
-                let extra2 = if extra2_zero {
-                    0
-                } else if high8 {
-                    1u64 << 32
-                } else {
-                    full64(&mut r)
-                };
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = clut;
-                c.g[T0][0] = full64(&mut r);
-                c.g[T1][0] = extra1;
-                c.g[T2][0] = extra2;
-                c.g[T3][0] = full64(&mut r);
-                c.bus.write64(CFG + CFG_NORM_RET, norm);
-                c.bus.write64(CFG + CFG_IMG_RET, image);
-                c.bus.write64(CFG + CFG_PAL_RET, colours);
-            },
-        );
+        fakes::boundary(new_shp_calc_alloc_size, 256, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003b_26b8);
+            arm(c);
+            let m = seed;
+            let norm_lt9 = (m & 1) != 0;
+            let high8 = ((m >> 7) & 1) != 0;
+            let norm = match (norm_lt9, high8) {
+                (true, false) => 4u64,
+                (true, true) => 0xffff_ffff_ffff_ffff,
+                (false, false) => 16,
+                (false, true) => 0x0000_0001_0000_0004,
+            };
+            let clut_zero = ((m >> 1) & 1) != 0;
+            let clut_f = ((m >> 2) & 1) != 0;
+            let neg_product = ((m >> 3) & 1) != 0;
+            let clut = if clut_zero {
+                0u64
+            } else if clut_f {
+                0xf
+            } else if neg_product {
+                0x0080_0000
+            } else {
+                0xdead_beef_0000_000f
+            };
+            let colours = if neg_product {
+                0x100u64
+            } else if high8 {
+                0xdead_beef_0000_0010
+            } else {
+                0x10
+            };
+            let size_zero = ((m >> 4) & 1) != 0;
+            let image = if size_zero {
+                0xffff_fff0u64
+            } else {
+                ((r.next_u32() as u64) << 32) | (0x10u32.wrapping_add(r.next_u32() & 0x1f) as u64)
+            };
+            let extra1_zero = ((m >> 5) & 1) != 0;
+            let extra2_zero = ((m >> 6) & 1) != 0;
+            let extra1 = if extra1_zero {
+                0
+            } else if high8 {
+                1u64 << 32
+            } else {
+                full64(&mut r)
+            };
+            let extra2 = if extra2_zero {
+                0
+            } else if high8 {
+                1u64 << 32
+            } else {
+                full64(&mut r)
+            };
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = clut;
+            c.g[T0][0] = full64(&mut r);
+            c.g[T1][0] = extra1;
+            c.g[T2][0] = extra2;
+            c.g[T3][0] = full64(&mut r);
+            c.bus.write64(CFG + CFG_NORM_RET, norm);
+            c.bus.write64(CFG + CFG_IMG_RET, image);
+            c.bus.write64(CFG + CFG_PAL_RET, colours);
+        });
     }
 
     // --- SHP_Free. -----------------------------------------------------------------------------
@@ -870,17 +832,13 @@ mod tests {
     // D_0044C458 with a0..a3 and f12/f13 unchanged). Fixture writes a synthetic free target and
     // checks the zero byte plus the fake call journal.
 
-    fn old_shp_free(c: &mut Cpu) {
-        ssx3_ee::s13::f_003b2b68__generated(c);
-    }
-
     fn new_shp_free(c: &mut Cpu) {
         a_shp_free(c);
     }
 
     #[test]
     fn shp_free_boundary() {
-        fakes::boundary(old_shp_free, new_shp_free, 16, &|c, seed| {
+        fakes::boundary(new_shp_free, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_2b68);
             put32(c, SHP_MEMFREE_PTR, fakes::FAKE);
             fill(c, &mut r, SAMPLE, 0x20);
@@ -897,17 +855,11 @@ mod tests {
     // zero palette entries stay zero; four rows of four indices. Fixture writes random dst
     // surroundings and both endpoint orders.
 
-    pair_void!(
-        old_shp_decode_dxt_color_block,
-        new_shp_decode_dxt_color_block,
-        ssx3_ee::s13::f_003b2e78__generated,
-        a_shp_decode_dxt_color_block
-    );
+    pair_void!(new_shp_decode_dxt_color_block, a_shp_decode_dxt_color_block);
 
     #[test]
     fn shp_decode_dxt_color_block_boundary() {
         fakes::boundary_mapped(
-            old_shp_decode_dxt_color_block,
             new_shp_decode_dxt_color_block,
             48,
             &|c, seed| {
@@ -938,17 +890,11 @@ mod tests {
     // Branches: none (header byte masked with 0x7f indexes the table at 0x44c3d0). Fixture fills
     // the table and a header with values covering 0, 0x7f, 0x80 and 0xff bytes.
 
-    pair!(
-        old_shp_get_bpp,
-        new_shp_get_bpp,
-        ssx3_ee::s13::f_003b39d8__generated,
-        a_shp_get_bpp
-    );
+    pair!(new_shp_get_bpp, a_shp_get_bpp);
 
     #[test]
     fn shp_get_bpp_boundary() {
         fakes::boundary_mapped(
-            old_shp_get_bpp,
             new_shp_get_bpp,
             32,
             &|c, seed| {
@@ -977,12 +923,7 @@ mod tests {
     // Branches: 4 -> 1, 8 -> 2, 15/16/555/1555 -> 3, 32/8888 -> 5, all other signed and unsigned
     // values (including boundary and high-bit values) -> 0.
 
-    pair!(
-        old_shp_format_from_bpp,
-        new_shp_format_from_bpp,
-        ssx3_ee::s13::f_003b3da8__generated,
-        a_shp_format_from_bpp
-    );
+    pair!(new_shp_format_from_bpp, a_shp_format_from_bpp);
 
     #[test]
     fn shp_format_from_bpp_boundary() {
@@ -1021,7 +962,6 @@ mod tests {
             0xffff_ffff_0000_0020,
         ];
         fakes::boundary_mapped(
-            old_shp_format_from_bpp,
             new_shp_format_from_bpp,
             32,
             &|c, seed| {
@@ -1036,17 +976,11 @@ mod tests {
     // --- SHP_SwizzleAddrPSMT4. -----------------------------------------------------------------
     // Branches: none (straight-line bit address; only low 32 bits of x, y, base are used).
 
-    pair!(
-        old_shp_swizzle_addr_psmt4,
-        new_shp_swizzle_addr_psmt4,
-        ssx3_ee::s13::f_003b42b0__generated,
-        a_shp_swizzle_addr_psmt4
-    );
+    pair!(new_shp_swizzle_addr_psmt4, a_shp_swizzle_addr_psmt4);
 
     #[test]
     fn shp_swizzle_addr_psmt4_boundary() {
         fakes::boundary_mapped(
-            old_shp_swizzle_addr_psmt4,
             new_shp_swizzle_addr_psmt4,
             64,
             &|c, seed| {
@@ -1063,17 +997,11 @@ mod tests {
     // --- SHP_SwizzleAddrPSMT8. -----------------------------------------------------------------
     // Branches: none (straight-line bit address; only low 32 bits of x, y, base are used).
 
-    pair!(
-        old_shp_swizzle_addr_psmt8,
-        new_shp_swizzle_addr_psmt8,
-        ssx3_ee::s13::f_003b4338__generated,
-        a_shp_swizzle_addr_psmt8
-    );
+    pair!(new_shp_swizzle_addr_psmt8, a_shp_swizzle_addr_psmt8);
 
     #[test]
     fn shp_swizzle_addr_psmt8_boundary() {
         fakes::boundary_mapped(
-            old_shp_swizzle_addr_psmt8,
             new_shp_swizzle_addr_psmt8,
             64,
             &|c, seed| {
@@ -1090,12 +1018,7 @@ mod tests {
     // --- SHP_SwizzleAddrPSMCT16. ---------------------------------------------------------------
     // Branches: bx < bw (signed 32-bit, including negative bx/bw values) vs bx >= bw.
 
-    pair!(
-        old_shp_swizzle_addr_psmct16,
-        new_shp_swizzle_addr_psmct16,
-        ssx3_ee::s13::f_003b43c0__generated,
-        a_shp_swizzle_addr_psmct16
-    );
+    pair!(new_shp_swizzle_addr_psmct16, a_shp_swizzle_addr_psmct16);
 
     #[test]
     fn shp_swizzle_addr_psmct16_boundary() {
@@ -1118,7 +1041,6 @@ mod tests {
             (0x8000_0040, 0x40, 0x8000_0080),
         ];
         fakes::boundary_mapped(
-            old_shp_swizzle_addr_psmct16,
             new_shp_swizzle_addr_psmct16,
             96,
             &|c, seed| {
@@ -1141,17 +1063,11 @@ mod tests {
     // --- SHP_SwizzleAddrPSMCT32. ---------------------------------------------------------------
     // Branches: none (straight-line `(y * w + x) << 5`; only low 32 bits are used).
 
-    pair!(
-        old_shp_swizzle_addr_psmct32,
-        new_shp_swizzle_addr_psmct32,
-        ssx3_ee::s13::f_003b4448__generated,
-        a_shp_swizzle_addr_psmct32
-    );
+    pair!(new_shp_swizzle_addr_psmct32, a_shp_swizzle_addr_psmct32);
 
     #[test]
     fn shp_swizzle_addr_psmct32_boundary() {
         fakes::boundary_mapped(
-            old_shp_swizzle_addr_psmct32,
             new_shp_swizzle_addr_psmct32,
             64,
             &|c, seed| {

@@ -149,7 +149,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8`).
@@ -182,10 +181,6 @@ mod tests {
         let pc = c.pc;
         c.bus.write64(RESULT, v);
         c.bus.write64(RESULT_PC, pc as u64);
-    }
-
-    fn old_strncmp(c: &mut Cpu) {
-        wrapped(c, ssx3_ee::s15::f_00416b18__generated)
     }
 
     fn new_strncmp(c: &mut Cpu) {
@@ -309,7 +304,6 @@ mod tests {
 
     fn run_cases(cases: &[Case]) {
         fakes::boundary_mapped(
-            old_strncmp,
             new_strncmp,
             cases.len() as u32,
             &|c, seed| setup(c, seed, &cases[seed as usize]),

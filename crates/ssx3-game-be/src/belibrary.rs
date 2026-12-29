@@ -1134,7 +1134,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
@@ -1253,7 +1252,7 @@ mod tests {
         ($fake:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $fake($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($fake), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($fake));
                 }
                 if fake_unwind($c) {
                     return;
@@ -1545,14 +1544,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write32(RESULT_PC, pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1569,16 +1561,11 @@ mod tests {
     // with +4 one, 0x7fffffff and 0x80000000 (sweep runs); records with count 0, negative, 1..3;
     // flag entries with bit 4 set/unset and other bits preserved; unwind at calls 0..5.
 
-    pair!(
-        old_bolts_load_db,
-        new_bolts_load_db,
-        ssx3_ee::s01::f_0014c6a0__generated,
-        a_bolts_load_db
-    );
+    pair!(new_bolts_load_db, a_bolts_load_db);
 
     #[test]
     fn bolts_load_db_boundary() {
-        fakes::boundary(old_bolts_load_db, new_bolts_load_db, 48, &|c, seed| {
+        fakes::boundary(new_bolts_load_db, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_c6a0);
             set_unwind(c, seed, 6);
             put64(c, CFG_FREE, full64(&mut r));
@@ -1647,17 +1634,11 @@ mod tests {
     // (2, u64::MAX, noncanonical high words with low 0/1); high words of the profile compared as
     // a whole lane; loop back-edge event check never due at 60 Hz.
 
-    pair!(
-        old_be_find_rider_by_profile,
-        new_be_find_rider_by_profile,
-        ssx3_ee::s01::f_0014a130__generated,
-        a_be_find_rider_by_profile
-    );
+    pair!(new_be_find_rider_by_profile, a_be_find_rider_by_profile);
 
     #[test]
     fn be_find_rider_by_profile_boundary() {
         fakes::boundary_mapped(
-            old_be_find_rider_by_profile,
             new_be_find_rider_by_profile,
             64,
             &|c, seed| {
@@ -1740,38 +1721,31 @@ mod tests {
     // call forwards whole a0/a1 lanes; unwind at the single call.
 
     pair!(
-        old_be_score_int_get_high_score_table,
         new_be_score_int_get_high_score_table,
-        ssx3_ee::s01::f_0014ab20__generated,
         a_be_score_int_get_high_score_table
     );
 
     #[test]
     fn be_score_int_get_high_score_table_boundary() {
-        fakes::boundary(
-            old_be_score_int_get_high_score_table,
-            new_be_score_int_get_high_score_table,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ab20);
-                set_unwind(c, seed, 1);
-                let ty = match seed % 8 {
-                    0 => 26,
-                    1 => 0xdead_beef_0000_001a,
-                    2 => 0,
-                    3 => 1,
-                    4 => u64::MAX,
-                    5 => 0x8000_0000,
-                    6 => r.next_u32() as u64,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG_TYPE, ty);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_score_int_get_high_score_table, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ab20);
+            set_unwind(c, seed, 1);
+            let ty = match seed % 8 {
+                0 => 26,
+                1 => 0xdead_beef_0000_001a,
+                2 => 0,
+                3 => 1,
+                4 => u64::MAX,
+                5 => 0x8000_0000,
+                6 => r.next_u32() as u64,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_TYPE, ty);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_GetEventRecordIndex. -------------------------------------------------------------
@@ -1781,17 +1755,11 @@ mod tests {
     // 64-bit row-key compare with noncanonical event misses; sign-extended loaded types; loop
     // back-edge event check never due at 60 Hz.
 
-    pair!(
-        old_be_get_event_record_index,
-        new_be_get_event_record_index,
-        ssx3_ee::s01::f_0014ab68__generated,
-        a_be_get_event_record_index
-    );
+    pair!(new_be_get_event_record_index, a_be_get_event_record_index);
 
     #[test]
     fn be_get_event_record_index_boundary() {
         fakes::boundary_mapped(
-            old_be_get_event_record_index,
             new_be_get_event_record_index,
             168,
             &|c, seed| {
@@ -1863,47 +1831,37 @@ mod tests {
     // active flag 0 at +8 and vtable 0x45ae88 at +0xc and stores the low word at gp-0x1f28);
     // allocation answers with canonical and noncanonical high words; unwind at the call.
 
-    pair!(
-        old_be_bolt_int_get_instance,
-        new_be_bolt_int_get_instance,
-        ssx3_ee::s01::f_0014abe0__generated,
-        a_be_bolt_int_get_instance
-    );
+    pair!(new_be_bolt_int_get_instance, a_be_bolt_int_get_instance);
 
     #[test]
     fn be_bolt_int_get_instance_boundary() {
-        fakes::boundary(
-            old_be_bolt_int_get_instance,
-            new_be_bolt_int_get_instance,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_abe0);
-                set_unwind(c, seed, 1);
-                let slot = GAME_GP.wrapping_sub(GP_BOLT_INSTANCE);
-                clear(c, ALLOC_BLOCK, 0x40);
-                if seed % 3 == 0 {
-                    let existing = match (seed / 3) % 4 {
-                        0 => 1,
-                        1 => 0x0080_1000,
-                        2 => 0x8000_0000,
-                        _ => r.next_u32(),
-                    };
-                    put32(c, slot, existing);
-                } else {
-                    put32(c, slot, 0);
-                    let alloc = match (seed / 3) % 3 {
-                        0 => ALLOC_BLOCK as u64,
-                        1 => 0xdead_beef_0000_0000 | ALLOC_BLOCK as u64,
-                        _ => full_lane(&mut r, seed / 5, ALLOC_BLOCK),
-                    };
-                    put64(c, CFG_ALLOC, alloc);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_bolt_int_get_instance, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_abe0);
+            set_unwind(c, seed, 1);
+            let slot = GAME_GP.wrapping_sub(GP_BOLT_INSTANCE);
+            clear(c, ALLOC_BLOCK, 0x40);
+            if seed % 3 == 0 {
+                let existing = match (seed / 3) % 4 {
+                    0 => 1,
+                    1 => 0x0080_1000,
+                    2 => 0x8000_0000,
+                    _ => r.next_u32(),
+                };
+                put32(c, slot, existing);
+            } else {
+                put32(c, slot, 0);
+                let alloc = match (seed / 3) % 3 {
+                    0 => ALLOC_BLOCK as u64,
+                    1 => 0xdead_beef_0000_0000 | ALLOC_BLOCK as u64,
+                    _ => full_lane(&mut r, seed / 5, ALLOC_BLOCK),
+                };
+                put64(c, CFG_ALLOC, alloc);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_GetRiderCharacter. -------------------------------------------------------
@@ -1911,37 +1869,30 @@ mod tests {
     // whole (canonical and noncanonical) v0; unwind at the call.
 
     pair!(
-        old_beb_bolt_int_get_rider_character,
         new_beb_bolt_int_get_rider_character,
-        ssx3_ee::s01::f_0014ac30__generated,
         a_beb_bolt_int_get_rider_character
     );
 
     #[test]
     fn beb_bolt_int_get_rider_character_boundary() {
-        fakes::boundary(
-            old_beb_bolt_int_get_rider_character,
-            new_beb_bolt_int_get_rider_character,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ac30);
-                set_unwind(c, seed, 1);
-                put64(
-                    c,
-                    CFG_CHAR,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0x0000_0001_0000_0002,
-                        2 => 0xffff_ffff_8000_0000,
-                        _ => full64(&mut r),
-                    },
-                );
-                c.g[A0][0] = full_lane(&mut r, seed, 0x0000_1234);
-                c.g[A1][0] = full_lane(&mut r, seed / 2, 0x0000_5678);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_beb_bolt_int_get_rider_character, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ac30);
+            set_unwind(c, seed, 1);
+            put64(
+                c,
+                CFG_CHAR,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 0x0000_0001_0000_0002,
+                    2 => 0xffff_ffff_8000_0000,
+                    _ => full64(&mut r),
+                },
+            );
+            c.g[A0][0] = full_lane(&mut r, seed, 0x0000_1234);
+            c.g[A1][0] = full_lane(&mut r, seed / 2, 0x0000_5678);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_GetRiderProfile. ---------------------------------------------------------
@@ -1949,37 +1900,30 @@ mod tests {
     // whole (canonical and noncanonical) v0; unwind at the call.
 
     pair!(
-        old_beb_bolt_int_get_rider_profile,
         new_beb_bolt_int_get_rider_profile,
-        ssx3_ee::s01::f_0014ac50__generated,
         a_beb_bolt_int_get_rider_profile
     );
 
     #[test]
     fn beb_bolt_int_get_rider_profile_boundary() {
-        fakes::boundary(
-            old_beb_bolt_int_get_rider_profile,
-            new_beb_bolt_int_get_rider_profile,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ac50);
-                set_unwind(c, seed, 1);
-                put64(
-                    c,
-                    CFG_PROFILE,
-                    match seed % 4 {
-                        0 => 0,
-                        1 => 0x0000_0001_0000_0003,
-                        2 => 0xffff_ffff_8000_0001,
-                        _ => full64(&mut r),
-                    },
-                );
-                c.g[A0][0] = full_lane(&mut r, seed, 0x0000_2345);
-                c.g[A1][0] = full_lane(&mut r, seed / 2, 0x0000_6789);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_beb_bolt_int_get_rider_profile, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ac50);
+            set_unwind(c, seed, 1);
+            put64(
+                c,
+                CFG_PROFILE,
+                match seed % 4 {
+                    0 => 0,
+                    1 => 0x0000_0001_0000_0003,
+                    2 => 0xffff_ffff_8000_0001,
+                    _ => full64(&mut r),
+                },
+            );
+            c.g[A0][0] = full_lane(&mut r, seed, 0x0000_2345);
+            c.g[A1][0] = full_lane(&mut r, seed / 2, 0x0000_6789);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_GetRiderProfileAndChar. --------------------------------------------------
@@ -1988,16 +1932,13 @@ mod tests {
     // noncanonical results are returned/forwarded; out pointer aliases only its low word.
 
     pair!(
-        old_beb_bolt_int_get_rider_profile_and_char,
         new_beb_bolt_int_get_rider_profile_and_char,
-        ssx3_ee::s01::f_0014ac70__generated,
         a_beb_bolt_int_get_rider_profile_and_char
     );
 
     #[test]
     fn beb_bolt_int_get_rider_profile_and_char_boundary() {
         fakes::boundary(
-            old_beb_bolt_int_get_rider_profile_and_char,
             new_beb_bolt_int_get_rider_profile_and_char,
             48,
             &|c, seed| {
@@ -2037,30 +1978,23 @@ mod tests {
     // whole source and length 0x834; returns the whole callee v0; unwind at the call.
 
     pair!(
-        old_beb_bolt_int_set_bolt_states,
         new_beb_bolt_int_set_bolt_states,
-        ssx3_ee::s01::f_0014acb0__generated,
         a_beb_bolt_int_set_bolt_states
     );
 
     #[test]
     fn beb_bolt_int_set_bolt_states_boundary() {
-        fakes::boundary(
-            old_beb_bolt_int_set_bolt_states,
-            new_beb_bolt_int_set_bolt_states,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_acb0);
-                set_unwind(c, seed, 1);
-                fill(c, &mut r, COPY_SRC, 0x900 / 4);
-                let slot = (seed % 3) as u32;
-                let ch = ((seed / 3) % 10) as u32;
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full_lane(&mut r, seed / 2, slot);
-                c.g[A2][0] = full_lane(&mut r, seed / 3, ch);
-                c.g[A3][0] = full_lane(&mut r, seed / 4, COPY_SRC);
-            },
-        );
+        fakes::boundary(new_beb_bolt_int_set_bolt_states, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_acb0);
+            set_unwind(c, seed, 1);
+            fill(c, &mut r, COPY_SRC, 0x900 / 4);
+            let slot = (seed % 3) as u32;
+            let ch = ((seed / 3) % 10) as u32;
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full_lane(&mut r, seed / 2, slot);
+            c.g[A2][0] = full_lane(&mut r, seed / 3, ch);
+            c.g[A3][0] = full_lane(&mut r, seed / 4, COPY_SRC);
+        });
     }
 
     // --- BEBoltInt_GetRiderProfileData. -----------------------------------------------------
@@ -2069,54 +2003,47 @@ mod tests {
     // log checks self, profile and character lanes.
 
     pair!(
-        old_beb_bolt_int_get_rider_profile_data,
         new_beb_bolt_int_get_rider_profile_data,
-        ssx3_ee::s01::f_0014ad50__generated,
         a_beb_bolt_int_get_rider_profile_data
     );
 
     #[test]
     fn beb_bolt_int_get_rider_profile_data_boundary() {
-        fakes::boundary(
-            old_beb_bolt_int_get_rider_profile_data,
-            new_beb_bolt_int_get_rider_profile_data,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_ad50);
-                set_unwind(c, seed, 3);
-                put64(
-                    c,
-                    CFG_PROFILE,
-                    match seed % 3 {
-                        0 => 0x1111_2222_3333_4444,
-                        1 => 0xdead_beef_0000_0001,
-                        _ => full64(&mut r),
-                    },
-                );
-                put64(
-                    c,
-                    CFG_CHAR,
-                    match seed % 3 {
-                        0 => 0x5555_6666_7777_8888,
-                        1 => 0x8000_0000_0000_0002,
-                        _ => full64(&mut r),
-                    },
-                );
-                put64(
-                    c,
-                    CFG_DATA,
-                    match seed % 3 {
-                        0 => 0x9999_aaaa_bbbb_cccc,
-                        1 => 0x0000_0001_8000_0000,
-                        _ => full64(&mut r),
-                    },
-                );
-                c.g[A0][0] = full_lane(&mut r, seed / 2, 0x0000_abcd);
-                c.g[A1][0] = full_lane(&mut r, seed / 3, 4);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_beb_bolt_int_get_rider_profile_data, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_ad50);
+            set_unwind(c, seed, 3);
+            put64(
+                c,
+                CFG_PROFILE,
+                match seed % 3 {
+                    0 => 0x1111_2222_3333_4444,
+                    1 => 0xdead_beef_0000_0001,
+                    _ => full64(&mut r),
+                },
+            );
+            put64(
+                c,
+                CFG_CHAR,
+                match seed % 3 {
+                    0 => 0x5555_6666_7777_8888,
+                    1 => 0x8000_0000_0000_0002,
+                    _ => full64(&mut r),
+                },
+            );
+            put64(
+                c,
+                CFG_DATA,
+                match seed % 3 {
+                    0 => 0x9999_aaaa_bbbb_cccc,
+                    1 => 0x0000_0001_8000_0000,
+                    _ => full64(&mut r),
+                },
+            );
+            c.g[A0][0] = full_lane(&mut r, seed / 2, 0x0000_abcd);
+            c.g[A1][0] = full_lane(&mut r, seed / 3, 4);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_GetBoltStates. -----------------------------------------------------------
@@ -2125,16 +2052,13 @@ mod tests {
     // stored at *out and the sign-extended entries pointer is returned.
 
     pair!(
-        old_be_bolt_int_get_bolt_states,
         new_be_bolt_int_get_bolt_states,
-        ssx3_ee::s01::f_0014ae28__generated,
         a_be_bolt_int_get_bolt_states
     );
 
     #[test]
     fn be_bolt_int_get_bolt_states_boundary() {
         fakes::boundary_mapped(
-            old_be_bolt_int_get_bolt_states,
             new_be_bolt_int_get_bolt_states,
             96,
             &|c, seed| {
@@ -2171,16 +2095,13 @@ mod tests {
     }
 
     pair!(
-        old_beb_bolt_int_get_rider_bolt_states,
         new_beb_bolt_int_get_rider_bolt_states,
-        ssx3_ee::s01::f_0014ae60__generated,
         a_beb_bolt_int_get_rider_bolt_states
     );
 
     #[test]
     fn beb_bolt_int_get_rider_bolt_states_boundary() {
         fakes::boundary_mapped(
-            old_beb_bolt_int_get_rider_bolt_states,
             new_beb_bolt_int_get_rider_bolt_states,
             96,
             &|c, seed| {
@@ -2214,16 +2135,13 @@ mod tests {
     // slot/character ignored; loop back-edge event check never due at 60 Hz.
 
     pair!(
-        old_be_bolt_int_save_equip_flags,
         new_be_bolt_int_save_equip_flags,
-        ssx3_ee::s01::f_0014aea8__generated,
         a_be_bolt_int_save_equip_flags
     );
 
     #[test]
     fn be_bolt_int_save_equip_flags_boundary() {
         fakes::boundary_mapped(
-            old_be_bolt_int_save_equip_flags,
             new_be_bolt_int_save_equip_flags,
             96,
             &|c, seed| {
@@ -2274,88 +2192,81 @@ mod tests {
     // seeds, each count both ways) or guest halfwords.
 
     pair!(
-        old_be_bolt_int_sum_equipped_bolt_value,
         new_be_bolt_int_sum_equipped_bolt_value,
-        ssx3_ee::s01::f_0014b478__generated,
         a_be_bolt_int_sum_equipped_bolt_value
     );
 
     #[test]
     fn be_bolt_int_sum_equipped_bolt_value_boundary() {
-        fakes::boundary(
-            old_be_bolt_int_sum_equipped_bolt_value,
-            new_be_bolt_int_sum_equipped_bolt_value,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_b478);
-                set_unwind(c, seed, 2);
-                let slot = (seed % 3) as u32;
-                let ch_low = ((seed / 3) % 4) as u32;
-                let ch = (high_bits(&mut r, seed / 2) & 0xffff_ffff_0000_0000) | ch_low as u64;
-                let record = record_at(slot, ch_low);
-                let count = match (seed / 12) % 5 {
-                    0 => 0u64,
-                    1 => u64::MAX,
-                    2 => 1,
-                    3 => 2,
-                    _ => (1u64 << 32) | 1,
+        fakes::boundary(new_be_bolt_int_sum_equipped_bolt_value, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_b478);
+            set_unwind(c, seed, 2);
+            let slot = (seed % 3) as u32;
+            let ch_low = ((seed / 3) % 4) as u32;
+            let ch = (high_bits(&mut r, seed / 2) & 0xffff_ffff_0000_0000) | ch_low as u64;
+            let record = record_at(slot, ch_low);
+            let count = match (seed / 12) % 5 {
+                0 => 0u64,
+                1 => u64::MAX,
+                2 => 1,
+                3 => 2,
+                _ => (1u64 << 32) | 1,
+            };
+            put64(c, CFG_COUNT, count);
+            put64(c, CFG_BOLTS, full_lane(&mut r, seed / 3, BOLTS_ARRAY));
+            clear(c, BOLTS_ARRAY, BOLT_STRIDE * 4);
+            for i in 0..4u32 {
+                let b = BOLTS_ARRAY.wrapping_add(i * BOLT_STRIDE);
+                let key = match (seed + i as u32) % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    _ => r.next_u32() % 4,
                 };
-                put64(c, CFG_COUNT, count);
-                put64(c, CFG_BOLTS, full_lane(&mut r, seed / 3, BOLTS_ARRAY));
-                clear(c, BOLTS_ARRAY, BOLT_STRIDE * 4);
-                for i in 0..4u32 {
-                    let b = BOLTS_ARRAY.wrapping_add(i * BOLT_STRIDE);
-                    let key = match (seed + i as u32) % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => 3,
-                        _ => r.next_u32() % 4,
-                    };
-                    put16(c, b.wrapping_add(BOLT_KEY), key as u16);
-                    let value = match (seed + i as u32) % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xfffe,
-                        _ => (r.next_u32() & 0xffff) as u16,
-                    };
-                    put16(c, b.wrapping_add(BOLT_VALUE), value);
-                }
-                clear(c, KEY_TABLE_FIX, 0x40);
-                for k in 0..8u32 {
-                    let idx: i16 = match (seed + k) % 6 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => -1,
-                        4 => 3,
-                        _ => (r.next_u32() % 4) as i16,
-                    };
-                    put16(c, KEY_TABLE_FIX.wrapping_add(2 * k), idx as u16);
-                }
-                put32(c, record.wrapping_add(PROFILE_KEY_TABLE), KEY_TABLE_FIX);
-                if (seed / 6) % 2 == 1 {
-                    c.note_block(KEY_TABLE_FIX, 0x40);
-                    adopt_profile_bolts_map(c, KEY_TABLE_FIX);
-                }
-                for j in 0..4u32 {
-                    let e = record
-                        .wrapping_add(PROFILE_ENTRIES)
-                        .wrapping_add(j * PROFILE_ENTRY_SIZE);
-                    let flags = if (seed / 6 + j as u32) % 3 == 0 {
-                        0
-                    } else {
-                        0x10 | ((r.next_u32() & 0xffff) as u16 & !0x10)
-                    };
-                    put16(c, e, r.next_u32() as u16);
-                    put16(c, e.wrapping_add(PROFILE_ENTRY_FLAGS), flags);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full_lane(&mut r, seed / 4, slot);
-                c.g[A2][0] = ch;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                put16(c, b.wrapping_add(BOLT_KEY), key as u16);
+                let value = match (seed + i as u32) % 4 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xfffe,
+                    _ => (r.next_u32() & 0xffff) as u16,
+                };
+                put16(c, b.wrapping_add(BOLT_VALUE), value);
+            }
+            clear(c, KEY_TABLE_FIX, 0x40);
+            for k in 0..8u32 {
+                let idx: i16 = match (seed + k) % 6 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => -1,
+                    4 => 3,
+                    _ => (r.next_u32() % 4) as i16,
+                };
+                put16(c, KEY_TABLE_FIX.wrapping_add(2 * k), idx as u16);
+            }
+            put32(c, record.wrapping_add(PROFILE_KEY_TABLE), KEY_TABLE_FIX);
+            if (seed / 6) % 2 == 1 {
+                c.note_block(KEY_TABLE_FIX, 0x40);
+                adopt_profile_bolts_map(c, KEY_TABLE_FIX);
+            }
+            for j in 0..4u32 {
+                let e = record
+                    .wrapping_add(PROFILE_ENTRIES)
+                    .wrapping_add(j * PROFILE_ENTRY_SIZE);
+                let flags = if (seed / 6 + j as u32) % 3 == 0 {
+                    0
+                } else {
+                    0x10 | ((r.next_u32() & 0xffff) as u16 & !0x10)
+                };
+                put16(c, e, r.next_u32() as u16);
+                put16(c, e.wrapping_add(PROFILE_ENTRY_FLAGS), flags);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full_lane(&mut r, seed / 4, slot);
+            c.g[A2][0] = ch;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BEBoltInt_UnlockBolt. --------------------------------------------------------------
@@ -2366,94 +2277,83 @@ mod tests {
     // path (t0 low word 1) with entry scale positive (*10), zero and negative; unwinds across
     // the call sequence (indices 0..13).
 
-    pair!(
-        old_be_bolt_int_unlock_bolt,
-        new_be_bolt_int_unlock_bolt,
-        ssx3_ee::s01::f_0014b560__generated,
-        a_be_bolt_int_unlock_bolt
-    );
+    pair!(new_be_bolt_int_unlock_bolt, a_be_bolt_int_unlock_bolt);
 
     #[test]
     fn be_bolt_int_unlock_bolt_boundary() {
-        fakes::boundary(
-            old_be_bolt_int_unlock_bolt,
-            new_be_bolt_int_unlock_bolt,
-            140,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_b560);
-                if seed % 9 == 0 {
-                    put32(c, CFG_UNWIND, (seed / 9) % 14);
-                }
-                let rider_low = (seed % 3) as u32;
-                let ch_low = ((seed / 3) % 10) as u32;
-                let key_low = ((seed / 30) % 6) as u32;
-                let rider =
-                    (high_bits(&mut r, seed / 2) & 0xffff_ffff_0000_0000) | rider_low as u64;
-                let ch = (high_bits(&mut r, seed / 3) & 0xffff_ffff_0000_0000) | ch_low as u64;
-                let key = (high_bits(&mut r, seed / 4) & 0xffff_ffff_0000_0000) | key_low as u64;
-                let free: u64 = match (seed / 30) % 5 {
+        fakes::boundary(new_be_bolt_int_unlock_bolt, 140, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_b560);
+            if seed % 9 == 0 {
+                put32(c, CFG_UNWIND, (seed / 9) % 14);
+            }
+            let rider_low = (seed % 3) as u32;
+            let ch_low = ((seed / 3) % 10) as u32;
+            let key_low = ((seed / 30) % 6) as u32;
+            let rider = (high_bits(&mut r, seed / 2) & 0xffff_ffff_0000_0000) | rider_low as u64;
+            let ch = (high_bits(&mut r, seed / 3) & 0xffff_ffff_0000_0000) | ch_low as u64;
+            let key = (high_bits(&mut r, seed / 4) & 0xffff_ffff_0000_0000) | key_low as u64;
+            let free: u64 = match (seed / 30) % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_0000_0000,
+                3 => 0x0000_0001_0000_0001,
+                _ => full64(&mut r),
+            };
+            let count: u64 = match (seed / 6) % 5 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 1,
+                3 => 2,
+                _ => 3,
+            };
+            let find_index: u64 = match (seed / 15) % 6 {
+                0 => 0,
+                1 => 1,
+                2 => u64::MAX,
+                3 => 0x0000_0000_ffff_ffff,
+                4 => 2,
+                _ => (1u64 << 32) | 1,
+            };
+            put64(c, CFG_INSTANCE, full_lane(&mut r, seed / 5, INSTANCE_FIX));
+            put64(c, CFG_INTERFACE, full_lane(&mut r, seed / 6, IFACE_FIX));
+            put64(c, CFG_DB, full_lane(&mut r, seed / 5, UNLOCK_DB));
+            put64(c, CFG_BOLTS, full_lane(&mut r, seed / 6, UNLOCK_BOLTS));
+            put64(c, CFG_COUNT, count);
+            put64(c, CFG_FIND_INDEX, find_index);
+            put64(c, CFG_TAIL_FREE, full64(&mut r));
+            put64(c, CFG_TAIL_PAID, full64(&mut r));
+            clear(c, UNLOCK_DB, 0x40);
+            put32(c, UNLOCK_DB.wrapping_add(DB_ENTRIES), UNLOCK_ENTRIES);
+            clear(c, UNLOCK_ENTRIES.wrapping_sub(0x80), 0x200);
+            for (idx, field) in [(-1i32, 5i16), (0, 5), (1, -3), (2, 0)] {
+                let a = UNLOCK_ENTRIES.wrapping_add((idx as u32).wrapping_mul(BOLT_STRIDE));
+                put16(c, a.wrapping_add(BOLT_SCALE), field as u16);
+            }
+            clear(c, UNLOCK_BOLTS, BOLT_STRIDE * 4);
+            for i in 0..4u32 {
+                let b = UNLOCK_BOLTS.wrapping_add(i * BOLT_STRIDE);
+                let field: i16 = match (seed / 6 + i as u32) % 5 {
+                    0 => -(key_low as i16),
+                    1 => 5,
+                    2 => -3,
+                    3 => 0,
+                    _ => (r.next_u32() % 40) as i16,
+                };
+                let bkey: u16 = match (seed + i as u32) % 4 {
                     0 => 0,
                     1 => 1,
-                    2 => 0xffff_ffff_0000_0000,
-                    3 => 0x0000_0001_0000_0001,
-                    _ => full64(&mut r),
+                    2 => 0x8001,
+                    _ => 0x7fff,
                 };
-                let count: u64 = match (seed / 6) % 5 {
-                    0 => 0,
-                    1 => u64::MAX,
-                    2 => 1,
-                    3 => 2,
-                    _ => 3,
-                };
-                let find_index: u64 = match (seed / 15) % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => u64::MAX,
-                    3 => 0x0000_0000_ffff_ffff,
-                    4 => 2,
-                    _ => (1u64 << 32) | 1,
-                };
-                put64(c, CFG_INSTANCE, full_lane(&mut r, seed / 5, INSTANCE_FIX));
-                put64(c, CFG_INTERFACE, full_lane(&mut r, seed / 6, IFACE_FIX));
-                put64(c, CFG_DB, full_lane(&mut r, seed / 5, UNLOCK_DB));
-                put64(c, CFG_BOLTS, full_lane(&mut r, seed / 6, UNLOCK_BOLTS));
-                put64(c, CFG_COUNT, count);
-                put64(c, CFG_FIND_INDEX, find_index);
-                put64(c, CFG_TAIL_FREE, full64(&mut r));
-                put64(c, CFG_TAIL_PAID, full64(&mut r));
-                clear(c, UNLOCK_DB, 0x40);
-                put32(c, UNLOCK_DB.wrapping_add(DB_ENTRIES), UNLOCK_ENTRIES);
-                clear(c, UNLOCK_ENTRIES.wrapping_sub(0x80), 0x200);
-                for (idx, field) in [(-1i32, 5i16), (0, 5), (1, -3), (2, 0)] {
-                    let a = UNLOCK_ENTRIES.wrapping_add((idx as u32).wrapping_mul(BOLT_STRIDE));
-                    put16(c, a.wrapping_add(BOLT_SCALE), field as u16);
-                }
-                clear(c, UNLOCK_BOLTS, BOLT_STRIDE * 4);
-                for i in 0..4u32 {
-                    let b = UNLOCK_BOLTS.wrapping_add(i * BOLT_STRIDE);
-                    let field: i16 = match (seed / 6 + i as u32) % 5 {
-                        0 => -(key_low as i16),
-                        1 => 5,
-                        2 => -3,
-                        3 => 0,
-                        _ => (r.next_u32() % 40) as i16,
-                    };
-                    let bkey: u16 = match (seed + i as u32) % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x8001,
-                        _ => 0x7fff,
-                    };
-                    put16(c, b.wrapping_add(BOLT_SCALE), field as u16);
-                    put16(c, b.wrapping_add(BOLT_KEY), bkey);
-                }
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = rider;
-                c.g[A2][0] = ch;
-                c.g[A3][0] = key;
-                c.g[T0][0] = free;
-            },
-        );
+                put16(c, b.wrapping_add(BOLT_SCALE), field as u16);
+                put16(c, b.wrapping_add(BOLT_KEY), bkey);
+            }
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = rider;
+            c.g[A2][0] = ch;
+            c.g[A3][0] = key;
+            c.g[T0][0] = free;
+        });
     }
 
     // --- Bolts_IndexBoltsByChar. -------------------------------------------------------------
@@ -2462,17 +2362,11 @@ mod tests {
     // changing group bytes (counts increment with 32-bit wrap, first index updates only on a
     // group change); loop back-edge event check never due at 60 Hz.
 
-    pair!(
-        old_bolts_index_bolts_by_char,
-        new_bolts_index_bolts_by_char,
-        ssx3_ee::s01::f_0014c2b0__generated,
-        a_bolts_index_bolts_by_char
-    );
+    pair!(new_bolts_index_bolts_by_char, a_bolts_index_bolts_by_char);
 
     #[test]
     fn bolts_index_bolts_by_char_boundary() {
         fakes::boundary_mapped(
-            old_bolts_index_bolts_by_char,
             new_bolts_index_bolts_by_char,
             64,
             &|c, seed| {
@@ -2529,26 +2423,11 @@ mod tests {
     // on group change); Table2 clears only the count array and keeps stale first values, while
     // Table3/Table4 clear both arrays with two EA_MemSet calls; unwind at each memset call.
 
-    pair!(
-        old_bolts_index_table2_by_char,
-        new_bolts_index_table2_by_char,
-        ssx3_ee::s01::f_0014c320__generated,
-        a_bolts_index_table2_by_char
-    );
+    pair!(new_bolts_index_table2_by_char, a_bolts_index_table2_by_char);
 
-    pair!(
-        old_bolts_index_table3_by_char,
-        new_bolts_index_table3_by_char,
-        ssx3_ee::s01::f_0014c3c8__generated,
-        a_bolts_index_table3_by_char
-    );
+    pair!(new_bolts_index_table3_by_char, a_bolts_index_table3_by_char);
 
-    pair!(
-        old_bolts_index_table4_by_char,
-        new_bolts_index_table4_by_char,
-        ssx3_ee::s01::f_0014c488__generated,
-        a_bolts_index_table4_by_char
-    );
+    pair!(new_bolts_index_table4_by_char, a_bolts_index_table4_by_char);
 
     fn table_fixture(
         c: &mut Cpu,
@@ -2597,74 +2476,59 @@ mod tests {
 
     #[test]
     fn bolts_index_table2_by_char_boundary() {
-        fakes::boundary(
-            old_bolts_index_table2_by_char,
-            new_bolts_index_table2_by_char,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_c320);
-                set_unwind(c, seed, 1);
-                table_fixture(
-                    c,
-                    &mut r,
-                    seed,
-                    TABLE2_COUNT,
-                    TABLE2_ENTRIES,
-                    TABLE2_GROUP_COUNT,
-                    TABLE2_GROUP_FIRST,
-                    TABLE2_STRIDE,
-                    0x300,
-                );
-            },
-        );
+        fakes::boundary(new_bolts_index_table2_by_char, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_c320);
+            set_unwind(c, seed, 1);
+            table_fixture(
+                c,
+                &mut r,
+                seed,
+                TABLE2_COUNT,
+                TABLE2_ENTRIES,
+                TABLE2_GROUP_COUNT,
+                TABLE2_GROUP_FIRST,
+                TABLE2_STRIDE,
+                0x300,
+            );
+        });
     }
 
     #[test]
     fn bolts_index_table3_by_char_boundary() {
-        fakes::boundary(
-            old_bolts_index_table3_by_char,
-            new_bolts_index_table3_by_char,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_c3c8);
-                set_unwind(c, seed, 2);
-                table_fixture(
-                    c,
-                    &mut r,
-                    seed,
-                    TABLE3_COUNT,
-                    TABLE3_ENTRIES,
-                    TABLE3_GROUP_COUNT,
-                    TABLE3_GROUP_FIRST,
-                    TABLE3_STRIDE,
-                    0x400,
-                );
-            },
-        );
+        fakes::boundary(new_bolts_index_table3_by_char, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_c3c8);
+            set_unwind(c, seed, 2);
+            table_fixture(
+                c,
+                &mut r,
+                seed,
+                TABLE3_COUNT,
+                TABLE3_ENTRIES,
+                TABLE3_GROUP_COUNT,
+                TABLE3_GROUP_FIRST,
+                TABLE3_STRIDE,
+                0x400,
+            );
+        });
     }
 
     #[test]
     fn bolts_index_table4_by_char_boundary() {
-        fakes::boundary(
-            old_bolts_index_table4_by_char,
-            new_bolts_index_table4_by_char,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_c488);
-                set_unwind(c, seed, 2);
-                table_fixture(
-                    c,
-                    &mut r,
-                    seed,
-                    0x28,
-                    TABLE4_ENTRIES,
-                    TABLE4_GROUP_COUNT,
-                    TABLE4_GROUP_FIRST,
-                    TABLE4_STRIDE,
-                    0x500,
-                );
-            },
-        );
+        fakes::boundary(new_bolts_index_table4_by_char, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_c488);
+            set_unwind(c, seed, 2);
+            table_fixture(
+                c,
+                &mut r,
+                seed,
+                0x28,
+                TABLE4_ENTRIES,
+                TABLE4_GROUP_COUNT,
+                TABLE4_GROUP_FIRST,
+                TABLE4_STRIDE,
+                0x500,
+            );
+        });
     }
 
     // --- Bolts_InitDB. ----------------------------------------------------------------------
@@ -2672,17 +2536,11 @@ mod tests {
     // eleven header words 0x00..0x28 (not 0x2c and beyond, not the high word of the pointer) and
     // returns the whole incoming a0 lane.
 
-    pair!(
-        old_bolts_init_db,
-        new_bolts_init_db,
-        ssx3_ee::s01::f_0014c620__generated,
-        a_bolts_init_db
-    );
+    pair!(new_bolts_init_db, a_bolts_init_db);
 
     #[test]
     fn bolts_init_db_boundary() {
         fakes::boundary_mapped(
-            old_bolts_init_db,
             new_bolts_init_db,
             64,
             &|c, seed| {
@@ -2705,38 +2563,28 @@ mod tests {
     // delete, returns delete's whole v0), including high words on self and flags; unwinds at the
     // free call and the delete call.
 
-    pair!(
-        old_bolts_destroy_db,
-        new_bolts_destroy_db,
-        ssx3_ee::s01::f_0014c658__generated,
-        a_bolts_destroy_db
-    );
+    pair!(new_bolts_destroy_db, a_bolts_destroy_db);
 
     #[test]
     fn bolts_destroy_db_boundary() {
-        fakes::boundary(
-            old_bolts_destroy_db,
-            new_bolts_destroy_db,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0014_c658);
-                let flags = match (seed / 3) % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0001,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG_FREE, full64(&mut r));
-                put64(c, CFG_DELETE, full64(&mut r));
-                set_unwind(c, seed, if flags & 1 != 0 { 2 } else { 1 });
-                c.g[A0][0] = full_lane(&mut r, seed / 2, DB_SELF);
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_bolts_destroy_db, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0014_c658);
+            let flags = match (seed / 3) % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x0000_0001_0000_0001,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_FREE, full64(&mut r));
+            put64(c, CFG_DELETE, full64(&mut r));
+            set_unwind(c, seed, if flags & 1 != 0 { 2 } else { 1 });
+            c.g[A0][0] = full_lane(&mut r, seed / 2, DB_SELF);
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- Bolts_FreeDB. ----------------------------------------------------------------------
@@ -2745,16 +2593,11 @@ mod tests {
     // returns the last call's whole v0 (second free when present, else the last memset);
     // unwinds across the up to 13 calls.
 
-    pair!(
-        old_bolts_free_db,
-        new_bolts_free_db,
-        ssx3_ee::s01::f_0014d240__generated,
-        a_bolts_free_db
-    );
+    pair!(new_bolts_free_db, a_bolts_free_db);
 
     #[test]
     fn bolts_free_db_boundary() {
-        fakes::boundary(old_bolts_free_db, new_bolts_free_db, 96, &|c, seed| {
+        fakes::boundary(new_bolts_free_db, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0014_d240);
             set_unwind(c, seed, 13);
             fill(c, &mut r, FREE_DB_FIX, 0x600 / 4);
@@ -2783,17 +2626,11 @@ mod tests {
     // with noncanonical high words, sign-extended index return; loop back-edge event check never
     // due at 60 Hz.
 
-    pair!(
-        old_bolts_find_bolt_index,
-        new_bolts_find_bolt_index,
-        ssx3_ee::s01::f_0014d448__generated,
-        a_bolts_find_bolt_index
-    );
+    pair!(new_bolts_find_bolt_index, a_bolts_find_bolt_index);
 
     #[test]
     fn bolts_find_bolt_index_boundary() {
         fakes::boundary_mapped(
-            old_bolts_find_bolt_index,
             new_bolts_find_bolt_index,
             192,
             &|c, seed| {

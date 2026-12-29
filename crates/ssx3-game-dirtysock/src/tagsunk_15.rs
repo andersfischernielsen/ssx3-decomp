@@ -275,7 +275,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -310,7 +309,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -370,12 +369,6 @@ mod tests {
         };
     }
 
-    fn old_lists(c: &mut Cpu) {
-        ssx3_ee::s06::f_0025a778__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_lists(c: &mut Cpu) {
         a_lobby_man_create_lists(c);
         let v = c.g[V0][0];
@@ -400,10 +393,6 @@ mod tests {
         }
     }
 
-    fn old_chat(c: &mut Cpu) {
-        ssx3_ee::s06::f_0025ab40__generated(c);
-    }
-
     fn new_chat(c: &mut Cpu) {
         a_lobby_man_post_chat_event(c);
     }
@@ -411,7 +400,6 @@ mod tests {
     #[test]
     fn lobby_man_post_chat_event_boundary() {
         fakes::boundary_mapped(
-            old_chat,
             new_chat,
             48,
             &|c, seed| {
@@ -469,7 +457,7 @@ mod tests {
 
     #[test]
     fn lobby_man_create_lists_boundary() {
-        fakes::boundary(old_lists, new_lists, 64, &|c, seed| {
+        fakes::boundary(new_lists, 64, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0025_a778, 0);
             c.pc = 0x0025_a778;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

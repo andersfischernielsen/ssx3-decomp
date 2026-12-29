@@ -704,7 +704,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -773,11 +772,7 @@ mod tests {
     /// Gated `PS2GraphicsMan_UpdateViewMatrices` fake; leaves `v0 = 0`.
     fn fake_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update));
         }
         let n = c.bus.read32(CTRL_UPDATE).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE, n);
@@ -794,11 +789,7 @@ mod tests {
     /// marker bits in `v0` (the body only keeps the low word).
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin));
         }
         let n = c.bus.read32(CTRL_BEGIN).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN, n);
@@ -815,7 +806,7 @@ mod tests {
     /// Gated `SprStream_EndBlockAligned` fake; returns `end + 0x10` with high marker bits.
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end), ssx3_ee::s12::f_0038f668__generated);
+            return fall_back(c, prev_cell(fake_end));
         }
         let n = c.bus.read32(CTRL_END).wrapping_add(1);
         c.bus.write32(CTRL_END, n);
@@ -839,11 +830,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -859,17 +846,12 @@ mod tests {
     // their old event back-edge heads (never due at 60 Hz); high halves on `self` (forwarded
     // whole to the update call) and `obj`; edge and normal matrix/object floats; 4 packet offsets.
 
-    pair!(
-        old_v86,
-        new_v86,
-        ssx3_ee::s12::f_003816f0__generated,
-        a_ps2_graphics_man_v86
-    );
+    pair!(new_v86, a_ps2_graphics_man_v86);
 
     #[test]
     fn ps2_graphics_man_v86_boundary() {
         install_fakes();
-        fakes::boundary(old_v86, new_v86, 128, &|c, seed| {
+        fakes::boundary(new_v86, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V86);
             let un_update = seed % 32 == 5;
             let un_begin = seed % 32 == 6;
@@ -937,17 +919,12 @@ mod tests {
     // the packet header and count words; edge/normal colour floats through the PS2 multiply and
     // cvt; edge/normal matrix rows through the VU0 copy; 4 packet cursor offsets.
 
-    pair!(
-        old_v75,
-        new_v75,
-        ssx3_ee::s12::f_00381f10__generated,
-        a_ps2_graphics_man_v75
-    );
+    pair!(new_v75, a_ps2_graphics_man_v75);
 
     #[test]
     fn ps2_graphics_man_v75_boundary() {
         install_fakes();
-        fakes::boundary(old_v75, new_v75, 128, &|c, seed| {
+        fakes::boundary(new_v75, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V75);
             let un_update = seed % 32 == 5;
             let valid = ((seed / 2) % 2 == 1) && !un_update;
@@ -1098,7 +1075,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     ls_fake(c, $target);
                 }
@@ -1120,12 +1097,7 @@ mod tests {
         ls_clip OVERRIDE_00383A10 f_00383a10__generated 0x0038_3a10;
     }
 
-    pair!(
-        old_v73,
-        new_v73,
-        ssx3_ee::s12::f_00381ad0__generated,
-        a_ps2_graphics_man_v73
-    );
+    pair!(new_v73, a_ps2_graphics_man_v73);
 
     #[test]
     fn ps2_graphics_man_v73_boundary() {
@@ -1200,16 +1172,8 @@ mod tests {
             c.g[A2][0] = high_bits(&mut r, seed + 2, LS_VTXS + 0x30 * (seed % 2));
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(old_v73, new_v73, 192, &setup);
+        fakes::boundary(new_v73, 192, &setup);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            old_v73,
-            new_v73,
-            512,
-            32,
-            &setup,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(new_v73, 512, 32, &setup, |_, _| fakes::Map::Keep, &[]);
     }
 }

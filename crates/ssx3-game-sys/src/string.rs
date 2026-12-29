@@ -499,7 +499,6 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -507,7 +506,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -520,14 +518,8 @@ mod tests {
         );
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix);
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix);
     }
 
     fn args(c: &mut Cpu, a: &[u32]) {
@@ -580,9 +572,8 @@ mod tests {
     /// The getter at one of four addresses (the fake answers by call index and target).
     #[test]
     fn get_dynamic_handler_chain_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_00410548__generated);
         store_v0!(t, a_get_dynamic_handler_chain);
-        run(o, t, 0x0041_0548, SEEDS, &|c, _r, seed| {
+        run(t, 0x0041_0548, SEEDS, &|c, _r, seed| {
             args(c, &[0, 0, 0, 0]);
             c.bus.write32(EH_INFO_GETTER, NOWHERE + 0x10 * (seed % 4));
         });
@@ -590,11 +581,7 @@ mod tests {
 
     fn fake_rtti2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rtti2),
-                ssx3_ee::s15::f_00415260__generated,
-            );
+            return fall_back(c, prev_cell(fake_rtti2));
         }
         let n = c.bus.read32(LOG_N);
         for i in 0..4 {
@@ -611,10 +598,9 @@ mod tests {
     /// or an address (stored into the record). All branches are reached by construction.
     #[test]
     fn cplus_type_matcher_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_00412928__generated);
         store_v0!(t, a_cplus_type_matcher);
         hook(0x0041_5260, fake_rtti2, prev_cell(fake_rtti2));
-        run(o, t, 0x0041_2928, SEEDS, &|c, r, seed| {
+        run(t, 0x0041_2928, SEEDS, &|c, r, seed| {
             let obj = DATA + 0x100;
             let desc = DATA + 0x200;
             for w in [CATCH_MATCHED, CATCH_THROWN, CATCH_RTTI] {
@@ -640,12 +626,11 @@ mod tests {
 
     #[test]
     fn date_is_leap_year_boundary() {
-        store_v0!(o, ssx3_ee::s08::f_002c71c0__generated);
         store_v0!(t, a_date_is_leap_year);
         const YEARS: [i32; 16] = [
             0, 1, 4, 100, 200, 400, 1900, 2000, 2004, 2100, 2024, -4, -100, -400, -1, 1999,
         ];
-        run(o, t, 0x002c_71c0, 256, &|c, r, seed| {
+        run(t, 0x002c_71c0, 256, &|c, r, seed| {
             let year = match seed % 4 {
                 3 => r.next_u32(),
                 _ => YEARS[seed as usize / 4 % 16] as u32,
@@ -658,32 +643,26 @@ mod tests {
     /// a whole day and more.
     #[test]
     fn time_add_seconds_boundary() {
-        run(
-            ssx3_ee::s08::f_002c7328__generated,
-            a_time_add_seconds,
-            0x002c_7328,
-            SEEDS,
-            &|c, r, seed| {
-                let (s, m, h) = (DATA + 0x100, DATA + 0x104, DATA + 0x108);
-                let field = |r: &mut Rng, max: u32| match r.next_u32() % 4 {
-                    0 => 0,
-                    1 => max - 1,
-                    _ => r.next_u32() % max,
-                };
-                c.bus.write32(s, field(r, 60));
-                c.bus.write32(m, field(r, 60));
-                c.bus.write32(h, field(r, 24));
-                let extra: i32 = match seed % 6 {
-                    0 => 0,
-                    1 => (r.next_u32() % 100) as i32,
-                    2 => 86_400,
-                    3 => (r.next_u32() % 400_000) as i32 - 200_000,
-                    4 => -((r.next_u32() % 5000) as i32),
-                    _ => r.next_u32() as i32 % 1_000_000,
-                };
-                args(c, &[0, s, m, h, extra as u32]);
-            },
-        );
+        run(a_time_add_seconds, 0x002c_7328, SEEDS, &|c, r, seed| {
+            let (s, m, h) = (DATA + 0x100, DATA + 0x104, DATA + 0x108);
+            let field = |r: &mut Rng, max: u32| match r.next_u32() % 4 {
+                0 => 0,
+                1 => max - 1,
+                _ => r.next_u32() % max,
+            };
+            c.bus.write32(s, field(r, 60));
+            c.bus.write32(m, field(r, 60));
+            c.bus.write32(h, field(r, 24));
+            let extra: i32 = match seed % 6 {
+                0 => 0,
+                1 => (r.next_u32() % 100) as i32,
+                2 => 86_400,
+                3 => (r.next_u32() % 400_000) as i32 - 200_000,
+                4 => -((r.next_u32() % 5000) as i32),
+                _ => r.next_u32() as i32 % 1_000_000,
+            };
+            args(c, &[0, s, m, h, extra as u32]);
+        });
     }
 
     // --- Memory and strings. -------------------------------------------------------------------
@@ -692,9 +671,8 @@ mod tests {
     /// 16-aligned bodies of 32+ bytes (the chunk loops) and everything else, `n` 0..100.
     #[test]
     fn memmove_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041610c__generated);
         store_v0!(t, a_memmove);
-        run(o, t, 0x0041_610c, 600, &|c, r, seed| {
+        run(t, 0x0041_610c, 600, &|c, r, seed| {
             let base = DATA + 0x1000;
             for i in 0..0x400u32 {
                 c.bus.write8(base + i, (i * 7 + 1 + seed) as u8);
@@ -722,9 +700,8 @@ mod tests {
     /// empty or not.
     #[test]
     fn strcat_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_004162d0__generated);
         store_v0!(t, a_strcat);
-        run(o, t, 0x0041_62d0, 600, &|c, r, _seed| {
+        run(t, 0x0041_62d0, 600, &|c, r, _seed| {
             noise(c);
             let (d, s) = (word(r), word(r));
             let dst = string(c, r, DATA + 0x200, &d);
@@ -737,9 +714,8 @@ mod tests {
     /// NUL ends the copy).
     #[test]
     fn strncat_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_00416958__generated);
         store_v0!(t, a_strncat);
-        run(o, t, 0x0041_6958, 600, &|c, r, _seed| {
+        run(t, 0x0041_6958, 600, &|c, r, _seed| {
             noise(c);
             let (d, s) = (word(r), word(r));
             let dst = string(c, r, DATA + 0x200, &d);
@@ -753,9 +729,8 @@ mod tests {
     /// The real `strtol` runs on both sides (the game image is loaded).
     #[test]
     fn atoi_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_004187c0__generated);
         store_v0!(t, a_atoi);
-        run(o, t, 0x0041_87c0, 120, &|c, r, seed| {
+        run(t, 0x0041_87c0, 120, &|c, r, seed| {
             elf_image(c);
             const TEXTS: [&[u8]; 8] = [
                 b"0",
@@ -776,9 +751,8 @@ mod tests {
     /// and above; empty array; zero element size.
     #[test]
     fn bsearch_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_004187e8__generated);
         store_v0!(t, a_bsearch);
-        run(o, t, 0x0041_87e8, 400, &|c, r, seed| {
+        run(t, 0x0041_87e8, 400, &|c, r, seed| {
             let n = pick(r, &[0, 1, 2, 3, 5, 8, 13, 16, 31]);
             let mut set = std::collections::BTreeSet::new();
             while set.len() < n as usize {
@@ -808,9 +782,8 @@ mod tests {
 
     #[test]
     fn strtoul_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041aa50__generated);
         store_v0!(t, a_strtoul);
-        run(o, t, 0x0041_aa50, 120, &|c, r, seed| {
+        run(t, 0x0041_aa50, 120, &|c, r, seed| {
             elf_image(c);
             const TEXTS: [&[u8]; 6] = [b"0", b"42", b"  17x", b"0xff", b"", b"zz9"];
             let at = string(c, r, DATA + 0x200, TEXTS[seed as usize % 6]);
@@ -821,9 +794,8 @@ mod tests {
 
     #[test]
     fn strtol_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041e9e0__generated);
         store_v0!(t, a_strtol);
-        run(o, t, 0x0041_e9e0, 120, &|c, r, seed| {
+        run(t, 0x0041_e9e0, 120, &|c, r, seed| {
             elf_image(c);
             const TEXTS: [&[u8]; 6] = [b"0", b"-42", b"  17x", b"0xff", b"", b"zz9"];
             let at = string(c, r, DATA + 0x200, TEXTS[seed as usize % 6]);
@@ -834,9 +806,8 @@ mod tests {
 
     #[test]
     fn localeconv_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ec48__generated);
         store_v0!(t, a_localeconv);
-        run(o, t, 0x0041_ec48, 8, &|c, _r, _seed| {
+        run(t, 0x0041_ec48, 8, &|c, _r, _seed| {
             elf_image(c);
         });
     }
@@ -856,32 +827,28 @@ mod tests {
 
     #[test]
     fn strcspn_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ab08__generated);
         store_v0!(t, a_strcspn);
-        run(o, t, 0x0041_ab08, 600, &span_fix);
+        run(t, 0x0041_ab08, 600, &span_fix);
     }
 
     #[test]
     fn strpbrk_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ac40__generated);
         store_v0!(t, a_strpbrk);
-        run(o, t, 0x0041_ac40, 600, &span_fix);
+        run(t, 0x0041_ac40, 600, &span_fix);
     }
 
     #[test]
     fn strspn_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ad10__generated);
         store_v0!(t, a_strspn);
-        run(o, t, 0x0041_ad10, 600, &span_fix);
+        run(t, 0x0041_ad10, 600, &span_fix);
     }
 
     /// The wanted byte from the alphabet (high bytes included), NUL, or absent; upper bits of
     /// the argument random (only the low byte counts).
     #[test]
     fn strrchr_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041acc0__generated);
         store_v0!(t, a_strrchr);
-        run(o, t, 0x0041_acc0, 600, &|c, r, seed| {
+        run(t, 0x0041_acc0, 600, &|c, r, seed| {
             noise(c);
             let w = word(r);
             let s = string(c, r, DATA + 0x200, &w);
@@ -898,9 +865,8 @@ mod tests {
     /// or random; either may be empty.
     #[test]
     fn strstr_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ad80__generated);
         store_v0!(t, a_strstr);
-        run(o, t, 0x0041_ad80, 800, &|c, r, seed| {
+        run(t, 0x0041_ad80, 800, &|c, r, seed| {
             noise(c);
             let h = word(r);
             let nd = if seed % 2 == 0 && !h.is_empty() {
@@ -922,9 +888,8 @@ mod tests {
     /// at the start, inside, at `n - 1`, just past `n`, or absent; `n` zero and past the string.
     #[test]
     fn memchr_boundary() {
-        store_v0!(o, ssx3_ee::s15::f_0041ec70__generated);
         store_v0!(t, a_memchr);
-        run(o, t, 0x0041_ec70, 800, &|c, r, seed| {
+        run(t, 0x0041_ec70, 800, &|c, r, seed| {
             noise(c);
             let mut w = word(r);
             w.extend_from_slice(b"abcabcabcabcabcabc");

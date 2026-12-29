@@ -191,7 +191,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -299,12 +299,7 @@ mod tests {
                 }
             }
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s10::f_00319a90__generated),
-            |c| keep(c, a_alloc_internal),
-            4 * SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_alloc_internal), 4 * SEEDS, &setup);
     }
 
     #[test]
@@ -313,11 +308,6 @@ mod tests {
             let block = junk_above(r, 0x0080_1234);
             c.g[A0][0] = pick(r, &[0, 0x0080_1234, block, 0x0000_0001_0000_0000]);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s06::f_002523a8__generated),
-            |c| keep(c, a_free),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_free), SEEDS, &setup);
     }
 }

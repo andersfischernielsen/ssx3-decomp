@@ -223,22 +223,14 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
     }
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         fakes::fold(c, ssx3_ee::s15::f_0041605c__generated)
     }
@@ -247,22 +239,14 @@ mod tests {
     /// here the old whole-texture body runs them as the typed pages.
     fn fake_page_t4(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_t4),
-                ssx3_ee::s12::f_0038f9c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_t4));
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t4_page)
     }
 
     fn fake_page_t8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_t8),
-                ssx3_ee::s12::f_0038fc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_t8));
         }
         fakes::fold(c, crate::lightman_4::a_tex_man_swizzle_t8_page)
     }
@@ -331,7 +315,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t4_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_0038fed0__generated,
             a_tex_man_swizzle_t4,
             48,
             &|c, seed| setup(c, seed, 0x0038_fed0),
@@ -345,7 +328,6 @@ mod tests {
     #[test]
     fn tex_man_swizzle_t8_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s12::f_00390198__generated,
             a_tex_man_swizzle_t8,
             48,
             &|c, seed| setup(c, seed, 0x0039_0198),

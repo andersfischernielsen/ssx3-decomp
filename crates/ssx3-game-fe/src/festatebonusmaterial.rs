@@ -294,7 +294,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -371,7 +370,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -661,10 +660,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -675,7 +671,7 @@ mod tests {
     // which must already have been cached. Each call site can unwind.
     #[test]
     fn bonus_material_init_boundary() {
-        fakes::boundary(ee::s02::f_001954d8__generated, init_a, 48, &|c, seed| {
+        fakes::boundary(init_a, 48, &|c, seed| {
             setup(c, seed, 0x0019_54d8);
             c.bus.write32(FLAGS, MUTATE_ENGINE);
             let screen = match seed % 4 {
@@ -693,48 +689,37 @@ mod tests {
     // noncanonical-wide hash result with the same low word (not equal to lw's signed result).
     #[test]
     fn bonus_material_widget_created_boundary() {
-        fakes::boundary(
-            ee::s02::f_00195540__generated,
-            widget_created_a,
-            60,
-            &|c, seed| {
-                setup(c, seed, 0x0019_5540);
-                let mode = seed % 6;
-                let name = if mode < 3 {
-                    0x8123_4000 + mode
-                } else {
-                    0xfeed_beef
-                };
-                c.bus.write32(MENU + WIDGET_NAME_HASH, name);
-                c.bus.write32(MENU + WIDGET_SELECTION, 0x1234_5678);
-                if mode == 4 {
-                    c.bus.write32(FLAGS, MUTATE_HASH);
-                    c.bus.write32(MENU + WIDGET_NAME_HASH, 0x8123_4000);
-                    for i in 0..3 {
-                        c.bus
-                            .write32(HASH_NAMES_AFTER_CALL + i * 4, 0x8123_4001 + i);
-                    }
-                } else if mode == 5 {
-                    c.bus.write32(MENU + WIDGET_NAME_HASH, 0x8123_4000);
-                    c.bus.write64(HASH_ANSWERS, 0x0000_0000_8123_4000);
+        fakes::boundary(widget_created_a, 60, &|c, seed| {
+            setup(c, seed, 0x0019_5540);
+            let mode = seed % 6;
+            let name = if mode < 3 {
+                0x8123_4000 + mode
+            } else {
+                0xfeed_beef
+            };
+            c.bus.write32(MENU + WIDGET_NAME_HASH, name);
+            c.bus.write32(MENU + WIDGET_SELECTION, 0x1234_5678);
+            if mode == 4 {
+                c.bus.write32(FLAGS, MUTATE_HASH);
+                c.bus.write32(MENU + WIDGET_NAME_HASH, 0x8123_4000);
+                for i in 0..3 {
+                    c.bus
+                        .write32(HASH_NAMES_AFTER_CALL + i * 4, 0x8123_4001 + i);
                 }
-                sometimes_unwind(c, seed, 3);
-            },
-        );
+            } else if mode == 5 {
+                c.bus.write32(MENU + WIDGET_NAME_HASH, 0x8123_4000);
+                c.bus.write64(HASH_ANSWERS, 0x0000_0000_8123_4000);
+            }
+            sometimes_unwind(c, seed, 3);
+        });
     }
 
-    result_wrappers!(
-        old_notify,
-        new_notify,
-        ee::s02::f_001955b8__generated,
-        widget_notify_a
-    );
+    result_wrappers!(new_notify, widget_notify_a);
 
     // Both thresholds, negative/wide keys, and all small ignored keys; a leaf has no calls.
     #[test]
     fn bonus_material_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_notify,
             new_notify,
             28,
             &|c, seed| {
@@ -750,18 +735,13 @@ mod tests {
         );
     }
 
-    result_wrappers!(
-        old_video_ctor,
-        new_video_ctor,
-        ee::s04::f_001d22f0__generated,
-        video_ctor_a
-    );
+    result_wrappers!(new_video_ctor, video_ctor_a);
 
     // Signed-byte player truncation, whole-register this/engine/owner, overwritten base
     // fields, and open-parameter writes extending through +0x20. Both calls can unwind.
     #[test]
     fn video_player_ctor_boundary() {
-        fakes::boundary(old_video_ctor, new_video_ctor, 48, &|c, seed| {
+        fakes::boundary(new_video_ctor, 48, &|c, seed| {
             setup(c, seed, VIDEO_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             c.g[A2][0] = wide(seed + 2, MENU);
@@ -774,41 +754,31 @@ mod tests {
     // an upper-only nonnull source. The first copy clobbers every volatile argument.
     #[test]
     fn video_player_set_movie_boundary() {
-        fakes::boundary(
-            ee::s04::f_001d2598__generated,
-            set_movie_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, VIDEO_SET_MOVIE);
-                for (base, len) in [(TITLE, seed % 31), (MOVIE, seed % 23)] {
-                    for i in 0..len {
-                        c.bus.write8(base + i, b'a' + (i % 26) as u8);
-                    }
-                    c.bus.write8(base + len, 0);
+        fakes::boundary(set_movie_a, 48, &|c, seed| {
+            setup(c, seed, VIDEO_SET_MOVIE);
+            for (base, len) in [(TITLE, seed % 31), (MOVIE, seed % 23)] {
+                for i in 0..len {
+                    c.bus.write8(base + i, b'a' + (i % 26) as u8);
                 }
-                c.bus.write8(SELF + VIDEO_MOVIE, 0xa5);
-                c.g[A1][0] = wide(seed + 1, TITLE);
-                c.g[A2][0] = match seed % 4 {
-                    0 => 0,
-                    1 => wide(seed + 2, MOVIE),
-                    2 => wide(seed + 1, MOVIE),
-                    _ => 1u64 << 32,
-                };
-                sometimes_unwind(c, seed, 2);
-            },
-        );
+                c.bus.write8(base + len, 0);
+            }
+            c.bus.write8(SELF + VIDEO_MOVIE, 0xa5);
+            c.g[A1][0] = wide(seed + 1, TITLE);
+            c.g[A2][0] = match seed % 4 {
+                0 => 0,
+                1 => wide(seed + 2, MOVIE),
+                2 => wide(seed + 1, MOVIE),
+                _ => 1u64 << 32,
+            };
+            sometimes_unwind(c, seed, 2);
+        });
     }
 
-    result_wrappers!(
-        old_bonus_ctor,
-        new_bonus_ctor,
-        ee::s04::f_001de750__generated,
-        bonus_ctor_a
-    );
+    result_wrappers!(new_bonus_ctor, bonus_ctor_a);
 
     #[test]
     fn bonus_material_ctor_boundary() {
-        fakes::boundary(old_bonus_ctor, new_bonus_ctor, 24, &|c, seed| {
+        fakes::boundary(new_bonus_ctor, 24, &|c, seed| {
             setup(c, seed, 0x001d_e750);
             sometimes_unwind(c, seed, 1);
         });
@@ -817,29 +787,19 @@ mod tests {
     // The base destructor observes the new vtable and all 64 flag bits.
     #[test]
     fn bonus_material_dtor_boundary() {
-        fakes::boundary(
-            ee::s04::f_001de788__generated,
-            bonus_dtor_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x001d_e788);
-                c.g[A1][0] = wide(seed, seed % 4);
-                sometimes_unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(bonus_dtor_a, 24, &|c, seed| {
+            setup(c, seed, 0x001d_e788);
+            c.g[A1][0] = wide(seed, seed % 4);
+            sometimes_unwind(c, seed, 1);
+        });
     }
 
     #[test]
     fn bonus_material_activate_boundary() {
-        fakes::boundary(
-            ee::s02::f_001955e0__generated,
-            activate_a,
-            24,
-            &|c, seed| {
-                setup(c, seed, 0x0019_55e0);
-                sometimes_unwind(c, seed, 1);
-            },
-        );
+        fakes::boundary(activate_a, 24, &|c, seed| {
+            setup(c, seed, 0x0019_55e0);
+            sometimes_unwind(c, seed, 1);
+        });
     }
 
     // No item, ignored events below/above 5, wide events with low word 5/6, video popup,
@@ -847,55 +807,50 @@ mod tests {
     // Callbacks change the engine, item selection and player byte between their live loads.
     #[test]
     fn bonus_material_widget_action_boundary() {
-        fakes::boundary(
-            ee::s02::f_00195600__generated,
-            widget_action_a,
-            112,
-            &|c, seed| {
-                setup(c, seed, 0x0019_5600);
-                let mode = seed % 14;
-                c.bus.write8(SELF + STATE_PLAYER, (seed * 17) as u8);
-                c.bus.write32(
-                    MENU + WIDGET_SELECTION,
-                    if (4..=9).contains(&mode) && seed % 2 != 0 {
-                        0xffff_fffe
-                    } else {
-                        seed % 3
-                    },
-                );
-                c.bus.write32(FLAGS, MUTATE_ACTION);
-                c.g[A1][0] = if mode == 0 { 0 } else { wide(seed + 1, MENU) };
-                c.g[A2][0] = match mode {
-                    0..=3 => 5,
-                    4..=9 => 6,
-                    10 => 4,
-                    11 => 7,
-                    12 => 0x0000_0001_0000_0005,
-                    _ => 0x0000_0001_0000_0006,
-                };
-                let (vtable, target) = if mode % 2 == 0 {
-                    (FE_CUSTOM_VTABLE, FE_NEXT_STATE)
+        fakes::boundary(widget_action_a, 112, &|c, seed| {
+            setup(c, seed, 0x0019_5600);
+            let mode = seed % 14;
+            c.bus.write8(SELF + STATE_PLAYER, (seed * 17) as u8);
+            c.bus.write32(
+                MENU + WIDGET_SELECTION,
+                if (4..=9).contains(&mode) && seed % 2 != 0 {
+                    0xffff_fffe
                 } else {
-                    (BASE_CUSTOM_VTABLE, BASE_NEXT_STATE)
-                };
-                // The fake implements the actual next-state slot. The synthetic image has hash
-                // words in the real vtable, so its slot's target is written here.
-                c.bus
-                    .write32(vtable + CUSTOM_NEXT_STATE_SLOT + VIRTUAL_FUNCTION, target);
-                for i in 0..0x38 {
-                    let byte = c.bus.read8(vtable + i);
-                    c.bus.write8(TABLE + i, byte);
-                }
-                let delta = [-0x20i16, 0, 0x18][seed as usize % 3];
-                c.bus.write16(TABLE + CUSTOM_NEXT_STATE_SLOT, delta as u16);
-                let answer = match mode {
-                    4 | 5 => 0,
-                    6 | 7 => wide(seed, POPUP),
-                    _ => 1u64 << 32,
-                };
-                c.bus.write64(NEXT_ANSWER, answer);
-                sometimes_unwind(c, seed, if mode <= 3 { 4 } else { 2 });
-            },
-        );
+                    seed % 3
+                },
+            );
+            c.bus.write32(FLAGS, MUTATE_ACTION);
+            c.g[A1][0] = if mode == 0 { 0 } else { wide(seed + 1, MENU) };
+            c.g[A2][0] = match mode {
+                0..=3 => 5,
+                4..=9 => 6,
+                10 => 4,
+                11 => 7,
+                12 => 0x0000_0001_0000_0005,
+                _ => 0x0000_0001_0000_0006,
+            };
+            let (vtable, target) = if mode % 2 == 0 {
+                (FE_CUSTOM_VTABLE, FE_NEXT_STATE)
+            } else {
+                (BASE_CUSTOM_VTABLE, BASE_NEXT_STATE)
+            };
+            // The fake implements the actual next-state slot. The synthetic image has hash
+            // words in the real vtable, so its slot's target is written here.
+            c.bus
+                .write32(vtable + CUSTOM_NEXT_STATE_SLOT + VIRTUAL_FUNCTION, target);
+            for i in 0..0x38 {
+                let byte = c.bus.read8(vtable + i);
+                c.bus.write8(TABLE + i, byte);
+            }
+            let delta = [-0x20i16, 0, 0x18][seed as usize % 3];
+            c.bus.write16(TABLE + CUSTOM_NEXT_STATE_SLOT, delta as u16);
+            let answer = match mode {
+                4 | 5 => 0,
+                6 | 7 => wide(seed, POPUP),
+                _ => 1u64 << 32,
+            };
+            c.bus.write64(NEXT_ANSWER, answer);
+            sometimes_unwind(c, seed, if mode <= 3 { 4 } else { 2 });
+        });
     }
 }

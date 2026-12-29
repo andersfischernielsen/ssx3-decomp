@@ -180,7 +180,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `crt0`).
     const GATE: u32 = DATA + 0x4b00;
@@ -214,36 +213,28 @@ mod tests {
 
     fn fake_init_sys(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_sys),
-                ssx3_ee::s15::f_0042c300__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_sys));
         }
         answer(c, INIT_SYS);
     }
 
     fn fake_flush_cache(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_cache),
-                ssx3_ee::s15::f_00424020__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_cache));
         }
         answer(c, FLUSH_CACHE);
     }
 
     fn fake_main(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_main), ssx3_ee::s10::f_0031af80__generated);
+            return fall_back(c, prev_cell(fake_main));
         }
         answer(c, SSX_MAIN);
     }
 
     fn fake_exit(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_exit), ssx3_ee::s15::f_0042c6e8__generated);
+            return fall_back(c, prev_cell(fake_exit));
         }
         answer(c, EXIT);
     }
@@ -312,12 +303,6 @@ mod tests {
         }
     }
 
-    fn old_crt_entry(c: &mut Cpu) {
-        ssx3_ee::s00::f_00100008__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT_PC, c.pc as u64);
-    }
-
     fn new_crt_entry(c: &mut Cpu) {
         a_crt_entry(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -333,15 +318,9 @@ mod tests {
     /// (the installed adapter is entered only at the function start).
     #[test]
     fn crt_entry_boundary() {
-        fakes::boundary(old_crt_entry, new_crt_entry, 16, &|c, seed| {
+        fakes::boundary(new_crt_entry, 16, &|c, seed| {
             prepare(c, seed, ENTRY);
         });
-    }
-
-    fn old_crt0_jump(c: &mut Cpu) {
-        ssx3_ee::s00::f_00100000__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT_PC, c.pc as u64);
     }
 
     fn new_crt0_jump(c: &mut Cpu) {
@@ -355,7 +334,7 @@ mod tests {
     /// branches and the resume-head entries of `entry`.
     #[test]
     fn crt0_jump_boundary() {
-        fakes::boundary(old_crt0_jump, new_crt0_jump, 16, &|c, seed| {
+        fakes::boundary(new_crt0_jump, 16, &|c, seed| {
             prepare(c, seed, ENTRY_JUMP);
         });
     }

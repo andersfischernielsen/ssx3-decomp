@@ -1608,19 +1608,13 @@ mod tests {
             #[test]
             fn $test() {
                 in_child(stringify!($test), || {
-                    fn old(c: &mut Cpu) {
-                        ee::s15::$old(c);
-                        if $ret {
-                            keep_result(c);
-                        }
-                    }
                     fn typed(c: &mut Cpu) {
                         $typed(c);
                         if $ret {
                             keep_result(c);
                         }
                     }
-                    boundary_mapped(old, typed, $seeds, &$setup, map, SKIP);
+                    boundary_mapped(typed, $seeds, &$setup, map, SKIP);
                 });
             }
         };

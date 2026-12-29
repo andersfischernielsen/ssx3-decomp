@@ -250,7 +250,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, fill, put_vec};
-    use crate::ssx3_ee::{s12, s15};
+
     use ssx3_ee_rt::cpu::reg::{A2, SP};
     use ssx3_ee_rt::vu0::Src;
 
@@ -356,11 +356,7 @@ mod tests {
 
     fn fake_directional(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_directional),
-                s12::f_00389308__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_directional));
         }
         let call = record(c, 0x0038_9308);
         let sample = abi::arg(c, 0);
@@ -382,24 +378,19 @@ mod tests {
             fake_directional,
             fakes::prev_cell(fake_directional),
         );
-        fakes::boundary(
-            |c| run(c, s12::f_00389520__generated),
-            |c| run(c, a_add_directional),
-            24,
-            &|c, seed| {
-                let mut r = setup(c, 0x0038_9520, seed);
-                c.bus.write32(GATE, MAGIC);
-                c.bus.write32(STOP, seed % 2);
-                c.bus.write32(PRESERVE, seed / 2 % 2);
-                for base in [DEST, LEFT, RIGHT] {
-                    fill(c, &mut r, base, 40);
-                }
-                let out = [DEST, LEFT, RIGHT][(seed / 4 % 3) as usize];
-                c.g[A0][0] = 0xabc1_3210_0000_0000 | u64::from(out);
-                c.g[A1][0] = 0x9876_fedc_0000_0000 | u64::from(LEFT);
-                c.g[A2][0] = 0x5432_1abc_0000_0000 | u64::from(RIGHT);
-            },
-        );
+        fakes::boundary(|c| run(c, a_add_directional), 24, &|c, seed| {
+            let mut r = setup(c, 0x0038_9520, seed);
+            c.bus.write32(GATE, MAGIC);
+            c.bus.write32(STOP, seed % 2);
+            c.bus.write32(PRESERVE, seed / 2 % 2);
+            for base in [DEST, LEFT, RIGHT] {
+                fill(c, &mut r, base, 40);
+            }
+            let out = [DEST, LEFT, RIGHT][(seed / 4 % 3) as usize];
+            c.g[A0][0] = 0xabc1_3210_0000_0000 | u64::from(out);
+            c.g[A1][0] = 0x9876_fedc_0000_0000 | u64::from(LEFT);
+            c.g[A2][0] = 0x5432_1abc_0000_0000 | u64::from(RIGHT);
+        });
     }
 
     // Both sources can alias the result exactly or overlap it by one vector.
@@ -407,7 +398,6 @@ mod tests {
     #[test]
     fn irradiance_add_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00389730__generated),
             |c| run(c, a_add),
             48,
             &|c, seed| {
@@ -454,7 +444,6 @@ mod tests {
     #[test]
     fn irradiance_scale_in_place_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_00389810__generated),
             |c| run(c, a_scale_in_place),
             32,
             &|c, seed| {
@@ -550,7 +539,6 @@ mod tests {
     #[test]
     fn irradiance_get_entry_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_0038abf8__generated),
             |c| run(c, a_get_entry),
             48,
             &|c, seed| {
@@ -573,11 +561,7 @@ mod tests {
 
     fn fake_compare(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_compare),
-                s15::f_004165a8__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_compare));
         }
         let call = record(c, 0x0041_65a8);
         if call == 1 {
@@ -601,42 +585,36 @@ mod tests {
     #[test]
     fn irradiance_find_index_boundary() {
         fakes::hook(0x0041_65a8, fake_compare, fakes::prev_cell(fake_compare));
-        fakes::boundary(
-            |c| run(c, s12::f_0038ac50__generated),
-            |c| run(c, a_find_index),
-            40,
-            &|c, seed| {
-                let mut r = setup(c, 0x0038_ac50, seed);
-                let (count, updated, hit, stop) = match seed % 10 {
-                    0 => (0, 0, 0, 0),
-                    1 => (u32::MAX, 0, 0, 0),
-                    2 => (3, 3, 1, 0),
-                    3 => (3, 3, 2, 0),
-                    4 => (3, 3, 3, 0),
-                    5 => (3, 3, 0, 0),
-                    6 => (4, 1, 0, 0),
-                    7 => (1, 4, 4, 0),
-                    8 => (3, 3, 0, 1),
-                    _ => (3, 3, 0, 3),
-                };
-                fill(c, &mut r, DB, 4);
-                c.bus.write32(DB + 4, count);
-                c.bus.write32(DB + 12, NAMES);
-                c.bus.write32(GATE, MAGIC);
-                c.bus.write32(STOP, stop);
-                c.bus.write32(PRESERVE, seed / 10 % 2);
-                c.bus.write32(MATCH, hit);
-                c.bus.write32(NEW_COUNT, updated);
-                for i in 0..4 {
-                    c.bus.write64(NAMES + 8 * i, 0x1234 + u64::from(i));
-                    c.bus.write64(SECOND + 8 * i, 0x4321 + u64::from(i));
-                }
-                c.bus.write64(KEY, 0x1234);
-                c.g[A0][0] = 0x6789_abcd_0000_0000 | u64::from(DB);
-                c.g[A1][0] =
-                    0x4567_89ab_0000_0000 | u64::from(if seed >= 20 { NAMES } else { KEY });
-            },
-        );
+        fakes::boundary(|c| run(c, a_find_index), 40, &|c, seed| {
+            let mut r = setup(c, 0x0038_ac50, seed);
+            let (count, updated, hit, stop) = match seed % 10 {
+                0 => (0, 0, 0, 0),
+                1 => (u32::MAX, 0, 0, 0),
+                2 => (3, 3, 1, 0),
+                3 => (3, 3, 2, 0),
+                4 => (3, 3, 3, 0),
+                5 => (3, 3, 0, 0),
+                6 => (4, 1, 0, 0),
+                7 => (1, 4, 4, 0),
+                8 => (3, 3, 0, 1),
+                _ => (3, 3, 0, 3),
+            };
+            fill(c, &mut r, DB, 4);
+            c.bus.write32(DB + 4, count);
+            c.bus.write32(DB + 12, NAMES);
+            c.bus.write32(GATE, MAGIC);
+            c.bus.write32(STOP, stop);
+            c.bus.write32(PRESERVE, seed / 10 % 2);
+            c.bus.write32(MATCH, hit);
+            c.bus.write32(NEW_COUNT, updated);
+            for i in 0..4 {
+                c.bus.write64(NAMES + 8 * i, 0x1234 + u64::from(i));
+                c.bus.write64(SECOND + 8 * i, 0x4321 + u64::from(i));
+            }
+            c.bus.write64(KEY, 0x1234);
+            c.g[A0][0] = 0x6789_abcd_0000_0000 | u64::from(DB);
+            c.g[A1][0] = 0x4567_89ab_0000_0000 | u64::from(if seed >= 20 { NAMES } else { KEY });
+        });
     }
 
     /// The typed side of the named core: the name's eight bytes come from the old entry's key
@@ -667,7 +645,6 @@ mod tests {
     #[test]
     fn irradiance_find_index_named_boundary() {
         fakes::boundary_mapped(
-            s12::f_0038ac50__generated,
             run_find_named,
             48,
             &|c, seed| {

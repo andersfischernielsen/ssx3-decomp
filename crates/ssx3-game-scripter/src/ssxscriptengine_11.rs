@@ -104,13 +104,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     /// The boundary oracle for functions that call nothing (no minimum call count).
     fn boundary_leaf(
-        old: fn(&mut ssx3_ee_rt::Cpu),
         typed: fn(&mut ssx3_ee_rt::Cpu),
         seeds: u32,
         setup: &dyn Fn(&mut ssx3_ee_rt::Cpu, u32),
     ) {
         crate::difftest::fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             setup,
@@ -144,8 +142,8 @@ mod tests {
 
     /// Run old and typed from a scrambled machine at `entry` with `a0`, `a1` as the compiled
     /// callers leave them (sign-extended); the seed picks small, negative and pointer values.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
-        boundary_leaf(old, typed, SEEDS, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32) {
+        boundary_leaf(typed, SEEDS, &|c, seed| {
             let mut r = fakes::machine(c, seed, 0x5e0b_0b00 ^ entry as u64, 0);
             c.pc = entry;
             let pick = [0, 1, 0xffff_ffff, 0x0090_0010, 0x8000_0000, r.next_u32()];
@@ -161,9 +159,8 @@ mod tests {
         ($test:ident, $twin:ident, $adapter:ident, $entry:expr) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s07::$twin);
                 store_v0!(t, $adapter);
-                run(o, t, $entry);
+                run(t, $entry);
             }
         };
     }

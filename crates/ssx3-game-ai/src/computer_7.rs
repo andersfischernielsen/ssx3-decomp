@@ -884,15 +884,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1027,7 +1020,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1131,22 +1124,16 @@ mod tests {
     /// answers from its `this`, so swapping the riders is caught), `t0` of the speech recorded.
     #[test]
     fn rider_report_rider_hit0_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e228__generated,
-            a_rider_report_rider_hit0,
-            0x0010_e228,
-            60,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, RIDER_A, 0x400);
-                fill(c, r, RIDER_B, 0x400);
-                put32(c, RIDER_A + R_IFACE, VT);
-                put32(c, RIDER_B + R_IFACE, VT);
-                put_vt(c, r, VT, &[(SLOT_INDEX, FN_INDEX)]);
-                args(c, &[RIDER_A, RIDER_B]);
-            },
-        );
+        run(a_rider_report_rider_hit0, 0x0010_e228, 60, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, RIDER_A, 0x400);
+            fill(c, r, RIDER_B, 0x400);
+            put32(c, RIDER_A + R_IFACE, VT);
+            put32(c, RIDER_B + R_IFACE, VT);
+            put_vt(c, r, VT, &[(SLOT_INDEX, FN_INDEX)]);
+            args(c, &[RIDER_A, RIDER_B]);
+        });
     }
 
     // --- Rider_BankTrickBoost. ---------------------------------------------------------------------
@@ -1158,44 +1145,38 @@ mod tests {
     /// pending word cleared or not). `LandTrick`'s `t0` is recorded.
     #[test]
     fn rider_bank_trick_boost_boundary() {
-        run(
-            ssx3_ee::s00::f_0010e910__generated,
-            a_rider_bank_trick_boost,
-            0x0010_e910,
-            600,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, RIDER_A, 0x400);
-                fill(c, r, METRIX, 0x80);
-                put32(c, RIDER_A + R_METRIX, METRIX);
-                for off in [M_TRICKS, M_CHAIN, M_SCORE] {
-                    let v = pick(r, &[0, 1, 2, 5, 20, 0xffff_ffff]);
-                    put32(c, METRIX + off, v);
-                }
-                let a = pick(r, &[0, 1, 5]);
-                put32(c, RIDER_A + R_FLAG_A, a);
-                let b = pick(r, &[0, 1, 5]);
-                put32(c, RIDER_A + R_FLAG_B, b);
-                let n = pick(r, &[0, 3, 7, 9, 10, 12, 0xffff_fffd, 8]);
-                put32(c, RIDER_A + R_UBER_COUNT, n);
-                put32(c, RIDER_A + R_IFACE, VT);
-                put_vt(
-                    c,
-                    r,
-                    VT,
-                    &[(SLOT_ATTACKING, FN_ATTACK), (SLOT_SPEED, FN_SPEED)],
-                );
-                put32(c, GAME_GP - 0x848, MANAGER);
-                put32(c, MANAGER + AIM_HOLDER, HOLDER);
-                put32(c, HOLDER + HOLDER_REPLAY, REPLAY);
-                put32(c, GAME_GP + 0x410, AUDIO);
-                fill(c, r, INFO, 0x40);
-                let (p1, p2, p3) = (r.next_u32(), r.next_u32(), r.next_u32());
-                args(c, &[RIDER_A, p1, p2, p3, INFO]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(a_rider_bank_trick_boost, 0x0010_e910, 600, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, RIDER_A, 0x400);
+            fill(c, r, METRIX, 0x80);
+            put32(c, RIDER_A + R_METRIX, METRIX);
+            for off in [M_TRICKS, M_CHAIN, M_SCORE] {
+                let v = pick(r, &[0, 1, 2, 5, 20, 0xffff_ffff]);
+                put32(c, METRIX + off, v);
+            }
+            let a = pick(r, &[0, 1, 5]);
+            put32(c, RIDER_A + R_FLAG_A, a);
+            let b = pick(r, &[0, 1, 5]);
+            put32(c, RIDER_A + R_FLAG_B, b);
+            let n = pick(r, &[0, 3, 7, 9, 10, 12, 0xffff_fffd, 8]);
+            put32(c, RIDER_A + R_UBER_COUNT, n);
+            put32(c, RIDER_A + R_IFACE, VT);
+            put_vt(
+                c,
+                r,
+                VT,
+                &[(SLOT_ATTACKING, FN_ATTACK), (SLOT_SPEED, FN_SPEED)],
+            );
+            put32(c, GAME_GP - 0x848, MANAGER);
+            put32(c, MANAGER + AIM_HOLDER, HOLDER);
+            put32(c, HOLDER + HOLDER_REPLAY, REPLAY);
+            put32(c, GAME_GP + 0x410, AUDIO);
+            fill(c, r, INFO, 0x40);
+            let (p1, p2, p3) = (r.next_u32(), r.next_u32(), r.next_u32());
+            args(c, &[RIDER_A, p1, p2, p3, INFO]);
+            c.f[12] = rf(r);
+        });
     }
 
     // --- ComputerActorRider_ComputeRubberBand. -----------------------------------------------------
@@ -1210,7 +1191,6 @@ mod tests {
         };
     }
 
-    store_f0!(old_rubber_band, ssx3_ee::s00::f_0010def0__generated);
     store_f0!(new_rubber_band, a_computer_actor_rider_compute_rubber_band);
 
     /// Every branch: no human rider, the mode zero, game mode 2, the own distance below the
@@ -1219,47 +1199,37 @@ mod tests {
     /// (`f0`) is stored by both wrappers and compared with the RAM.
     #[test]
     fn computer_actor_rider_compute_rubber_band_boundary() {
-        run(
-            old_rubber_band,
-            new_rubber_band,
-            0x0010_def0,
-            800,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, RIDER_A, 0x40);
-                put32(c, RIDER_A + R_PARAMS, PARAMS);
-                fill(c, r, PARAMS, 0x140);
-                let mode = pick(r, &[0, 1, 2, 3, 4, 1, 2, 3, 0xffff_ffff]);
-                put32(c, PARAMS + P_MODE, mode);
-                let own = rp(r);
-                put32(c, PARAMS + P_DIST, own);
-                let k = rp(r);
-                put32(c, PARAMS + P_CATCH_UP, k);
-                let k2 = rp(r);
-                put32(c, PARAMS + P_HOLD_BACK, k2);
-                let human = pick(r, &[HUMAN, HUMAN, HUMAN, 0]);
-                put32(c, A_HUMAN, human);
-                let game_mode = pick(r, &[0, 1, 2, 5, 0xff, 0, 1]) as u8;
-                c.bus.write8(GAME_MODE, game_mode);
-                let min = pick(r, &[0x4743_5000, 0x4743_5000, 0x4743_5000, 0, 0x4800_0000]);
-                put_lit(c, 0x7cc4, min);
-                let alt = rp(r);
-                let gain = pick(r, &[0x3f8c_cccd, 0x3f8c_cccd, 0x4000_0000, alt]);
-                put_lit(c, 0x7cc0, gain);
-                let alt = rp(r);
-                let gain2 = pick(r, &[0x3f68_ba2e, 0x3f68_ba2e, 0x3f00_0000, alt]);
-                put_lit(c, 0x7cbc, gain2);
-                args(c, &[RIDER_A]);
-                // Half of the runs, after every raw write: the actor's `_vb$6cRider` word is a
-                // live typed word with wrong bytes behind it.
-                crate::difftest::maybe_stale::<ssx3_game_base::vbase::VbPtr>(
-                    c,
-                    r,
-                    RIDER_A + R_PARAMS,
-                );
-            },
-        );
+        run(new_rubber_band, 0x0010_def0, 800, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, RIDER_A, 0x40);
+            put32(c, RIDER_A + R_PARAMS, PARAMS);
+            fill(c, r, PARAMS, 0x140);
+            let mode = pick(r, &[0, 1, 2, 3, 4, 1, 2, 3, 0xffff_ffff]);
+            put32(c, PARAMS + P_MODE, mode);
+            let own = rp(r);
+            put32(c, PARAMS + P_DIST, own);
+            let k = rp(r);
+            put32(c, PARAMS + P_CATCH_UP, k);
+            let k2 = rp(r);
+            put32(c, PARAMS + P_HOLD_BACK, k2);
+            let human = pick(r, &[HUMAN, HUMAN, HUMAN, 0]);
+            put32(c, A_HUMAN, human);
+            let game_mode = pick(r, &[0, 1, 2, 5, 0xff, 0, 1]) as u8;
+            c.bus.write8(GAME_MODE, game_mode);
+            let min = pick(r, &[0x4743_5000, 0x4743_5000, 0x4743_5000, 0, 0x4800_0000]);
+            put_lit(c, 0x7cc4, min);
+            let alt = rp(r);
+            let gain = pick(r, &[0x3f8c_cccd, 0x3f8c_cccd, 0x4000_0000, alt]);
+            put_lit(c, 0x7cc0, gain);
+            let alt = rp(r);
+            let gain2 = pick(r, &[0x3f68_ba2e, 0x3f68_ba2e, 0x3f00_0000, alt]);
+            put_lit(c, 0x7cbc, gain2);
+            args(c, &[RIDER_A]);
+            // Half of the runs, after every raw write: the actor's `_vb$6cRider` word is a
+            // live typed word with wrong bytes behind it.
+            crate::difftest::maybe_stale::<ssx3_game_base::vbase::VbPtr>(c, r, RIDER_A + R_PARAMS);
+        });
     }
 
     // --- Rider_StartWipeout. -----------------------------------------------------------------------
@@ -1272,59 +1242,53 @@ mod tests {
     /// whole vector chain is compared with the RAM it leaves in the rider.
     #[test]
     fn rider_start_wipeout_boundary() {
-        run(
-            ssx3_ee::s00::f_0010eb30__generated,
-            a_rider_start_wipeout,
-            0x0010_eb30,
-            500,
-            &|c, r| {
-                arm(c);
-                tables(c, r);
-                fill(c, r, RIDER_A, 0x400);
-                put32(c, RIDER_A + R_IFACE, VT);
-                put_vt(c, r, VT, &[(SLOT_SPEED, FN_SPEED)]);
-                put32(c, RIDER_A + R_METRIX, METRIX);
-                put32(c, RIDER_A + R_SPRAY, REPLAY);
-                put32(c, RIDER_A + R_ANIM_CTL, CTL);
-                put32(c, RIDER_A + R_MODEL, MODEL);
-                let state = pick(r, &[3, 4, 3, 4, 0, 1, 7, 0xffff_ffff]);
-                put32(c, RIDER_A + R_STATE, state);
-                let index = pick(r, &[0, 1, 2, 3]);
-                put32(c, RIDER_A + R_POSE_INDEX, index);
-                rq(c, r, RIDER_A + R_POSITION);
-                rq(c, r, RIDER_A + R_ROTATION);
-                rq(c, r, RIDER_A + R_AXIS);
-                fill(c, r, CTL, 0x40);
-                fill(c, r, MODEL, 0x80);
-                put32(c, MODEL + MODEL_ARRAY_A, ARRAY_A);
-                c.note_block(ARRAY_A, 16 * 4);
-                put32(c, MODEL + MODEL_ARRAY_B, ARRAY_B);
-                c.note_block(ARRAY_B, 16 * 4);
-                for k in 0..4 {
-                    let v = rf(r);
-                    put32(c, MODEL + MODEL_SCALE + 4 * k, v);
-                }
-                for k in 0..4 {
-                    rq(c, r, ARRAY_A + 16 * k);
-                    rq(c, r, ARRAY_B + 16 * k);
-                }
-                rq(c, r, ORIGIN);
-                for k in 0..3 {
-                    let v = rf(r);
-                    put32(c, ORIGIN_SCALE + 4 * k, v);
-                }
-                for off in [0x7cb8, 0x7cb4] {
-                    let v = rf(r);
-                    put_lit(c, off, v);
-                }
-                let w = r.next_u32();
-                put32(c, GAME_GP + 0x1b18, w);
-                fill(c, r, INFO, 0x40);
-                let speed = rf(r);
-                put32(c, INFO + HIT_SPEED, speed);
-                let (anim, kind, word) = (r.next_u32(), r.next_u32(), r.next_u32());
-                args(c, &[RIDER_A, anim, kind, word, INFO]);
-            },
-        );
+        run(a_rider_start_wipeout, 0x0010_eb30, 500, &|c, r| {
+            arm(c);
+            tables(c, r);
+            fill(c, r, RIDER_A, 0x400);
+            put32(c, RIDER_A + R_IFACE, VT);
+            put_vt(c, r, VT, &[(SLOT_SPEED, FN_SPEED)]);
+            put32(c, RIDER_A + R_METRIX, METRIX);
+            put32(c, RIDER_A + R_SPRAY, REPLAY);
+            put32(c, RIDER_A + R_ANIM_CTL, CTL);
+            put32(c, RIDER_A + R_MODEL, MODEL);
+            let state = pick(r, &[3, 4, 3, 4, 0, 1, 7, 0xffff_ffff]);
+            put32(c, RIDER_A + R_STATE, state);
+            let index = pick(r, &[0, 1, 2, 3]);
+            put32(c, RIDER_A + R_POSE_INDEX, index);
+            rq(c, r, RIDER_A + R_POSITION);
+            rq(c, r, RIDER_A + R_ROTATION);
+            rq(c, r, RIDER_A + R_AXIS);
+            fill(c, r, CTL, 0x40);
+            fill(c, r, MODEL, 0x80);
+            put32(c, MODEL + MODEL_ARRAY_A, ARRAY_A);
+            c.note_block(ARRAY_A, 16 * 4);
+            put32(c, MODEL + MODEL_ARRAY_B, ARRAY_B);
+            c.note_block(ARRAY_B, 16 * 4);
+            for k in 0..4 {
+                let v = rf(r);
+                put32(c, MODEL + MODEL_SCALE + 4 * k, v);
+            }
+            for k in 0..4 {
+                rq(c, r, ARRAY_A + 16 * k);
+                rq(c, r, ARRAY_B + 16 * k);
+            }
+            rq(c, r, ORIGIN);
+            for k in 0..3 {
+                let v = rf(r);
+                put32(c, ORIGIN_SCALE + 4 * k, v);
+            }
+            for off in [0x7cb8, 0x7cb4] {
+                let v = rf(r);
+                put_lit(c, off, v);
+            }
+            let w = r.next_u32();
+            put32(c, GAME_GP + 0x1b18, w);
+            fill(c, r, INFO, 0x40);
+            let speed = rf(r);
+            put32(c, INFO + HIT_SPEED, speed);
+            let (anim, kind, word) = (r.next_u32(), r.next_u32(), r.next_u32());
+            args(c, &[RIDER_A, anim, kind, word, INFO]);
+        });
     }
 }

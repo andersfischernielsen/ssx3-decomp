@@ -855,7 +855,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -910,15 +910,8 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with a script of results, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1033,23 +1026,20 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident, $adapter:ident, |$c:ident, $r:ident| $fix:expr) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::$shard::$gen, $adapter, $addr, SEEDS, &|$c, $r| {
-                    $fix
-                });
+                run($adapter, $addr, SEEDS, &|$c, $r| $fix);
             }
         };
     }
 
     // --- AI_ctor. ------------------------------------------------------------------------------
 
-    wrapped_v0!(old_ai_ctor, ssx3_ee::s00::f_001286a0__generated);
     wrapped_v0!(new_ai_ctor, a_ai_ctor);
 
     // Straight-line: the vtable words, the two allocations, the danger man and the cleared word;
     // the result (`this`) is compared through RAM.
     #[test]
     fn ai_ctor_boundary() {
-        run(old_ai_ctor, new_ai_ctor, 0x0012_86a0, SEEDS, &|c, r| {
+        run(new_ai_ctor, 0x0012_86a0, SEEDS, &|c, r| {
             fill(c, r, AI, 0x80);
             args(c, &[AI]);
         });
@@ -1155,24 +1145,19 @@ mod tests {
     }
 
     fn ai_load_anim_data_sources_checked() {
-        fakes::boundary_unwinding(
-            ssx3_ee::s00::f_0012b280__generated,
-            a_ai_load_anim_data_sources,
-            100,
-            &|c, seed| {
-                c.pc = 0x0012_b280;
-                let mut r = fakes::machine(c, seed, 0x12b280, 6);
-                ssx3_ee_rt::funcs::register_functions(&[]);
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(G_ANIM_TABLE as u32),
-                    DATA + 0x4_1000,
-                );
-                let v = r.next_u32();
-                put32(c, GAME_GP.wrapping_add(G_ANIM_MAP as u32), v);
-                same_handle_slot(c);
-            },
-        );
+        fakes::boundary_unwinding(a_ai_load_anim_data_sources, 100, &|c, seed| {
+            c.pc = 0x0012_b280;
+            let mut r = fakes::machine(c, seed, 0x12b280, 6);
+            ssx3_ee_rt::funcs::register_functions(&[]);
+            put32(
+                c,
+                GAME_GP.wrapping_add(G_ANIM_TABLE as u32),
+                DATA + 0x4_1000,
+            );
+            let v = r.next_u32();
+            put32(c, GAME_GP.wrapping_add(G_ANIM_MAP as u32), v);
+            same_handle_slot(c);
+        });
     }
 
     // OC428 fixture, moved whole from the deleted `ai.rs` test
@@ -1244,7 +1229,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(OC428_CTRL) != OC428_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     oc428_fake_call(c, $addr, ra);
@@ -1411,7 +1396,7 @@ mod tests {
         // installed constructor has adopted it. Publish the fields first.
         fn publish(c: &mut Cpu) {
             let raw = c.bus.read32(OC428_CTRL) == OC428_MAGIC && c.g[RA][0] == 0x0012_99d4;
-            fall_back(c, prev_cell(publish), ssx3_ee::s00::f_00125c70__generated);
+            fall_back(c, prev_cell(publish));
             if raw && c.pc == 0x0012_99d4 && c.g[V0][0] != 0 {
                 let player = c.g[V0][0] as u32;
                 c.release_object(player + OWN_FIELDS);
@@ -1421,12 +1406,7 @@ mod tests {
         }
         hook(0x0012_5c70, publish, prev_cell(publish));
         oc428_install_fakes();
-        fakes::boundary_unwinding(
-            ssx3_ee::s00::f_001298e0__generated,
-            a_ai_create_players,
-            96,
-            &oc428_create_players_setup,
-        );
+        fakes::boundary_unwinding(a_ai_create_players, 96, &oc428_create_players_setup);
     }
 
     // --- AI_CreateComputerRiders. --------------------------------------------------------------
@@ -1466,7 +1446,6 @@ mod tests {
 
     // --- RiderWipeoutState_ctor. ---------------------------------------------------------------
 
-    wrapped_v0!(old_wipeout_ctor, ssx3_ee::s01::f_00136980__generated);
     wrapped_v0!(new_wipeout_ctor, a_rider_wipeout_state_ctor);
 
     // Branches: `inChrg` set (the rider base is built and linked) and clear (the link is the
@@ -1475,21 +1454,15 @@ mod tests {
     // (the frame addresses) and the result are compared.
     #[test]
     fn rider_wipeout_state_ctor_boundary() {
-        run(
-            old_wipeout_ctor,
-            new_wipeout_ctor,
-            0x0013_6980,
-            SEEDS,
-            &|c, r| {
-                fill(c, r, STATE, 0x800);
-                fill(c, r, RBASE, 0x400);
-                let link = RBASE + 0x100 * (r.next_u32() % 4) + 0x70;
-                put32(c, STATE + WS_RIDER_LINK, link);
-                let in_chrg = pick(r, &[0, 1, 1, 0]);
-                stale_vbase(c, r, STATE + WS_RIDER_LINK);
-                args(c, &[STATE, in_chrg]);
-            },
-        );
+        run(new_wipeout_ctor, 0x0013_6980, SEEDS, &|c, r| {
+            fill(c, r, STATE, 0x800);
+            fill(c, r, RBASE, 0x400);
+            let link = RBASE + 0x100 * (r.next_u32() % 4) + 0x70;
+            put32(c, STATE + WS_RIDER_LINK, link);
+            let in_chrg = pick(r, &[0, 1, 1, 0]);
+            stale_vbase(c, r, STATE + WS_RIDER_LINK);
+            args(c, &[STATE, in_chrg]);
+        });
     }
 
     // --- The wipeout sub-states. ---------------------------------------------------------------

@@ -3406,7 +3406,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2};
     use ssx3_game_base::view_man::GameViewMan;
 
@@ -3553,7 +3552,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -4538,17 +4537,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -5781,14 +5775,10 @@ mod tests {
     // the other types straight through. The dead autosave popup of type 1 is not reproduced.
     #[test]
     fn yn_dialog_on_widget_action_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s05::f_0020d590__generated(c);
-        }
         fn new(c: &mut Cpu) {
             yn_dialog_on_widget_action_a(c);
         }
         fakes::boundary_mapped(
-            old,
             new,
             1500,
             &|c, seed| {

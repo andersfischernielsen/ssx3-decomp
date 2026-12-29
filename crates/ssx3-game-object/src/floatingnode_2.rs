@@ -195,7 +195,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -294,11 +293,7 @@ mod tests {
 
     fn fake_mod_obj_v50(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mod_obj_v50),
-                ssx3_ee::s11::f_003568b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_mod_obj_v50));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_MODV50_RET);
         for r in [A0, A1, A2, A3] {
@@ -309,11 +304,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_nash),
-                ssx3_ee::s09::f_002d1be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_nash));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_NASH_RET);
         for r in [A0, A1, A2, A3] {
@@ -324,11 +315,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spatial_hash_update),
-                ssx3_ee::s10::f_003291e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spatial_hash_update));
         }
         let nash = c.g[A0][0];
         let id = c.g[A2][0];
@@ -353,11 +340,7 @@ mod tests {
     /// v-table, info or instance pointer so the caller must re-read them at the original points.
     fn fake_get_root_transform(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_root_transform),
-                ssx3_ee::s11::f_00356078__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_root_transform));
         }
         let n = c.bus.read32(CFG + CFG_CALLS);
         put32(c, CFG + CFG_CALLS, n.wrapping_add(1));
@@ -412,10 +395,6 @@ mod tests {
         put32(c, GATE, MAGIC);
     }
 
-    fn old_floating_v50(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034ef40__generated(c);
-    }
-
     fn new_floating_v50(c: &mut Cpu) {
         a_floating_v50(c);
     }
@@ -433,7 +412,7 @@ mod tests {
 
     #[test]
     fn floating_v50_boundary() {
-        fakes::boundary(old_floating_v50, new_floating_v50, 120, &|c, seed| {
+        fakes::boundary(new_floating_v50, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_ef40);
             fill(c, &mut r, NODE, 0x100 / 4);
             for info in [INFO1, INFO2, INFO3] {

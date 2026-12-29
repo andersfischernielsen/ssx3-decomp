@@ -319,7 +319,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `sectionman`).
@@ -365,11 +364,7 @@ mod tests {
 
     fn fake_dequeue_section(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dequeue_section),
-                ssx3_ee::s05::f_0022e360__generated,
-            );
+            return fall_back(c, prev_cell(fake_dequeue_section));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SECTION_MAN_DEQUEUE_SECTION, ra);
@@ -377,11 +372,7 @@ mod tests {
 
     fn fake_pop_free_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_free_node),
-                ssx3_ee::s05::f_0022e278__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_free_node));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SECTION_MAN_POP_FREE_NODE, ra);
@@ -389,11 +380,7 @@ mod tests {
 
     fn fake_irradiance_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_irradiance_find_index),
-                ssx3_ee::s12::f_0038ac50__generated,
-            );
+            return fall_back(c, prev_cell(fake_irradiance_find_index));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, IRRADIANCE_FIND_INDEX, ra);
@@ -422,12 +409,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -440,17 +422,11 @@ mod tests {
     // Leaf. Branches: the 50 pool iterations (the comparison stays true for nodes 0..=48 and
     // exits on node 49), and the event back edge (not due under the 60 Hz boundary fixtures).
 
-    pair_result!(
-        old_init_node_pool,
-        new_init_node_pool,
-        ssx3_ee::s05::f_0022e228__generated,
-        a_section_man_init_node_pool
-    );
+    pair_result!(new_init_node_pool, a_section_man_init_node_pool);
 
     #[test]
     fn section_man_init_node_pool_boundary() {
         fakes::boundary_mapped(
-            old_init_node_pool,
             new_init_node_pool,
             16,
             &|c, seed| {
@@ -468,17 +444,11 @@ mod tests {
     // Leaf. No branches: head null (reads the `next` word at `+4` of address 0) or a pool node,
     // with the head stored back and returned sign-extended.
 
-    pair_result!(
-        old_pop_free_node,
-        new_pop_free_node,
-        ssx3_ee::s05::f_0022e278__generated,
-        a_section_man_pop_free_node
-    );
+    pair_result!(new_pop_free_node, a_section_man_pop_free_node);
 
     #[test]
     fn section_man_pop_free_node_boundary() {
         fakes::boundary_mapped(
-            old_pop_free_node,
             new_pop_free_node,
             24,
             &|c, seed| {
@@ -504,17 +474,11 @@ mod tests {
     // Leaf. No branches: free-list head null, a pool pointer, or words with the sign bit and all
     // bits set (the old head is stored into `node + 4` and returned sign-extended).
 
-    pair_result!(
-        old_push_free_node,
-        new_push_free_node,
-        ssx3_ee::s05::f_0022e288__generated,
-        a_section_man_push_free_node
-    );
+    pair_result!(new_push_free_node, a_section_man_push_free_node);
 
     #[test]
     fn section_man_push_free_node_boundary() {
         fakes::boundary_mapped(
-            old_push_free_node,
             new_push_free_node,
             16,
             &|c, seed| {
@@ -544,16 +508,11 @@ mod tests {
     // half does not); final append at the head or after the last non-matching node; queue count
     // increment; fake dequeue/pop calls and fakes; event back edge (not due at 60 Hz).
 
-    pair_result!(
-        old_queue_section,
-        new_queue_section,
-        ssx3_ee::s05::f_0022e298__generated,
-        a_section_man_queue_section
-    );
+    pair_result!(new_queue_section, a_section_man_queue_section);
 
     #[test]
     fn section_man_queue_section_boundary() {
-        fakes::boundary(old_queue_section, new_queue_section, 160, &|c, seed| {
+        fakes::boundary(new_queue_section, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_QUEUE_SECTION);
             let this = FIX + 0x1000 + 0x40 * (seed % 4);
             fill(c, &mut r, this, 0x1a4 / 4);
@@ -641,72 +600,62 @@ mod tests {
     // u64::MAX, and a forged table entry leaving through jump_out (with a low and a high-bit
     // target). Fake cIrradianceDataBase_GetIDByName call and return stored at gp + 0x12d4.
 
-    pair_result!(
-        old_select_peak_lighting,
-        new_select_peak_lighting,
-        ssx3_ee::s05::f_0022e180__generated,
-        a_section_man_select_peak_lighting
-    );
+    pair_result!(new_select_peak_lighting, a_section_man_select_peak_lighting);
 
     #[test]
     fn section_man_select_peak_lighting_boundary() {
-        fakes::boundary(
-            old_select_peak_lighting,
-            new_select_peak_lighting,
-            216,
-            &|c, seed| {
-                let _ = prepare(c, seed, ENTRY_SELECT_PEAK_LIGHTING);
-                let arms: [u32; 22] = [
-                    SKY_ARM_FC, SKY_ARM_AC, SKY_ARM_C0, SKY_ARM_D4, SKY_ARM_E8, SKY_ARM_FC,
-                    SKY_ARM_D4, SKY_ARM_E8, SKY_ARM_FC, SKY_ARM_C0, SKY_ARM_E8, SKY_ARM_AC,
-                    SKY_ARM_C0, SKY_ARM_E8, SKY_ARM_FC, SKY_ARM_D4, SKY_ARM_E8, SKY_ARM_FC,
-                    SKY_ARM_AC, SKY_ARM_C0, SKY_ARM_D4, SKY_ARM_E8,
-                ];
-                for (i, a) in arms.iter().enumerate() {
-                    put32(c, SKY_TABLE + 4 * i as u32, *a);
-                }
-                if (seed / 27) % 2 == 0 {
-                    let bogus = match (seed / 54) % 3 {
-                        0 => 0x0022_e100,
-                        1 => 0x8000_0001,
-                        _ => 0xdead_beef,
-                    };
-                    put32(c, SKY_TABLE + 4 * 21, bogus);
-                }
-                let skies: [u64; 27] = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    11,
-                    12,
-                    13,
-                    14,
-                    15,
-                    16,
-                    17,
-                    18,
-                    19,
-                    20,
-                    21,
-                    22,
-                    0x40,
-                    0x0000_0000_ffff_ffff,
-                    0x0000_0001_0000_0001,
-                    u64::MAX,
-                ];
-                c.g[A0][0] = (FIX + 0x100) as u64;
-                c.g[A1][0] = skies[(seed as usize) % skies.len()];
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_select_peak_lighting, 216, &|c, seed| {
+            let _ = prepare(c, seed, ENTRY_SELECT_PEAK_LIGHTING);
+            let arms: [u32; 22] = [
+                SKY_ARM_FC, SKY_ARM_AC, SKY_ARM_C0, SKY_ARM_D4, SKY_ARM_E8, SKY_ARM_FC, SKY_ARM_D4,
+                SKY_ARM_E8, SKY_ARM_FC, SKY_ARM_C0, SKY_ARM_E8, SKY_ARM_AC, SKY_ARM_C0, SKY_ARM_E8,
+                SKY_ARM_FC, SKY_ARM_D4, SKY_ARM_E8, SKY_ARM_FC, SKY_ARM_AC, SKY_ARM_C0, SKY_ARM_D4,
+                SKY_ARM_E8,
+            ];
+            for (i, a) in arms.iter().enumerate() {
+                put32(c, SKY_TABLE + 4 * i as u32, *a);
+            }
+            if (seed / 27) % 2 == 0 {
+                let bogus = match (seed / 54) % 3 {
+                    0 => 0x0022_e100,
+                    1 => 0x8000_0001,
+                    _ => 0xdead_beef,
+                };
+                put32(c, SKY_TABLE + 4 * 21, bogus);
+            }
+            let skies: [u64; 27] = [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                0x40,
+                0x0000_0000_ffff_ffff,
+                0x0000_0001_0000_0001,
+                u64::MAX,
+            ];
+            c.g[A0][0] = (FIX + 0x100) as u64;
+            c.g[A1][0] = skies[(seed as usize) % skies.len()];
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 }

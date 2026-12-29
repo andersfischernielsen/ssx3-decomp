@@ -586,7 +586,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -691,11 +691,6 @@ mod tests {
     }
 
     // The trigger and the bank slot that `FindInstance` answers are live.
-    fn old_instance_update(c: &mut Cpu) {
-        c.release_object(SELF);
-        c.release_object(INSTANCE);
-        ssx3_ee::s08::f_002b4c38__generated(c);
-    }
 
     // The trigger info comes from the real manager table: `idx` 1 is a banked trigger (bank and
     // sample from its data object), an unknown type 4 (not found, bank 0) or, for the deferred
@@ -712,7 +707,6 @@ mod tests {
     #[test]
     fn world_trigger_instance_update_boundary() {
         fakes::boundary_mapped(
-            old_instance_update,
             a_world_trigger_instance_update,
             SEEDS,
             &|c, seed| {

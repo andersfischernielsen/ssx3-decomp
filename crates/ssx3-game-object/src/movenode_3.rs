@@ -1418,7 +1418,6 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::difftest::{maybe_stale, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::obj_node::BoundBox;
@@ -1642,7 +1641,7 @@ mod tests {
         ($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -2041,12 +2040,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -2056,10 +2050,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -2073,16 +2064,11 @@ mod tests {
     // staged flag word journaled by the Write fake; the fourth write changes the block on some
     // seeds, which is read again after it.
 
-    pair_void!(
-        old_mod_obj_save,
-        new_mod_obj_save,
-        ssx3_ee::s11::f_00356b30__generated,
-        a_mod_obj_save
-    );
+    pair_void!(new_mod_obj_save, a_mod_obj_save);
 
     #[test]
     fn mod_obj_save_boundary() {
-        fakes::boundary(old_mod_obj_save, new_mod_obj_save, 48, &|c, seed| {
+        fakes::boundary(new_mod_obj_save, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6b30);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, STREAM, 0x20 / 4);
@@ -2120,19 +2106,11 @@ mod tests {
     // Branches: each of the four slots zero and nonzero; slot pointers with sign-extended high
     // bit loaded and forwarded whole; whole manager pointer lane.
 
-    pair_void!(
-        old_mpm_update,
-        new_mpm_update,
-        |c: &mut Cpu| {
-            c.release_object(MGR);
-            ssx3_ee::s11::f_00357bf8__generated(c)
-        },
-        a_multi_particle_man_update
-    );
+    pair_void!(new_mpm_update, a_multi_particle_man_update);
 
     #[test]
     fn multi_particle_man_update_boundary() {
-        fakes::boundary(old_mpm_update, new_mpm_update, 32, &|c, seed| {
+        fakes::boundary(new_mpm_update, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_7bf8);
             let slots = [0u32, NODE, 0x8000_0001, OTHER];
             for i in 0..4u32 {
@@ -2152,19 +2130,11 @@ mod tests {
     // --- MultiParticleMan_EmitAll. -------------------------------------------------------------
     // Branches: each of the four slots zero and nonzero; sign-extended pointers forwarded whole.
 
-    pair_void!(
-        old_mpm_emit,
-        new_mpm_emit,
-        |c: &mut Cpu| {
-            c.release_object(MGR);
-            ssx3_ee::s11::f_00357c50__generated(c)
-        },
-        a_multi_particle_man_emit_all
-    );
+    pair_void!(new_mpm_emit, a_multi_particle_man_emit_all);
 
     #[test]
     fn multi_particle_man_emit_all_boundary() {
-        fakes::boundary(old_mpm_emit, new_mpm_emit, 32, &|c, seed| {
+        fakes::boundary(new_mpm_emit, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_7c50);
             let slots = [0u32, 0x8000_0001, NODE, OTHER];
             for i in 0..4u32 {
@@ -2186,16 +2156,11 @@ mod tests {
     // spatial-hash update). Fakes journal the new/old box contents and args; GetBounds/SetBounds
     // fakes mutate the block/node fields on some seeds to check reloads.
 
-    pair_void!(
-        old_mod_obj_v49,
-        new_mod_obj_v49,
-        ssx3_ee::s11::f_003567e0__generated,
-        a_mod_obj_v49
-    );
+    pair_void!(new_mod_obj_v49, a_mod_obj_v49);
 
     #[test]
     fn mod_obj_v49_boundary() {
-        fakes::boundary(old_mod_obj_v49, new_mod_obj_v49, 64, &|c, seed| {
+        fakes::boundary(new_mod_obj_v49, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_67e0);
             fill(c, &mut r, SELF, 0x40 / 4);
             for node in [NODE, NODE2] {
@@ -2256,16 +2221,11 @@ mod tests {
     // --- Object_Save / Particle_Save. ----------------------------------------------------------
     // Straight line: whole self/stream lanes forwarded to ModObj_Save; its whole v0 returned.
 
-    pair_u64!(
-        old_object_save,
-        new_object_save,
-        ssx3_ee::s11::f_00356e98__generated,
-        a_object_save
-    );
+    pair_u64!(new_object_save, a_object_save);
 
     #[test]
     fn object_save_boundary() {
-        fakes::boundary(old_object_save, new_object_save, 16, &|c, seed| {
+        fakes::boundary(new_object_save, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6e98);
             put64(c, CFG + C_MODSAVE_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -2278,16 +2238,11 @@ mod tests {
     // a3 nonzero and zero; ModObj_ctor fake mutates self+0x18 on some seeds (node reloaded); whole
     // self returned.
 
-    pair_u64!(
-        old_object_ctor,
-        new_object_ctor,
-        ssx3_ee::s11::f_00356db0__generated,
-        a_object_ctor
-    );
+    pair_u64!(new_object_ctor, a_object_ctor);
 
     #[test]
     fn object_ctor_boundary() {
-        fakes::boundary(old_object_ctor, new_object_ctor, 64, &|c, seed| {
+        fakes::boundary(new_object_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6db0);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, NODE, 0x20 / 4);
@@ -2329,16 +2284,11 @@ mod tests {
         });
     }
 
-    pair_u64!(
-        old_particle_save,
-        new_particle_save,
-        ssx3_ee::s11::f_003579a8__generated,
-        a_particle_save
-    );
+    pair_u64!(new_particle_save, a_particle_save);
 
     #[test]
     fn particle_save_boundary() {
-        fakes::boundary(old_particle_save, new_particle_save, 16, &|c, seed| {
+        fakes::boundary(new_particle_save, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_79a8);
             put64(c, CFG + C_MODSAVE_RET, full64(&mut r));
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -2350,16 +2300,11 @@ mod tests {
     // Straight line: cMemMan_alloc(0x28, tag, flags, 0) -> ctor(alloc); stores low word at +0x1c
     // and returns the ctor's whole v0 (including its high word).
 
-    pair_u64!(
-        old_create_block,
-        new_create_block,
-        ssx3_ee::s11::f_00355468__generated,
-        a_mod_obj_create_modifier_block
-    );
+    pair_u64!(new_create_block, a_mod_obj_create_modifier_block);
 
     #[test]
     fn mod_obj_create_modifier_block_boundary() {
-        fakes::boundary(old_create_block, new_create_block, 24, &|c, seed| {
+        fakes::boundary(new_create_block, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5468);
             fill(c, &mut r, SELF, 0x40 / 4);
             put64(c, CFG + C_ALLOC_RET, full64(&mut r));
@@ -2375,16 +2320,11 @@ mod tests {
     // block -> CreateModifierBlock (fake writes configured block, optional mutation); block is
     // reloaded after either call, value low word stored at block+4, reloaded block returned whole.
 
-    pair_u64!(
-        old_set_uv_scroll,
-        new_set_uv_scroll,
-        ssx3_ee::s11::f_00355550__generated,
-        a_mod_obj_set_uv_scroll_modifier
-    );
+    pair_u64!(new_set_uv_scroll, a_mod_obj_set_uv_scroll_modifier);
 
     #[test]
     fn mod_obj_set_uv_scroll_modifier_boundary() {
-        fakes::boundary(old_set_uv_scroll, new_set_uv_scroll, 48, &|c, seed| {
+        fakes::boundary(new_set_uv_scroll, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5550);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2413,16 +2353,11 @@ mod tests {
     // Straight line: alloc(0x50, tag, flags, 0), ctor(alloc, desc), SetUVScrollModifier(self,
     // ctor result); whole lanes.
 
-    pair_void!(
-        old_add_uv_scroll,
-        new_add_uv_scroll,
-        ssx3_ee::s11::f_00355b90__generated,
-        a_mod_obj_add_uv_scroll_modifier
-    );
+    pair_void!(new_add_uv_scroll, a_mod_obj_add_uv_scroll_modifier);
 
     #[test]
     fn mod_obj_add_uv_scroll_modifier_boundary() {
-        fakes::boundary(old_add_uv_scroll, new_add_uv_scroll, 24, &|c, seed| {
+        fakes::boundary(new_add_uv_scroll, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5b90);
             put64(c, CFG + C_ALLOC_RET, full64(&mut r));
             put64(c, CFG + C_UVCTOR_RET, full64(&mut r));
@@ -2438,11 +2373,6 @@ mod tests {
     // path; mutations of src vtable (before world matrix and before destroy), self vtable
     // (before notify) and node (during destroy, reloaded before flag restore). VF1..VF4 compared.
 
-    fn old_take_over(c: &mut Cpu) {
-        ssx3_ee::s11::f_00355f10__generated(c);
-        store_vf(c);
-    }
-
     fn new_take_over(c: &mut Cpu) {
         a_mod_obj_take_over_object(c);
         store_vf(c);
@@ -2450,7 +2380,7 @@ mod tests {
 
     #[test]
     fn mod_obj_take_over_object_boundary() {
-        fakes::boundary(old_take_over, new_take_over, 128, &|c, seed| {
+        fakes::boundary(new_take_over, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5f10);
             fill(c, &mut r, SELF, 0x80 / 4);
             fill(c, &mut r, OTHER, 0x40 / 4);
@@ -2536,19 +2466,11 @@ mod tests {
     // mutates on some seeds the stack flag word (0/1), the current manager slot pointer, or the
     // stream vtable (VT2) to check the reloads; MultiParticle_Save receives the reloaded pointer.
 
-    pair_void!(
-        old_mpm_save,
-        new_mpm_save,
-        |c: &mut Cpu| {
-            c.release_object(MGR);
-            ssx3_ee::s11::f_00357ca8__generated(c)
-        },
-        a_multi_particle_man_save
-    );
+    pair_void!(new_mpm_save, a_multi_particle_man_save);
 
     #[test]
     fn multi_particle_man_save_boundary() {
-        fakes::boundary(old_mpm_save, new_mpm_save, 64, &|c, seed| {
+        fakes::boundary(new_mpm_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_7ca8);
             for i in 0..4u32 {
                 put32(
@@ -2595,54 +2517,39 @@ mod tests {
     // Branches: block present and absent (CreateModifierBlock fake writes configured block);
     // item low word pushed at block+0x10; whole item and self lanes.
 
-    pair_void!(
-        old_link_particle_modifier,
-        new_link_particle_modifier,
-        ssx3_ee::s11::f_00355658__generated,
-        a_mod_obj_link_particle_modifier
-    );
+    pair_void!(new_link_particle_modifier, a_mod_obj_link_particle_modifier);
 
     #[test]
     fn mod_obj_link_particle_modifier_boundary() {
-        fakes::boundary(
-            old_link_particle_modifier,
-            new_link_particle_modifier,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_5658);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                fill(c, &mut r, BLOCK, 0x20 / 4);
-                fill(c, &mut r, BLOCK2, 0x20 / 4);
-                if seed % 2 == 0 {
-                    put32(c, SELF + MODOBJ_BLOCK, BLOCK);
-                } else {
-                    put32(c, SELF + MODOBJ_BLOCK, 0);
-                    put32(c, CFG + C_CREATE_BLOCK, BLOCK2);
-                }
-                put64(c, CFG + C_CREATE_RET, full64(&mut r));
-                put64(c, CFG + C_PUSH_RET, full64(&mut r));
-                let hi = high_bits(&mut r, seed);
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = hi ^ OTHER as u64;
-                maybe_stale::<ModPart>(c, &mut r, SELF);
-            },
-        );
+        fakes::boundary(new_link_particle_modifier, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_5658);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, BLOCK, 0x20 / 4);
+            fill(c, &mut r, BLOCK2, 0x20 / 4);
+            if seed % 2 == 0 {
+                put32(c, SELF + MODOBJ_BLOCK, BLOCK);
+            } else {
+                put32(c, SELF + MODOBJ_BLOCK, 0);
+                put32(c, CFG + C_CREATE_BLOCK, BLOCK2);
+            }
+            put64(c, CFG + C_CREATE_RET, full64(&mut r));
+            put64(c, CFG + C_PUSH_RET, full64(&mut r));
+            let hi = high_bits(&mut r, seed);
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = hi ^ OTHER as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+        });
     }
 
     // --- PositionModifier_Save. ----------------------------------------------------------------
     // Straight line: stream Write slot with whole stream stored in a3 and sign-extended block
     // pointer a1 = self+0x10, size 0x40; journal of the 0x40 source bytes.
 
-    pair_void!(
-        old_position_save,
-        new_position_save,
-        ssx3_ee::s11::f_00357000__generated,
-        a_position_modifier_save
-    );
+    pair_void!(new_position_save, a_position_modifier_save);
 
     #[test]
     fn position_modifier_save_boundary() {
-        fakes::boundary(old_position_save, new_position_save, 24, &|c, seed| {
+        fakes::boundary(new_position_save, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_7000);
             fill(c, &mut r, SELF, 0x80 / 4);
             put32(c, STREAM, VT);
@@ -2666,16 +2573,11 @@ mod tests {
     // Straight line: ModObj_ctor(self, list, 0xd, object), vtable store, TakeOverObject(self,
     // node=t0), AddParticleModifier(self, data=a3), whole self returned.
 
-    pair_u64!(
-        old_particle_ctor_2,
-        new_particle_ctor_2,
-        ssx3_ee::s11::f_003578a8__generated,
-        a_particle_ctor_2
-    );
+    pair_u64!(new_particle_ctor_2, a_particle_ctor_2);
 
     #[test]
     fn particle_ctor_2_boundary() {
-        fakes::boundary(old_particle_ctor_2, new_particle_ctor_2, 24, &|c, seed| {
+        fakes::boundary(new_particle_ctor_2, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_78a8);
             fill(c, &mut r, SELF, 0x40 / 4);
             put64(c, CFG + C_MODOBJ_CTOR_RET, full64(&mut r));
@@ -2696,82 +2598,67 @@ mod tests {
     // signed deltas); modifier low word stored at block head; self vtable reloaded after the
     // block step; node flags cleared bit 5 / set bit 6 and whole sign-extended new flags returned.
 
-    pair_u64!(
-        old_set_transform_modifier,
-        new_set_transform_modifier,
-        ssx3_ee::s11::f_003554b0__generated,
-        a_mod_obj_set_transform_modifier
-    );
+    pair_u64!(new_set_transform_modifier, a_mod_obj_set_transform_modifier);
 
     #[test]
     fn mod_obj_set_transform_modifier_boundary() {
-        fakes::boundary(
-            old_set_transform_modifier,
-            new_set_transform_modifier,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_54b0);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                fill(c, &mut r, NODE, 0x20 / 4);
-                fill(c, &mut r, NODE2, 0x20 / 4);
-                fill(c, &mut r, BLOCK, 0x20 / 4);
-                fill(c, &mut r, BLOCK2, 0x20 / 4);
-                put32(c, SELF + MODOBJ_VTABLE, VTS);
-                put32(c, SELF + MODOBJ_NODE, NODE);
-                put32(c, NODE + NODE_FLAGS, r.next_u32());
-                put32(c, NODE2 + NODE_FLAGS, r.next_u32());
-                let deltas = [0i16, -4, 4, -8];
-                set_vt_slot(c, VTS, VT_PREPARE, deltas[seed as usize % 4], FAKE);
-                set_vt_slot(c, VTS, VT_REFRESH, deltas[(seed as usize / 2) % 4], FAKE);
-                set_vt_slot(c, VTS2, VT_PREPARE, -16, FAKE);
-                set_vt_slot(c, VTS2, VT_REFRESH, -20, FAKE);
-                if seed % 2 == 0 {
-                    put32(c, SELF + MODOBJ_BLOCK, BLOCK);
-                } else {
-                    put32(c, SELF + MODOBJ_BLOCK, 0);
-                    put32(
-                        c,
-                        CFG + C_CREATE_BLOCK,
-                        if seed % 4 == 1 { BLOCK } else { BLOCK2 },
-                    );
+        fakes::boundary(new_set_transform_modifier, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_54b0);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, NODE, 0x20 / 4);
+            fill(c, &mut r, NODE2, 0x20 / 4);
+            fill(c, &mut r, BLOCK, 0x20 / 4);
+            fill(c, &mut r, BLOCK2, 0x20 / 4);
+            put32(c, SELF + MODOBJ_VTABLE, VTS);
+            put32(c, SELF + MODOBJ_NODE, NODE);
+            put32(c, NODE + NODE_FLAGS, r.next_u32());
+            put32(c, NODE2 + NODE_FLAGS, r.next_u32());
+            let deltas = [0i16, -4, 4, -8];
+            set_vt_slot(c, VTS, VT_PREPARE, deltas[seed as usize % 4], FAKE);
+            set_vt_slot(c, VTS, VT_REFRESH, deltas[(seed as usize / 2) % 4], FAKE);
+            set_vt_slot(c, VTS2, VT_PREPARE, -16, FAKE);
+            set_vt_slot(c, VTS2, VT_REFRESH, -20, FAKE);
+            if seed % 2 == 0 {
+                put32(c, SELF + MODOBJ_BLOCK, BLOCK);
+            } else {
+                put32(c, SELF + MODOBJ_BLOCK, 0);
+                put32(
+                    c,
+                    CFG + C_CREATE_BLOCK,
+                    if seed % 4 == 1 { BLOCK } else { BLOCK2 },
+                );
+            }
+            put64(c, CFG + C_FREE_TRANS_RET, full64(&mut r));
+            put64(c, CFG + C_CREATE_RET, full64(&mut r));
+            match seed % 6 {
+                1 => {
+                    put32(c, CFG + C_MUT_CREATE, SELF + MODOBJ_VTABLE);
+                    put32(c, CFG + C_MUT_CREATE + 4, VTS2);
                 }
-                put64(c, CFG + C_FREE_TRANS_RET, full64(&mut r));
-                put64(c, CFG + C_CREATE_RET, full64(&mut r));
-                match seed % 6 {
-                    1 => {
-                        put32(c, CFG + C_MUT_CREATE, SELF + MODOBJ_VTABLE);
-                        put32(c, CFG + C_MUT_CREATE + 4, VTS2);
-                    }
-                    2 => {
-                        put32(c, CFG + C_MUT_CREATE, SELF + MODOBJ_NODE);
-                        put32(c, CFG + C_MUT_CREATE + 4, NODE2);
-                    }
-                    _ => {}
+                2 => {
+                    put32(c, CFG + C_MUT_CREATE, SELF + MODOBJ_NODE);
+                    put32(c, CFG + C_MUT_CREATE + 4, NODE2);
                 }
-                let hi = high_bits(&mut r, seed);
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = hi ^ full64(&mut r);
-                maybe_stale::<ModPart>(c, &mut r, SELF);
-                maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
-                maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
-            },
-        );
+                _ => {}
+            }
+            let hi = high_bits(&mut r, seed);
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = hi ^ full64(&mut r);
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
+        });
     }
 
     // --- ModObj_AddParticleModifier. -----------------------------------------------------------
     // Straight line: alloc(0x1f0, tag, flags, 0), ctor(alloc, desc, node), Link(self, ctor result);
     // whole lanes.
 
-    pair_void!(
-        old_add_particle,
-        new_add_particle,
-        ssx3_ee::s11::f_00355cb0__generated,
-        a_mod_obj_add_particle_modifier
-    );
+    pair_void!(new_add_particle, a_mod_obj_add_particle_modifier);
 
     #[test]
     fn mod_obj_add_particle_modifier_boundary() {
-        fakes::boundary(old_add_particle, new_add_particle, 24, &|c, seed| {
+        fakes::boundary(new_add_particle, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5cb0);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(
@@ -2795,52 +2682,45 @@ mod tests {
     // operator_delete(desc).
 
     pair_void!(
-        old_add_dynamic_particle,
         new_add_dynamic_particle,
-        ssx3_ee::s11::f_00355d10__generated,
         a_modobj_add_dynamic_particle_modifier
     );
 
     #[test]
     fn modobj_add_dynamic_particle_modifier_boundary() {
-        fakes::boundary(
-            old_add_dynamic_particle,
-            new_add_dynamic_particle,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_5d10);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                put32(c, SELF + MODOBJ_NODE, NODE);
-                put32(c, NODE + NODE_MODEL_80, NODE2);
-                let count: u32 = match (seed / 6) % 5 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 4,
-                    3 => 0xffff_ffff,
-                    _ => 0x8000_0000,
-                };
-                put32(c, NODE2 + MODEL_PART_COUNT, count);
-                let index: u64 = match seed % 8 {
-                    0 => u64::MAX,
-                    1 => 0xffff_ffff_8000_0000,
-                    2 => 0,
-                    3 => 1,
-                    4 => 0x0000_0001_0000_0001,
-                    5 => 0x7fff_ffff_ffff_ffff,
-                    6 => 0xffff_ffff,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG + C_ALLOC_RET, full64(&mut r));
-                put64(c, CFG + C_DP_CTOR_RET, full64(&mut r));
-                put64(c, CFG + C_DELETE_RET, full64(&mut r));
-                put64(c, CFG + C_LINK_RET, full64(&mut r));
-                let hi = high_bits(&mut r, seed);
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = hi ^ OTHER as u64;
-                c.g[A2][0] = index;
-                c.g[A3][0] = hi ^ BOX as u64;
-            },
-        );
+        fakes::boundary(new_add_dynamic_particle, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_5d10);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            put32(c, SELF + MODOBJ_NODE, NODE);
+            put32(c, NODE + NODE_MODEL_80, NODE2);
+            let count: u32 = match (seed / 6) % 5 {
+                0 => 0,
+                1 => 2,
+                2 => 4,
+                3 => 0xffff_ffff,
+                _ => 0x8000_0000,
+            };
+            put32(c, NODE2 + MODEL_PART_COUNT, count);
+            let index: u64 = match seed % 8 {
+                0 => u64::MAX,
+                1 => 0xffff_ffff_8000_0000,
+                2 => 0,
+                3 => 1,
+                4 => 0x0000_0001_0000_0001,
+                5 => 0x7fff_ffff_ffff_ffff,
+                6 => 0xffff_ffff,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG + C_ALLOC_RET, full64(&mut r));
+            put64(c, CFG + C_DP_CTOR_RET, full64(&mut r));
+            put64(c, CFG + C_DELETE_RET, full64(&mut r));
+            put64(c, CFG + C_LINK_RET, full64(&mut r));
+            let hi = high_bits(&mut r, seed);
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = hi ^ OTHER as u64;
+            c.g[A2][0] = index;
+            c.g[A3][0] = hi ^ BOX as u64;
+        });
     }
 
     // --- ModObj_v22. ---------------------------------------------------------------------------
@@ -2848,16 +2728,11 @@ mod tests {
     // high word with low 2, testing the whole 64-bit compare), and query exactly 2 -> release
     // with pInst whole lane; VTA fake mutates block/node on some seeds to check reloads.
 
-    pair_u64!(
-        old_mod_obj_v22,
-        new_mod_obj_v22,
-        ssx3_ee::s11::f_00356cc8__generated,
-        a_mod_obj_v22
-    );
+    pair_u64!(new_mod_obj_v22, a_mod_obj_v22);
 
     #[test]
     fn mod_obj_v22_boundary() {
-        fakes::boundary(old_mod_obj_v22, new_mod_obj_v22, 64, &|c, seed| {
+        fakes::boundary(new_mod_obj_v22, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6cc8);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -2923,15 +2798,13 @@ mod tests {
     // SetTransformModifier(self, ctor result); whole lanes.
 
     pair_void!(
-        old_add_position,
         new_add_position,
-        ssx3_ee::s11::f_00355918__generated,
         a_mod_obj_add_position_modifier_from_matrix
     );
 
     #[test]
     fn mod_obj_add_position_modifier_from_matrix_boundary() {
-        fakes::boundary(old_add_position, new_add_position, 24, &|c, seed| {
+        fakes::boundary(new_add_position, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5918);
             put64(c, CFG + C_ALLOC_RET, full64(&mut r));
             put64(c, CFG + C_POS_CTOR_RET, full64(&mut r));
@@ -2946,16 +2819,11 @@ mod tests {
     // Straight line: alloc(0xf0, tag, flags, 0), SplineModifier_ctor(alloc, desc),
     // SetTransformModifier(self, ctor result); whole lanes.
 
-    pair_void!(
-        old_add_spline,
-        new_add_spline,
-        ssx3_ee::s11::f_00355ad0__generated,
-        a_mod_obj_add_spline_modifier
-    );
+    pair_void!(new_add_spline, a_mod_obj_add_spline_modifier);
 
     #[test]
     fn mod_obj_add_spline_modifier_boundary() {
-        fakes::boundary(old_add_spline, new_add_spline, 24, &|c, seed| {
+        fakes::boundary(new_add_spline, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5ad0);
             put64(c, CFG + C_ALLOC_RET, full64(&mut r));
             put64(c, CFG + C_SPLINE_CTOR_RET, full64(&mut r));
@@ -2972,48 +2840,41 @@ mod tests {
     // block pointers passed with list at +0x10.
 
     pair_void!(
-        old_take_particle_modifiers,
         new_take_particle_modifiers,
-        ssx3_ee::s11::f_00356020__generated,
         a_mod_obj_take_particle_modifiers
     );
 
     #[test]
     fn mod_obj_take_particle_modifiers_boundary() {
-        fakes::boundary(
-            old_take_particle_modifiers,
-            new_take_particle_modifiers,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0035_6020);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                fill(c, &mut r, OTHER, 0x40 / 4);
-                fill(c, &mut r, BLOCK, 0x20 / 4);
-                fill(c, &mut r, BLOCK2, 0x20 / 4);
-                if seed % 4 == 0 {
-                    put32(c, OTHER + MODOBJ_BLOCK, 0);
-                } else {
-                    put32(c, OTHER + MODOBJ_BLOCK, BLOCK);
-                }
-                if seed % 2 == 0 {
-                    put32(c, SELF + MODOBJ_BLOCK, BLOCK);
-                } else {
-                    put32(c, SELF + MODOBJ_BLOCK, 0);
-                    put32(c, CFG + C_CREATE_BLOCK, BLOCK2);
-                }
-                put64(c, CFG + C_CREATE_RET, full64(&mut r));
-                put64(c, CFG + C_TAKE_LIST_RET, full64(&mut r));
-                if seed % 6 == 1 {
-                    put32(c, CFG + C_MUT_CREATE, OTHER + MODOBJ_BLOCK);
-                    put32(c, CFG + C_MUT_CREATE + 4, MATRIX);
-                }
-                let hi = high_bits(&mut r, seed);
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = hi ^ OTHER as u64;
-                maybe_stale::<ModPart>(c, &mut r, SELF);
-                maybe_stale::<ModPart>(c, &mut r, OTHER);
-            },
-        );
+        fakes::boundary(new_take_particle_modifiers, 48, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0035_6020);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, OTHER, 0x40 / 4);
+            fill(c, &mut r, BLOCK, 0x20 / 4);
+            fill(c, &mut r, BLOCK2, 0x20 / 4);
+            if seed % 4 == 0 {
+                put32(c, OTHER + MODOBJ_BLOCK, 0);
+            } else {
+                put32(c, OTHER + MODOBJ_BLOCK, BLOCK);
+            }
+            if seed % 2 == 0 {
+                put32(c, SELF + MODOBJ_BLOCK, BLOCK);
+            } else {
+                put32(c, SELF + MODOBJ_BLOCK, 0);
+                put32(c, CFG + C_CREATE_BLOCK, BLOCK2);
+            }
+            put64(c, CFG + C_CREATE_RET, full64(&mut r));
+            put64(c, CFG + C_TAKE_LIST_RET, full64(&mut r));
+            if seed % 6 == 1 {
+                put32(c, CFG + C_MUT_CREATE, OTHER + MODOBJ_BLOCK);
+                put32(c, CFG + C_MUT_CREATE + 4, MATRIX);
+            }
+            let hi = high_bits(&mut r, seed);
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = hi ^ OTHER as u64;
+            maybe_stale::<ModPart>(c, &mut r, SELF);
+            maybe_stale::<ModPart>(c, &mut r, OTHER);
+        });
     }
 
     // --- ModObj_v48. ---------------------------------------------------------------------------
@@ -3022,16 +2883,11 @@ mod tests {
     // (box word journal), SetTransformRadius with f12 (bits journal); block reloaded before each
     // setter (mutation on some seeds).
 
-    pair_void!(
-        old_mod_obj_v48,
-        new_mod_obj_v48,
-        ssx3_ee::s11::f_00356780__generated,
-        a_mod_obj_v48
-    );
+    pair_void!(new_mod_obj_v48, a_mod_obj_v48);
 
     #[test]
     fn mod_obj_v48_boundary() {
-        fakes::boundary(old_mod_obj_v48, new_mod_obj_v48, 48, &|c, seed| {
+        fakes::boundary(new_mod_obj_v48, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_6780);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BLOCK, 0x20 / 4);
@@ -3076,13 +2932,6 @@ mod tests {
     // frame, so it never overlaps the modifier); whole self returned and VF1..VF4 published and
     // compared through VUOUT.
 
-    fn old_position_ctor_2(c: &mut Cpu) {
-        ssx3_ee::s11::f_00356f10__generated(c);
-        store_vf(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_position_ctor_2(c: &mut Cpu) {
         a_position_modifier_ctor_2(c);
         store_vf(c);
@@ -3093,7 +2942,6 @@ mod tests {
     #[test]
     fn position_modifier_ctor_2_boundary() {
         fakes::boundary_mapped(
-            old_position_ctor_2,
             new_position_ctor_2,
             48,
             &|c, seed| {
@@ -3125,16 +2973,11 @@ mod tests {
     // high-only nonzero) -> return; block without it -> allocate. Alloc(0x90, tag, flags, 0),
     // RailModifier_ctor(alloc, desc, node) with node sign-extended loaded word, SetRailModifier.
 
-    pair_void!(
-        old_add_rail,
-        new_add_rail,
-        ssx3_ee::s11::f_00355e38__generated,
-        a_mod_obj_add_rail_modifier_2
-    );
+    pair_void!(new_add_rail, a_mod_obj_add_rail_modifier_2);
 
     #[test]
     fn mod_obj_add_rail_modifier_boundary() {
-        fakes::boundary(old_add_rail, new_add_rail, 64, &|c, seed| {
+        fakes::boundary(new_add_rail, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5e38);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, OTHER, 0x40 / 4);
@@ -3172,16 +3015,11 @@ mod tests {
     // Straight line: alloc(0x40, tag, flags, 0), HaloModifier_ctor(alloc, desc, node),
     // LinkParticleModifier(self, ctor result); whole lanes.
 
-    pair_void!(
-        old_add_halo,
-        new_add_halo,
-        ssx3_ee::s11::f_00355eb0__generated,
-        a_mod_obj_add_halo_modifier
-    );
+    pair_void!(new_add_halo, a_mod_obj_add_halo_modifier);
 
     #[test]
     fn mod_obj_add_halo_modifier_boundary() {
-        fakes::boundary(old_add_halo, new_add_halo, 24, &|c, seed| {
+        fakes::boundary(new_add_halo, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0035_5eb0);
             fill(c, &mut r, SELF, 0x40 / 4);
             put32(

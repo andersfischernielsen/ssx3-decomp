@@ -695,7 +695,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr, $c.g[A1][0] as u32);
                     $body
@@ -883,7 +883,6 @@ mod tests {
     fn rider_air_state_update_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00139a20__generated,
             a_rider_air_state_update,
             SEEDS,
             &update_setup,
@@ -950,16 +949,6 @@ mod tests {
         assert!((at240 - 120.0).abs() < 1e-1, "240 Hz gain {at240}");
     }
 
-    /// `CastBoardRay`: the stored `f0` after the call (the result), through a wrapper on both
-    /// sides.
-    fn old_cast_board_ray(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013a7b0__generated(c);
-        if c.pc == ra {
-            c.bus.write32(OUT, c.f[0]);
-        }
-    }
-
     fn typed_cast_board_ray(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_rider_air_state_cast_board_ray(c);
@@ -1021,7 +1010,6 @@ mod tests {
     fn rider_air_state_cast_board_ray_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            old_cast_board_ray,
             typed_cast_board_ray,
             400,
             &cast_setup,
@@ -1044,7 +1032,6 @@ mod tests {
     fn rider_air_state_play_land_anim_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013a8f8__generated,
             a_rider_air_state_play_land_anim,
             200,
             &|c, seed| {
@@ -1093,7 +1080,6 @@ mod tests {
         const IFACE: u32 = DATA + 0x1_8000;
         const IVT: u32 = DATA + 0x1_8100;
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013ace8__generated,
             a_rider_air_state_load_state,
             60,
             &|c, seed| {
@@ -1144,7 +1130,6 @@ mod tests {
     #[test]
     fn rider_railslide_state_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013ad20__generated,
             a_rider_railslide_state_enter,
             60,
             &enter_setup,

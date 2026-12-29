@@ -560,7 +560,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx);
                 }
@@ -600,15 +600,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -710,45 +703,37 @@ mod tests {
     // `CompleteTrick`: the ids below 19, in 19..35 and from 35 (also negative), the rider's
     // level below and from 6, edge floats for the score, total and best (the maximum both
     // ways); unwind in the history call.
-    store_f0!(complete_old, ssx3_ee::s00::f_001197d8__generated);
     store_f0!(complete_new, a_complete_trick);
     #[test]
     fn complete_trick_boundary() {
-        run(
-            complete_old,
-            complete_new,
-            0x0011_97d8,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                let id = match seed % 6 {
-                    0 => pick(r, &[-3, 0, 18]),
-                    1 => pick(r, &[19, 25, 34]),
-                    2 => pick(r, &[35, 36, 100]),
-                    3 => pick(r, &[35, 40]),
-                    4 => pick(r, &[18, 19, 34, 35]),
-                    _ => r.next_u32(),
-                };
-                seta(c, 1, id);
-                put32(c, RIDER + R_LEVEL, pick(r, &[-2, 0, 5, 6, 7, 11]));
-                put32(c, M + RM_TRICK_SCORE, r.edge_f32());
-                put32(c, M + RM_SCORE_TOTAL, r.edge_f32());
-                put32(c, M + RM_BEST_SCORE, r.edge_f32());
-                put32(c, RESF, 0);
-                unwinds(c, r, seed, 5, 1);
-            },
-        );
+        run(complete_new, 0x0011_97d8, SEEDS, &|c, r, seed| {
+            base(c, r);
+            let id = match seed % 6 {
+                0 => pick(r, &[-3, 0, 18]),
+                1 => pick(r, &[19, 25, 34]),
+                2 => pick(r, &[35, 36, 100]),
+                3 => pick(r, &[35, 40]),
+                4 => pick(r, &[18, 19, 34, 35]),
+                _ => r.next_u32(),
+            };
+            seta(c, 1, id);
+            put32(c, RIDER + R_LEVEL, pick(r, &[-2, 0, 5, 6, 7, 11]));
+            put32(c, M + RM_TRICK_SCORE, r.edge_f32());
+            put32(c, M + RM_SCORE_TOTAL, r.edge_f32());
+            put32(c, M + RM_BEST_SCORE, r.edge_f32());
+            put32(c, RESF, 0);
+            unwinds(c, r, seed, 5, 1);
+        });
     }
 
     // `LookupBonusTrick`: an id and a table whose entries agree with it up to a random field
     // (so every comparison of the chain is the failing one for some entry), one entry that
     // matches completely (seeds 0..23 mod 26; the other seeds find none: 24 rounds, 0), random
     // grades and points; unwind in the `memset`.
-    store_v0!(lookup_old, ssx3_ee::s00::f_0011b1a8__generated);
     store_v0!(lookup_new, a_lookup_bonus_trick);
     #[test]
     fn lookup_bonus_trick_boundary() {
-        run(lookup_old, lookup_new, 0x0011_b1a8, SEEDS, &|c, r, seed| {
+        run(lookup_new, 0x0011_b1a8, SEEDS, &|c, r, seed| {
             base(c, r);
             let w0 = r.next_u32();
             let w1 = r.next_u32();
@@ -787,25 +772,18 @@ mod tests {
     // `ResetCombo`: random combo words (overwritten); unwind in the removal.
     #[test]
     fn reset_combo_boundary() {
-        run(
-            ssx3_ee::s00::f_001175f8__generated,
-            a_reset_combo,
-            0x0011_75f8,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                unwinds(c, r, seed, 3, 1);
-            },
-        );
+        run(a_reset_combo, 0x0011_75f8, SEEDS, &|c, r, seed| {
+            base(c, r);
+            unwinds(c, r, seed, 3, 1);
+        });
     }
 
     // `GetTrickScore`: edge floats for the four factors (saturating conversions, negative
     // values, values below and above a multiple of ten).
-    store_v0!(score_old, ssx3_ee::s00::f_00117990__generated);
     store_v0!(score_new, a_get_trick_score);
     #[test]
     fn get_trick_score_boundary() {
-        run(score_old, score_new, 0x0011_7990, SEEDS, &|c, r, seed| {
+        run(score_new, 0x0011_7990, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + 0x1c4, r.edge_f32());
             put32(c, M + 0x18, r.edge_f32());
@@ -822,11 +800,10 @@ mod tests {
 
     // `ShowHUDText`: no HUD bank (zero: -1) and a bank; slot numbers from -5 to 39; a random
     // `f12` and `a3`; unwind in either call.
-    store_v0!(text_old, ssx3_ee::s00::f_00117ae8__generated);
     store_v0!(text_new, a_show_hud_text);
     #[test]
     fn show_hud_text_boundary() {
-        run(text_old, text_new, 0x0011_7ae8, SEEDS, &|c, r, seed| {
+        run(text_new, 0x0011_7ae8, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_HUDFX, if seed % 4 == 0 { 0 } else { HUD });
             seta(c, 1, r.next_u32() % 60);
@@ -842,31 +819,24 @@ mod tests {
     // three calls.
     #[test]
     fn show_trick_name_boundary() {
-        run(
-            ssx3_ee::s00::f_00118ff8__generated,
-            a_show_trick_name,
-            0x0011_8ff8,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                seta(c, 1, ID);
-                seta(c, 2, r.next_u32());
-                seta(c, 3, r.next_u32());
-                put32(c, ID, r.next_u32());
-                put32(c, ID + 4, r.next_u32());
-                put32(c, GAME_GP + GP_SCRIPT_MAN, r.next_u32());
-                unwinds(c, r, seed, 4, 3);
-            },
-        );
+        run(a_show_trick_name, 0x0011_8ff8, SEEDS, &|c, r, seed| {
+            base(c, r);
+            seta(c, 1, ID);
+            seta(c, 2, r.next_u32());
+            seta(c, 3, r.next_u32());
+            put32(c, ID, r.next_u32());
+            put32(c, ID + 4, r.next_u32());
+            put32(c, GAME_GP + GP_SCRIPT_MAN, r.next_u32());
+            unwinds(c, r, seed, 4, 3);
+        });
     }
 
     // `BankPendingScore`: trick points, combo points (+0xa0) and bonus plus +0x84 each below,
     // at and above zero; unwind in any of the up to fifteen calls.
-    store_v0!(bank_old, ssx3_ee::s00::f_0011a7a8__generated);
     store_v0!(bank_new, a_bank_pending_score);
     #[test]
     fn bank_pending_score_boundary() {
-        run(bank_old, bank_new, 0x0011_a7a8, 400, &|c, r, seed| {
+        run(bank_new, 0x0011_a7a8, 400, &|c, r, seed| {
             base(c, r);
             put32(c, M + RM_COMBO_POINTS, pick(r, &[-9, 0, 0, 1, 700, -1]));
             put32(c, M + RM_BONUS, pick(r, &[-100, 0, 3, 20, -7, 50]));
@@ -878,11 +848,10 @@ mod tests {
     // `OnWipeout`: the flag zero and not (the registers are sign-extended words, so the 64-bit
     // test of the old body is the 32-bit one); random counters; the result -0.25 or 0.0 by the
     // rounded points after the bank; unwind in any of the up to six calls.
-    store_f0!(wipeout_old, ssx3_ee::s00::f_00119b08__generated);
     store_f0!(wipeout_new, a_on_wipeout);
     #[test]
     fn on_wipeout_boundary() {
-        run(wipeout_old, wipeout_new, 0x0011_9b08, 400, &|c, r, seed| {
+        run(wipeout_new, 0x0011_9b08, 400, &|c, r, seed| {
             base(c, r);
             seta(c, 1, if seed % 2 == 0 { 0 } else { r.next_u32() | 1 });
             put32(c, RESF, 0);
@@ -891,11 +860,10 @@ mod tests {
     }
 
     // `GetRecoveryBoost`: the flag zero and not, a random constant; unwind in the HUD call.
-    store_f0!(boost_old, ssx3_ee::s00::f_00119bb0__generated);
     store_f0!(boost_new, a_get_recovery_boost);
     #[test]
     fn get_recovery_boost_boundary() {
-        run(boost_old, boost_new, 0x0011_9bb0, SEEDS, &|c, r, seed| {
+        run(boost_new, 0x0011_9bb0, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, if seed % 2 == 0 { 0 } else { r.next_u32() | 1 });
             lit_put(c, LIT_RECOVERY_BOOST, r.edge_f32());
@@ -905,11 +873,10 @@ mod tests {
     }
 
     // `ReturnZero_a0c0`: 0.0 (the register file starts scrambled, so a stale `f0` shows).
-    store_f0!(zero_old, ssx3_ee::s00::f_0011a0c0__generated);
     store_f0!(zero_new, a_return_zero);
     #[test]
     fn return_zero_boundary() {
-        run(zero_old, zero_new, 0x0011_a0c0, 40, &|c, _r, _seed| {
+        run(zero_new, 0x0011_a0c0, 40, &|c, _r, _seed| {
             put32(c, RESF, 0xdead_beef);
         });
     }
@@ -920,22 +887,16 @@ mod tests {
     // of the up to eight calls.
     #[test]
     fn announce_trick_boundary() {
-        run(
-            ssx3_ee::s00::f_0011a168__generated,
-            a_announce_trick,
-            0x0011_a168,
-            400,
-            &|c, r, seed| {
-                base(c, r);
-                for i in 1..4 {
-                    seta(c, i, r.next_u32());
-                }
-                c.g[T0][0] = sx(r.next_u32());
-                c.g[T1][0] = sx(r.next_u32());
-                put32(c, M + RM_CUR_TRICK_POWER, r.edge_f32());
-                lit_put(c, LIT_ANNOUNCE_FACTOR, r.edge_f32());
-                unwinds(c, r, seed, 4, 8);
-            },
-        );
+        run(a_announce_trick, 0x0011_a168, 400, &|c, r, seed| {
+            base(c, r);
+            for i in 1..4 {
+                seta(c, i, r.next_u32());
+            }
+            c.g[T0][0] = sx(r.next_u32());
+            c.g[T1][0] = sx(r.next_u32());
+            put32(c, M + RM_CUR_TRICK_POWER, r.edge_f32());
+            lit_put(c, LIT_ANNOUNCE_FACTOR, r.edge_f32());
+            unwinds(c, r, seed, 4, 8);
+        });
     }
 }

@@ -1115,7 +1115,6 @@ mod tests {
         boundary_mapped, fake, fall_back, hook, kernel_map, machine, prev_cell,
     };
     use crate::difftest::{DATA, Rng};
-    use ssx3_ee::s15 as g;
 
     const GATE: u32 = DATA + 0x1f_0000;
     const MAGIC: u32 = 0x4d41_4c4c;
@@ -1161,7 +1160,7 @@ mod tests {
         ($name:ident, $old:path, $target:expr, $post:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $old);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fake(c, $target, ra);
@@ -1178,13 +1177,13 @@ mod tests {
     gated!(f_sbrk_r, g::f_0041fd70__generated, 0x0041_fd70, post_sbrk_r);
 
     fn install() {
-        let slots: [(u32, fn(&mut Cpu)); 3] = [
-            (0x0041_d990, f_extend),
-            (0x0042_44a0, f_sbrk),
-            (0x0041_fd70, f_sbrk_r),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 3] = [
+            (0x0041_d990, f_extend, prev_cell(f_extend)),
+            (0x0042_44a0, f_sbrk, prev_cell(f_sbrk)),
+            (0x0041_fd70, f_sbrk_r, prev_cell(f_sbrk_r)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
     }
 
@@ -1350,19 +1349,12 @@ mod tests {
         };
     }
 
-    with_result!(old_malloc_r, g::f_0041dbf8__generated);
     with_result!(new_malloc_r, a_malloc_r);
-    with_result!(old_realloc_r, g::f_00421f20__generated);
     with_result!(new_realloc_r, a_realloc_r);
-    with_result!(old_calloc_r, g::f_004224a0__generated);
     with_result!(new_calloc_r, a_calloc_r);
-    with_result!(old_malloc, g::f_004188c0__generated);
     with_result!(new_malloc, a_malloc);
-    with_result!(old_trim, g::f_0041e638__generated);
     with_result!(new_trim, a_malloc_trim);
-    with_result!(old_sbrk_r, g::f_0041fd70__generated);
     with_result!(new_sbrk_r, a_sbrk_r);
-    with_result!(old_sbrk, g::f_004244a0__generated);
     with_result!(new_sbrk, a_sbrk);
 
     /// Requests: exact chunk sizes (`size - 8` rounds to `size`), a little under and over, tiny
@@ -1395,7 +1387,6 @@ mod tests {
     #[test]
     fn malloc_r_matches() {
         boundary_mapped(
-            old_malloc_r,
             new_malloc_r,
             600,
             &|c, seed| {
@@ -1414,7 +1405,6 @@ mod tests {
     #[test]
     fn free_r_matches() {
         boundary_mapped(
-            g::f_0041e340__generated,
             a_free_r,
             600,
             &|c, seed| {
@@ -1434,7 +1424,6 @@ mod tests {
     #[test]
     fn realloc_r_matches() {
         boundary_mapped(
-            old_realloc_r,
             new_realloc_r,
             800,
             &|c, seed| {
@@ -1464,7 +1453,6 @@ mod tests {
     #[test]
     fn calloc_r_matches() {
         boundary_mapped(
-            old_calloc_r,
             new_calloc_r,
             300,
             &|c, seed| {
@@ -1489,7 +1477,6 @@ mod tests {
     #[test]
     fn malloc_matches() {
         boundary_mapped(
-            old_malloc,
             new_malloc,
             120,
             &|c, seed| {
@@ -1505,7 +1492,6 @@ mod tests {
     #[test]
     fn free_matches() {
         boundary_mapped(
-            g::f_00418910__generated,
             a_free,
             120,
             &|c, seed| {
@@ -1525,7 +1511,6 @@ mod tests {
     #[test]
     fn malloc_extend_top_matches() {
         boundary_mapped(
-            g::f_0041d990__generated,
             a_malloc_extend_top,
             400,
             &|c, seed| {
@@ -1571,7 +1556,6 @@ mod tests {
     #[test]
     fn malloc_trim_matches() {
         boundary_mapped(
-            old_trim,
             new_trim,
             400,
             &|c, seed| {
@@ -1607,7 +1591,6 @@ mod tests {
     #[test]
     fn bfree_matches() {
         boundary_mapped(
-            g::f_004205b8__generated,
             a_bfree,
             60,
             &|c, seed| {
@@ -1639,7 +1622,6 @@ mod tests {
     #[test]
     fn sbrk_r_matches() {
         boundary_mapped(
-            old_sbrk_r,
             new_sbrk_r,
             60,
             &|c, seed| {
@@ -1671,7 +1653,6 @@ mod tests {
     #[test]
     fn sbrk_matches() {
         boundary_mapped(
-            old_sbrk,
             new_sbrk,
             80,
             &|c, seed| {

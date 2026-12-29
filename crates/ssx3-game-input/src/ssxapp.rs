@@ -48,7 +48,6 @@ mod tests {
     #[test]
     fn timer_callback_matches_with_the_real_pad_queue() {
         boundary_mapped(
-            ssx3_ee::s05::f_00227f58__generated,
             tick_adapter,
             200,
             &|c, seed| {

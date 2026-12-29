@@ -720,7 +720,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_22`).
     const GATE: u32 = DATA + 0x4a60;
@@ -757,11 +756,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         if c.bus.read32(CFG_DELETE) != 0 {
             c.g[V0][0] = sx(0x1111_2222);
@@ -773,22 +768,14 @@ mod tests {
 
     fn fake_eacore_sid(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eacore_sid),
-                ssx3_ee::s10::f_00320550__generated,
-            );
+            return fall_back(c, prev_cell(fake_eacore_sid));
         }
         answer(c, 0x6666_7777);
     }
 
     fn fake_getreent(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_getreent),
-                ssx3_ee::s15::f_00415fb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_getreent));
         }
         if c.bus.read32(CFG_GETREENT) != 0 {
             c.g[V0][0] = sx(0x8888_9999);
@@ -800,22 +787,14 @@ mod tests {
 
     fn fake_cp_push(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_cp_push),
-                ssx3_ee::s15::f_00412998__generated,
-            );
+            return fall_back(c, prev_cell(fake_cp_push));
         }
         answer(c, 0xaaaa_bbbb);
     }
 
     fn fake_throw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_throw),
-                ssx3_ee::s15::f_00410f48__generated,
-            );
+            return fall_back(c, prev_cell(fake_throw));
         }
         let n = c.bus.read32(CNT_THROW);
         c.bus.write32(CNT_THROW, n + 1);
@@ -840,12 +819,7 @@ mod tests {
     // --- Wrapper helpers. ----------------------------------------------------------------------
 
     macro_rules! pair_v0 {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-                c.bus.write64(RESULT_PC, c.pc as u64);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 $newf(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -861,14 +835,8 @@ mod tests {
     /// trampolines' single `EACore_StaticInitDestroy` call with `(1, 0xffff)` / `(0, 0xffff)`.
     #[test]
     fn eacore_global_dtor_boundary() {
-        pair_v0!(
-            old,
-            new,
-            ssx3_ee::s10::f_0031ff38__generated,
-            a_eacore_global_dtor
-        );
+        pair_v0!(new, a_eacore_global_dtor);
         fakes::boundary_mapped(
-            old,
             new,
             64,
             &|c, seed| {
@@ -897,14 +865,8 @@ mod tests {
     /// Both trampolines call `EACore_StaticInitDestroy` with `(1, 0xffff)` or `(0, 0xffff)`.
     #[test]
     fn eacore_global_ctors_boundary() {
-        pair_v0!(
-            old,
-            new,
-            ssx3_ee::s10::f_00320b28__generated,
-            a_eacore_global_ctors
-        );
+        pair_v0!(new, a_eacore_global_ctors);
         fakes::boundary_mapped(
-            old,
             new,
             32,
             &|c, seed| {
@@ -918,14 +880,8 @@ mod tests {
 
     #[test]
     fn eacore_global_dtors_boundary() {
-        pair_v0!(
-            old,
-            new,
-            ssx3_ee::s10::f_00320b48__generated,
-            a_eacore_global_dtors
-        );
+        pair_v0!(new, a_eacore_global_dtors);
         fakes::boundary_mapped(
-            old,
             new,
             32,
             &|c, seed| {
@@ -942,12 +898,11 @@ mod tests {
     /// Both EIO stubs: `__getreent` returning (the errno word becomes 5 and `v0` is full -1) and
     /// unwinding (nothing stored, the callee's `v0` left).
     macro_rules! eio_test {
-        ($test:ident, $entry:expr, $oldf:path, $newf:path) => {
+        ($test:ident, $entry:expr, $newf:path) => {
             #[test]
             fn $test() {
-                pair_v0!(old, new, $oldf, $newf);
+                pair_v0!(new, $newf);
                 fakes::boundary_mapped(
-                    old,
                     new,
                     64,
                     &|c, seed| {
@@ -967,13 +922,11 @@ mod tests {
     eio_test!(
         libc_eio_stub_45a0_boundary,
         0x0042_45a0,
-        ssx3_ee::s15::f_004245a0__generated,
         a_libc_eio_stub_45a0
     );
     eio_test!(
         libc_eio_stub_45c8_boundary,
         0x0042_45c8,
-        ssx3_ee::s15::f_004245c8__generated,
         a_libc_eio_stub_45c8
     );
 
@@ -1007,14 +960,8 @@ mod tests {
     /// field between the reads and the tail copy.
     #[test]
     fn libmpeg_setup_ref_frames_boundary() {
-        pair_v0!(
-            old,
-            new,
-            ssx3_ee::s15::f_00407f20__generated,
-            a_libmpeg_setup_ref_frames
-        );
+        pair_v0!(new, a_libmpeg_setup_ref_frames);
         fakes::boundary_mapped(
-            old,
             new,
             576,
             &|c, seed| {
@@ -1087,12 +1034,11 @@ mod tests {
     // --- The integer leaves. -------------------------------------------------------------------
 
     macro_rules! leaf_test {
-        ($test:ident, $entry:expr, $oldf:path, $newf:path) => {
+        ($test:ident, $entry:expr, $newf:path) => {
             #[test]
             fn $test() {
-                pair_v0!(old, new, $oldf, $newf);
+                pair_v0!(new, $newf);
                 fakes::boundary_mapped(
-                    old,
                     new,
                     16,
                     &|c, seed| {
@@ -1105,90 +1051,20 @@ mod tests {
         };
     }
 
-    leaf_test!(
-        leaf_0014583c_boundary,
-        0x0014_583c,
-        ssx3_ee::s01::f_0014583c__generated,
-        a_leaf_0014583c
-    );
-    leaf_test!(
-        leaf_00145844_boundary,
-        0x0014_5844,
-        ssx3_ee::s01::f_00145844__generated,
-        a_leaf_00145844
-    );
-    leaf_test!(
-        leaf_0014584c_boundary,
-        0x0014_584c,
-        ssx3_ee::s01::f_0014584c__generated,
-        a_leaf_0014584c
-    );
-    leaf_test!(
-        leaf_00145854_boundary,
-        0x0014_5854,
-        ssx3_ee::s01::f_00145854__generated,
-        a_leaf_00145854
-    );
-    leaf_test!(
-        leaf_0014585c_boundary,
-        0x0014_585c,
-        ssx3_ee::s01::f_0014585c__generated,
-        a_leaf_0014585c
-    );
-    leaf_test!(
-        leaf_001458ec_boundary,
-        0x0014_58ec,
-        ssx3_ee::s01::f_001458ec__generated,
-        a_leaf_001458ec
-    );
-    leaf_test!(
-        leaf_001458f4_boundary,
-        0x0014_58f4,
-        ssx3_ee::s01::f_001458f4__generated,
-        a_leaf_001458f4
-    );
-    leaf_test!(
-        leaf_001458fc_boundary,
-        0x0014_58fc,
-        ssx3_ee::s01::f_001458fc__generated,
-        a_leaf_001458fc
-    );
-    leaf_test!(
-        leaf_00145904_boundary,
-        0x0014_5904,
-        ssx3_ee::s01::f_00145904__generated,
-        a_leaf_00145904
-    );
-    leaf_test!(
-        leaf_0014590c_boundary,
-        0x0014_590c,
-        ssx3_ee::s01::f_0014590c__generated,
-        a_leaf_0014590c
-    );
-    leaf_test!(
-        leaf_00145914_boundary,
-        0x0014_5914,
-        ssx3_ee::s01::f_00145914__generated,
-        a_leaf_00145914
-    );
-    leaf_test!(
-        leaf_0014591c_boundary,
-        0x0014_591c,
-        ssx3_ee::s01::f_0014591c__generated,
-        a_leaf_0014591c
-    );
-    leaf_test!(
-        leaf_00145924_boundary,
-        0x0014_5924,
-        ssx3_ee::s01::f_00145924__generated,
-        a_leaf_00145924
-    );
-    leaf_test!(
-        leaf_001e0014_boundary,
-        0x001e_0014,
-        ssx3_ee::s04::f_001e0014__generated,
-        a_leaf_001e0014
-    );
+    leaf_test!(leaf_0014583c_boundary, 0x0014_583c, a_leaf_0014583c);
+    leaf_test!(leaf_00145844_boundary, 0x0014_5844, a_leaf_00145844);
+    leaf_test!(leaf_0014584c_boundary, 0x0014_584c, a_leaf_0014584c);
+    leaf_test!(leaf_00145854_boundary, 0x0014_5854, a_leaf_00145854);
+    leaf_test!(leaf_0014585c_boundary, 0x0014_585c, a_leaf_0014585c);
+    leaf_test!(leaf_001458ec_boundary, 0x0014_58ec, a_leaf_001458ec);
+    leaf_test!(leaf_001458f4_boundary, 0x0014_58f4, a_leaf_001458f4);
+    leaf_test!(leaf_001458fc_boundary, 0x0014_58fc, a_leaf_001458fc);
+    leaf_test!(leaf_00145904_boundary, 0x0014_5904, a_leaf_00145904);
+    leaf_test!(leaf_0014590c_boundary, 0x0014_590c, a_leaf_0014590c);
+    leaf_test!(leaf_00145914_boundary, 0x0014_5914, a_leaf_00145914);
+    leaf_test!(leaf_0014591c_boundary, 0x0014_591c, a_leaf_0014591c);
+    leaf_test!(leaf_00145924_boundary, 0x0014_5924, a_leaf_00145924);
+    leaf_test!(leaf_001e0014_boundary, 0x001e_0014, a_leaf_001e0014);
 
     // --- The power curves. ---------------------------------------------------------------------
 
@@ -1196,18 +1072,12 @@ mod tests {
         ($test:ident, $entry:expr, $oldf:path, $newf:path) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $oldf(c);
-                    c.bus.write32(RESULT, c.f[0]);
-                    c.bus.write64(RESULT_PC, c.pc as u64);
-                }
                 fn new(c: &mut Cpu) {
                     $newf(c);
                     c.bus.write32(RESULT, c.f[0]);
                     c.bus.write64(RESULT_PC, c.pc as u64);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     64,
                     &|c, seed| {
@@ -1263,12 +1133,11 @@ mod tests {
     }
 
     macro_rules! store_const_test {
-        ($test:ident, $entry:expr, $oldf:path, $newf:path) => {
+        ($test:ident, $entry:expr, $newf:path) => {
             #[test]
             fn $test() {
-                pair_v0!(old, new, $oldf, $newf);
+                pair_v0!(new, $newf);
                 fakes::boundary_mapped(
-                    old,
                     new,
                     64,
                     &|c, seed| {
@@ -1293,25 +1162,21 @@ mod tests {
     store_const_test!(
         store_const_4958e8_boundary,
         0x003c_559c,
-        ssx3_ee::s13::f_003c559c__generated,
         a_store_const_4958e8
     );
     store_const_test!(
         store_const_4958f0_boundary,
         0x003c_55ac,
-        ssx3_ee::s13::f_003c55ac__generated,
         a_store_const_4958f0
     );
     store_const_test!(
         store_const_4958f8_boundary,
         0x003c_55bc,
-        ssx3_ee::s13::f_003c55bc__generated,
         a_store_const_4958f8
     );
     store_const_test!(
         store_const_495910_boundary,
         0x003c_55cc,
-        ssx3_ee::s13::f_003c55cc__generated,
         a_store_const_495910
     );
 
@@ -1370,13 +1235,12 @@ mod tests {
     /// run). In its own process: the tail's jump back into the throw entry reaches the port
     /// through its slot on both sides and in both builds ([`throw_tail_table`]).
     macro_rules! throw_tail_test {
-        ($test:ident, $base:expr, $oldf:path, $newf:path) => {
+        ($test:ident, $base:expr, $newf:path) => {
             #[test]
             fn $test() {
-                pair_v0!(old, new, $oldf, $newf);
+                pair_v0!(new, $newf);
                 fakes::in_child(module_path!(), stringify!($test), || {
                     fakes::boundary_mapped(
-                        old,
                         new,
                         48,
                         &|c, seed| {
@@ -1404,18 +1268,8 @@ mod tests {
         };
     }
 
-    throw_tail_test!(
-        f_00412d08_boundary,
-        0x0041_2d08,
-        ssx3_ee::s15::f_00412d08__generated,
-        a_f_00412d08
-    );
-    throw_tail_test!(
-        f_00412d88_boundary,
-        0x0041_2d88,
-        ssx3_ee::s15::f_00412d88__generated,
-        a_f_00412d88
-    );
+    throw_tail_test!(f_00412d08_boundary, 0x0041_2d08, a_f_00412d08);
+    throw_tail_test!(f_00412d88_boundary, 0x0041_2d88, a_f_00412d88);
 
     // --- f_00421f08 (`return s0` epilogue). ----------------------------------------------------
 
@@ -1429,14 +1283,6 @@ mod tests {
         const R_S0_HI: u32 = F + 0x50;
         const R_SP: u32 = F + 0x58;
         const R_PC: u32 = F + 0x60;
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s15::f_00421f08__generated(c);
-            c.bus.write64(R_V0, c.g[V0][0]);
-            c.bus.write64(R_S0_LO, c.g[S0][0]);
-            c.bus.write64(R_S0_HI, c.g[S0][1]);
-            c.bus.write64(R_SP, c.g[SP][0]);
-            c.bus.write64(R_PC, c.pc as u64);
-        }
         fn new(c: &mut Cpu) {
             a_f_00421f08(c);
             c.bus.write64(R_V0, c.g[V0][0]);
@@ -1446,7 +1292,6 @@ mod tests {
             c.bus.write64(R_PC, c.pc as u64);
         }
         fakes::boundary_mapped(
-            old,
             new,
             32,
             &|c, seed| {

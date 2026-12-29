@@ -923,15 +923,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -952,7 +945,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1097,9 +1090,8 @@ mod tests {
     /// constructor loops over both slots).
     #[test]
     fn script_cam_controller_ctor_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_00168fe8__generated);
         store_v0!(typed, a_script_cam_controller_ctor);
-        run(old, typed, 0x0016_8fe8, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_8fe8, SEEDS, &|c, r, _| {
             fill(c, r, OBJ, 0x40);
             put_f(c, TABLE, rf(r));
             args(c, &[OBJ, AUX, AUX + 0x100]);
@@ -1110,12 +1102,7 @@ mod tests {
     /// object slots, a synthetic method table with a varied `this` adjustment and flags.
     #[test]
     fn script_cam_controller_dtor_boundary() {
-        fn old(c: &mut Cpu) {
-            c.release_object(AUX);
-            ssx3_ee::s02::f_001690d0__generated(c);
-        }
         run(
-            old,
             a_script_cam_controller_dtor,
             0x0016_90d0,
             SEEDS,
@@ -1151,9 +1138,8 @@ mod tests {
     /// matching first/second node with positive and non-positive resulting counts.
     #[test]
     fn script_cam_controller_stop_script_camera_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_001692d8__generated);
         store_v0!(typed, a_script_cam_controller_stop_script_camera);
-        run(old, typed, 0x0016_92d8, SEEDS, &|c, r, seed| {
+        run(typed, 0x0016_92d8, SEEDS, &|c, r, seed| {
             fill(c, r, OBJ, 0x40);
             put32(c, OBJ + CTRL_LIST, LIST);
             put32(c, OBJ + CTRL_ACTIVE, if seed % 5 == 0 { 0 } else { 1 });
@@ -1185,7 +1171,6 @@ mod tests {
     #[test]
     fn script_cam_controller_push_algorithm_boundary() {
         run(
-            ssx3_ee::s02::f_00169340__generated,
             a_script_cam_controller_push_algorithm,
             0x0016_9340,
             SEEDS,
@@ -1204,9 +1189,8 @@ mod tests {
     /// filled object so every store shows.
     #[test]
     fn script_camera_algo_ctor_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_00169418__generated);
         store_v0!(typed, a_script_camera_algo_ctor);
-        run(old, typed, 0x0016_9418, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_9418, SEEDS, &|c, r, _| {
             fill(c, r, OBJ, 0x40);
             put_f(c, TABLE, rf(r));
             put_lit(c, LIT_DEFAULT_FOV, rf(r));
@@ -1233,9 +1217,8 @@ mod tests {
     /// fill (manual algorithm tag/zero angles order).
     #[test]
     fn manual_script_camera_algo_ctor_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_001694b8__generated);
         store_v0!(typed, a_manual_script_camera_algo_ctor);
-        run(old, typed, 0x0016_94b8, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_94b8, SEEDS, &|c, r, _| {
             fill(c, r, OBJ, 0x40);
             rq(c, r, DEFAULT_AXIS);
             args(c, &[OBJ]);
@@ -1246,9 +1229,8 @@ mod tests {
     /// angles order).
     #[test]
     fn target_script_camera_algo_ctor_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_00169cf8__generated);
         store_v0!(typed, a_target_script_camera_algo_ctor);
-        run(old, typed, 0x0016_9cf8, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_9cf8, SEEDS, &|c, r, _| {
             fill(c, r, OBJ, 0x40);
             rq(c, r, DEFAULT_AXIS);
             args(c, &[OBJ]);
@@ -1259,7 +1241,6 @@ mod tests {
     #[test]
     fn manual_script_camera_algo_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00169518__generated,
             a_manual_script_camera_algo_reset_for_rider,
             0x0016_9518,
             SEEDS,
@@ -1279,7 +1260,6 @@ mod tests {
     #[test]
     fn target_script_camera_algo_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s02::f_00169d58__generated,
             a_target_script_camera_algo_reset_for_rider,
             0x0016_9d58,
             SEEDS,
@@ -1299,7 +1279,6 @@ mod tests {
     #[test]
     fn manual_script_camera_algo_reset_boundary() {
         run(
-            ssx3_ee::s02::f_00169540__generated,
             a_manual_script_camera_algo_reset,
             0x0016_9540,
             SEEDS,
@@ -1319,7 +1298,6 @@ mod tests {
     #[test]
     fn target_script_camera_algo_reset_boundary() {
         run(
-            ssx3_ee::s02::f_00169d80__generated,
             a_target_script_camera_algo_reset,
             0x0016_9d80,
             SEEDS,
@@ -1344,7 +1322,6 @@ mod tests {
     #[test]
     fn manual_script_camera_algo_update_boundary() {
         run(
-            ssx3_ee::s02::f_00169570__generated,
             a_manual_script_camera_algo_update,
             0x0016_9570,
             SEEDS * 2,
@@ -1437,9 +1414,8 @@ mod tests {
     /// matrix to `out` so the whole transform is compared in RAM.
     #[test]
     fn manual_script_camera_get_view_boundary() {
-        store_v0!(old, ssx3_ee::s02::f_00169828__generated);
         store_v0!(typed, a_manual_script_camera_get_view);
-        run(old, typed, 0x0016_9828, SEEDS, &|c, r, _| {
+        run(typed, 0x0016_9828, SEEDS, &|c, r, _| {
             put_vec(c, IDENTITY_MAT, [0x3f80_0000, 0, 0, 0]);
             put_vec(c, IDENTITY_MAT + 0x10, [0, 0x3f80_0000, 0, 0]);
             put_vec(c, IDENTITY_MAT + 0x20, [0, 0, 0x3f80_0000, 0]);

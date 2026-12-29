@@ -318,7 +318,7 @@ mod tests {
         ($(($name:ident, $m:ident, $gen:ident)),* $(,)?) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$m::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(CNT);
                 c.bus.write32(CNT, n + 1);
@@ -339,14 +339,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` with a zeroed stack window, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -381,19 +375,13 @@ mod tests {
     /// base destructors; the member calls, the order and the result are compared.
     fn dtor_case(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
         CASE.with(|k| k.set((old, typed)));
-        fn o(c: &mut Cpu) {
-            let f = CASE.with(|k| k.get().0);
-            f(c);
-            let v = c.g[V0][0] as u32;
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             let f = CASE.with(|k| k.get().1);
             f(c);
             let v = c.g[V0][0] as u32;
             c.bus.write32(RES, v);
         }
-        run(o, t, entry, &|c, r, _| rand_args(c, r));
+        run(t, entry, &|c, r, _| rand_args(c, r));
     }
 
     #[test]
@@ -532,9 +520,8 @@ mod tests {
     /// bytes in others (the real `strncat` runs on both sides).
     #[test]
     fn menu_sys_text_edit_item_set_text_matches() {
-        store_v0!(o, ssx3_ee::s09::f_002d3d48__generated);
         store_v0!(t, a_text_edit_set_text);
-        run(o, t, 0x002d_3d48, &|c, r, seed| {
+        run(t, 0x002d_3d48, &|c, r, seed| {
             c.g[A0][0] = ssx3_ee_rt::cpu::sx(ITEM);
             c.g[A1][0] = ssx3_ee_rt::cpu::sx(TEXT);
             for i in 0..4u32 {

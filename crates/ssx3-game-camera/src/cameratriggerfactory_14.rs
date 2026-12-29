@@ -329,11 +329,7 @@ mod tests {
     /// generated body.
     fn fake_static_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init),
-                ssx3_ee::s02::f_00178f58__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init));
         }
         answer(c, 0);
     }
@@ -353,7 +349,6 @@ mod tests {
     #[test]
     fn post_race_1chase_camera_algorithm_static_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00178f58__generated,
             a_post_race_1chase_camera_algorithm_static_init,
             SEEDS,
             &|c, seed| {
@@ -389,7 +384,6 @@ mod tests {
     #[test]
     fn post_race_1_chase_camera_global_ctor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s02::f_00179738__generated,
             a_post_race_1_chase_camera_global_ctor,
             SEEDS,
             &|c, seed| {

@@ -1265,7 +1265,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     // The typed side calls the cores of the getters, `HUD_AlignElemPos` and the
                     // owned `sprintf`: the old side folds the getters and `sprintf` and runs
@@ -1768,30 +1768,19 @@ mod tests {
         }
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            map,
-            &[],
-        );
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
+        fakes::boundary_mapped(typed, seeds, &|c, seed| setup(c, seed, entry), map, &[]);
     }
 
     macro_rules! boundary_test {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }

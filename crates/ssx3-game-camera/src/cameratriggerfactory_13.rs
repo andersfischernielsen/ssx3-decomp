@@ -423,11 +423,7 @@ mod tests {
     /// carries nonzero upper 32 bits, so a narrowed or dropped lane shows up in RAM.
     fn fake_chase_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_chase_dtor),
-                ssx3_ee::s01::f_00162458__generated,
-            );
+            return fall_back(c, prev_cell(fake_chase_dtor));
         }
         let this = c.g[A0][0];
         let flags = c.g[A1][0];
@@ -479,33 +475,21 @@ mod tests {
 
     fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_position),
-                ssx3_ee::s01::f_0015f568__generated,
-            );
+            return fall_back(c, prev_cell(fake_position));
         }
         write_quad(c, Q_POSITION)
     }
 
     fn fake_direction(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_direction),
-                ssx3_ee::s01::f_0015f5b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_direction));
         }
         write_quad(c, Q_DIRECTION)
     }
 
     fn fake_direction_alt(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_direction_alt),
-                ssx3_ee::s01::f_0015f5f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_direction_alt));
         }
         write_quad(c, Q_DIRECTION_ALT)
     }
@@ -513,11 +497,7 @@ mod tests {
     /// `GatherRiderState`: journal `f12..f19` (the tuning the camera passes).
     fn fake_gather(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_gather),
-                ssx3_ee::s01::f_00162568__generated,
-            );
+            return fall_back(c, prev_cell(fake_gather));
         }
         let n = c.bus.read32(GATHER_N);
         c.bus.write32(GATHER_N, n + 1);
@@ -531,11 +511,7 @@ mod tests {
     /// `ChaseCameraAlgorithm_ctor(this)`: nothing.
     fn fake_base_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_base_ctor),
-                ssx3_ee::s01::f_00162318__generated,
-            );
+            return fall_back(c, prev_cell(fake_base_ctor));
         }
         answer(c)
     }
@@ -545,11 +521,7 @@ mod tests {
     /// bodies then run for real, so the target slot call they make is still compared).
     fn fake_eye_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_eye_entry),
-                ssx3_ee::s02::f_001785f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_eye_entry));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_ee::s02::f_001785f0__generated(c)
@@ -557,11 +529,7 @@ mod tests {
 
     fn fake_look_at_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_look_at_entry),
-                ssx3_ee::s02::f_00178758__generated,
-            );
+            return fall_back(c, prev_cell(fake_look_at_entry));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_ee::s02::f_00178758__generated(c)
@@ -593,30 +561,16 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
-    fn old_superpipe_dtor(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s02::f_00178588__generated);
-    }
-
     fn typed_superpipe_dtor(c: &mut Cpu) {
         store_v0(c, a_superpipe_chase_camera_algorithm_dtor);
-    }
-
-    fn old_post_race_dtor(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s02::f_00178b70__generated);
     }
 
     fn typed_post_race_dtor(c: &mut Cpu) {
         store_v0(c, a_post_race_1_chase_camera_dtor);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -656,24 +610,14 @@ mod tests {
     /// destructor called with `(this, flags)`; the whole 64-bit callee result is kept.
     #[test]
     fn superpipe_chase_camera_algorithm_dtor_boundary() {
-        run(
-            old_superpipe_dtor,
-            typed_superpipe_dtor,
-            0x0017_8588,
-            &fixture_dtor,
-        );
+        run(typed_superpipe_dtor, 0x0017_8588, &fixture_dtor);
     }
 
     /// Straight-line destructor (no branches): vtable `D_0045CBD8` at `+0x10` and the base
     /// destructor called with `(this, flags)`; the whole 64-bit callee result is kept.
     #[test]
     fn post_race_1_chase_camera_dtor_boundary() {
-        run(
-            old_post_race_dtor,
-            typed_post_race_dtor,
-            0x0017_8b70,
-            &fixture_dtor,
-        );
+        run(typed_post_race_dtor, 0x0017_8b70, &fixture_dtor);
     }
 
     // --- Camera methods. -------------------------------------------------------------------------
@@ -736,7 +680,6 @@ mod tests {
     #[test]
     fn superpipe_chase_camera_algorithm_compute_desired_eye_boundary() {
         run(
-            ssx3_ee::s02::f_001785f0__generated,
             a_superpipe_chase_camera_algorithm_compute_desired_eye,
             0x0017_85f0,
             &fixture_eye,
@@ -747,7 +690,6 @@ mod tests {
     #[test]
     fn superpipe_chase_camera_algorithm_compute_look_at_boundary() {
         run(
-            ssx3_ee::s02::f_00178758__generated,
             a_superpipe_chase_camera_algorithm_compute_look_at,
             0x0017_8758,
             &|c, r, seed| {
@@ -790,7 +732,6 @@ mod tests {
     #[test]
     fn superpipe_chase_camera_algorithm_update_boundary() {
         run(
-            ssx3_ee::s02::f_001787e0__generated,
             a_superpipe_chase_camera_algorithm_update,
             0x0017_87e0,
             &fixture_update,
@@ -834,7 +775,6 @@ mod tests {
     #[test]
     fn post_race_1_chase_camera_algorithm_ctor_boundary() {
         run(
-            ssx3_ee::s02::f_001789e8__generated,
             a_post_race_1_chase_camera_algorithm_ctor,
             0x0017_89e8,
             &fixture_post_race_ctor,

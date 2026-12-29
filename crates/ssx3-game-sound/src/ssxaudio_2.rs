@@ -793,7 +793,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -856,7 +855,7 @@ mod tests {
         ($name:ident, $shard:ident :: $slot:ident / $gen:ident, $addr:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fake_call(c, $addr);
             }
@@ -921,7 +920,7 @@ mod tests {
 
     fn fake_get_app(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_get_app), ee::s07::f_0028b1c0__generated);
+            return fall_back(c, prev_cell(fake_get_app));
         }
         fakes::fake_call(c, 0x0028_b1c0);
         c.g[V0][0] = c.bus.read64(ANS_GETAPP);
@@ -929,11 +928,7 @@ mod tests {
 
     fn fake_get_view_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_view_count),
-                ee::s07::f_0028b1f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_view_count));
         }
         fakes::fake_call(c, 0x0028_b1f8);
         c.g[V0][0] = c.bus.read64(ANS_VIEW);
@@ -941,11 +936,7 @@ mod tests {
 
     fn fake_strcasecmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcasecmp),
-                ee::s15::f_0041aa88__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcasecmp));
         }
         fakes::fake_call(c, 0x0041_aa88);
         c.g[V0][0] = c.bus.read64(ANS_STRCASECMP);
@@ -953,7 +944,7 @@ mod tests {
 
     fn fake_expect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_expect), ee::s08::f_002a7ef0__generated);
+            return fall_back(c, prev_cell(fake_expect));
         }
         fakes::fake_call(c, 0x002a_7ef0);
         c.g[V0][0] = c.bus.read64(ANS_EXPECT);
@@ -961,11 +952,7 @@ mod tests {
 
     fn fake_read_quoted(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_read_quoted),
-                ee::s08::f_002a7cf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_read_quoted));
         }
         fakes::fake_call(c, 0x002a_7cf0);
         c.g[V0][0] = c.bus.read64(ANS_READQUOTED);
@@ -973,11 +960,7 @@ mod tests {
 
     fn fake_bxfile_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxfile_size),
-                ee::s10::f_00317f98__generated,
-            );
+            return fall_back(c, prev_cell(fake_bxfile_size));
         }
         fakes::fake_call(c, 0x0031_7f98);
         c.g[V0][0] = c.bus.read64(ANS_SIZE);
@@ -985,11 +968,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         fakes::fake_call(c, 0x0031_7e30);
         let n = c.bus.read32(ALLOC_CTR);
@@ -999,11 +978,7 @@ mod tests {
 
     fn fake_get_preset_gain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_preset_gain),
-                ee::s07::f_00288370__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_preset_gain));
         }
         fakes::fake_call(c, 0x0028_8370);
         let n = c.bus.read32(GAINS_CTR);
@@ -1065,12 +1040,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $shard:ident, $gen:ident, $adapter:ident, $finish:ident) => {
-            fn $old(c: &mut Cpu) {
-                let r = c.g[RA][0] as u32;
-                ee::$shard::$gen(c);
-                $finish(c, r);
-            }
+        ($new:ident, $adapter:ident, $finish:ident) => {
             fn $new(c: &mut Cpu) {
                 let r = c.g[RA][0] as u32;
                 $adapter(c);
@@ -1079,118 +1049,36 @@ mod tests {
         };
     }
 
+    pair!(new_set_gain_target, a_set_gain_target, finish_void);
+    pair!(new_get_listener_count, a_get_listener_count, finish_v0);
     pair!(
-        old_set_gain_target,
-        new_set_gain_target,
-        s07,
-        f_002887a8__generated,
-        a_set_gain_target,
-        finish_void
-    );
-    pair!(
-        old_get_listener_count,
-        new_get_listener_count,
-        s07,
-        f_00288ce8__generated,
-        a_get_listener_count,
-        finish_v0
-    );
-    pair!(
-        old_crowd_state_callback,
         new_crowd_state_callback,
-        s07,
-        f_00289650__generated,
         a_crowd_state_callback,
         finish_void
     );
+    pair!(new_set_duck_gain, a_set_duck_gain, finish_void);
+    pair!(new_is_sound_mode2, a_is_sound_mode2, finish_v0);
+    pair!(new_on_anim_sound_event, a_on_anim_sound_event, finish_void);
     pair!(
-        old_set_duck_gain,
-        new_set_duck_gain,
-        s07,
-        f_00289830__generated,
-        a_set_duck_gain,
-        finish_void
-    );
-    pair!(
-        old_is_sound_mode2,
-        new_is_sound_mode2,
-        s07,
-        f_002899e8__generated,
-        a_is_sound_mode2,
-        finish_v0
-    );
-    pair!(
-        old_on_anim_sound_event,
-        new_on_anim_sound_event,
-        s07,
-        f_00289b18__generated,
-        a_on_anim_sound_event,
-        finish_void
-    );
-    pair!(
-        old_option_to_output_mode,
         new_option_to_output_mode,
-        s07,
-        f_00289d08__generated,
         a_option_to_output_mode,
         finish_v0
     );
     pair!(
-        old_output_mode_to_option,
         new_output_mode_to_option,
-        s07,
-        f_00289d60__generated,
         a_output_mode_to_option,
         finish_v0
     );
+    pair!(new_sndloadqueue_ctor, a_sndloadqueue_ctor, finish_v0);
+    pair!(new_snd_load_queue_dtor, a_snd_load_queue_dtor, finish_void);
+    pair!(new_ini_parser_ctor, a_ini_parser_ctor, finish_v0);
     pair!(
-        old_sndloadqueue_ctor,
-        new_sndloadqueue_ctor,
-        s07,
-        f_0028a058__generated,
-        a_sndloadqueue_ctor,
-        finish_v0
-    );
-    pair!(
-        old_snd_load_queue_dtor,
-        new_snd_load_queue_dtor,
-        s07,
-        f_0028a148__generated,
-        a_snd_load_queue_dtor,
-        finish_void
-    );
-    pair!(
-        old_ini_parser_ctor,
-        new_ini_parser_ctor,
-        s08,
-        f_002a77f8__generated,
-        a_ini_parser_ctor,
-        finish_v0
-    );
-    pair!(
-        old_ini_parser_get_string,
         new_ini_parser_get_string,
-        s08,
-        f_002a7ff8__generated,
         a_ini_parser_get_string,
         finish_v0
     );
-    pair!(
-        old_set_mix_preset,
-        new_set_mix_preset,
-        s07,
-        f_002883b0__generated,
-        a_set_mix_preset,
-        finish_void
-    );
-    pair!(
-        old_update_fade,
-        new_update_fade,
-        s07,
-        f_00287c48__generated,
-        a_update_fade,
-        finish_void
-    );
+    pair!(new_set_mix_preset, a_set_mix_preset, finish_void);
+    pair!(new_update_fade, a_update_fade, finish_void);
 
     // --- Boundary tests. ----------------------------------------------------------------------
 
@@ -1200,7 +1088,6 @@ mod tests {
         // target != cur with smooth zero (no step write) and nonzero (whole 64-bit smooth,
         // including high-bit-only), varied dt and time; index uses the low 32 bits of a1.
         fakes::boundary_mapped(
-            old_set_gain_target,
             new_set_gain_target,
             128,
             &|c, seed| {
@@ -1261,7 +1148,6 @@ mod tests {
         // (GetViewCount's whole 64-bit v0 forwarded, including high garbage); GetApp result
         // with upper bits set (low word is the world pointer).
         fakes::boundary_mapped(
-            old_get_listener_count,
             new_get_listener_count,
             48,
             &|c, seed| {
@@ -1297,7 +1183,6 @@ mod tests {
         // Branches: *state == 3 (calls EmptyCrowdHandler with the singleton at gp+0x410, zero or
         // non-zero); every other state including high-bit words (no call).
         fakes::boundary_mapped(
-            old_crowd_state_callback,
             new_crowd_state_callback,
             64,
             &|c, seed| {
@@ -1328,7 +1213,6 @@ mod tests {
         // Branches: v equals the stored duck level (no call, no store; includes equal-key ±0);
         // v differs (SetFadeGain(self, 1, v, 0.0), then store v).
         fakes::boundary_mapped(
-            old_set_duck_gain,
             new_set_duck_gain,
             64,
             &|c, seed| {
@@ -1357,7 +1241,6 @@ mod tests {
     fn ssx_audio_system_is_sound_mode2_boundary() {
         // Branches: mode word 2 (true); 0, 3, high-bit 2, random (false).
         fakes::boundary_mapped(
-            old_is_sound_mode2,
             new_is_sound_mode2,
             48,
             &|c, seed| {
@@ -1384,7 +1267,6 @@ mod tests {
         // (noncanonical values included); every other type, including high-bit-only 0x1_0000_0050,
         // calls nothing.
         fakes::boundary_mapped(
-            old_on_anim_sound_event,
             new_on_anim_sound_event,
             56,
             &|c, seed| {
@@ -1414,7 +1296,6 @@ mod tests {
         // Branches: option low byte 1->2, 0->1, 2->0, 3->3, other (including values with high
         // bits) -> 1; high bits of the argument are masked off.
         fakes::boundary_mapped(
-            old_option_to_output_mode,
             new_option_to_output_mode,
             64,
             &|c, seed| {
@@ -1442,7 +1323,6 @@ mod tests {
         // Branches: whole 64-bit mode 1->0, 0->2, 2->1, 3->3, other (including -1, high-bit
         // values) -> 0; the signed <2 test is on the whole 64-bit register.
         fakes::boundary_mapped(
-            old_output_mode_to_option,
             new_output_mode_to_option,
             72,
             &|c, seed| {
@@ -1472,7 +1352,6 @@ mod tests {
         // fifo, vtable and gpAsyncSys stores; distinct scripted allocations catch field swaps.
         // The return value keeps all 64 bits of this.
         fakes::boundary_mapped(
-            old_sndloadqueue_ctor,
             new_sndloadqueue_ctor,
             24,
             &|c, seed| {
@@ -1501,7 +1380,6 @@ mod tests {
         // null or non-null (free order preserved), gpAsyncSys cleared, delete flag bit 0
         // clear/set (flags whole 64-bit); vtable store at +0x1d4.
         fakes::boundary_mapped(
-            old_snd_load_queue_dtor,
             new_snd_load_queue_dtor,
             80,
             &|c, seed| {
@@ -1545,7 +1423,6 @@ mod tests {
         // mPtr = mBasePtr, NUL byte at base+size). High-only and wrap-around sizes included;
         // allocation pointer and this upper bits forwarded/kept.
         fakes::boundary_mapped(
-            old_ini_parser_ctor,
             new_ini_parser_ctor,
             64,
             &|c, seed| {
@@ -1589,7 +1466,6 @@ mod tests {
         // ExpectToken non-zero -> 0; ReadQuotedString zero -> 0; non-empty (normal pointer or
         // high-bit-only) -> strcpy(out, value) and return 1.
         fakes::boundary_mapped(
-            old_ini_parser_get_string,
             new_ini_parser_get_string,
             32,
             &|c, seed| {
@@ -1629,7 +1505,6 @@ mod tests {
         // flags from the preset's -1 fields, then mMixing = 1). All nine preset channels and
         // the fade-time zero/negative/positive variants are exercised.
         fakes::boundary_mapped(
-            old_set_mix_preset,
             new_set_mix_preset,
             120,
             &|c, seed| {
@@ -1699,7 +1574,6 @@ mod tests {
         // to target and clear the flag) or do not; every channel mask bit set or clear, with the
         // special channel-4 voice-send block set/clear.
         fakes::boundary_mapped(
-            old_update_fade,
             new_update_fade,
             300,
             &|c, seed| {

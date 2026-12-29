@@ -216,7 +216,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -296,11 +295,7 @@ mod tests {
 
     fn fake_get_font(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_font),
-                ssx3_ee::s13::f_003a12d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_font));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -308,11 +303,7 @@ mod tests {
 
     fn fake_add_line(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_line),
-                ssx3_ee::s13::f_003a1bf8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_line));
         }
         mutate(c, CFG_ADD_MUT_ADDR, CFG_ADD_MUT_VAL);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ADDLINE_RET);
@@ -321,11 +312,7 @@ mod tests {
 
     fn fake_font_get_char_width_w(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_get_char_width_w),
-                ssx3_ee::s13::f_00392c60__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_get_char_width_w));
         }
         mutate(c, CFG_CHAR_MUT_ADDR, CFG_CHAR_MUT_VAL);
         c.f[0] = c.bus.read32(CFG + CFG_WIDTH);
@@ -334,11 +321,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         mutate(c, CFG_ALLOC_MUT_ADDR, CFG_ALLOC_MUT_VAL);
         c.g[V0][0] = c.bus.read64(CFG + CFG_ALLOC_RET);
@@ -347,7 +330,7 @@ mod tests {
 
     fn fake_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_free), ssx3_ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_free));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_RET);
         c.pc = c.g[RA][0] as u32;
@@ -380,12 +363,6 @@ mod tests {
         r
     }
 
-    fn old_set(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a19f8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_set(c: &mut Cpu) {
         a_ui_text_scroll_set_string(c);
         let v = c.g[V0][0];
@@ -407,7 +384,7 @@ mod tests {
     #[test]
     fn ui_text_scroll_set_string_boundary() {
         const ENTRY: u32 = 0x003a_19f8;
-        fakes::boundary(old_set, new_set, 128, &|c, seed| {
+        fakes::boundary(new_set, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, THIS, 0x100 / 4);
             fill(c, &mut r, VT, 0x100 / 4);

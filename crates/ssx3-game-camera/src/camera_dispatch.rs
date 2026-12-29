@@ -278,7 +278,7 @@ pub(crate) mod tests {
     use crate::difftest::{
         DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, maybe_stale, put_vec, store32,
     };
-    use crate::ssx3_ee::{s00, s01, s02};
+
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;
     use ssx3_game_base::camera_target::RiderCameraTarget;
@@ -437,7 +437,7 @@ pub(crate) mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:literal $work:expr;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $shard::$body);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 callee(c, $target, $work);
             })*
@@ -525,7 +525,6 @@ pub(crate) mod tests {
     fn manual_cam_controller_update_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015cfe8__generated),
             |c| run(c, a_manual_controller_update),
             15,
             &|c, seed| {
@@ -548,7 +547,6 @@ pub(crate) mod tests {
     fn game_camera_update_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015df98__generated),
             |c| run(c, a_game_camera_update),
             24,
             &|c, seed| {
@@ -569,7 +567,6 @@ pub(crate) mod tests {
     #[test]
     fn game_camera_set_controller_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015dfd8__generated),
             |c| run(c, a_set_controller),
             24,
             &|c, seed| {
@@ -606,7 +603,6 @@ pub(crate) mod tests {
     fn game_camera_set_target_rider_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015edc8__generated),
             |c| run(c, a_set_target_rider),
             30,
             &|c, seed| {
@@ -639,7 +635,6 @@ pub(crate) mod tests {
     fn rider_camera_target_get_position_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015f568__generated),
             |c| run(c, a_target_position),
             10,
             &|c, seed| {
@@ -663,7 +658,6 @@ pub(crate) mod tests {
     fn rider_camera_target_get_velocity_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015f5b0__generated),
             |c| run(c, a_target_velocity),
             30,
             &|c, seed| {
@@ -695,7 +689,6 @@ pub(crate) mod tests {
     fn chase_camera_algorithm_tick_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_001624e8__generated),
             |c| run(c, a_chase_tick),
             88,
             &|c, seed| {
@@ -733,7 +726,6 @@ pub(crate) mod tests {
     fn chase_camera_algorithm_reset_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s02::f_00166f28__generated),
             |c| run(c, a_chase_reset),
             48,
             &|c, seed| {

@@ -906,7 +906,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -1089,19 +1089,9 @@ mod tests {
         DATA + 0x8_0000 + (r.next_u32() & 0xffff0) + 0x10
     }
 
-    fn store_ret_old(f: fn(&mut Cpu), c: &mut Cpu) {
-        f(c);
-        let v = reg32(c, V0);
-        c.bus.write32(RETW, v);
-    }
-
     // --- Rider_DetachFromScript. -----------------------------------------------------------
 
     const RIDER: u32 = DATA + 0x31000;
-
-    fn old_detach(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123b48__generated(c);
-    }
 
     fn new_detach(c: &mut Cpu) {
         a_rider_detach_from_script(c);
@@ -1119,7 +1109,6 @@ mod tests {
     #[test]
     fn rider_detach_from_script_boundary() {
         fakes::boundary_mapped(
-            old_detach,
             new_detach,
             300,
             &|c, seed| {
@@ -1208,10 +1197,6 @@ mod tests {
 
     const HANDLE: u32 = DATA + 0x32000;
 
-    fn old_sound(c: &mut Cpu) {
-        ssx3_ee::s00::f_00123e30__generated(c);
-    }
-
     fn new_sound(c: &mut Cpu) {
         a_rider_on_script_sound_event(c);
     }
@@ -1224,7 +1209,6 @@ mod tests {
     #[test]
     fn rider_on_script_sound_event_boundary() {
         fakes::boundary_mapped(
-            old_sound,
             new_sound,
             300,
             &|c, seed| {
@@ -1288,10 +1272,6 @@ mod tests {
 
     // --- Rider_CreateRiderMetrix. ----------------------------------------------------------
 
-    fn old_metrix(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011bb98__generated(c);
-    }
-
     fn new_metrix(c: &mut Cpu) {
         a_rider_create_rider_metrix(c);
     }
@@ -1301,7 +1281,6 @@ mod tests {
     #[test]
     fn rider_create_rider_metrix_boundary() {
         fakes::boundary_mapped(
-            old_metrix,
             new_metrix,
             40,
             &|c, seed| {
@@ -1321,10 +1300,6 @@ mod tests {
     const THIS: u32 = DATA + 0x32000;
     const BASE_RIDER: u32 = DATA + 0x35000;
 
-    fn old_player_ctor(c: &mut Cpu) {
-        store_ret_old(ssx3_ee::s00::f_00125c70__generated, c);
-    }
-
     fn new_player_ctor(c: &mut Cpu) {
         a_player_ctor(c);
         let v = reg32(c, V0);
@@ -1340,7 +1315,6 @@ mod tests {
     #[test]
     fn player_ctor_boundary() {
         fakes::boundary_mapped(
-            old_player_ctor,
             new_player_ctor,
             200,
             &|c, seed| {
@@ -1374,10 +1348,6 @@ mod tests {
 
     // --- Rider_dtor. -----------------------------------------------------------------------
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011b978__generated(c);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_rider_dtor(c);
     }
@@ -1389,7 +1359,6 @@ mod tests {
     #[test]
     fn rider_dtor_boundary() {
         fakes::boundary_mapped(
-            old_dtor,
             new_dtor,
             300,
             &|c, seed| {
@@ -1439,10 +1408,6 @@ mod tests {
 
     // --- Rider_Load. -----------------------------------------------------------------------
 
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011c230__generated(c);
-    }
-
     fn new_load(c: &mut Cpu) {
         a_rider_load(c);
     }
@@ -1453,7 +1418,6 @@ mod tests {
     #[test]
     fn rider_load_boundary() {
         fakes::boundary_mapped(
-            old_load,
             new_load,
             120,
             &|c, seed| {
@@ -1471,10 +1435,6 @@ mod tests {
 
     // --- The one-call wrappers. ------------------------------------------------------------
 
-    fn old_sub_state_name(c: &mut Cpu) {
-        store_ret_old(ssx3_ee::s00::f_0011fef8__generated, c);
-    }
-
     fn new_sub_state_name(c: &mut Cpu) {
         a_rider_get_sub_state_name(c);
         let v = reg32(c, V0);
@@ -1485,7 +1445,6 @@ mod tests {
     #[test]
     fn rider_get_sub_state_name_boundary() {
         fakes::boundary_mapped(
-            old_sub_state_name,
             new_sub_state_name,
             20,
             &|c, seed| {
@@ -1499,10 +1458,6 @@ mod tests {
         );
     }
 
-    fn old_control_input(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011ff18__generated(c);
-    }
-
     fn new_control_input(c: &mut Cpu) {
         a_rider_get_control_input(c);
     }
@@ -1512,7 +1467,6 @@ mod tests {
     #[test]
     fn rider_get_control_input_boundary() {
         fakes::boundary_mapped(
-            old_control_input,
             new_control_input,
             40,
             &|c, seed| {
@@ -1530,10 +1484,6 @@ mod tests {
         );
     }
 
-    fn old_update_fx(c: &mut Cpu) {
-        ssx3_ee::s00::f_00120eb8__generated(c);
-    }
-
     fn new_update_fx(c: &mut Cpu) {
         a_rider_update_fx(c);
     }
@@ -1542,7 +1492,6 @@ mod tests {
     #[test]
     fn rider_update_fx_boundary() {
         fakes::boundary_mapped(
-            old_update_fx,
             new_update_fx,
             20,
             &|c, seed| {
@@ -1555,10 +1504,6 @@ mod tests {
         );
     }
 
-    fn old_render_fx(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122618__generated(c);
-    }
-
     fn new_render_fx(c: &mut Cpu) {
         a_rider_render_fx(c);
     }
@@ -1567,7 +1512,6 @@ mod tests {
     #[test]
     fn rider_render_fx_boundary() {
         fakes::boundary_mapped(
-            old_render_fx,
             new_render_fx,
             20,
             &|c, seed| {
@@ -1582,10 +1526,6 @@ mod tests {
 
     // --- Rider_ApplyDefaultIrradiance. -----------------------------------------------------
 
-    fn old_irradiance(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122048__generated(c);
-    }
-
     fn new_irradiance(c: &mut Cpu) {
         a_rider_apply_default_irradiance(c);
     }
@@ -1595,7 +1535,6 @@ mod tests {
     #[test]
     fn rider_apply_default_irradiance_boundary() {
         fakes::boundary_mapped(
-            old_irradiance,
             new_irradiance,
             40,
             &|c, seed| {
@@ -1613,10 +1552,6 @@ mod tests {
 
     // --- Rider_DrawScreenOverlay. ----------------------------------------------------------
 
-    fn old_overlay(c: &mut Cpu) {
-        ssx3_ee::s00::f_00122680__generated(c);
-    }
-
     fn new_overlay(c: &mut Cpu) {
         a_rider_draw_screen_overlay(c);
     }
@@ -1629,7 +1564,6 @@ mod tests {
     #[test]
     fn rider_draw_screen_overlay_boundary() {
         fakes::boundary_mapped(
-            old_overlay,
             new_overlay,
             200,
             &|c, seed| {

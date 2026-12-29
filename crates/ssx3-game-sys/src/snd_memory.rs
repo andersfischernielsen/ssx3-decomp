@@ -547,7 +547,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, mix};
     use crate::difftest::{DATA, Rng, fill};
-    use ssx3_ee::{s13, s14};
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::vu0::Src;
 
@@ -611,9 +610,8 @@ mod tests {
         fix(c, &mut r, seed);
     }
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, fix: &Fix) {
+    fn run(entry: u32, typed: GuestFn, seeds: u32, fix: &Fix) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry, fix),
@@ -810,10 +808,8 @@ mod tests {
     #[test]
     fn mem_alloc_boundary() {
         const ENTRY: u32 = 0x003b_5c60;
-        with_exit!(o, s13::f_003b5c60__generated);
         with_exit!(t, a_mem_alloc);
         fakes::boundary_mapped(
-            o,
             t,
             SEEDS,
             &|c, seed| setup(c, seed, ENTRY, &alloc_fix),
@@ -829,10 +825,8 @@ mod tests {
             let table = get32(c, HEAP + HP_TABLE);
             let low = get32(c, HEAP + HP_LOW_WATER);
             // The typed body in a replay, which has no old one (both leave the same `v0` and RAM).
-            if crate::difftest::vectors::replay() {
+            {
                 a_mem_alloc(c);
-            } else {
-                s13::f_003b5c60__generated(c);
             }
             let taken = c.g[V0][0] != 0;
             let start = (c.g[V0][0] as u32).wrapping_sub(base);
@@ -935,9 +929,8 @@ mod tests {
     #[test]
     fn mem_free_boundary() {
         const ENTRY: u32 = 0x003b_5e98;
-        with_exit!(o, s13::f_003b5e98__generated);
         with_exit!(t, a_mem_free);
-        run(ENTRY, o, t, SEEDS, &free_fix);
+        run(ENTRY, t, SEEDS, &free_fix);
         reaches(ENTRY, SEEDS, &free_fix, &|c| {
             if get32(c, CASE) != PLAIN {
                 return vec![None; 5];
@@ -948,10 +941,8 @@ mod tests {
             let at = (0..-(lowest.min(0) as i64))
                 .position(|i| get32(c, slot_addr(table, -(i as i32))) == start);
             // The typed body in a replay, which has no old one (both leave the same `v0` and RAM).
-            if crate::difftest::vectors::replay() {
+            {
                 a_mem_free(c);
-            } else {
-                s13::f_003b5e98__generated(c);
             }
             let left = -(lowest.min(0)) as usize;
             vec![
@@ -1018,9 +1009,8 @@ mod tests {
     fn mem_copy_boundary() {
         const ENTRY: u32 = 0x003c_51e8;
         const COPY_SEEDS: u32 = 1280;
-        with_exit!(o, s13::f_003c51e8__generated);
         with_exit!(t, a_mem_copy);
-        run(ENTRY, o, t, COPY_SEEDS, &copy_fix);
+        run(ENTRY, t, COPY_SEEDS, &copy_fix);
         reaches(ENTRY, COPY_SEEDS, &copy_fix, &|c| {
             let (dst, src, n) = (arg(c, 0), arg(c, 1), arg64(c, 2));
             let long = n as i64 >= 18;
@@ -1074,13 +1064,10 @@ mod tests {
     /// digit 0) and at other offsets, the ranges apart.
     #[test]
     fn mem_copy_every_length() {
-        fn o(c: &mut Cpu) {
-            sweep(c, s13::f_003c51e8__generated);
-        }
         fn t(c: &mut Cpu) {
             sweep(c, a_mem_copy);
         }
-        run(0x003c_51e8, o, t, 48, &|c, r, seed| {
+        run(0x003c_51e8, t, 48, &|c, r, seed| {
             fill(c, r, COPY + 0x800, 0x60);
             let skew = seed % 16;
             let off = if seed / 16 == 0 {
@@ -1158,9 +1145,8 @@ mod tests {
     /// The three words over random ones; `v0` is not touched.
     #[test]
     fn list_init_boundary() {
-        with_exit!(o, s13::f_003c6278__generated);
         with_exit!(t, a_list_init);
-        run(0x003c_6278, o, t, 60, &|c, r, _| {
+        run(0x003c_6278, t, 60, &|c, r, _| {
             fill(c, r, LIST - 0x10, 0x10);
             args(c, r, &[LIST]);
         });
@@ -1170,10 +1156,9 @@ mod tests {
     #[test]
     fn list_push_front_boundary() {
         const ENTRY: u32 = 0x003c_6288;
-        with_exit!(o, s13::f_003c6288__generated);
         with_exit!(t, a_list_push_front);
         let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| list_fix(c, r, seed, false);
-        run(ENTRY, o, t, 600, &fix);
+        run(ENTRY, t, 600, &fix);
         reaches(ENTRY, 600, &fix, &list_is_empty);
     }
 
@@ -1181,10 +1166,9 @@ mod tests {
     #[test]
     fn list_push_back_boundary() {
         const ENTRY: u32 = 0x003c_62b8;
-        with_exit!(o, s13::f_003c62b8__generated);
         with_exit!(t, a_list_push_back);
         let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| list_fix(c, r, seed, false);
-        run(ENTRY, o, t, 600, &fix);
+        run(ENTRY, t, 600, &fix);
         reaches(ENTRY, 600, &fix, &list_is_empty);
     }
 
@@ -1192,10 +1176,9 @@ mod tests {
     #[test]
     fn list_pop_front_boundary() {
         const ENTRY: u32 = 0x003c_62e8;
-        with_exit!(o, s13::f_003c62e8__generated);
         with_exit!(t, a_list_pop_front);
         let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| list_fix(c, r, seed, false);
-        run(ENTRY, o, t, 600, &fix);
+        run(ENTRY, t, 600, &fix);
         reaches(ENTRY, 600, &fix, &|c| {
             let head = get32(c, LIST + LIST_HEAD);
             let next = get32(c, head + NODE_NEXT);
@@ -1208,10 +1191,9 @@ mod tests {
     #[test]
     fn list_remove_boundary() {
         const ENTRY: u32 = 0x003c_6320;
-        with_exit!(o, s13::f_003c6320__generated);
         with_exit!(t, a_list_remove);
         let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| list_fix(c, r, seed, true);
-        run(ENTRY, o, t, 1200, &fix);
+        run(ENTRY, t, 1200, &fix);
         reaches(ENTRY, 1200, &fix, &|c| {
             let (node, low) = (arg64(c, 1), arg(c, 1));
             let head = get32(c, LIST + LIST_HEAD);
@@ -1279,9 +1261,8 @@ mod tests {
     #[test]
     fn dsp_insert_sorted_boundary() {
         const ENTRY: u32 = 0x003c_8f48;
-        with_exit!(o, s14::f_003c8f48__generated);
         with_exit!(t, a_dsp_insert_sorted);
-        run(ENTRY, o, t, 1080, &insert_fix);
+        run(ENTRY, t, 1080, &insert_fix);
         reaches(ENTRY, 1080, &insert_fix, &|c| {
             let (head, node) = (arg(c, 0), arg(c, 1));
             let first = get32(c, head);
@@ -1359,17 +1340,12 @@ mod tests {
     /// flags is compared after it (vf1 changes, everything else stays); `v0` is not touched.
     #[test]
     fn save_vu0_context_boundary() {
-        fn o(c: &mut Cpu) {
-            s13::f_003c0858__generated(c);
-            store_exit(c);
-            store_vu(c);
-        }
         fn t(c: &mut Cpu) {
             a_save_vu0_context(c);
             store_exit(c);
             store_vu(c);
         }
-        run(0x003c_0858, o, t, 300, &|c, r, _| {
+        run(0x003c_0858, t, 300, &|c, r, _| {
             let acc = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
             fill_vu(c, r, acc);
             fill(c, r, CTX - 0x10, 0xa0);
@@ -1403,15 +1379,6 @@ mod tests {
     #[test]
     fn vu0_context_round_trip() {
         const ENTRY: u32 = 0x003c_0858;
-        fn o(c: &mut Cpu) {
-            let ctx = c.g[A0][0];
-            s13::f_003c0858__generated(c);
-            clobber_vu(c);
-            c.g[A0][0] = ctx;
-            c.pc = 0x003c_08f8;
-            s13::f_003c08f8__generated(c);
-            store_vu(c);
-        }
         fn t(c: &mut Cpu) {
             let ctx = arg(c, 0);
             a_save_vu0_context(c);
@@ -1426,7 +1393,7 @@ mod tests {
             fill(c, r, CTX - 0x10, 0xa0);
             args(c, r, &[CTX]);
         };
-        run(ENTRY, o, t, 200, &fix);
+        run(ENTRY, t, 200, &fix);
         for seed in 0..200 {
             let mut c = crate::difftest::fresh();
             setup(&mut c, seed, ENTRY, &fix);

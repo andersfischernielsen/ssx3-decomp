@@ -789,7 +789,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{BigAirHandler, GameModeMan};
@@ -855,7 +854,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -878,11 +877,7 @@ mod tests {
     /// that range so it can index the manager's character table.
     fn fake_player_slot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_player_slot),
-                ssx3_ee::s01::f_00146e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_player_slot));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0014_6e98, ra);
@@ -893,11 +888,7 @@ mod tests {
     /// the deterministic hash (nonzero).
     fn fake_race_active(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_race_active),
-                ssx3_ee::s00::f_0012a250__generated,
-            );
+            return fall_back(c, prev_cell(fake_race_active));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0012_a250, ra);
@@ -939,10 +930,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -959,98 +947,91 @@ mod tests {
     // unwind returns (`fake_det` always returns to `ra`).
 
     pair_void!(
-        old_gm_handler0_on_rider_finished,
         new_gm_handler0_on_rider_finished,
-        ssx3_ee::s06::f_00239230__generated,
         a_gm_handler0_on_rider_finished
     );
 
     #[test]
     fn gm_handler0_on_rider_finished_boundary() {
-        fakes::boundary(
-            old_gm_handler0_on_rider_finished,
-            new_gm_handler0_on_rider_finished,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_9230);
-                fill(c, &mut r, SELF.wrapping_sub(0x100), 0x80);
-                fill(c, &mut r, GM, 0x40);
-                let race = if seed % 6 == 0 { RACE_B } else { RACE_A };
-                fill(c, &mut r, race, 0x40);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                put32(c, WORLD.wrapping_add(WORLD_GAME), GAME);
-                put32(c, GAME.wrapping_add(GAME_RACE), race);
-                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+        fakes::boundary(new_gm_handler0_on_rider_finished, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_9230);
+            fill(c, &mut r, SELF.wrapping_sub(0x100), 0x80);
+            fill(c, &mut r, GM, 0x40);
+            let race = if seed % 6 == 0 { RACE_B } else { RACE_A };
+            fill(c, &mut r, race, 0x40);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD.wrapping_add(WORLD_GAME), GAME);
+            put32(c, GAME.wrapping_add(GAME_RACE), race);
+            put32(c, GAME_GP.wrapping_sub(0x480), GM);
 
-                let idx = (seed / 5) % 5;
-                let quick_zero = ((seed / 25) % 2) == 0;
-                put8(c, QUICK_RACE, if quick_zero { 0 } else { 1 });
+            let idx = (seed / 5) % 5;
+            let quick_zero = ((seed / 25) % 2) == 0;
+            put8(c, QUICK_RACE, if quick_zero { 0 } else { 1 });
+            put32(
+                c,
+                GM.wrapping_add(GM_MODE),
+                [1u32, 2, 3, 0, 4][(seed % 5) as usize],
+            );
+            let count = [0u32, 1, 2, 4, 0xffff_fffe, 5][((seed / 7) % 6) as usize];
+            put32(c, GM.wrapping_add(GM_COUNT), count);
+            let last = match (seed / 5) % 4 {
+                0 => u32::MAX,
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            };
+            put32(c, race.wrapping_add(RACE_LAST), last);
+
+            let vals = [0u32, 1, 2, 3, 4, 0xffff_ffff];
+            let place_kind = ((seed / 7) % 6) as u32;
+            for i in 0..10u32 {
+                put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
+                put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
                 put32(
                     c,
-                    GM.wrapping_add(GM_MODE),
-                    [1u32, 2, 3, 0, 4][(seed % 5) as usize],
+                    PLACE_TABLE.wrapping_add(4 * i),
+                    vals[((place_kind + i) % 6) as usize],
                 );
-                let count = [0u32, 1, 2, 4, 0xffff_fffe, 5][((seed / 7) % 6) as usize];
-                put32(c, GM.wrapping_add(GM_COUNT), count);
-                let last = match (seed / 5) % 4 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    2 => 1,
-                    _ => 2,
-                };
-                put32(c, race.wrapping_add(RACE_LAST), last);
+            }
+            for i in 0..6u32 {
+                let rider = RIDERS.wrapping_add(i * RIDER_STRIDE);
+                fill(c, &mut r, rider, 0x200);
+                let metrix = METRIX
+                    .wrapping_add(i * METRIX_STRIDE)
+                    .wrapping_add(if i % 2 == 1 { 4 } else { 0 });
+                fill(c, &mut r, metrix, 0x100);
+                put32(c, rider.wrapping_add(RIDER_METRIX), metrix);
+                let dnf = ((seed / 3) + i) & 1;
+                put32(c, rider.wrapping_add(RIDER_DNF), dnf);
+                let fin =
+                    [0u32, 0x3f80_0000, 0xbf80_0000, 0x8000_0001][(((seed / 7) + i) % 4) as usize];
+                put32(c, rider.wrapping_add(RIDER_FINISH_TIME), fin);
+                put32(
+                    c,
+                    metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
+                    r.next_u32(),
+                );
+                put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
+                hold_live::<Rider>(c, rider);
+                hold_live::<RiderMetrix>(c, metrix);
+            }
+            fill(c, &mut r, PLAYER0, 0x20);
+            put32(c, PLAYER0.wrapping_add(PLAYER_RIDER), RIDERS);
+            put32(c, race.wrapping_add(RACE_PLAYERS), PLAYER0);
+            put32(c, GAME_GP.wrapping_sub(0x515c), 0x3f33_3333);
+            put32(c, GAME_GP.wrapping_sub(0x5158), 0x3eb3_3333);
 
-                let vals = [0u32, 1, 2, 3, 4, 0xffff_ffff];
-                let place_kind = ((seed / 7) % 6) as u32;
-                for i in 0..10u32 {
-                    put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
-                    put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
-                    put32(
-                        c,
-                        PLACE_TABLE.wrapping_add(4 * i),
-                        vals[((place_kind + i) % 6) as usize],
-                    );
-                }
-                for i in 0..6u32 {
-                    let rider = RIDERS.wrapping_add(i * RIDER_STRIDE);
-                    fill(c, &mut r, rider, 0x200);
-                    let metrix = METRIX
-                        .wrapping_add(i * METRIX_STRIDE)
-                        .wrapping_add(if i % 2 == 1 { 4 } else { 0 });
-                    fill(c, &mut r, metrix, 0x100);
-                    put32(c, rider.wrapping_add(RIDER_METRIX), metrix);
-                    let dnf = ((seed / 3) + i) & 1;
-                    put32(c, rider.wrapping_add(RIDER_DNF), dnf);
-                    let fin = [0u32, 0x3f80_0000, 0xbf80_0000, 0x8000_0001]
-                        [(((seed / 7) + i) % 4) as usize];
-                    put32(c, rider.wrapping_add(RIDER_FINISH_TIME), fin);
-                    put32(
-                        c,
-                        metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
-                        r.next_u32(),
-                    );
-                    put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
-                    hold_live::<Rider>(c, rider);
-                    hold_live::<RiderMetrix>(c, metrix);
-                }
-                fill(c, &mut r, PLAYER0, 0x20);
-                put32(c, PLAYER0.wrapping_add(PLAYER_RIDER), RIDERS);
-                put32(c, race.wrapping_add(RACE_PLAYERS), PLAYER0);
-                put32(c, GAME_GP.wrapping_sub(0x515c), 0x3f33_3333);
-                put32(c, GAME_GP.wrapping_sub(0x5158), 0x3eb3_3333);
-
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | idx as u64;
-                // Half the seeds: the manager and the handler are typed (blocks stale; heats 0
-                // and 4 write outside the score table through the raw fallback).
-                if (seed / 60) % 2 == 1 {
-                    hold_live::<GameModeMan>(c, GM);
-                    hold_live::<BigAirHandler>(c, SELF);
-                }
-                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
-                maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
-            },
-        );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | idx as u64;
+            // Half the seeds: the manager and the handler are typed (blocks stale; heats 0
+            // and 4 write outside the score table through the raw fallback).
+            if (seed / 60) % 2 == 1 {
+                hold_live::<GameModeMan>(c, GM);
+                hold_live::<BigAirHandler>(c, SELF);
+            }
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
+        });
     }
 
     // --- GMHandler2_Reset. -------------------------------------------------------------------
@@ -1059,36 +1040,26 @@ mod tests {
     // (`vt + 0x20` with a signed delta) and the trailing manager flags. Not reached: unwind
     // returns (`fake_det` always returns to `ra`); no data-dependent branches.
 
-    pair_void!(
-        old_gm_handler2_reset,
-        new_gm_handler2_reset,
-        ssx3_ee::s06::f_0023b170__generated,
-        a_gm_handler2_reset
-    );
+    pair_void!(new_gm_handler2_reset, a_gm_handler2_reset);
 
     #[test]
     fn gm_handler2_reset_boundary() {
-        fakes::boundary(
-            old_gm_handler2_reset,
-            new_gm_handler2_reset,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_b170);
-                fill(c, &mut r, SELF, 0x20);
-                fill(c, &mut r, GM, 0x40);
-                fill(c, &mut r, VT, 0x20);
-                put32(c, SELF, VT);
-                let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                put16(c, VT.wrapping_add(0x20), delta as u16);
-                put32(c, VT.wrapping_add(0x24), fakes::FAKE);
-                put32(c, GAME_GP.wrapping_sub(0x480), GM);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                // Half the seeds: the manager is typed (its block stale).
-                if seed % 2 == 1 {
-                    hold_live::<GameModeMan>(c, GM);
-                }
-            },
-        );
+        fakes::boundary(new_gm_handler2_reset, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_b170);
+            fill(c, &mut r, SELF, 0x20);
+            fill(c, &mut r, GM, 0x40);
+            fill(c, &mut r, VT, 0x20);
+            put32(c, SELF, VT);
+            let delta = (r.next_u32() % 0x40) as i16 - 0x20;
+            put16(c, VT.wrapping_add(0x20), delta as u16);
+            put32(c, VT.wrapping_add(0x24), fakes::FAKE);
+            put32(c, GAME_GP.wrapping_sub(0x480), GM);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            // Half the seeds: the manager is typed (its block stale).
+            if seed % 2 == 1 {
+                hold_live::<GameModeMan>(c, GM);
+            }
+        });
     }
 
     // --- GMHandler0_InitStandings. -----------------------------------------------------------
@@ -1098,42 +1069,32 @@ mod tests {
     // Not reached: event delivery (no event is due), unwind returns (`fake_det` always returns
     // to `ra`).
 
-    pair_void!(
-        old_gm_handler0_init_standings,
-        new_gm_handler0_init_standings,
-        ssx3_ee::s06::f_00239aa0__generated,
-        a_gm_handler0_init_standings
-    );
+    pair_void!(new_gm_handler0_init_standings, a_gm_handler0_init_standings);
 
     #[test]
     fn gm_handler0_init_standings_boundary() {
-        fakes::boundary(
-            old_gm_handler0_init_standings,
-            new_gm_handler0_init_standings,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_9aa0);
-                fill(c, &mut r, SELF, 0x100);
-                fill(c, &mut r, GM, 0x40);
-                put32(c, GAME_GP.wrapping_sub(0x480), GM);
-                let num = ((seed / 3) % 6) as u32;
-                let sim = (seed % 3) as u32;
-                put32(c, GM.wrapping_add(GM_COUNT), num);
-                put32(c, GM.wrapping_add(GM_SIM_AI), sim);
-                put8(c, QUICK_RACE, if (seed / 9) % 2 == 0 { 0 } else { 1 });
-                for i in 0..10u32 {
-                    put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
-                    put32(c, PLACE_TABLE.wrapping_add(4 * i), r.next_u32());
-                    put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                // Half the seeds: the manager and the handler are typed (blocks stale).
-                if (seed / 36) % 2 == 1 {
-                    hold_live::<GameModeMan>(c, GM);
-                    hold_live::<BigAirHandler>(c, SELF);
-                }
-            },
-        );
+        fakes::boundary(new_gm_handler0_init_standings, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_9aa0);
+            fill(c, &mut r, SELF, 0x100);
+            fill(c, &mut r, GM, 0x40);
+            put32(c, GAME_GP.wrapping_sub(0x480), GM);
+            let num = ((seed / 3) % 6) as u32;
+            let sim = (seed % 3) as u32;
+            put32(c, GM.wrapping_add(GM_COUNT), num);
+            put32(c, GM.wrapping_add(GM_SIM_AI), sim);
+            put8(c, QUICK_RACE, if (seed / 9) % 2 == 0 { 0 } else { 1 });
+            for i in 0..10u32 {
+                put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
+                put32(c, PLACE_TABLE.wrapping_add(4 * i), r.next_u32());
+                put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            // Half the seeds: the manager and the handler are typed (blocks stale).
+            if (seed / 36) % 2 == 1 {
+                hold_live::<GameModeMan>(c, GM);
+                hold_live::<BigAirHandler>(c, SELF);
+            }
+        });
     }
 
     // --- GMHandler9_OnRiderFinished. ---------------------------------------------------------
@@ -1143,65 +1104,58 @@ mod tests {
     // unwind returns (`fake_det` always returns to `ra`).
 
     pair_void!(
-        old_gm_handler9_on_rider_finished,
         new_gm_handler9_on_rider_finished,
-        ssx3_ee::s06::f_00239ec8__generated,
         a_gm_handler9_on_rider_finished
     );
 
     #[test]
     fn gm_handler9_on_rider_finished_boundary() {
-        fakes::boundary(
-            old_gm_handler9_on_rider_finished,
-            new_gm_handler9_on_rider_finished,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_9ec8);
-                fill(c, &mut r, GM, 0x40);
-                let race = if seed % 7 == 0 { RACE_B } else { RACE_A };
-                fill(c, &mut r, race, 0x40);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                put32(c, WORLD.wrapping_add(WORLD_GAME), GAME);
-                put32(c, GAME.wrapping_add(GAME_RACE), race);
-                put32(c, GAME_GP.wrapping_sub(0x480), GM);
+        fakes::boundary(new_gm_handler9_on_rider_finished, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_9ec8);
+            fill(c, &mut r, GM, 0x40);
+            let race = if seed % 7 == 0 { RACE_B } else { RACE_A };
+            fill(c, &mut r, race, 0x40);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD.wrapping_add(WORLD_GAME), GAME);
+            put32(c, GAME.wrapping_add(GAME_RACE), race);
+            put32(c, GAME_GP.wrapping_sub(0x480), GM);
 
-                let idx = seed % 5;
-                let dnf = (seed / 5) & 1;
-                let ranks = [0u32, 1, 5, 0xffff_ffff, 0x8000_0000];
-                let rank_kind = ((seed / 7) % 5) as u32;
-                for i in 0..10u32 {
-                    put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
-                    put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
-                    put32(
-                        c,
-                        PLACE_TABLE.wrapping_add(4 * i),
-                        ranks[((rank_kind + i) % 5) as usize],
-                    );
-                }
-                for i in 0..6u32 {
-                    let rider = RIDERS.wrapping_add(i * RIDER_STRIDE);
-                    fill(c, &mut r, rider, 0x200);
-                    let metrix = METRIX
-                        .wrapping_add(i * METRIX_STRIDE)
-                        .wrapping_add(if i % 2 == 1 { 4 } else { 0 });
-                    fill(c, &mut r, metrix, 0x100);
-                    put32(c, rider.wrapping_add(RIDER_METRIX), metrix);
-                    put32(c, rider.wrapping_add(RIDER_DNF), dnf);
-                    put32(
-                        c,
-                        metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
-                        r.next_u32(),
-                    );
-                    put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
-                    hold_live::<Rider>(c, rider);
-                    hold_live::<RiderMetrix>(c, metrix);
-                }
-                c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
-                // Half the seeds: the manager is typed (its block stale).
-                if (seed / 60) % 2 == 1 {
-                    hold_live::<GameModeMan>(c, GM);
-                }
-            },
-        );
+            let idx = seed % 5;
+            let dnf = (seed / 5) & 1;
+            let ranks = [0u32, 1, 5, 0xffff_ffff, 0x8000_0000];
+            let rank_kind = ((seed / 7) % 5) as u32;
+            for i in 0..10u32 {
+                put32(c, STANDINGS.wrapping_add(4 * i), r.next_u32());
+                put32(c, OUT_FLAGS.wrapping_add(4 * i), r.next_u32());
+                put32(
+                    c,
+                    PLACE_TABLE.wrapping_add(4 * i),
+                    ranks[((rank_kind + i) % 5) as usize],
+                );
+            }
+            for i in 0..6u32 {
+                let rider = RIDERS.wrapping_add(i * RIDER_STRIDE);
+                fill(c, &mut r, rider, 0x200);
+                let metrix = METRIX
+                    .wrapping_add(i * METRIX_STRIDE)
+                    .wrapping_add(if i % 2 == 1 { 4 } else { 0 });
+                fill(c, &mut r, metrix, 0x100);
+                put32(c, rider.wrapping_add(RIDER_METRIX), metrix);
+                put32(c, rider.wrapping_add(RIDER_DNF), dnf);
+                put32(
+                    c,
+                    metrix.wrapping_add(METRIX_STATS).wrapping_add(STATS_OFFSET),
+                    r.next_u32(),
+                );
+                put32(c, race.wrapping_add(RACE_RIDERS).wrapping_add(4 * i), rider);
+                hold_live::<Rider>(c, rider);
+                hold_live::<RiderMetrix>(c, metrix);
+            }
+            c.g[A1][0] = high_bits(&mut r, seed) | idx as u64;
+            // Half the seeds: the manager is typed (its block stale).
+            if (seed / 60) % 2 == 1 {
+                hold_live::<GameModeMan>(c, GM);
+            }
+        });
     }
 }

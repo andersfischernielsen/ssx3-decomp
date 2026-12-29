@@ -838,7 +838,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -964,11 +963,7 @@ mod tests {
 
     fn fake_flex_bridge_springs_step(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flex_bridge_springs_step),
-                ssx3_ee::s11::f_00353fc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_flex_bridge_springs_step));
         }
         let ret = c.bus.read64(CFG + CFG_STEP_RET);
         let unwind = c.bus.read32(CFG + CFG_STEP_UNWIND) != 0;
@@ -977,11 +972,7 @@ mod tests {
 
     fn fake_flex_bridge_update_verts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flex_bridge_update_verts),
-                ssx3_ee::s11::f_003475d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_flex_bridge_update_verts));
         }
         let ret = c.bus.read64(CFG + CFG_VERTS_RET);
         let unwind = c.bus.read32(CFG + CFG_VERTS_UNWIND) != 0;
@@ -990,11 +981,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_save),
-                ssx3_ee::s11::f_0034fe90__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_save));
         }
         mutate(c, CFG_WORLD_MUT_ADDR, CFG_WORLD_MUT_VAL);
         let ret = c.bus.read64(CFG + CFG_WORLD_RET);
@@ -1004,11 +991,7 @@ mod tests {
 
     fn fake_flex_bridge_springs_save(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flex_bridge_springs_save),
-                ssx3_ee::s11::f_003545d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_flex_bridge_springs_save));
         }
         mutate(c, CFG_SPRINGS_MUT_ADDR, CFG_SPRINGS_MUT_VAL);
         let ret = c.bus.read64(CFG + CFG_SPRINGS_RET);
@@ -1018,11 +1001,7 @@ mod tests {
 
     fn fake_flex_rail_update_space_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flex_rail_update_space_node),
-                ssx3_ee::s11::f_00348058__generated,
-            );
+            return fall_back(c, prev_cell(fake_flex_rail_update_space_node));
         }
         let ret = c.bus.read64(CFG + CFG_RAIL_UPDATE_RET);
         let unwind = c.bus.read32(CFG + CFG_RAIL_UPDATE_UNWIND) != 0;
@@ -1031,11 +1010,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -1043,11 +1018,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_DELETE, ra);
@@ -1055,11 +1026,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_nash),
-                ssx3_ee::s09::f_002d1be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_nash));
         }
         let ret = c.bus.read64(CFG + CFG_NASH_RET);
         let unwind = c.bus.read32(CFG + CFG_NASH_UNWIND) != 0;
@@ -1068,11 +1035,7 @@ mod tests {
 
     fn fake_spatial_hash_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spatial_hash_update),
-                ssx3_ee::s10::f_003291e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_spatial_hash_update));
         }
         let bbox = c.g[A3][0] as u32;
         let old = c.g[T0][0] as u32;
@@ -1147,12 +1110,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1162,10 +1120,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1181,16 +1136,13 @@ mod tests {
     // Not reached: the old cycle-driven event back edge (the fixture never makes an event due).
 
     pair_u64!(
-        old_bridge_init_segment_midpoints,
         new_bridge_init_segment_midpoints,
-        ssx3_ee::s11::f_00346d38__generated,
         a_flex_bridge_init_segment_midpoints
     );
 
     #[test]
     fn flex_bridge_init_segment_midpoints_boundary() {
         fakes::boundary_mapped(
-            old_bridge_init_segment_midpoints,
             new_bridge_init_segment_midpoints,
             48,
             &|c, seed| {
@@ -1240,16 +1192,11 @@ mod tests {
     // `FlexBridge_UpdateVerts(self)`), incoming high bits in `self`, both calls returning (the
     // second callee's v0 survives) and either call unwinding (early return, no second call).
 
-    pair_void!(
-        old_bridge_update,
-        new_bridge_update,
-        ssx3_ee::s11::f_003475a8__generated,
-        a_flex_bridge_update
-    );
+    pair_void!(new_bridge_update, a_flex_bridge_update);
 
     #[test]
     fn flex_bridge_update_boundary() {
-        fakes::boundary(old_bridge_update, new_bridge_update, 64, &|c, seed| {
+        fakes::boundary(new_bridge_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_75a8);
             put64(c, CFG + CFG_STEP_RET, full64(&mut r));
             put64(c, CFG + CFG_VERTS_RET, full64(&mut r));
@@ -1274,16 +1221,11 @@ mod tests {
     // virtual target TARGET1 or TARGET2 (v-table switch after the first or second callee); high
     // garbage in `self`/`stream`; and unwinds after call 1, call 2 and the virtual call.
 
-    pair_void!(
-        old_bridge_save,
-        new_bridge_save,
-        ssx3_ee::s11::f_00347d38__generated,
-        a_flex_bridge_save
-    );
+    pair_void!(new_bridge_save, a_flex_bridge_save);
 
     #[test]
     fn flex_bridge_save_boundary() {
-        fakes::boundary(old_bridge_save, new_bridge_save, 96, &|c, seed| {
+        fakes::boundary(new_bridge_save, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_7d38);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, STREAM, 0x20 / 4);
@@ -1330,16 +1272,11 @@ mod tests {
     // v-table so the second call uses VT2's slot 48 target TARGET2 (and delta) instead of
     // VT1's TARGET1; then `FlexRail_UpdateSpaceNode(self)`; unwinds after each of the three calls.
 
-    pair_void!(
-        old_rail_update,
-        new_rail_update,
-        ssx3_ee::s11::f_00348008__generated,
-        a_flex_rail_update
-    );
+    pair_void!(new_rail_update, a_flex_rail_update);
 
     #[test]
     fn flex_rail_update_boundary() {
-        fakes::boundary(old_rail_update, new_rail_update, 64, &|c, seed| {
+        fakes::boundary(new_rail_update, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_8008);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, VT1, 0x200 / 4);
@@ -1386,50 +1323,40 @@ mod tests {
     // `World_GetNash()` whole 64-bit result forwarded; `SpatialHash_Update` with type 2,
     // sign-extended id, box pointer and old pointer; unwinds after each of the three calls.
 
-    pair_void!(
-        old_rail_update_space_node,
-        new_rail_update_space_node,
-        ssx3_ee::s11::f_00348058__generated,
-        a_flex_rail_update_space_node
-    );
+    pair_void!(new_rail_update_space_node, a_flex_rail_update_space_node);
 
     #[test]
     fn flex_rail_update_space_node_boundary() {
-        fakes::boundary(
-            old_rail_update_space_node,
-            new_rail_update_space_node,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_8058);
-                fill(c, &mut r, SELF, 0x80 / 4);
-                fill(c, &mut r, VT1, 0x200 / 4);
-                put32(c, SELF + RAIL_VTABLE, VT1);
-                put32(c, SELF + RAIL_ID, r.next_u32());
-                let d = delta_for(seed, &mut r);
-                c.bus.write16(VT1 + RAIL_SLOT_SPACE, d as u16);
-                put32(c, VT1 + RAIL_SLOT_SPACE + 4, fakes::FAKE);
-                put64(c, CFG + CFG_NASH_RET, full64(&mut r));
-                put64(c, CFG + CFG_HASH_RET, full64(&mut r));
-                put32(c, CFG + CFG_NASH_UNWIND, (seed % 13 == 0) as u32);
-                put32(
-                    c,
-                    CFG + CFG_HASH_UNWIND,
-                    (seed % 11 == 0 && seed % 13 != 0) as u32,
-                );
-                if seed % 17 == 0 {
-                    put32(c, CFG + CFG_MISS_UNWIND_TARGET, fakes::FAKE);
-                }
-                if seed % 3 == 0 {
-                    put32(c, CFG + CFG_MISS_MUT_ADDR, SELF + RAIL_BOX_MIN + 4);
-                    put32(c, CFG + CFG_MISS_MUT_VAL, 0xdead_beef);
-                }
-                c.hooks.miss = miss_action;
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rail_update_space_node, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_8058);
+            fill(c, &mut r, SELF, 0x80 / 4);
+            fill(c, &mut r, VT1, 0x200 / 4);
+            put32(c, SELF + RAIL_VTABLE, VT1);
+            put32(c, SELF + RAIL_ID, r.next_u32());
+            let d = delta_for(seed, &mut r);
+            c.bus.write16(VT1 + RAIL_SLOT_SPACE, d as u16);
+            put32(c, VT1 + RAIL_SLOT_SPACE + 4, fakes::FAKE);
+            put64(c, CFG + CFG_NASH_RET, full64(&mut r));
+            put64(c, CFG + CFG_HASH_RET, full64(&mut r));
+            put32(c, CFG + CFG_NASH_UNWIND, (seed % 13 == 0) as u32);
+            put32(
+                c,
+                CFG + CFG_HASH_UNWIND,
+                (seed % 11 == 0 && seed % 13 != 0) as u32,
+            );
+            if seed % 17 == 0 {
+                put32(c, CFG + CFG_MISS_UNWIND_TARGET, fakes::FAKE);
+            }
+            if seed % 3 == 0 {
+                put32(c, CFG + CFG_MISS_MUT_ADDR, SELF + RAIL_BOX_MIN + 4);
+                put32(c, CFG + CFG_MISS_MUT_VAL, 0xdead_beef);
+            }
+            c.hooks.miss = miss_action;
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FlexRail_Save. -----------------------------------------------------------------------
@@ -1438,16 +1365,11 @@ mod tests {
     // target TARGET1 (no switch) or TARGET2 (switched); high garbage in `self`/`stream`; and
     // unwinds after `WorldObj_Save` and after the virtual call.
 
-    pair_void!(
-        old_rail_save,
-        new_rail_save,
-        ssx3_ee::s11::f_00348b40__generated,
-        a_flex_rail_save
-    );
+    pair_void!(new_rail_save, a_flex_rail_save);
 
     #[test]
     fn flex_rail_save_boundary() {
-        fakes::boundary(old_rail_save, new_rail_save, 64, &|c, seed| {
+        fakes::boundary(new_rail_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_8b40);
             fill(c, &mut r, SELF, 0x100 / 4);
             fill(c, &mut r, STREAM, 0x20 / 4);
@@ -1655,23 +1577,11 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_bridge_render,
-        new_bridge_render,
-        ssx3_ee::s11::f_00347b80__generated,
-        a_flex_bridge_render
-    );
+    pair_void!(new_bridge_render, a_flex_bridge_render);
 
     #[test]
     fn flex_bridge_render_boundary() {
-        fakes::boundary_mapped(
-            old_bridge_render,
-            new_bridge_render,
-            160,
-            &render_setup,
-            render_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_bridge_render, 160, &render_setup, render_map, &[]);
     }
 
     // --- FlexBridge_BuildMesh. ----------------------------------------------------------------
@@ -1734,22 +1644,10 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair_void!(
-        old_bridge_build_mesh,
-        new_bridge_build_mesh,
-        ssx3_ee::s11::f_003466a0__generated,
-        a_flex_bridge_build_mesh
-    );
+    pair_void!(new_bridge_build_mesh, a_flex_bridge_build_mesh);
 
     #[test]
     fn flex_bridge_build_mesh_boundary() {
-        fakes::boundary_mapped(
-            old_bridge_build_mesh,
-            new_bridge_build_mesh,
-            210,
-            &mesh_setup,
-            mesh_map,
-            &[],
-        );
+        fakes::boundary_mapped(new_bridge_build_mesh, 210, &mesh_setup, mesh_map, &[]);
     }
 }

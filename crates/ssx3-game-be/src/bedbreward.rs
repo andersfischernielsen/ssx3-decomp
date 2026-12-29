@@ -454,8 +454,7 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `bedbreward`).
@@ -539,11 +538,7 @@ mod tests {
 
     fn fake_release_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_release_file),
-                ssx3_ee::s03::f_0019dc20__generated,
-            );
+            return fall_back(c, prev_cell(fake_release_file));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         mutate(c);
@@ -552,11 +547,7 @@ mod tests {
 
     fn fake_free_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_file),
-                ssx3_ee::s03::f_0019d4b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_file));
         }
         journal(c, &[c.g[A0][0], c.g[A2][0]]);
         answer(c, 0);
@@ -564,11 +555,7 @@ mod tests {
 
     fn fake_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_free));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -576,11 +563,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -588,11 +571,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let object = c.g[A0][0] as u32;
         let a0 = c.g[A0][0];
@@ -604,11 +583,7 @@ mod tests {
 
     fn fake_static_init_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init_destroy),
-                ssx3_ee::s01::f_0015b028__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init_destroy));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -616,11 +591,7 @@ mod tests {
 
     fn fake_algorithm_list_clear(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_algorithm_list_clear),
-                ssx3_ee::s01::f_0015cb08__generated,
-            );
+            return fall_back(c, prev_cell(fake_algorithm_list_clear));
         }
         journal(c, &[c.g[A0][0]]);
         answer(c, 0);
@@ -628,11 +599,7 @@ mod tests {
 
     fn fake_rewards_parse(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rewards_parse),
-                ssx3_ee::s01::f_0015a818__generated,
-            );
+            return fall_back(c, prev_cell(fake_rewards_parse));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0]]);
         answer(c, 0);
@@ -640,11 +607,7 @@ mod tests {
 
     fn fake_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_size),
-                ssx3_ee::s10::f_00317f60__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_size));
         }
         journal(c, &[c.g[A0][0]]);
         let __v = c.bus.read64(CFG_SIZE);
@@ -653,11 +616,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         mutate(c);
@@ -667,11 +626,7 @@ mod tests {
 
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_load),
-                ssx3_ee::s14::f_003e1bb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_load));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -679,11 +634,7 @@ mod tests {
 
     fn fake_request_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_request_file),
-                ssx3_ee::s03::f_0019da10__generated,
-            );
+            return fall_back(c, prev_cell(fake_request_file));
         }
         journal(
             c,
@@ -697,11 +648,7 @@ mod tests {
 
     fn fake_is_file_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_file_loaded),
-                ssx3_ee::s03::f_0019e238__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_file_loaded));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let v = c.bus.read64(CFG_LOADED);
@@ -713,11 +660,7 @@ mod tests {
 
     fn fake_detach_file(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_detach_file),
-                ssx3_ee::s03::f_0019e330__generated,
-            );
+            return fall_back(c, prev_cell(fake_detach_file));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         let __v = c.bus.read64(CFG_DATA);
@@ -726,11 +669,7 @@ mod tests {
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strlen),
-                ssx3_ee::s15::f_00416810__generated,
-            );
+            return fall_back(c, prev_cell(fake_strlen));
         }
         journal(c, &[c.g[A0][0]]);
         let __v = c.bus.read64(CFG_STRLEN);
@@ -739,11 +678,7 @@ mod tests {
 
     fn fake_init_from_cstring(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_init_from_cstring),
-                ssx3_ee::s10::f_003183d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_init_from_cstring));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -801,10 +736,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -812,12 +744,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -833,80 +760,63 @@ mod tests {
     // sound object is reached through gp - 0x848 + 0x7c + 0x1a70 including a high-bit slot word;
     // +0x28 keeps its sentinel while the other words are cleared.
 
-    pair_void!(
-        old_rewards_file_unload,
-        new_rewards_file_unload,
-        ssx3_ee::s01::f_0015ae00__generated,
-        a_rewards_file_unload
-    );
+    pair_void!(new_rewards_file_unload, a_rewards_file_unload);
 
     #[test]
     fn rewards_file_unload_boundary() {
-        fakes::boundary(
-            old_rewards_file_unload,
-            new_rewards_file_unload,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_ae00);
-                let this = SELF;
-                fill(c, &mut r, this, 0x80 / 4);
-                put32(c, this + RF_STRINGS, 0x1234_5678);
-                let handle = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0,
-                    2 => 5,
-                    _ => 0x8000_0000u32,
-                };
-                put32(c, this + RF_HANDLE, handle);
-                let data = match (seed / 4) % 3 {
-                    0 => 0,
-                    1 => 0x8000_1000u32,
-                    _ => SELF + 0x1000,
-                };
-                put32(c, this + RF_DATA, data);
-                put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
-                let sound_base = if seed % 2 == 0 {
-                    SOUNDS
-                } else {
-                    0x8000_0000u32 | SOUNDS
-                };
-                put32(c, WORLD + WORLD_REAL_FE, sound_base);
-                if (seed % 4) != 0 && seed % 3 == 0 {
-                    put32(c, CFG_MUTATE_AT, this + RF_HANDLE);
-                    put32(c, CFG_MUTATE_VALUE, 0x77);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rewards_file_unload, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_ae00);
+            let this = SELF;
+            fill(c, &mut r, this, 0x80 / 4);
+            put32(c, this + RF_STRINGS, 0x1234_5678);
+            let handle = match seed % 4 {
+                0 => 0xffff_ffffu32,
+                1 => 0,
+                2 => 5,
+                _ => 0x8000_0000u32,
+            };
+            put32(c, this + RF_HANDLE, handle);
+            let data = match (seed / 4) % 3 {
+                0 => 0,
+                1 => 0x8000_1000u32,
+                _ => SELF + 0x1000,
+            };
+            put32(c, this + RF_DATA, data);
+            put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
+            let sound_base = if seed % 2 == 0 {
+                SOUNDS
+            } else {
+                0x8000_0000u32 | SOUNDS
+            };
+            put32(c, WORLD + WORLD_REAL_FE, sound_base);
+            if (seed % 4) != 0 && seed % 3 == 0 {
+                put32(c, CFG_MUTATE_AT, this + RF_HANDLE);
+                put32(c, CFG_MUTATE_VALUE, 0x77);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- BE_ClearOptionState5308b8. ------------------------------------------------------------
     // Branchless: one EA_MemSet call with (0x5308b8, 0, 0x20); incoming registers are random.
 
     pair_void!(
-        old_be_clear_option_state_5308b8,
         new_be_clear_option_state_5308b8,
-        ssx3_ee::s01::f_0015c228__generated,
         a_be_clear_option_state_5308b8
     );
 
     #[test]
     fn be_clear_option_state_5308b8_boundary() {
-        fakes::boundary(
-            old_be_clear_option_state_5308b8,
-            new_be_clear_option_state_5308b8,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_c228);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_be_clear_option_state_5308b8, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_c228);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- The pre-race / race / post-race singleton purges. -------------------------------------
@@ -928,28 +838,15 @@ mod tests {
     }
 
     pair_void!(
-        old_be_pre_race_destroy_instance,
         new_be_pre_race_destroy_instance,
-        ssx3_ee::s01::f_0015c830__generated,
         a_be_pre_race_destroy_instance
     );
 
     #[test]
     fn be_pre_race_destroy_instance_boundary() {
-        fakes::boundary(
-            old_be_pre_race_destroy_instance,
-            new_be_pre_race_destroy_instance,
-            32,
-            &|c, seed| destroy_instance_fixture(c, seed, 0x0015_c830, G_PRE_RACE_STATE),
-        );
-    }
-
-    /// The generated oracle reads the race context from RAM, so release its live view first.
-    fn old_be_race_destroy(c: &mut Cpu) {
-        let at = (c.g[GP][0] as u32).wrapping_sub(G_RACE_STATE);
-        let object = c.lw(at) as u32;
-        c.release_object(object);
-        ssx3_ee::s01::f_0015c870__generated(c);
+        fakes::boundary(new_be_pre_race_destroy_instance, 32, &|c, seed| {
+            destroy_instance_fixture(c, seed, 0x0015_c830, G_PRE_RACE_STATE)
+        });
     }
 
     fn new_be_race_destroy(c: &mut Cpu) {
@@ -958,7 +855,7 @@ mod tests {
 
     #[test]
     fn be_race_destroy_boundary() {
-        fakes::boundary(old_be_race_destroy, new_be_race_destroy, 32, &|c, seed| {
+        fakes::boundary(new_be_race_destroy, 32, &|c, seed| {
             destroy_instance_fixture(c, seed, 0x0015_c870, G_RACE_STATE);
             if seed % 5 == 1 {
                 // A live typed race state whose block holds other bytes: the delete fake
@@ -972,49 +869,34 @@ mod tests {
     }
 
     pair_void!(
-        old_be_post_race_destroy_instance,
         new_be_post_race_destroy_instance,
-        ssx3_ee::s01::f_0015c8b0__generated,
         a_be_post_race_destroy_instance
     );
 
     #[test]
     fn be_post_race_destroy_instance_boundary() {
-        fakes::boundary(
-            old_be_post_race_destroy_instance,
-            new_be_post_race_destroy_instance,
-            32,
-            &|c, seed| destroy_instance_fixture(c, seed, 0x0015_c8b0, G_POST_RACE_STATE),
-        );
+        fakes::boundary(new_be_post_race_destroy_instance, 32, &|c, seed| {
+            destroy_instance_fixture(c, seed, 0x0015_c8b0, G_POST_RACE_STATE)
+        });
     }
 
     // --- BE_GlobalCtors / BE_GlobalDtors. ------------------------------------------------------
     // Branchless: BE_StaticInitDestroy(1 or 0, 0xffff), with incoming registers ignored.
 
-    pair_void!(
-        old_be_global_ctors,
-        new_be_global_ctors,
-        ssx3_ee::s01::f_0015c8f0__generated,
-        a_be_global_ctors
-    );
+    pair_void!(new_be_global_ctors, a_be_global_ctors);
 
     #[test]
     fn be_global_ctors_boundary() {
-        fakes::boundary(old_be_global_ctors, new_be_global_ctors, 16, &|c, seed| {
+        fakes::boundary(new_be_global_ctors, 16, &|c, seed| {
             let _ = prepare(c, seed, 0x0015_c8f0);
         });
     }
 
-    pair_void!(
-        old_be_global_dtors,
-        new_be_global_dtors,
-        ssx3_ee::s01::f_0015c910__generated,
-        a_be_global_dtors
-    );
+    pair_void!(new_be_global_dtors, a_be_global_dtors);
 
     #[test]
     fn be_global_dtors_boundary() {
-        fakes::boundary(old_be_global_dtors, new_be_global_dtors, 16, &|c, seed| {
+        fakes::boundary(new_be_global_dtors, 16, &|c, seed| {
             let _ = prepare(c, seed, 0x0015_c910);
         });
     }
@@ -1023,17 +905,11 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branchless: both
     // words clear, and the whole 64-bit incoming self (including high halves) is returned.
 
-    pair_u64!(
-        old_algorithm_list_ctor,
-        new_algorithm_list_ctor,
-        ssx3_ee::s01::f_0015c930__generated,
-        a_algorithm_list_ctor
-    );
+    pair_u64!(new_algorithm_list_ctor, a_algorithm_list_ctor);
 
     #[test]
     fn algorithm_list_ctor_boundary() {
         fakes::boundary_mapped(
-            old_algorithm_list_ctor,
             new_algorithm_list_ctor,
             32,
             &|c, seed| {
@@ -1051,36 +927,26 @@ mod tests {
     // zero, 1, 2, high-half with low bit set, high-half only with low bit clear, random low bit
     // clear); whole incoming pointer/flags lanes are forwarded.
 
-    pair_void!(
-        old_algorithm_list_dtor,
-        new_algorithm_list_dtor,
-        ssx3_ee::s01::f_0015c940__generated,
-        a_algorithm_list_dtor
-    );
+    pair_void!(new_algorithm_list_dtor, a_algorithm_list_dtor);
 
     #[test]
     fn algorithm_list_dtor_boundary() {
-        fakes::boundary(
-            old_algorithm_list_dtor,
-            new_algorithm_list_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_c940);
-                fill(c, &mut r, SELF, 0x20 / 4);
-                let flags = match seed % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0xdead_beef_0000_0001,
-                    4 => 0xffff_ffff_0000_0000,
-                    _ => r.next_u32() as u64 & !1,
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_algorithm_list_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_c940);
+            fill(c, &mut r, SELF, 0x20 / 4);
+            let flags = match seed % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0xdead_beef_0000_0001,
+                4 => 0xffff_ffff_0000_0000,
+                _ => r.next_u32() as u64 & !1,
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- cBXString_assign_cstr. ----------------------------------------------------------------
@@ -1088,42 +954,32 @@ mod tests {
     // its whole 64-bit answer (zero, small, and high-word values) as the length; whole self/str
     // lanes and the whole self return are preserved.
 
-    pair_u64!(
-        old_c_bx_string_assign_cstr,
-        new_c_bx_string_assign_cstr,
-        ssx3_ee::s10::f_003184e8__generated,
-        a_c_bx_string_assign_cstr
-    );
+    pair_u64!(new_c_bx_string_assign_cstr, a_c_bx_string_assign_cstr);
 
     #[test]
     fn c_bx_string_assign_cstr_boundary() {
-        fakes::boundary(
-            old_c_bx_string_assign_cstr,
-            new_c_bx_string_assign_cstr,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_84e8);
-                fill(c, &mut r, SELF, 0x20 / 4);
-                fill(c, &mut r, STR, 0x20 / 4);
-                let str_full = if seed % 4 == 0 {
-                    0
-                } else {
-                    high_bits(&mut r, seed) | STR as u64
-                };
-                let len = match seed % 8 {
-                    0 | 1 => 0,
-                    2 | 3 => 5,
-                    4 => 0xdead_beef_0000_0005,
-                    5 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG_STRLEN, len);
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
-                c.g[A1][0] = str_full;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_c_bx_string_assign_cstr, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_84e8);
+            fill(c, &mut r, SELF, 0x20 / 4);
+            fill(c, &mut r, STR, 0x20 / 4);
+            let str_full = if seed % 4 == 0 {
+                0
+            } else {
+                high_bits(&mut r, seed) | STR as u64
+            };
+            let len = match seed % 8 {
+                0 | 1 => 0,
+                2 | 3 => 5,
+                4 => 0xdead_beef_0000_0005,
+                5 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_STRLEN, len);
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
+            c.g[A1][0] = str_full;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RewardsFile_Load. ---------------------------------------------------------------------
@@ -1133,76 +989,66 @@ mod tests {
     // it on some sync seeds); size/buffer/id high lanes are forwarded; high-bit globals and the
     // sound chain are preserved.
 
-    pair_void!(
-        old_rewards_file_load,
-        new_rewards_file_load,
-        ssx3_ee::s01::f_0015ad58__generated,
-        a_rewards_file_load
-    );
+    pair_void!(new_rewards_file_load, a_rewards_file_load);
 
     #[test]
     fn rewards_file_load_boundary() {
-        fakes::boundary(
-            old_rewards_file_load,
-            new_rewards_file_load,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_ad58);
-                fill(c, &mut r, OUT, 0x10 / 4);
-                let file = match seed % 4 {
-                    0 => 0x8000_2000u32,
-                    1 => 0x004a_1270u32,
-                    2 => 0xffff_ffffu32,
-                    _ => r.next_u32(),
-                };
-                put32(c, GAME_GP.wrapping_sub(G_REWARDS_FILE), file);
-                put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
-                let sound_base = match seed % 3 {
-                    0 => SOUNDS,
-                    1 => 0xffff_f000u32,
-                    _ => 0x8000_0000u32 | SOUNDS,
-                };
-                put32(c, WORLD + WORLD_REAL_FE, sound_base);
-                let mode = match seed % 8 {
-                    0 | 1 | 2 | 3 => 0,
-                    4 => 1,
-                    5 => 0xa,
-                    6 => 0x0000_0001_0000_0000,
-                    _ => full64(&mut r),
-                };
-                let size = match seed % 5 {
-                    0 => 0x100,
-                    1 => 0xdead_beef_0000_0100,
-                    2 => 0x0000_0002_0000_0100,
-                    _ => full64(&mut r),
-                };
-                let buf = match seed % 3 {
-                    0 => (BASE + 0x18000) as u64,
-                    1 => 0x1234_5678_0000_0000 | (BASE + 0x18000) as u64,
-                    _ => {
-                        (full64(&mut r) & 0xffff_ffff_0000_0000)
-                            | (BASE + 0x18000 + (r.next_u32() & 0xff0)) as u64
-                    }
-                };
-                let acquired = match seed % 4 {
-                    0 => 7,
-                    1 => 0xdead_beef_0000_0007,
-                    2 => u64::MAX,
-                    _ => full64(&mut r),
-                };
-                put64(c, CFG_SIZE, size);
-                put64(c, CFG_NEW, buf);
-                put64(c, CFG_ACQUIRE, acquired);
-                if seed % 8 < 4 && seed % 3 == 0 {
-                    put32(c, CFG_MUTATE_AT, GAME_GP.wrapping_sub(G_REWARDS_FILE));
-                    put32(c, CFG_MUTATE_VALUE, 0x1357_9bdf);
+        fakes::boundary(new_rewards_file_load, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_ad58);
+            fill(c, &mut r, OUT, 0x10 / 4);
+            let file = match seed % 4 {
+                0 => 0x8000_2000u32,
+                1 => 0x004a_1270u32,
+                2 => 0xffff_ffffu32,
+                _ => r.next_u32(),
+            };
+            put32(c, GAME_GP.wrapping_sub(G_REWARDS_FILE), file);
+            put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
+            let sound_base = match seed % 3 {
+                0 => SOUNDS,
+                1 => 0xffff_f000u32,
+                _ => 0x8000_0000u32 | SOUNDS,
+            };
+            put32(c, WORLD + WORLD_REAL_FE, sound_base);
+            let mode = match seed % 8 {
+                0 | 1 | 2 | 3 => 0,
+                4 => 1,
+                5 => 0xa,
+                6 => 0x0000_0001_0000_0000,
+                _ => full64(&mut r),
+            };
+            let size = match seed % 5 {
+                0 => 0x100,
+                1 => 0xdead_beef_0000_0100,
+                2 => 0x0000_0002_0000_0100,
+                _ => full64(&mut r),
+            };
+            let buf = match seed % 3 {
+                0 => (BASE + 0x18000) as u64,
+                1 => 0x1234_5678_0000_0000 | (BASE + 0x18000) as u64,
+                _ => {
+                    (full64(&mut r) & 0xffff_ffff_0000_0000)
+                        | (BASE + 0x18000 + (r.next_u32() & 0xff0)) as u64
                 }
-                c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A1][0] = mode;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            };
+            let acquired = match seed % 4 {
+                0 => 7,
+                1 => 0xdead_beef_0000_0007,
+                2 => u64::MAX,
+                _ => full64(&mut r),
+            };
+            put64(c, CFG_SIZE, size);
+            put64(c, CFG_NEW, buf);
+            put64(c, CFG_ACQUIRE, acquired);
+            if seed % 8 < 4 && seed % 3 == 0 {
+                put32(c, CFG_MUTATE_AT, GAME_GP.wrapping_sub(G_REWARDS_FILE));
+                put32(c, CFG_MUTATE_VALUE, 0x1357_9bdf);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A1][0] = mode;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- RewardsFile_PollLoad. -----------------------------------------------------------------
@@ -1212,61 +1058,51 @@ mod tests {
     // on some seeds), the whole 64-bit data pointer is forwarded, and high-bit sound slots and
     // whole incoming self are preserved.
 
-    pair_void!(
-        old_rewards_file_poll_load,
-        new_rewards_file_poll_load,
-        ssx3_ee::s01::f_0015aec0__generated,
-        a_rewards_file_poll_load
-    );
+    pair_void!(new_rewards_file_poll_load, a_rewards_file_poll_load);
 
     #[test]
     fn rewards_file_poll_load_boundary() {
-        fakes::boundary(
-            old_rewards_file_poll_load,
-            new_rewards_file_poll_load,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_aec0);
-                let this = SELF;
-                fill(c, &mut r, this, 0x80 / 4);
-                let handle = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0,
-                    2 => 5,
-                    _ => 0x7fff_ffffu32,
-                };
-                put32(c, this + RF_HANDLE, handle);
-                put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
-                let sound_base = match seed % 3 {
-                    0 => SOUNDS,
-                    1 => 0xffff_f000u32,
-                    _ => 0x8000_0000u32 | SOUNDS,
-                };
-                put32(c, WORLD + WORLD_REAL_FE, sound_base);
-                let loaded = match (seed / 4) % 6 {
-                    0 | 4 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    3 => 0xdead_beef_0000_0001,
-                    _ => full64(&mut r),
-                };
-                let data = match seed % 3 {
-                    0 => (BASE + 0x18000) as u64,
-                    1 => 0xdead_beef_0000_0000 | (BASE + 0x18000) as u64,
-                    _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | (BASE + 0x18000) as u64,
-                };
-                put64(c, CFG_LOADED, loaded);
-                put64(c, CFG_DATA, data);
-                if seed % 4 != 0 && loaded != 0 && seed % 3 == 0 {
-                    put32(c, CFG_MUTATE_AT, this + RF_HANDLE);
-                    put32(c, CFG_MUTATE_VALUE, 0x66);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rewards_file_poll_load, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_aec0);
+            let this = SELF;
+            fill(c, &mut r, this, 0x80 / 4);
+            let handle = match seed % 4 {
+                0 => 0xffff_ffffu32,
+                1 => 0,
+                2 => 5,
+                _ => 0x7fff_ffffu32,
+            };
+            put32(c, this + RF_HANDLE, handle);
+            put32(c, GAME_GP.wrapping_sub(G_WORLD), WORLD);
+            let sound_base = match seed % 3 {
+                0 => SOUNDS,
+                1 => 0xffff_f000u32,
+                _ => 0x8000_0000u32 | SOUNDS,
+            };
+            put32(c, WORLD + WORLD_REAL_FE, sound_base);
+            let loaded = match (seed / 4) % 6 {
+                0 | 4 => 0,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                3 => 0xdead_beef_0000_0001,
+                _ => full64(&mut r),
+            };
+            let data = match seed % 3 {
+                0 => (BASE + 0x18000) as u64,
+                1 => 0xdead_beef_0000_0000 | (BASE + 0x18000) as u64,
+                _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | (BASE + 0x18000) as u64,
+            };
+            put64(c, CFG_LOADED, loaded);
+            put64(c, CFG_DATA, data);
+            if seed % 4 != 0 && loaded != 0 && seed % 3 == 0 {
+                put32(c, CFG_MUTATE_AT, this + RF_HANDLE);
+                put32(c, CFG_MUTATE_VALUE, 0x66);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     fakes::child_callees! { load_callees: (0x0015_a818, s01, OVERRIDE_0015A818, f_0015a818), }
@@ -1275,22 +1111,17 @@ mod tests {
     #[test]
     fn rewards_file_load_unwinds() {
         fakes::in_child(module_path!(), "rewards_file_load_unwinds", || {
-            fakes::boundary_unwinding(
-                old_rewards_file_load,
-                new_rewards_file_load,
-                100,
-                &|c, seed| {
-                    c.pc = 0x0015_ad58;
-                    let mut r = fakes::machine(c, seed, 0x15_ad58, 5);
-                    load_callees();
-                    let (out, world) = (DATA + 0x4_0100, DATA + 0x4_0200);
-                    c.g[A0][0] = out as u64;
-                    c.g[A1][0] = [0u64, 0, 1, 0x77][seed as usize % 4];
-                    put32(c, GAME_GP - G_WORLD, world);
-                    put32(c, world + WORLD_REAL_FE, r.next_u32());
-                    put32(c, GAME_GP - G_REWARDS_FILE, r.next_u32());
-                },
-            );
+            fakes::boundary_unwinding(new_rewards_file_load, 100, &|c, seed| {
+                c.pc = 0x0015_ad58;
+                let mut r = fakes::machine(c, seed, 0x15_ad58, 5);
+                load_callees();
+                let (out, world) = (DATA + 0x4_0100, DATA + 0x4_0200);
+                c.g[A0][0] = out as u64;
+                c.g[A1][0] = [0u64, 0, 1, 0x77][seed as usize % 4];
+                put32(c, GAME_GP - G_WORLD, world);
+                put32(c, world + WORLD_REAL_FE, r.next_u32());
+                put32(c, GAME_GP - G_REWARDS_FILE, r.next_u32());
+            });
         });
     }
 }

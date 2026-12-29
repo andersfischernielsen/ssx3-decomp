@@ -375,7 +375,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -441,14 +440,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc as u64;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -475,66 +467,42 @@ mod tests {
 
     fn fake_mutex_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_lock),
-                ssx3_ee::s14::f_003e5700__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_lock));
         }
         answer(c, EA_MUTEX_LOCK);
     }
 
     fn fake_mutex_unlock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mutex_unlock),
-                ssx3_ee::s14::f_003e5760__generated,
-            );
+            return fall_back(c, prev_cell(fake_mutex_unlock));
         }
         answer(c, EA_MUTEX_UNLOCK);
     }
 
     fn fake_net_conn_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_query),
-                ssx3_ee::s14::f_003f3bc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_query));
         }
         answer(c, NET_CONN_QUERY);
     }
 
     fn fake_net_conn_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_status),
-                ssx3_ee::s14::f_003f3cc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_status));
         }
         answer(c, NET_CONN_STATUS);
     }
 
     fn fake_net_conn_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_net_conn_disconnect),
-                ssx3_ee::s14::f_003f40b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_net_conn_disconnect));
         }
         answer(c, NET_CONN_DISCONNECT);
     }
 
     fn fake_comm_disconnect(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_comm_disconnect),
-                ssx3_ee::s06::f_00255fa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_comm_disconnect));
         }
         answer(c, C_COMM_SYSTEM_DISCONNECT);
     }
@@ -634,12 +602,7 @@ mod tests {
         c.g[A3][0] = high_bits(&mut r, seed / 4) | len as u64;
     }
 
-    pair!(
-        old_channel_recv,
-        new_channel_recv,
-        ssx3_ee::s06::f_00255dc0__generated,
-        a_c_comm_system_channel_recv
-    );
+    pair!(new_channel_recv, a_c_comm_system_channel_recv);
 
     // Straight-line vtable dispatch; branches reached: channel index 0..3 with shift-wrap
     // indices 0x40000000..0x80000003 selecting the same slots, vtable deltas 0/0x10/-0x10/
@@ -648,17 +611,12 @@ mod tests {
     // never unwinds).
     #[test]
     fn c_comm_system_channel_recv_boundary() {
-        fakes::boundary(old_channel_recv, new_channel_recv, 64, &|c, seed| {
+        fakes::boundary(new_channel_recv, 64, &|c, seed| {
             channel_fixture(c, seed, ENTRY_CHANNEL_RECV, false);
         });
     }
 
-    pair!(
-        old_channel_send,
-        new_channel_send,
-        ssx3_ee::s06::f_00255e00__generated,
-        a_c_comm_system_channel_send
-    );
+    pair!(new_channel_send, a_c_comm_system_channel_send);
 
     // Straight-line vtable dispatch; branches reached: channel index 0..3 with shift-wrap
     // indices 0x40000000..0x80000003, vtable deltas 0/0x10/-0x10/0x7ff0/i16::MIN, buf/len zero
@@ -666,19 +624,14 @@ mod tests {
     // the vtable call (synthetic FAKE target never unwinds).
     #[test]
     fn c_comm_system_channel_send_boundary() {
-        fakes::boundary(old_channel_send, new_channel_send, 64, &|c, seed| {
+        fakes::boundary(new_channel_send, 64, &|c, seed| {
             channel_fixture(c, seed, ENTRY_CHANNEL_SEND, true);
         });
     }
 
     // --- GetChannelStatus. --------------------------------------------------------------------
 
-    pair!(
-        old_get_channel_status,
-        new_get_channel_status,
-        ssx3_ee::s06::f_00255e40__generated,
-        a_c_comm_system_get_channel_status
-    );
+    pair!(new_get_channel_status, a_c_comm_system_get_channel_status);
 
     // Leaf; branches reached: nonzero status word (+0x28) early return 1 (0,1,0x80000000,
     // 0x7fffffff, 0xffffffff, random), zero status word reading the channel slot's +4 word
@@ -687,7 +640,6 @@ mod tests {
     #[test]
     fn c_comm_system_get_channel_status_boundary() {
         fakes::boundary_mapped(
-            old_get_channel_status,
             new_get_channel_status,
             128,
             &|c, seed| {
@@ -772,19 +724,14 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair!(
-        old_pool_alloc,
-        new_pool_alloc,
-        ssx3_ee::s06::f_00255e68__generated,
-        a_c_comm_system_pool_alloc
-    );
+    pair!(new_pool_alloc, a_c_comm_system_pool_alloc);
 
     // Branches reached: mutex lock/unlock sequence, head pointer direct and kseg1-mirrored
     // (0x80000000 alias) returning sign-extended whole v0, next pointer zero/nonzero/high-bit,
     // unwind after lock (seed % 8 == 7) and after unlock (seed % 8 == 6), pool fields filled.
     #[test]
     fn c_comm_system_pool_alloc_boundary() {
-        fakes::boundary(old_pool_alloc, new_pool_alloc, 96, &|c, seed| {
+        fakes::boundary(new_pool_alloc, 96, &|c, seed| {
             pool_alloc_fixture(c, seed);
         });
     }
@@ -825,31 +772,21 @@ mod tests {
         c.g[A3][0] = full64(&mut r);
     }
 
-    pair!(
-        old_pool_free,
-        new_pool_free,
-        ssx3_ee::s06::f_00255ec0__generated,
-        a_c_comm_system_pool_free
-    );
+    pair!(new_pool_free, a_c_comm_system_pool_free);
 
     // Branches reached: mutex lock/unlock sequence, node direct and kseg1-mirrored, node
     // aliasing the pool head (+0x14/+0x18) to check store order, old head direct/mirrored, unwind
     // after lock (seed % 8 == 7) and after unlock (seed % 8 == 6), returned v0 = unlock result.
     #[test]
     fn c_comm_system_pool_free_boundary() {
-        fakes::boundary(old_pool_free, new_pool_free, 96, &|c, seed| {
+        fakes::boundary(new_pool_free, 96, &|c, seed| {
             pool_free_fixture(c, seed);
         });
     }
 
     // --- NetConfig_QueryConnections. ----------------------------------------------------------
 
-    pair!(
-        old_net_query,
-        new_net_query,
-        ssx3_ee::s06::f_00255f20__generated,
-        a_net_config_query_connections
-    );
+    pair!(new_net_query, a_net_config_query_connections);
 
     // Branches reached: fixed query arguments (listParam, 0x00536790, 10), GP varied across
     // four in-fixture store slots, returned count stored low 32 bits (zero/nonzero/high-word
@@ -857,7 +794,7 @@ mod tests {
     // A0/A2/A3 and the high word of A1 ignored.
     #[test]
     fn net_config_query_connections_boundary() {
-        fakes::boundary(old_net_query, new_net_query, 96, &|c, seed| {
+        fakes::boundary(new_net_query, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_QUERY);
             arm();
             c.bus.write64(CFG_VALUE, value_variant(&mut r, seed));
@@ -882,12 +819,7 @@ mod tests {
 
     // --- Connect / Disconnect / SetError. -----------------------------------------------------
 
-    pair!(
-        old_connect,
-        new_connect,
-        ssx3_ee::s06::f_00255f50__generated,
-        a_c_comm_system_connect
-    );
+    pair!(new_connect, a_c_comm_system_connect);
 
     // Branches reached: disconnect call then all five published words (+0x1c config index
     // 0/1/-1/0x80000000/random with incoming high word ignored, +0x30 = 1, +0x24 = 0x2328,
@@ -895,7 +827,7 @@ mod tests {
     // prefilled object untouched, return 1.
     #[test]
     fn c_comm_system_connect_boundary() {
-        fakes::boundary(old_connect, new_connect, 96, &|c, seed| {
+        fakes::boundary(new_connect, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CONNECT);
             arm();
             c.bus.write64(CFG_VALUE, value_variant(&mut r, seed));
@@ -927,12 +859,7 @@ mod tests {
         });
     }
 
-    pair!(
-        old_disconnect,
-        new_disconnect,
-        ssx3_ee::s06::f_00255fa0__generated,
-        a_c_comm_system_disconnect
-    );
+    pair!(new_disconnect, a_c_comm_system_disconnect);
 
     // Branches reached: config index negative (0xffffffff, 0x80000000, 0xfffffffe, random with
     // bit 31 set) skips the call and leaves the index, non-negative (0, 1, 0x7fffffff, random)
@@ -940,7 +867,7 @@ mod tests {
     // unwind at NetConnDisconnect (seed % 7 == 6) stops after the -1 store; returns 1.
     #[test]
     fn c_comm_system_disconnect_boundary() {
-        fakes::boundary(old_disconnect, new_disconnect, 96, &|c, seed| {
+        fakes::boundary(new_disconnect, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_DISCONNECT);
             arm();
             c.bus.write64(CFG_VALUE, value_variant(&mut r, seed));
@@ -974,12 +901,7 @@ mod tests {
         });
     }
 
-    pair!(
-        old_set_error,
-        new_set_error,
-        ssx3_ee::s06::f_00255fe8__generated,
-        a_c_comm_system_set_error
-    );
+    pair!(new_set_error, a_c_comm_system_set_error);
 
     // Branches reached: config index negative skips the call, non-negative stores -1 and calls
     // NetConnDisconnect, then stores reason at +0x28 (0/1/0x2d/0xdeadbeef/0x80000000/random with
@@ -987,7 +909,7 @@ mod tests {
     // (seed % 7 == 6) stops after the -1 store; returns 6.
     #[test]
     fn c_comm_system_set_error_boundary() {
-        fakes::boundary(old_set_error, new_set_error, 96, &|c, seed| {
+        fakes::boundary(new_set_error, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SET_ERROR);
             arm();
             c.bus.write64(CFG_VALUE, value_variant(&mut r, seed));
@@ -1031,12 +953,7 @@ mod tests {
 
     // --- GetLocalAddr. ------------------------------------------------------------------------
 
-    pair!(
-        old_get_local_addr,
-        new_get_local_addr,
-        ssx3_ee::s06::f_00256038__generated,
-        a_c_comm_system_get_local_addr
-    );
+    pair!(new_get_local_addr, a_c_comm_system_get_local_addr);
 
     // Branches reached: status with no bits above the low byte (0, 0xa5) leaves *out zero and
     // returns 0; status with upper bits set stores the full status low word and returns the
@@ -1046,7 +963,7 @@ mod tests {
     // words of A1 ignored.
     #[test]
     fn c_comm_system_get_local_addr_boundary() {
-        fakes::boundary(old_get_local_addr, new_get_local_addr, 96, &|c, seed| {
+        fakes::boundary(new_get_local_addr, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_GET_LOCAL_ADDR);
             arm();
             let status: u64 = match seed % 12 {

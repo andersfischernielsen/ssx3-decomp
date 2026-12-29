@@ -801,11 +801,7 @@ mod tests {
     /// when this test's gate is armed; otherwise the generated body runs.
     fn fake_crowd_man_2d_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_crowd_man_2d_ctor),
-                ssx3_ee::s05::f_00229180__generated,
-            );
+            return fall_back(c, prev_cell(fake_crowd_man_2d_ctor));
         }
         c.g[V0][0] = sx(CROWD_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -814,11 +810,7 @@ mod tests {
 
     fn fake_game_view_man_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_view_man_ctor),
-                ssx3_ee::s05::f_0022e3b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_view_man_ctor));
         }
         c.g[V0][0] = sx(VIEW_OBJ);
         c.pc = c.g[RA][0] as u32;
@@ -1031,10 +1023,6 @@ mod tests {
         maybe_stale::<VbPtr>(c, &mut r, SECOND_PLAYER + PLAYER_RIDER);
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022ebc8__generated(c);
-    }
-
     fn typed(c: &mut Cpu) {
         let this = abi::arg(c, 0);
         let stop = std::rc::Rc::new(std::cell::Cell::new(None));
@@ -1061,18 +1049,10 @@ mod tests {
     fn game_module_load_boundary() {
         const CHILD_ENV: &str = "SSX3_MAIN_GAMELOAD_4_CHILD";
         if std::env::var_os(CHILD_ENV).is_some() {
-            fakes::boundary_mapped(
-                old,
-                typed,
-                128,
-                &|c, seed| setup(c, seed),
-                boundary_map,
-                &[],
-            );
+            fakes::boundary_mapped(typed, 128, &|c, seed| setup(c, seed), boundary_map, &[]);
             // And with each call in turn not coming back, in sixteen of the fixtures: every mode
             // pair twice, with other actors, players and files.
             fakes::boundary_mapped_unwinding(
-                old,
                 typed,
                 16 * 127,
                 127,

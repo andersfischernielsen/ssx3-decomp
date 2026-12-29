@@ -801,7 +801,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -883,11 +882,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $out:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                finish(c, $out);
-            }
+        ($new:ident, $adm:ident, $out:expr) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 finish(c, $out);
@@ -899,11 +894,7 @@ mod tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_copy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_copy));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, EA_MEM_COPY, ra);
@@ -911,11 +902,7 @@ mod tests {
 
     fn fake_lock_texture(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lock_texture),
-                ssx3_ee::s12::f_00367cd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_lock_texture));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TEX_MAN_LOCK_TEXTURE, ra);
@@ -923,11 +910,7 @@ mod tests {
 
     fn fake_renderer_set_display_mode(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_renderer_set_display_mode),
-                ssx3_ee::s12::f_0037bd98__generated,
-            );
+            return fall_back(c, prev_cell(fake_renderer_set_display_mode));
         }
         let ra = c.g[RA][0] as u32;
         let sp = c.g[SP][0] as u32;
@@ -949,11 +932,7 @@ mod tests {
 
     fn fake_strncmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strncmp),
-                ssx3_ee::s15::f_00416b18__generated,
-            );
+            return fall_back(c, prev_cell(fake_strncmp));
         }
         let ra = c.g[RA][0] as u32;
         let name = c.g[A0][0] as u32;
@@ -965,11 +944,7 @@ mod tests {
 
     fn fake_get_texture_by_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_texture_by_name),
-                ssx3_ee::s12::f_003696c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_texture_by_name));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_TEXTURE_BY_NAME, ra);
@@ -977,11 +952,7 @@ mod tests {
 
     fn fake_alloc_blended(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_blended),
-                ssx3_ee::s12::f_003698e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_blended));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, ALLOC_BLENDED_MATRIX_HISTORY, ra);
@@ -989,11 +960,7 @@ mod tests {
 
     fn fake_match_blended(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_match_blended),
-                ssx3_ee::s12::f_00369a78__generated,
-            );
+            return fall_back(c, prev_cell(fake_match_blended));
         }
         let ra = c.g[RA][0] as u32;
         c.bus.write32(JOURNAL + 0x40, c.g[T0][0] as u32);
@@ -1008,11 +975,7 @@ mod tests {
 
     fn fake_dynamic_emitter_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dynamic_emitter_alloc),
-                ssx3_ee::s12::f_00370c60__generated,
-            );
+            return fall_back(c, prev_cell(fake_dynamic_emitter_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, DYNAMIC_EMITTER_ALLOC_DATA, ra);
@@ -1020,11 +983,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_NAMED, ra);
@@ -1077,9 +1036,7 @@ mod tests {
     // No guest calls; the loop back-edge event check is not due in the 60 Hz fixture.
 
     pair!(
-        old_find_display_mode,
         new_find_display_mode,
-        ssx3_ee::s12::f_003762f8__generated,
         a_ps2_graphics_man_find_display_mode,
         Out::V0
     );
@@ -1087,7 +1044,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_find_display_mode_boundary() {
         fakes::boundary_mapped(
-            old_find_display_mode,
             new_find_display_mode,
             64,
             &|c, seed| {
@@ -1233,9 +1189,7 @@ mod tests {
     // whole `a0`..`t3` and four stack words are journalled by the fake; unwind not exercised.
 
     pair!(
-        old_select_display_mode,
         new_select_display_mode,
-        ssx3_ee::s12::f_003764c0__generated,
         a_ps2_graphics_man_select_display_mode,
         Out::V0
     );
@@ -1243,53 +1197,48 @@ mod tests {
     #[test]
     fn ps2_graphics_man_select_display_mode_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_select_display_mode,
-            new_select_display_mode,
-            24,
-            &|c, seed| {
-                c.pc = 0x0037_64c0;
-                let mut r = prepare(c, seed, 0x0037_64c0);
-                fill(c, &mut r, OBJ, 0x7000 / 4);
-                fill(c, &mut r, MODE_TABLE, (6 * MODE_STRIDE) / 4 + 4);
-                for i in 0..5u32 {
-                    let e = MODE_TABLE + i * MODE_STRIDE;
-                    for off in [
-                        MODE_A1,
-                        MODE_A2,
-                        MODE_WIDTH,
-                        MODE_HEIGHT,
-                        MODE_PSM,
-                        MODE_CLUT_PSM,
-                        MODE_FMT,
-                        MODE_FLAG,
-                        MODE_ID,
-                    ] {
-                        let v = r.next_u32();
-                        let w = if off == MODE_FLAG {
-                            if (seed + i) % 2 == 0 { 0 } else { v | 1 }
-                        } else {
-                            v
-                        };
-                        c.bus.write32(e + off, w);
-                    }
+        fakes::boundary(new_select_display_mode, 24, &|c, seed| {
+            c.pc = 0x0037_64c0;
+            let mut r = prepare(c, seed, 0x0037_64c0);
+            fill(c, &mut r, OBJ, 0x7000 / 4);
+            fill(c, &mut r, MODE_TABLE, (6 * MODE_STRIDE) / 4 + 4);
+            for i in 0..5u32 {
+                let e = MODE_TABLE + i * MODE_STRIDE;
+                for off in [
+                    MODE_A1,
+                    MODE_A2,
+                    MODE_WIDTH,
+                    MODE_HEIGHT,
+                    MODE_PSM,
+                    MODE_CLUT_PSM,
+                    MODE_FMT,
+                    MODE_FLAG,
+                    MODE_ID,
+                ] {
+                    let v = r.next_u32();
+                    let w = if off == MODE_FLAG {
+                        if (seed + i) % 2 == 0 { 0 } else { v | 1 }
+                    } else {
+                        v
+                    };
+                    c.bus.write32(e + off, w);
                 }
-                let index_low = (seed / 4 % 5) as u32;
-                let (index, current) = if seed == 5 {
-                    (sx(0x8000_0000), 0x8000_0000u32)
-                } else if seed == 13 {
-                    ((1u64 << 32) | index_low as u64, index_low.wrapping_add(1))
-                } else if seed % 4 == 0 {
-                    (index_low as u64, index_low)
-                } else {
-                    (index_low as u64, index_low.wrapping_add(1))
-                };
-                c.bus.write32(OBJ + GM_MODE_CURRENT, current);
-                c.bus.write32(OBJ + GM_MODE_TABLE, MODE_TABLE);
-                c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
-                c.g[A1][0] = index;
-            },
-        );
+            }
+            let index_low = (seed / 4 % 5) as u32;
+            let (index, current) = if seed == 5 {
+                (sx(0x8000_0000), 0x8000_0000u32)
+            } else if seed == 13 {
+                ((1u64 << 32) | index_low as u64, index_low.wrapping_add(1))
+            } else if seed % 4 == 0 {
+                (index_low as u64, index_low)
+            } else {
+                (index_low as u64, index_low.wrapping_add(1))
+            };
+            c.bus.write32(OBJ + GM_MODE_CURRENT, current);
+            c.bus.write32(OBJ + GM_MODE_TABLE, MODE_TABLE);
+            c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
+            c.g[A1][0] = index;
+        });
     }
 
     // --- PS2GraphicsMan_SetDitherMatrix. ------------------------------------------------------
@@ -1298,9 +1247,7 @@ mod tests {
     // and separate memory. No guest calls.
 
     pair!(
-        old_set_dither_matrix,
         new_set_dither_matrix,
-        ssx3_ee::s12::f_0037c198__generated,
         a_ps2_graphics_man_set_dither_matrix,
         Out::V0
     );
@@ -1308,7 +1255,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_dither_matrix_boundary() {
         fakes::boundary_mapped(
-            old_set_dither_matrix,
             new_set_dither_matrix,
             32,
             &|c, seed| {
@@ -1347,9 +1293,7 @@ mod tests {
     // not exercised at 60 Hz.
 
     pair!(
-        old_snapshot_texture_table,
         new_snapshot_texture_table,
-        ssx3_ee::s12::f_0037c808__generated,
         a_ps2_graphics_man_snapshot_texture_table,
         Out::V0
     );
@@ -1357,35 +1301,24 @@ mod tests {
     #[test]
     fn ps2_graphics_man_snapshot_texture_table_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_snapshot_texture_table,
-            new_snapshot_texture_table,
-            16,
-            &|c, seed| {
-                c.pc = 0x0037_c808;
-                let mut r = prepare(c, seed, 0x0037_c808);
-                fill(c, &mut r, OBJ, 0x7000 / 4);
-                c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
-            },
-        );
+        fakes::boundary(new_snapshot_texture_table, 16, &|c, seed| {
+            c.pc = 0x0037_c808;
+            let mut r = prepare(c, seed, 0x0037_c808);
+            fill(c, &mut r, OBJ, 0x7000 / 4);
+            c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
+        });
     }
 
     // --- PS2GraphicsMan_LockTexture. ----------------------------------------------------------
     // Branches: straight-line single TexMan_LockTexture call; texture-manager word negative and
     // positive (sign-extended), whole noncanonical `a1`..`a3` forwarded unchanged.
 
-    pair!(
-        old_lock_texture,
-        new_lock_texture,
-        ssx3_ee::s12::f_0037d738__generated,
-        a_ps2_graphics_man_lock_texture,
-        Out::V0
-    );
+    pair!(new_lock_texture, a_ps2_graphics_man_lock_texture, Out::V0);
 
     #[test]
     fn ps2_graphics_man_lock_texture_boundary() {
         install_fakes();
-        fakes::boundary(old_lock_texture, new_lock_texture, 16, &|c, seed| {
+        fakes::boundary(new_lock_texture, 16, &|c, seed| {
             c.pc = 0x0037_d738;
             let mut r = prepare(c, seed, 0x0037_d738);
             fill(c, &mut r, OBJ + 0x18e0, 0x40 / 4);
@@ -1402,9 +1335,7 @@ mod tests {
     // words; noncanonical high halves of `self`/`fn`/`arg`; live `v0` untouched.
 
     pair!(
-        old_set_phase2_callback,
         new_set_phase2_callback,
-        ssx3_ee::s12::f_003866e0__generated,
         a_ps2_graphics_man_set_phase2_callback,
         Out::V0
     );
@@ -1412,7 +1343,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_phase2_callback_boundary() {
         fakes::boundary_mapped(
-            old_set_phase2_callback,
             new_set_phase2_callback,
             16,
             &|c, seed| {
@@ -1440,13 +1370,7 @@ mod tests {
     // <= 0, 1, 2 (weight table wrapping byte add); high-bit input halves truncated like the old
     // stack spills. Boundary fixtures are 60 Hz, so loop back-edge events are not due.
 
-    pair!(
-        old_v109,
-        new_v109,
-        ssx3_ee::s12::f_003866f0__generated,
-        a_ps2_graphics_man_v109,
-        Out::None
-    );
+    pair!(new_v109, a_ps2_graphics_man_v109, Out::None);
 
     fn put_name(c: &mut Cpu, at: u32, first: &[u8], ext: &[u8], alpha: u32) {
         for i in 0..0x20u32 {
@@ -1655,7 +1579,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_v109_boundary() {
         install_fakes();
-        fakes::boundary(old_v109, new_v109, 64, &|c, seed| {
+        fakes::boundary(new_v109, 64, &|c, seed| {
             c.pc = 0x0038_66f0;
             v109_setup(c, seed);
         });
@@ -1668,18 +1592,12 @@ mod tests {
     // whole value is returned through RESULT. The dead `a0 = -1`/`v1 = count - 1` registers are
     // not reproduced.
 
-    pair!(
-        old_alloc_data,
-        new_alloc_data,
-        ssx3_ee::s12::f_00371548__generated,
-        a_m_emitter_alloc_data,
-        Out::V0
-    );
+    pair!(new_alloc_data, a_m_emitter_alloc_data, Out::V0);
 
     #[test]
     fn m_emitter_alloc_data_boundary() {
         install_fakes();
-        fakes::boundary(old_alloc_data, new_alloc_data, 16, &|c, seed| {
+        fakes::boundary(new_alloc_data, 16, &|c, seed| {
             c.pc = 0x0037_1548;
             let mut r = prepare(c, seed, 0x0037_1548);
             fill(c, &mut r, OBJ + 0x160, 0x100 / 4);

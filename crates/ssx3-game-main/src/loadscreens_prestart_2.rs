@@ -788,7 +788,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back($c, prev_cell($name));
                 }
                 let ra = $c.g[RA][0] as u32;
                 fakes::fake($c, $target, ra);
@@ -1028,13 +1028,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-                put32(c, FINAL_PC, c.pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1045,13 +1039,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-                put32(c, FINAL_PC, c.pc);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1111,18 +1099,11 @@ mod tests {
         c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
     }
 
-    pair_u64!(
-        old_render,
-        new_render,
-        ssx3_ee::s06::f_00233390__generated,
-        a_c_game_load_screen_render
-    );
+    pair_u64!(new_render, a_c_game_load_screen_render);
 
     #[test]
     fn c_game_load_screen_render_boundary() {
-        fakes::boundary(old_render, new_render, 160, &|c, seed| {
-            setup_render(c, seed)
-        });
+        fakes::boundary(new_render, 160, &|c, seed| setup_render(c, seed));
     }
 
     // --- cGameLoadScreen_Update (0x00233408). -------------------------------------------------
@@ -1143,16 +1124,11 @@ mod tests {
         c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
     }
 
-    pair_void!(
-        old_update,
-        new_update,
-        ssx3_ee::s06::f_00233408__generated,
-        a_c_game_load_screen_update
-    );
+    pair_void!(new_update, a_c_game_load_screen_update);
 
     #[test]
     fn c_game_load_screen_update_boundary() {
-        fakes::boundary(old_update, new_update, 64, &|c, seed| setup_update(c, seed));
+        fakes::boundary(new_update, 64, &|c, seed| setup_update(c, seed));
     }
 
     // --- StartScreen_ctor (0x00232ae0). -------------------------------------------------------
@@ -1171,16 +1147,11 @@ mod tests {
         c.g[A1][0] = ptr_hi(arg_lo, arg_hi);
     }
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s06::f_00232ae0__generated,
-        a_start_screen_ctor
-    );
+    pair_u64!(new_ctor, a_start_screen_ctor);
 
     #[test]
     fn start_screen_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 80, &|c, seed| setup_ctor(c, seed));
+        fakes::boundary(new_ctor, 80, &|c, seed| setup_ctor(c, seed));
     }
 
     // --- cGameLoadScreen_Load (0x00232e20). ---------------------------------------------------
@@ -1251,16 +1222,11 @@ mod tests {
         c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed + 6));
     }
 
-    pair_void!(
-        old_load,
-        new_load,
-        ssx3_ee::s06::f_00232e20__generated,
-        a_c_game_load_screen_load
-    );
+    pair_void!(new_load, a_c_game_load_screen_load);
 
     #[test]
     fn c_game_load_screen_load_boundary() {
-        fakes::boundary(old_load, new_load, 140, &|c, seed| setup_load(c, seed));
+        fakes::boundary(new_load, 140, &|c, seed| setup_load(c, seed));
     }
 
     // --- cGameLoadScreen_LoadPictures (0x00233048). -------------------------------------------
@@ -1354,11 +1320,7 @@ mod tests {
     /// side formats natively.
     fn fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(fold_sprintf));
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
@@ -1463,18 +1425,11 @@ mod tests {
         c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed + 6));
     }
 
-    pair_void!(
-        old_pictures,
-        new_pictures,
-        ssx3_ee::s06::f_00233048__generated,
-        a_c_game_load_screen_load_pictures
-    );
+    pair_void!(new_pictures, a_c_game_load_screen_load_pictures);
 
     #[test]
     fn c_game_load_screen_load_pictures_boundary() {
-        fakes::boundary(old_pictures, new_pictures, 144, &|c, seed| {
-            setup_pictures(c, seed)
-        });
+        fakes::boundary(new_pictures, 144, &|c, seed| setup_pictures(c, seed));
     }
 
     // --- cGameLoadScreen_TryExit (0x002332c8). ------------------------------------------------
@@ -1495,18 +1450,11 @@ mod tests {
         c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
     }
 
-    pair_u64!(
-        old_try_exit,
-        new_try_exit,
-        ssx3_ee::s06::f_002332c8__generated,
-        a_c_game_load_screen_try_exit
-    );
+    pair_u64!(new_try_exit, a_c_game_load_screen_try_exit);
 
     #[test]
     fn c_game_load_screen_try_exit_boundary() {
-        fakes::boundary(old_try_exit, new_try_exit, 80, &|c, seed| {
-            setup_try_exit(c, seed)
-        });
+        fakes::boundary(new_try_exit, 80, &|c, seed| setup_try_exit(c, seed));
     }
 
     // --- InitLoadScreen_Enter (0x00232568). ---------------------------------------------------
@@ -1526,18 +1474,11 @@ mod tests {
         put32(c, GAME_GP.wrapping_sub(0x848), app);
     }
 
-    pair_void!(
-        old_init_enter,
-        new_init_enter,
-        ssx3_ee::s06::f_00232568__generated,
-        a_init_load_screen_enter
-    );
+    pair_void!(new_init_enter, a_init_load_screen_enter);
 
     #[test]
     fn init_load_screen_enter_boundary() {
-        fakes::boundary(old_init_enter, new_init_enter, 48, &|c, seed| {
-            setup_init_enter(c, seed)
-        });
+        fakes::boundary(new_init_enter, 48, &|c, seed| setup_init_enter(c, seed));
     }
 
     // --- cPreGameLoadScreen_Load (0x00232710). ------------------------------------------------
@@ -1548,17 +1489,11 @@ mod tests {
         let _r = prepare(c, seed, 0x0023_2710);
     }
 
-    pair_void!(
-        old_leaf_game,
-        new_leaf_game,
-        ssx3_ee::s06::f_00232710__generated,
-        a_c_pre_game_load_screen_load
-    );
+    pair_void!(new_leaf_game, a_c_pre_game_load_screen_load);
 
     #[test]
     fn c_pre_game_load_screen_load_boundary() {
         fakes::boundary_mapped(
-            old_leaf_game,
             new_leaf_game,
             32,
             &|c, seed| setup_leaf_game(c, seed),
@@ -1574,17 +1509,11 @@ mod tests {
         let _r = prepare(c, seed, 0x0023_2718);
     }
 
-    pair_void!(
-        old_leaf_fe,
-        new_leaf_fe,
-        ssx3_ee::s06::f_00232718__generated,
-        a_c_pre_fe_load_screen_load
-    );
+    pair_void!(new_leaf_fe, a_c_pre_fe_load_screen_load);
 
     #[test]
     fn c_pre_fe_load_screen_load_boundary() {
         fakes::boundary_mapped(
-            old_leaf_fe,
             new_leaf_fe,
             32,
             &|c, seed| setup_leaf_fe(c, seed),

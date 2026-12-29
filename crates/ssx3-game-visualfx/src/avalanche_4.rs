@@ -779,7 +779,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let hit_at = c.g[A2][0] as u32;
                     fakes::fake_call(c, $addr);
@@ -811,7 +811,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fakes::fold(c, $gen);
                 }
@@ -925,12 +925,6 @@ mod tests {
         c.g[A1][0] = sx(AV);
     }
 
-    fn old_bake(c: &mut Cpu) {
-        // The generated body reads the block: the live module is written back first.
-        c.release_object(WORLD2);
-        ssx3_ee::s09::f_002d66a0__generated(c);
-    }
-
     fn new_bake(c: &mut Cpu) {
         a_avalanche_bake_node_history(c);
     }
@@ -956,7 +950,7 @@ mod tests {
     /// Not reached: a callee that does not come back (the deterministic fakes never unwind).
     #[test]
     fn avalanche_bake_node_history_boundary() {
-        fakes::boundary_mapped(old_bake, new_bake, 240, &setup, ignore_stale_floats, &[]);
+        fakes::boundary_mapped(new_bake, 240, &setup, ignore_stale_floats, &[]);
     }
 
     /// The seeds reach the colour path: some frame has colour bytes written.
@@ -973,43 +967,5 @@ mod tests {
             }
         }
         assert!(seen >= 5, "only {seen} seeds wrote colour bytes");
-    }
-
-    /// The old body makes the calls of every arm the typed body mirrors (return addresses of the
-    /// logged, faked calls).
-    #[test]
-    fn avalanche_bake_node_history_reaches_every_call() {
-        // A coverage check of the old body outside the harness: live only (a replay has none).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for seed in 0..240 {
-            let mut c = crate::difftest::fresh();
-            setup(&mut c, seed);
-            crate::difftest::run_generated(&mut c, old_bake);
-            seen.extend(fakes::logged_returns(&mut c));
-        }
-        for ret in [
-            0x002d_675c,
-            0x002d_6778,
-            0x002d_67dc,
-            0x002d_67f8,
-            0x002d_6988,
-            0x002d_699c,
-            0x002d_69d4,
-            0x002d_6e3c,
-            0x002d_6e50,
-            0x002d_6ed0,
-            0x002d_7184,
-            0x002d_720c,
-            0x002d_7b94,
-            0x002d_7bac,
-        ] {
-            assert!(
-                seen.contains(&ret),
-                "no seed made the call returning to {ret:#x}"
-            );
-        }
     }
 }

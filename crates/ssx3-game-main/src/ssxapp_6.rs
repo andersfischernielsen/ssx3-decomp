@@ -556,7 +556,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `ssxapp_6`).
@@ -603,7 +602,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -771,11 +770,7 @@ mod tests {
     /// files can exist or not), logging the call first.
     fn fake_bxfile_exists(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bxfile_exists),
-                ssx3_ee::s10::f_00317f38__generated,
-            );
+            return fall_back(c, prev_cell(fake_bxfile_exists));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BXFILE_EXISTS, ra);
@@ -791,11 +786,7 @@ mod tests {
     /// first word after every call, so each `Cfg_82D0()` read must happen after its own call.
     fn fake_bx_audio(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_bx_audio),
-                ssx3_ee::s07::f_0028b180__generated,
-            );
+            return fall_back(c, prev_cell(fake_bx_audio));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BX_AUDIO, ra);
@@ -814,11 +805,7 @@ mod tests {
     /// the call first.
     fn fake_track_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_track_strcmp),
-                ssx3_ee::s15::f_004165a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_track_strcmp));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, TRACK_STRCMP, ra);
@@ -977,13 +964,6 @@ mod tests {
         r
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s05::f_002282d0__generated(c);
-        let v = c.g[V0][0];
-        put64(c, RESULT, v);
-        put32(c, FINAL_PC, c.pc);
-    }
-
     fn new(c: &mut Cpu) {
         a_ssxapp_boot_load(c);
         let v = c.g[V0][0];
@@ -1048,7 +1028,7 @@ mod tests {
 
     #[test]
     fn ssxapp_boot_load_boundary() {
-        fakes::boundary(old, new, 96, &|c, seed| setup(c, seed));
+        fakes::boundary(new, 96, &|c, seed| setup(c, seed));
     }
 
     fakes::child_callees! {
@@ -1082,7 +1062,7 @@ mod tests {
     #[test]
     fn ssxapp_boot_load_unwinds() {
         fakes::in_child(module_path!(), "ssxapp_boot_load_unwinds", || {
-            fakes::boundary_unwinding(old, new, 160, &|c, seed| {
+            fakes::boundary_unwinding(new, 160, &|c, seed| {
                 let mut r = fakes::machine(c, seed, 0x22_82d0, 0);
                 if seed % 2 == 0 {
                     put32(c, fakes::LOG_UNWIND_AT, seed / 2);

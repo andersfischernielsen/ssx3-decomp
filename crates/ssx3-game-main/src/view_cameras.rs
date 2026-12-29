@@ -78,7 +78,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, adopt_stale, elf_image, fakes, store32};
-    use crate::ssx3_ee::{s01, s02, s05};
+
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V1};
     use ssx3_game_base::view_man::GameViewMan;
 
@@ -170,14 +170,14 @@ mod tests {
 
     fn game_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(game_update), s01::f_0015df98__generated);
+            return fakes::fall_back(c, fakes::prev_cell(game_update));
         }
         fake_update(c, GAME_UPDATE);
     }
 
     fn base_update(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(base_update), s02::f_00168060__generated);
+            return fakes::fall_back(c, fakes::prev_cell(base_update));
         }
         fake_update(c, BASE_UPDATE);
     }
@@ -254,7 +254,6 @@ mod tests {
             .flat_map(|case| [false, true].map(move |typed| (case, typed)))
             .collect();
         fakes::boundary_mapped(
-            |c| run(c, s05::f_0022e840__generated),
             |c| run(c, a_update_cameras),
             cases.len() as u32,
             &|c, seed| {
@@ -311,7 +310,6 @@ mod tests {
             .filter(|&(shape, typed)| !(typed && shape == DIRECT))
             .collect();
         fakes::boundary_mapped(
-            |c| run(c, s05::f_0022e920__generated),
             |c| run(c, a_all_views_ready),
             cases.len() as u32,
             &|c, seed| {

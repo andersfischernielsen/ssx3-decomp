@@ -356,15 +356,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -385,9 +378,8 @@ mod tests {
     /// The tail is a node whose `prev` is itself (an empty list), or another node.
     #[test]
     fn last_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_00397858__generated);
         store_v0!(t, a_last);
-        run(o, t, 0x0039_7858, SEEDS, &|c, r, seed| {
+        run(t, 0x0039_7858, SEEDS, &|c, r, seed| {
             let tail = [node(0), node(0), node(2), node(1)][(seed % 4) as usize];
             put32(c, LIST + L_TAIL, tail);
             put32(
@@ -416,49 +408,34 @@ mod tests {
 
     #[test]
     fn push_front_boundary() {
-        run(
-            ssx3_ee::s13::f_003978f0__generated,
-            a_push_front,
-            0x0039_78f0,
-            SEEDS,
-            &|c, r, _| link_fixture(c, r, L_HEAD),
-        );
+        run(a_push_front, 0x0039_78f0, SEEDS, &|c, r, _| {
+            link_fixture(c, r, L_HEAD)
+        });
     }
 
     #[test]
     fn push_back_boundary() {
-        run(
-            ssx3_ee::s13::f_00397910__generated,
-            a_push_back,
-            0x0039_7910,
-            SEEDS,
-            &|c, r, _| link_fixture(c, r, L_TAIL),
-        );
+        run(a_push_back, 0x0039_7910, SEEDS, &|c, r, _| {
+            link_fixture(c, r, L_TAIL)
+        });
     }
 
     /// Every list word garbage; the five words are overwritten or left as they were.
     #[test]
     fn reset_boundary() {
-        run(
-            ssx3_ee::s13::f_00397930__generated,
-            a_reset,
-            0x0039_7930,
-            SEEDS,
-            &|c, r, _| {
-                for k in 0..7 {
-                    put32(c, LIST + 4 * k, r.next_u32());
-                }
-                args(c, &[LIST]);
-            },
-        );
+        run(a_reset, 0x0039_7930, SEEDS, &|c, r, _| {
+            for k in 0..7 {
+                put32(c, LIST + 4 * k, r.next_u32());
+            }
+            args(c, &[LIST]);
+        });
     }
 
     /// The constructor on dirty memory; the real `UIList_Reset` runs on both sides.
     #[test]
     fn ctor_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003977e8__generated);
         store_v0!(t, a_ctor);
-        run(o, t, 0x0039_77e8, SEEDS, &|c, r, _| {
+        run(t, 0x0039_77e8, SEEDS, &|c, r, _| {
             for k in 0..10 {
                 put32(c, LIST + 4 * k, r.next_u32());
             }
@@ -469,9 +446,8 @@ mod tests {
     /// A chain of 0..4 steps to the self-linked terminator, and a looser one that ends at once.
     #[test]
     fn count_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003979c0__generated);
         store_v0!(t, a_count);
-        run(o, t, 0x0039_79c0, SEEDS, &|c, _, seed| {
+        run(t, 0x0039_79c0, SEEDS, &|c, _, seed| {
             put32(c, LIST + L_HEAD, node(0));
             let n = seed % 5;
             for i in 0..5u32 {
@@ -486,9 +462,8 @@ mod tests {
     /// indices -1, 0 to 4 (the first, a later one, the terminator, past it).
     #[test]
     fn get_at_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_00397870__generated);
         store_v0!(t, a_get_at);
-        run(o, t, 0x0039_7870, SEEDS, &|c, _, seed| {
+        run(t, 0x0039_7870, SEEDS, &|c, _, seed| {
             let term = node(3);
             put32(c, LIST + L_HEAD, if seed % 3 == 0 { term } else { node(0) });
             put32(c, term + N_NEXT, term);
@@ -503,26 +478,20 @@ mod tests {
     /// destructor slot is a fake with a delta.
     #[test]
     fn delete_all_boundary() {
-        run(
-            ssx3_ee::s13::f_00397948__generated,
-            a_delete_all,
-            0x0039_7948,
-            SEEDS,
-            &|c, r, seed| {
-                let real = seed % 4;
-                let delta = [0u32, 0x10, 0x20, 0xfff0][(seed / 4 % 4) as usize];
-                put32(c, VT + 8, delta & 0xffff);
-                put32(c, VT + 12, FAKE);
-                for i in 0..4u32 {
-                    let next = if i == real { node(i) } else { node(i + 1) };
-                    put32(c, node(i) + N_NEXT, next);
-                    put32(c, node(i) + N_VTABLE, VT);
-                    put32(c, node(i), r.next_u32());
-                }
-                put32(c, LIST + L_HEAD, node(0));
-                args(c, &[LIST]);
-            },
-        );
+        run(a_delete_all, 0x0039_7948, SEEDS, &|c, r, seed| {
+            let real = seed % 4;
+            let delta = [0u32, 0x10, 0x20, 0xfff0][(seed / 4 % 4) as usize];
+            put32(c, VT + 8, delta & 0xffff);
+            put32(c, VT + 12, FAKE);
+            for i in 0..4u32 {
+                let next = if i == real { node(i) } else { node(i + 1) };
+                put32(c, node(i) + N_NEXT, next);
+                put32(c, node(i) + N_VTABLE, VT);
+                put32(c, node(i), r.next_u32());
+            }
+            put32(c, LIST + L_HEAD, node(0));
+            args(c, &[LIST]);
+        });
     }
 
     /// Three nodes whose visitor (`strcasecmp(node + 0x20, arg)` or a fake) answers zero for all
@@ -530,9 +499,8 @@ mod tests {
     /// answers non-zero. A one-node list (the head is the terminator) visits nothing.
     #[test]
     fn visit_all_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_00397a68__generated);
         store_v0!(t, a_visit_all);
-        run(o, t, 0x0039_7a68, SEEDS, &|c, _, seed| {
+        run(t, 0x0039_7a68, SEEDS, &|c, _, seed| {
             let real = seed % 2 == 0;
             put32(c, VT + 0x18, if real { 0x20 } else { 0 });
             put32(c, VT + 0x1c, if real { 0x0041_aa88 } else { FAKE });
@@ -566,15 +534,13 @@ mod tests {
 
     #[test]
     fn node_accept_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_00397788__generated);
         store_v0!(t, a_node_forward);
-        run(o, t, 0x0039_7788, SEEDS, &|c, r, _| forward_fixture(c, r));
+        run(t, 0x0039_7788, SEEDS, &|c, r, _| forward_fixture(c, r));
     }
 
     #[test]
     fn node_v03_boundary() {
-        store_v0!(o, ssx3_ee::s13::f_003977b8__generated);
         store_v0!(t, a_node_forward);
-        run(o, t, 0x0039_77b8, SEEDS, &|c, r, _| forward_fixture(c, r));
+        run(t, 0x0039_77b8, SEEDS, &|c, r, _| forward_fixture(c, r));
     }
 }

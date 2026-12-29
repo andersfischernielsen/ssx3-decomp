@@ -3,7 +3,7 @@
 //! dynamic spray and board trail effects, `cTransitionMan_Stop`, the `WorldPainter` getters and
 //! the view state save/load, and `RiderBase_UpdateCheatCode`. Their old bodies were register-level
 //! (`visualfx/{angerfx,boardwakefx,boardtrailfx,worldlightman,renderstateman}.rs`,
-//! `world_painter.rs`); the generated twins are the oracle of the tests.
+//! `world_painter.rs`); the tests check the typed versions against their recorded outcomes.
 //!
 //! The riders' named fields go through the typed rider (`read_rider` / `with_rider`), the effect
 //! parts' `_vb$6cRider` words (`+0`) through `vbase`, the view manager through the `view_man`
@@ -1238,7 +1238,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::replay::adopt_replay;
@@ -1379,7 +1378,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -1429,25 +1428,18 @@ mod tests {
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window and the answers zeroed,
     /// then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_with(old, typed, entry, fix, vmap)
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_with(typed, entry, fix, vmap)
     }
 
     /// As [`run`] with another mapping of the old body's virtual calls.
     fn run_with(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
         map: fakes::MapFn,
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1622,13 +1614,6 @@ mod tests {
         vmap(c, r)
     }
 
-    /// The old body sees the typed data's values: the six data blocks are released first.
-    fn release_views(c: &mut Cpu) {
-        for i in 0..VIEW_COUNT {
-            c.release_object(GETTER_DATA + 0x100 * i);
-        }
-    }
-
     /// A view index in range (the records beyond the six are not data); the record's word at
     /// `field` points at a query whose data (`size` bytes of edge floats, the vtable at `+4`
     /// with the getter's slot `slot_off` pointing at the fake `idx`, no receiver adjustment) is
@@ -1672,16 +1657,11 @@ mod tests {
 
     /// Views 0..5 (the six data blocks differ, so a wrong record shows in the float and the
     /// address), edge-valued floats in every word (a wrong offset shows), the data typed or
-    /// raw; both results are compared.
+    /// raw; both results are stored.
     #[test]
     fn world_painter_get_weather20_boundary() {
-        store_ret!(o, |c: &mut Cpu| {
-            release_views(c);
-            ssx3_ee::s09::f_002ee570__generated(c)
-        });
         store_ret!(t, a_get_weather20);
         run_with(
-            o,
             t,
             0x002e_e570,
             &getter(VIEW_OBJECT, 0x170, V_WIND_ROTATION, 0xa0, |c, a| {
@@ -1694,13 +1674,8 @@ mod tests {
     /// As above for the word at `+0x1c` and the lighting's rim offset.
     #[test]
     fn world_painter_get_lighting30_boundary() {
-        store_ret!(o, |c: &mut Cpu| {
-            release_views(c);
-            ssx3_ee::s09::f_002eefa8__generated(c)
-        });
         store_ret!(t, a_get_lighting30);
         run_with(
-            o,
             t,
             0x002e_efa8,
             &getter(0x1c, 0x150, V_RIM_OFFSET, 0x58, |c, a| {
@@ -1713,13 +1688,8 @@ mod tests {
     /// As the weather's wind rotation for the player wind intensity.
     #[test]
     fn world_painter_get_weather28_boundary() {
-        store_ret!(o, |c: &mut Cpu| {
-            release_views(c);
-            ssx3_ee::s09::f_002ef0a0__generated(c)
-        });
         store_ret!(t, a_get_weather28);
         run_with(
-            o,
             t,
             0x002e_f0a0,
             &getter(VIEW_OBJECT, 0x178, V_PLAYER_WIND, 0xa0, |c, a| {
@@ -1733,31 +1703,21 @@ mod tests {
     /// (the six objects have different deltas, so the call arguments tell the records apart).
     #[test]
     fn world_painter_save_view_state_boundary() {
-        run(
-            ssx3_ee::s09::f_002ef248__generated,
-            a_save_view_state,
-            0x002e_f248,
-            &|c, r, seed| {
-                views(c, r, VIEW_OBJECT, 0x200, V_ITER);
-                args(c, &[STATE + (r.next_u32() & 0xff0)]);
-                stale_queries(c, seed);
-            },
-        );
+        run(a_save_view_state, 0x002e_f248, &|c, r, seed| {
+            views(c, r, VIEW_OBJECT, 0x200, V_ITER);
+            args(c, &[STATE + (r.next_u32() & 0xff0)]);
+            stale_queries(c, seed);
+        });
     }
 
     /// As above for the load slot.
     #[test]
     fn world_painter_load_view_state_boundary() {
-        run(
-            ssx3_ee::s09::f_002ef2d8__generated,
-            a_load_view_state,
-            0x002e_f2d8,
-            &|c, r, seed| {
-                views(c, r, VIEW_OBJECT, 0x208, V_ITER);
-                args(c, &[STATE + (r.next_u32() & 0xff0)]);
-                stale_queries(c, seed);
-            },
-        );
+        run(a_load_view_state, 0x002e_f2d8, &|c, r, seed| {
+            views(c, r, VIEW_OBJECT, 0x208, V_ITER);
+            args(c, &[STATE + (r.next_u32() & 0xff0)]);
+            stale_queries(c, seed);
+        });
     }
 
     /// Inactive (returns at once), either object missing or present (both delete calls with the
@@ -1765,39 +1725,34 @@ mod tests {
     /// `+0x80`, the cleared words around it).
     #[test]
     fn transition_stop_boundary() {
-        run(
-            ssx3_ee::s09::f_002e4578__generated,
-            a_transition_stop,
-            0x002e_4578,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x24);
-                let active = if seed % 5 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, OBJ + TM_ACTIVE, active);
-                let (a, b) = (OBJ + 0x200, OBJ + 0x300);
-                let first = if seed % 3 == 0 { 0 } else { a };
-                let second = if seed % 4 == 0 { 0 } else { b };
-                put32(c, OBJ + TM_FIRST, first);
-                put32(c, OBJ + TM_SECOND, second);
-                let movie = if seed % 2 == 0 {
-                    0xffff_ffff
-                } else {
-                    r.next_u32()
-                };
-                put32(c, OBJ + TM_MOVIE, movie);
-                for (o, vt) in [(a, VT), (b, VT + 0x100)] {
-                    put32(c, o, vt);
-                    let d = delta(r);
-                    vt_slot(c, vt, 8, d, V_DTOR);
-                }
-                put32(c, GAME_GP + 0x2a90, GFX);
-                put32(c, GFX + GFX_SUB, VT + 0x200);
+        run(a_transition_stop, 0x002e_4578, &|c, r, seed| {
+            fill(c, r, OBJ, 0x24);
+            let active = if seed % 5 == 0 { 0 } else { r.next_u32() | 1 };
+            put32(c, OBJ + TM_ACTIVE, active);
+            let (a, b) = (OBJ + 0x200, OBJ + 0x300);
+            let first = if seed % 3 == 0 { 0 } else { a };
+            let second = if seed % 4 == 0 { 0 } else { b };
+            put32(c, OBJ + TM_FIRST, first);
+            put32(c, OBJ + TM_SECOND, second);
+            let movie = if seed % 2 == 0 {
+                0xffff_ffff
+            } else {
+                r.next_u32()
+            };
+            put32(c, OBJ + TM_MOVIE, movie);
+            for (o, vt) in [(a, VT), (b, VT + 0x100)] {
+                put32(c, o, vt);
                 let d = delta(r);
-                vt_slot(c, VT + 0x200, 0x390, d, V_TRANS);
-                let answer = r.next_u32();
-                put32(c, ANS + 4 * V_TRANS, answer);
-                args(c, &[OBJ]);
-            },
-        );
+                vt_slot(c, vt, 8, d, V_DTOR);
+            }
+            put32(c, GAME_GP + 0x2a90, GFX);
+            put32(c, GFX + GFX_SUB, VT + 0x200);
+            let d = delta(r);
+            vt_slot(c, VT + 0x200, 0x390, d, V_TRANS);
+            let answer = r.next_u32();
+            put32(c, ANS + 4 * V_TRANS, answer);
+            args(c, &[OBJ]);
+        });
     }
 
     /// The render state stack: the two early exits (`gp + 0x1428`, the rider's answer through
@@ -1805,31 +1760,26 @@ mod tests {
     /// the 0x14 bytes at the top and the pop.
     #[test]
     fn board_trail_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002ea480__generated,
-            a_board_trail_render,
-            0x002e_a480,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40);
-                put32(c, OBJ, RIDER);
-                let segments = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 100]);
-                put32(c, OBJ + 0x90, segments);
-                put32(c, RIDER + RIDER_SUB, VT);
-                let d = delta(r);
-                vt_slot(c, VT, 0x48, d, V_FLAG);
-                put32(c, ANS + 4 * V_FLAG, (seed % 3 == 0) as u32);
-                let hidden = if seed % 6 == 0 { r.next_u32() | 1 } else { 0 };
-                put32(c, GAME_GP + 0x1428, hidden);
-                let mode = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, GAME_GP + 0x142c, mode);
-                fill(c, r, GFX, 0x400);
-                put32(c, GAME_GP.wrapping_sub(0x854), GFX);
-                put32(c, GFX + GFX_STACK_TOP, TOP);
-                fill(c, r, TOP, 0x20);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-            },
-        );
+        run(a_board_trail_render, 0x002e_a480, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40);
+            put32(c, OBJ, RIDER);
+            let segments = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 100]);
+            put32(c, OBJ + 0x90, segments);
+            put32(c, RIDER + RIDER_SUB, VT);
+            let d = delta(r);
+            vt_slot(c, VT, 0x48, d, V_FLAG);
+            put32(c, ANS + 4 * V_FLAG, (seed % 3 == 0) as u32);
+            let hidden = if seed % 6 == 0 { r.next_u32() | 1 } else { 0 };
+            put32(c, GAME_GP + 0x1428, hidden);
+            let mode = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
+            put32(c, GAME_GP + 0x142c, mode);
+            fill(c, r, GFX, 0x400);
+            put32(c, GAME_GP.wrapping_sub(0x854), GFX);
+            put32(c, GFX + GFX_STACK_TOP, TOP);
+            fill(c, r, TOP, 0x20);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+        });
     }
 
     /// `sin` of the new phase blends the colours: the rider's answer zero and not, the phase
@@ -1837,35 +1787,30 @@ mod tests {
     /// phase and the output colour compared as RAM, the phase handed to `sin` as `f12`.
     #[test]
     fn pulse_update_boundary() {
-        run(
-            ssx3_ee::s09::f_002e39d8__generated,
-            a_pulse_update,
-            0x002e_39d8,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x20);
-                put32(c, OBJ, RIDER);
-                put32(c, RIDER + RIDER_SUB, VT);
-                let d = delta(r);
-                vt_slot(c, VT, 0x40, d, V_FLAG);
-                put32(c, ANS + 4 * V_FLAG, (seed % 5 != 0) as u32);
-                let phase = pickf(r, &[0.0, 0.3, -0.3, 5.9, -5.9, 100.0, 1e-3]);
-                put32(c, OBJ + 4, phase);
-                for off in (8..0x28).step_by(4) {
-                    let v = r.edge_f32();
-                    put32(c, OBJ + off, v);
-                }
-                let dt = pickf(r, &[1.0 / 60.0, 0.5, 2.0, -0.25, 0.0]);
-                put32(c, GAME_GP + 0x24bc, dt);
-                let rate = pickf(r, &[1.0, 6.2831855, 0.5, -3.0]);
-                put32(c, GAME_GP.wrapping_sub(0x3a30), rate);
-                let inv = pickf(r, &[0.15915494, 1.0, 0.25, -2.0]);
-                put32(c, GAME_GP.wrapping_sub(0x3a2c), inv);
-                let period = pickf(r, &[6.2831855, 1.0, 0.5]);
-                put32(c, GAME_GP.wrapping_sub(0x3a28), period);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-            },
-        );
+        run(a_pulse_update, 0x002e_39d8, &|c, r, seed| {
+            fill(c, r, OBJ, 0x20);
+            put32(c, OBJ, RIDER);
+            put32(c, RIDER + RIDER_SUB, VT);
+            let d = delta(r);
+            vt_slot(c, VT, 0x40, d, V_FLAG);
+            put32(c, ANS + 4 * V_FLAG, (seed % 5 != 0) as u32);
+            let phase = pickf(r, &[0.0, 0.3, -0.3, 5.9, -5.9, 100.0, 1e-3]);
+            put32(c, OBJ + 4, phase);
+            for off in (8..0x28).step_by(4) {
+                let v = r.edge_f32();
+                put32(c, OBJ + off, v);
+            }
+            let dt = pickf(r, &[1.0 / 60.0, 0.5, 2.0, -0.25, 0.0]);
+            put32(c, GAME_GP + 0x24bc, dt);
+            let rate = pickf(r, &[1.0, 6.2831855, 0.5, -3.0]);
+            put32(c, GAME_GP.wrapping_sub(0x3a30), rate);
+            let inv = pickf(r, &[0.15915494, 1.0, 0.25, -2.0]);
+            put32(c, GAME_GP.wrapping_sub(0x3a2c), inv);
+            let period = pickf(r, &[6.2831855, 1.0, 0.5]);
+            put32(c, GAME_GP.wrapping_sub(0x3a28), period);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+        });
     }
 
     /// The matched cheat code of the controller: the rider's flag answer, the code counter
@@ -1875,52 +1820,47 @@ mod tests {
     /// vector of lengths below, at and above the limits, zero steering, and the two thresholds.
     #[test]
     fn rider_base_update_cheat_code_boundary() {
-        run(
-            ssx3_ee::s09::f_002f6518__generated,
-            a_cheat_code,
-            0x002f_6518,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 8);
-                fill(c, r, RIDER, 0x100);
-                put32(c, OBJ, RIDER);
-                put32(c, RIDER + RIDER_SUB, VT);
-                let d = delta(r);
-                vt_slot(c, VT, 0x48, d, V_FLAG);
-                put32(c, ANS + 4 * V_FLAG, (seed % 6 == 0) as u32);
-                let counter = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
-                put32(c, GAME_GP + 0xad0, counter);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                let be = r.next_u32();
-                put32(c, WORLD + 0x78, be);
-                put32(c, 0x0053_0000 + 0x4b30, (seed % 5 == 0) as u32);
-                let state = pick(r, &[1, 1, 1, 0, 2, 0xff]);
-                c.bus.write8(OBJ + 4, state as u8);
-                c.bus.write8(OBJ + 7, r.next_u32() as u8);
-                let motion = pick(r, &[11, 11, 11, 0, 5]);
-                put32(c, RIDER + 0x2f4, motion);
-                let live = pickf(r, &[1.0, 2.5, 0.0, -1.0, 1e-30]);
-                put32(c, RIDER + 0x2fc, live);
-                let lanes = [0.0f32, 1.0, -1.0, 3.0, 0.5, 10.0, -7.5, 1e-3];
-                for base in [0x1e0, 0x3a0] {
-                    for l in 0..4 {
-                        let v = pickf(r, &lanes);
-                        put32(c, RIDER + base + 4 * l, v);
-                    }
+        run(a_cheat_code, 0x002f_6518, &|c, r, seed| {
+            fill(c, r, OBJ, 8);
+            fill(c, r, RIDER, 0x100);
+            put32(c, OBJ, RIDER);
+            put32(c, RIDER + RIDER_SUB, VT);
+            let d = delta(r);
+            vt_slot(c, VT, 0x48, d, V_FLAG);
+            put32(c, ANS + 4 * V_FLAG, (seed % 6 == 0) as u32);
+            let counter = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
+            put32(c, GAME_GP + 0xad0, counter);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            let be = r.next_u32();
+            put32(c, WORLD + 0x78, be);
+            put32(c, 0x0053_0000 + 0x4b30, (seed % 5 == 0) as u32);
+            let state = pick(r, &[1, 1, 1, 0, 2, 0xff]);
+            c.bus.write8(OBJ + 4, state as u8);
+            c.bus.write8(OBJ + 7, r.next_u32() as u8);
+            let motion = pick(r, &[11, 11, 11, 0, 5]);
+            put32(c, RIDER + 0x2f4, motion);
+            let live = pickf(r, &[1.0, 2.5, 0.0, -1.0, 1e-30]);
+            put32(c, RIDER + 0x2fc, live);
+            let lanes = [0.0f32, 1.0, -1.0, 3.0, 0.5, 10.0, -7.5, 1e-3];
+            for base in [0x1e0, 0x3a0] {
+                for l in 0..4 {
+                    let v = pickf(r, &lanes);
+                    put32(c, RIDER + base + 4 * l, v);
                 }
-                let max_speed = pickf(r, &[5.0, 50.0, 1.0, 0.0, 1e-3]);
-                put32(c, RIDER + 0x30c, max_speed);
-                let blend = pickf(r, &[0.0, 0.25, 0.5, 1.0]);
-                put32(c, RIDER + 0x314, blend);
-                let steer = pickf(r, &[0.0, 0.3, 1.0, 0.7]);
-                put32(c, RIDER + 0x310, steer);
-                let thr_dir = pickf(r, &[0.0, 0.1, 100.0]);
-                put32(c, GAME_GP.wrapping_sub(0x3898), thr_dir);
-                let thr_vel = pickf(r, &[0.0, 0.1, 100.0]);
-                put32(c, GAME_GP.wrapping_sub(0x3894), thr_vel);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-            },
-        );
+            }
+            let max_speed = pickf(r, &[5.0, 50.0, 1.0, 0.0, 1e-3]);
+            put32(c, RIDER + 0x30c, max_speed);
+            let blend = pickf(r, &[0.0, 0.25, 0.5, 1.0]);
+            put32(c, RIDER + 0x314, blend);
+            let steer = pickf(r, &[0.0, 0.3, 1.0, 0.7]);
+            put32(c, RIDER + 0x310, steer);
+            let thr_dir = pickf(r, &[0.0, 0.1, 100.0]);
+            put32(c, GAME_GP.wrapping_sub(0x3898), thr_dir);
+            let thr_vel = pickf(r, &[0.0, 0.1, 100.0]);
+            put32(c, GAME_GP.wrapping_sub(0x3894), thr_vel);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+        });
     }
     /// `EA_MemSet(dst, value, size)`.
     const EA_MEM_SET: u32 = 0x003e_6448;
@@ -1930,11 +1870,7 @@ mod tests {
     /// `EA_MemSet(dst, value, size)`: fills the block bytewise and answers `dst`.
     fn fake_mem_fill(c: &mut Cpu) {
         if c.bus.read32(MEM_GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_fill),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_fill));
         }
         let (dst, value, size) = (arg(c, 0), arg(c, 1) as u8, arg(c, 2).min(0x1000));
         for i in 0..size {
@@ -1950,7 +1886,6 @@ mod tests {
     fn anger_reset_boundary() {
         hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
         run_with(
-            ssx3_ee::s09::f_002d4be0__generated,
             a_anger_reset,
             0x002d_4be0,
             &|c, r, _| {
@@ -1965,7 +1900,7 @@ mod tests {
     }
 
     /// The typed reset is a typed zero write: the old body's `EA_MemSet` call is not compared
-    /// (its fill still ran, on the old side, so the RAM is compared).
+    /// (the map performs its fill, so such a call leaves the same RAM).
     fn reset_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
         if r[0] as u32 == EA_MEM_SET {
             let (dst, value, size) = (r[1] as u32, r[2] as u8, (r[3] as u32).min(0x1000));
@@ -1984,73 +1919,68 @@ mod tests {
     /// wrapping and resetting, the glows indexed by them) and the pick call's three arguments.
     #[test]
     fn anger_update_boundary() {
-        run(
-            ssx3_ee::s09::f_002d4c08__generated,
-            a_anger_update,
-            0x002d_4c08,
-            &|c, r, seed| {
-                rider(c, r);
-                fill(c, r, OBJ, 0x10);
-                put32(c, OBJ, RIDER);
-                put32(c, OBJ + 4, SLOTS);
-                put32(c, RIVAL + RIDER_SUB, VT + 0x100);
-                let (d0, d1, d2) = (delta(r), delta(r), delta(r));
-                vt_slot(c, VT, 0x40, d0, V_FLAG);
-                vt_slot(c, VT, 0x38, d1, V_SELF);
-                vt_slot(c, VT + 0x100, 0x38, d2, V_OTHER);
-                put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
-                put32(c, ANS + 4 * V_SELF, r.next_u32());
-                put32(c, ANS + 4 * V_OTHER, r.next_u32());
-                put32(c, ANS + 4 * A_LEVEL, r.next_u32());
-                let pick_now = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]);
-                put32(c, ANS + 4 * A_PICK, pick_now);
-                let out = pick(r, &[0, 0, 0, 1]);
-                put32(c, RIDER + 0xac4, out);
-                world_fixture(c, pick(r, &[0, 1, 2, 2, 2]), 0);
-                let split = pick(r, &[0, 0, 10, 12, 5, 0xffff_fff0]);
-                put32(c, GAME_OBJ + 0x28, SPLIT);
-                put32(c, SPLIT, split);
-                for i in 0..ANGER_SLOTS as u32 {
-                    let view = CHAIN + 0x200 * i;
-                    put32(c, VIEWMAN + 4 + 4 * i, view);
-                    put32(c, view + 0xa8, view + 0x100);
-                    put32(c, view + 0x120, view + 0x180);
-                    let other = if r.next_u32() % 4 == 0 { 0 } else { RIVAL };
-                    put32(c, view + 0x184, other);
-                }
-                fill(c, r, SLOTS, 0x58);
-                for i in 0..ANGER_SLOTS as u32 {
-                    let s = SLOTS + SLOT_SIZE * i;
-                    put32(c, s, pickf(r, &[0.0, 0.1, 0.5, 0.9, 1.0, 1.1, -0.2]));
-                    put32(c, s + 0x1c, pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]));
-                    put32(c, s + 0x20, pick(r, &[0, 0, 5, 40]));
-                    put32(c, s + 0x24, pick(r, &[0, 0, 3, 30]));
-                    put32(c, s + 0x28, pick(r, &[0, 0, 7, 23]));
-                }
-                literal(c, r, 0x3d38, &[1.0, 0.8, 0.0]);
-                literal(c, r, 0x3d34, &[0.1, 0.25, 0.5]);
-                literal(c, r, 0x3d30, &[0.5, 0.9, 1.0]);
-                literal(c, r, 0x3d2c, &[0.1, 0.0, 0.4]);
-                literal(c, r, 0x3d28, &[0.5, 0.2, 0.0]);
-                literal(c, r, 0x3d24, &[1.0, 0.5, 2.0]);
-                floats(c, r, GLOW_A1, 0xc4, &[0.0, 0.25, 0.5, 1.0, 1.5, -0.5, 2.0]);
-                fill(c, r, ANGER_COLOURS, 16);
-                if seed % 2 == 1 {
-                    adopt_replay(c, SPLIT);
-                }
-                // The views' camera targets (`view + 0x180`) are live in about half the cases.
-                for i in 0..ANGER_SLOTS as u32 {
-                    crate::difftest::maybe_stale::<ssx3_game_base::camera_target::RiderCameraTarget>(
-                        c,
-                        r,
-                        CHAIN + 0x200 * i + 0x180,
-                    );
-                }
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-                stale_view_man(c, seed);
-            },
-        );
+        run(a_anger_update, 0x002d_4c08, &|c, r, seed| {
+            rider(c, r);
+            fill(c, r, OBJ, 0x10);
+            put32(c, OBJ, RIDER);
+            put32(c, OBJ + 4, SLOTS);
+            put32(c, RIVAL + RIDER_SUB, VT + 0x100);
+            let (d0, d1, d2) = (delta(r), delta(r), delta(r));
+            vt_slot(c, VT, 0x40, d0, V_FLAG);
+            vt_slot(c, VT, 0x38, d1, V_SELF);
+            vt_slot(c, VT + 0x100, 0x38, d2, V_OTHER);
+            put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
+            put32(c, ANS + 4 * V_SELF, r.next_u32());
+            put32(c, ANS + 4 * V_OTHER, r.next_u32());
+            put32(c, ANS + 4 * A_LEVEL, r.next_u32());
+            let pick_now = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]);
+            put32(c, ANS + 4 * A_PICK, pick_now);
+            let out = pick(r, &[0, 0, 0, 1]);
+            put32(c, RIDER + 0xac4, out);
+            world_fixture(c, pick(r, &[0, 1, 2, 2, 2]), 0);
+            let split = pick(r, &[0, 0, 10, 12, 5, 0xffff_fff0]);
+            put32(c, GAME_OBJ + 0x28, SPLIT);
+            put32(c, SPLIT, split);
+            for i in 0..ANGER_SLOTS as u32 {
+                let view = CHAIN + 0x200 * i;
+                put32(c, VIEWMAN + 4 + 4 * i, view);
+                put32(c, view + 0xa8, view + 0x100);
+                put32(c, view + 0x120, view + 0x180);
+                let other = if r.next_u32() % 4 == 0 { 0 } else { RIVAL };
+                put32(c, view + 0x184, other);
+            }
+            fill(c, r, SLOTS, 0x58);
+            for i in 0..ANGER_SLOTS as u32 {
+                let s = SLOTS + SLOT_SIZE * i;
+                put32(c, s, pickf(r, &[0.0, 0.1, 0.5, 0.9, 1.0, 1.1, -0.2]));
+                put32(c, s + 0x1c, pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]));
+                put32(c, s + 0x20, pick(r, &[0, 0, 5, 40]));
+                put32(c, s + 0x24, pick(r, &[0, 0, 3, 30]));
+                put32(c, s + 0x28, pick(r, &[0, 0, 7, 23]));
+            }
+            literal(c, r, 0x3d38, &[1.0, 0.8, 0.0]);
+            literal(c, r, 0x3d34, &[0.1, 0.25, 0.5]);
+            literal(c, r, 0x3d30, &[0.5, 0.9, 1.0]);
+            literal(c, r, 0x3d2c, &[0.1, 0.0, 0.4]);
+            literal(c, r, 0x3d28, &[0.5, 0.2, 0.0]);
+            literal(c, r, 0x3d24, &[1.0, 0.5, 2.0]);
+            floats(c, r, GLOW_A1, 0xc4, &[0.0, 0.25, 0.5, 1.0, 1.5, -0.5, 2.0]);
+            fill(c, r, ANGER_COLOURS, 16);
+            if seed % 2 == 1 {
+                adopt_replay(c, SPLIT);
+            }
+            // The views' camera targets (`view + 0x180`) are live in about half the cases.
+            for i in 0..ANGER_SLOTS as u32 {
+                crate::difftest::maybe_stale::<ssx3_game_base::camera_target::RiderCameraTarget>(
+                    c,
+                    r,
+                    CHAIN + 0x200 * i + 0x180,
+                );
+            }
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+            stale_view_man(c, seed);
+        });
     }
 
     /// The answer of a virtual slot (`ANS`) for a run outside the comparison.
@@ -2184,41 +2114,36 @@ mod tests {
     /// its pop.
     #[test]
     fn anger_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002d5048__generated,
-            a_anger_render,
-            0x002d_5048,
-            &|c, r, seed| {
-                rider(c, r);
-                fill(c, r, OBJ, 0x10);
-                put32(c, OBJ, RIDER);
-                put32(c, OBJ + 4, SLOTS);
-                let d = delta(r);
-                vt_slot(c, VT, 0x40, d, V_FLAG);
-                put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
-                world_fixture(c, 0, r.next_u32() % ANGER_SLOTS as u32);
-                fill(c, r, SLOTS, 0x58);
-                for i in 0..ANGER_SLOTS as u32 {
-                    let s = SLOTS + SLOT_SIZE * i;
-                    put32(c, s, pickf(r, &[0.0, 0.0, 0.7, 1.0]));
-                    for off in [4, 8, 0xc, 0x10] {
-                        put32(c, s + off, pickf(r, &TINT));
-                    }
-                    for off in [0x14, 0x18] {
-                        put32(c, s + off, pickf(r, &[0.0, 0.2, 0.5, -0.3]));
-                    }
+        run(a_anger_render, 0x002d_5048, &|c, r, seed| {
+            rider(c, r);
+            fill(c, r, OBJ, 0x10);
+            put32(c, OBJ, RIDER);
+            put32(c, OBJ + 4, SLOTS);
+            let d = delta(r);
+            vt_slot(c, VT, 0x40, d, V_FLAG);
+            put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
+            world_fixture(c, 0, r.next_u32() % ANGER_SLOTS as u32);
+            fill(c, r, SLOTS, 0x58);
+            for i in 0..ANGER_SLOTS as u32 {
+                let s = SLOTS + SLOT_SIZE * i;
+                put32(c, s, pickf(r, &[0.0, 0.0, 0.7, 1.0]));
+                for off in [4, 8, 0xc, 0x10] {
+                    put32(c, s + off, pickf(r, &TINT));
                 }
-                graphics(c, r);
-                let bone = bones(c, r, 0x8a8);
-                distance(c, r, seed, bone);
-                literal(c, r, 0x3d20, &[0.0, 0.001, 0.01, 1.0]);
-                literal(c, r, 0x3d1c, &[1000.0, 0.0, 300.0]);
-                literal(c, r, 0x3d18, &[0.001, 1.0]);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-                stale_view_man(c, seed);
-            },
-        );
+                for off in [0x14, 0x18] {
+                    put32(c, s + off, pickf(r, &[0.0, 0.2, 0.5, -0.3]));
+                }
+            }
+            graphics(c, r);
+            let bone = bones(c, r, 0x8a8);
+            distance(c, r, seed, bone);
+            literal(c, r, 0x3d20, &[0.0, 0.001, 0.01, 1.0]);
+            literal(c, r, 0x3d1c, &[1000.0, 0.0, 300.0]);
+            literal(c, r, 0x3d18, &[0.001, 1.0]);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+            stale_view_man(c, seed);
+        });
     }
 
     /// Both sides of the game state two: the rider's slot-8 answer, the view count and the
@@ -2228,44 +2153,39 @@ mod tests {
     /// state with the pulse bits and its pop.
     #[test]
     fn pulse_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002e3af8__generated,
-            a_pulse_render,
-            0x002e_3af8,
-            &|c, r, seed| {
-                rider(c, r);
-                fill(c, r, OBJ, 0x20);
-                put32(c, OBJ, RIDER);
-                floats(c, r, OBJ + 0x28, 4, &TINT);
-                let d = delta(r);
-                vt_slot(c, VT, 0x40, d, V_FLAG);
-                put32(c, ANS + 4 * V_FLAG, (seed % 3 != 0) as u32);
-                put32(c, ANS + 4 * A_BE_GET, r.next_u32());
-                world_fixture(c, pick(r, &[0, 1, 2, 3]), pick(r, &[0, 1]));
-                put32(c, WORLD + 0x78, r.next_u32());
-                put32(c, GAME_OBJ + 0xc, SESSION);
-                put32(c, SESSION + 0x7c, pick(r, &[0xffff_ffff, 0, 1, 2, 3]));
-                put32(c, GAME_OBJ + 0x78, PLAYER);
-                put32(
-                    c,
-                    PLAYER + 0x1bc,
-                    pick(r, &[0, 0xd, 0xe, 0x10, 0x11, 0x12, 0xff]),
-                );
-                put32(c, RIDER + 0x870, pick(r, &[0, 1]));
-                put32(c, RIDER + 0x87c, pick(r, &[0, 1]));
-                put32(c, RIDER + 0xac4, pick(r, &[0, 0, 0, 1]));
-                put32(c, 0x0053_0000 + 0x4b30, pick(r, &[0, 1]));
-                let mode = pick(r, &[0, 3, 4, 5, 6, 0xff]);
-                c.bus.write8(0x0053_0000 + 0x5c12, mode as u8);
-                graphics(c, r);
-                bones(c, r, 0x8a8);
-                literal(c, r, 0x3a24, &[1.0, 20.0, -5.0, 0.0]);
-                literal(c, r, 0x3a20, &[1.0, 40.0, -5.0, 0.0]);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-                stale_view_man(c, seed);
-            },
-        );
+        run(a_pulse_render, 0x002e_3af8, &|c, r, seed| {
+            rider(c, r);
+            fill(c, r, OBJ, 0x20);
+            put32(c, OBJ, RIDER);
+            floats(c, r, OBJ + 0x28, 4, &TINT);
+            let d = delta(r);
+            vt_slot(c, VT, 0x40, d, V_FLAG);
+            put32(c, ANS + 4 * V_FLAG, (seed % 3 != 0) as u32);
+            put32(c, ANS + 4 * A_BE_GET, r.next_u32());
+            world_fixture(c, pick(r, &[0, 1, 2, 3]), pick(r, &[0, 1]));
+            put32(c, WORLD + 0x78, r.next_u32());
+            put32(c, GAME_OBJ + 0xc, SESSION);
+            put32(c, SESSION + 0x7c, pick(r, &[0xffff_ffff, 0, 1, 2, 3]));
+            put32(c, GAME_OBJ + 0x78, PLAYER);
+            put32(
+                c,
+                PLAYER + 0x1bc,
+                pick(r, &[0, 0xd, 0xe, 0x10, 0x11, 0x12, 0xff]),
+            );
+            put32(c, RIDER + 0x870, pick(r, &[0, 1]));
+            put32(c, RIDER + 0x87c, pick(r, &[0, 1]));
+            put32(c, RIDER + 0xac4, pick(r, &[0, 0, 0, 1]));
+            put32(c, 0x0053_0000 + 0x4b30, pick(r, &[0, 1]));
+            let mode = pick(r, &[0, 3, 4, 5, 6, 0xff]);
+            c.bus.write8(0x0053_0000 + 0x5c12, mode as u8);
+            graphics(c, r);
+            bones(c, r, 0x8a8);
+            literal(c, r, 0x3a24, &[1.0, 20.0, -5.0, 0.0]);
+            literal(c, r, 0x3a20, &[1.0, 40.0, -5.0, 0.0]);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+            stale_view_man(c, seed);
+        });
     }
 
     /// The spray's setup and bone calls (first use), the side from the trick animation (ranges
@@ -2276,75 +2196,70 @@ mod tests {
     /// enabled emitter in order.
     #[test]
     fn spray_update_boundary() {
-        run(
-            ssx3_ee::s09::f_002df920__generated,
-            a_spray_update,
-            0x002d_f920,
-            &|c, r, seed| {
-                rider(c, r);
-                fill(c, r, OBJ, 0x4c);
-                put32(c, OBJ, RIDER);
-                put32(c, OBJ + 0x28, CONFIG);
-                for (element, _) in SPRAY_EMITTERS {
-                    put32(
-                        c,
-                        CONFIG + 0x174 + element * SPRAY_STRIDE,
-                        pick(r, &[0, 0, 1]),
-                    );
-                }
-                put32(c, OBJ + 0x60, pick(r, &[0, 1]));
-                put32(c, OBJ + 0x80, pick(r, &[0, 5]));
-                put32(c, OBJ + 0x74, pickf(r, &[0.0, 10.0, 100.0, 300.0]));
-                put32(c, OBJ + 0x128, pick(r, &[0, 5]));
+        run(a_spray_update, 0x002d_f920, &|c, r, seed| {
+            rider(c, r);
+            fill(c, r, OBJ, 0x4c);
+            put32(c, OBJ, RIDER);
+            put32(c, OBJ + 0x28, CONFIG);
+            for (element, _) in SPRAY_EMITTERS {
+                put32(
+                    c,
+                    CONFIG + 0x174 + element * SPRAY_STRIDE,
+                    pick(r, &[0, 0, 1]),
+                );
+            }
+            put32(c, OBJ + 0x60, pick(r, &[0, 1]));
+            put32(c, OBJ + 0x80, pick(r, &[0, 5]));
+            put32(c, OBJ + 0x74, pickf(r, &[0.0, 10.0, 100.0, 300.0]));
+            put32(c, OBJ + 0x128, pick(r, &[0, 5]));
 
-                put32(c, RIDER + 0x330, pick(r, &[0, 1]));
-                put32(c, RIDER + 0x320, pick(r, &[0, 1]));
-                put32(c, RIDER + 0x784, r.next_u32());
-                put32(c, RIDER + 0x438, pick(r, &[0, 1, 3]));
-                put32(c, RIDER + 0x898, pick(r, &[0, 5]));
-                put32(c, RIDER + 0xac4, pick(r, &[0, 0, 1]));
-                put32(c, RIDER + 0xad0, pick(r, &[0, 0, 1]));
-                put32(c, RIDER + 0xafc, pick(r, &[0, 1]));
-                put32(c, RIDER + 0xb00, pick(r, &[0, 1]));
-                put32(c, RIDER + 0x1f0, pickf(r, &POOL));
-                put32(c, RIDER + 0x214, pickf(r, &[0.0, 0.5, -0.7, 1.0, 2.0]));
-                floats(c, r, RIDER + 0x1e0, 4, &POOL);
-                floats(c, r, RIDER + 0x370, 4, &POOL);
-                bones(c, r, 0x8a4);
+            put32(c, RIDER + 0x330, pick(r, &[0, 1]));
+            put32(c, RIDER + 0x320, pick(r, &[0, 1]));
+            put32(c, RIDER + 0x784, r.next_u32());
+            put32(c, RIDER + 0x438, pick(r, &[0, 1, 3]));
+            put32(c, RIDER + 0x898, pick(r, &[0, 5]));
+            put32(c, RIDER + 0xac4, pick(r, &[0, 0, 1]));
+            put32(c, RIDER + 0xad0, pick(r, &[0, 0, 1]));
+            put32(c, RIDER + 0xafc, pick(r, &[0, 1]));
+            put32(c, RIDER + 0xb00, pick(r, &[0, 1]));
+            put32(c, RIDER + 0x1f0, pickf(r, &POOL));
+            put32(c, RIDER + 0x214, pickf(r, &[0.0, 0.5, -0.7, 1.0, 2.0]));
+            floats(c, r, RIDER + 0x1e0, 4, &POOL);
+            floats(c, r, RIDER + 0x370, 4, &POOL);
+            bones(c, r, 0x8a4);
 
-                let (d0, d1) = (delta(r), delta(r));
-                vt_slot(c, VT, 0x10, d0, V_PTR);
-                vt_slot(c, VT, 0x38, d1, V_SELF);
-                // A third of the seeds answer the rider's own velocity (the game's getter), the
-                // rest a separate vector.
-                let velocity = if seed % 3 == 1 {
-                    RIDER + 0x1e0
-                } else {
-                    VELOCITY
-                };
-                put32(c, ANS + 4 * V_PTR, velocity);
-                let lanes: &[f32] = if seed % 9 == 0 {
-                    &[0.0]
-                } else {
-                    &[0.0, 3.0, 4.0, 12.0, -5.0, 30.0]
-                };
-                floats(c, r, VELOCITY, 4, lanes);
-                put32(c, ANS + 4 * V_SELF, r.next_u32() % 4);
-                put32(c, ANS + 4 * A_MAIN, pick(r, &[0, 3, 3, 5, 1, 2, 4]));
-                put32(c, ANS + 4 * A_SUB, pick(r, &[0, 3, 3, 9]));
-                let anim = pick(r, &[0, 0x16, 0x17, 0x1c, 0x1d, 0x25, 0x26, 0x27]);
-                put32(c, ANS + 4 * A_ANIM, anim);
+            let (d0, d1) = (delta(r), delta(r));
+            vt_slot(c, VT, 0x10, d0, V_PTR);
+            vt_slot(c, VT, 0x38, d1, V_SELF);
+            // A third of the seeds answer the rider's own velocity (the game's getter), the
+            // rest a separate vector.
+            let velocity = if seed % 3 == 1 {
+                RIDER + 0x1e0
+            } else {
+                VELOCITY
+            };
+            put32(c, ANS + 4 * V_PTR, velocity);
+            let lanes: &[f32] = if seed % 9 == 0 {
+                &[0.0]
+            } else {
+                &[0.0, 3.0, 4.0, 12.0, -5.0, 30.0]
+            };
+            floats(c, r, VELOCITY, 4, lanes);
+            put32(c, ANS + 4 * V_SELF, r.next_u32() % 4);
+            put32(c, ANS + 4 * A_MAIN, pick(r, &[0, 3, 3, 5, 1, 2, 4]));
+            put32(c, ANS + 4 * A_SUB, pick(r, &[0, 3, 3, 9]));
+            let anim = pick(r, &[0, 0x16, 0x17, 0x1c, 0x1d, 0x25, 0x26, 0x27]);
+            put32(c, ANS + 4 * A_ANIM, anim);
 
-                floats(c, r, SPRAY_COLOURS, 0xf0, &TINT);
-                put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
-                put32(c, WORLD + 0x84, GAME_OBJ);
-                put32(c, GAME_OBJ + 0x44, r.next_u32());
-                literal(c, r, 0x3b88, &[1.0, 59.99, 0.5]);
-                literal(c, r, 0x3b84, &[2.0, 20.0, 100.0]);
-                literal(c, r, 0x3b80, &[1.0, 5.0, 27.7, 1000.0]);
-                args(c, &[OBJ]);
-                stale_vbase(c, seed);
-            },
-        );
+            floats(c, r, SPRAY_COLOURS, 0xf0, &TINT);
+            put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
+            put32(c, WORLD + 0x84, GAME_OBJ);
+            put32(c, GAME_OBJ + 0x44, r.next_u32());
+            literal(c, r, 0x3b88, &[1.0, 59.99, 0.5]);
+            literal(c, r, 0x3b84, &[2.0, 20.0, 100.0]);
+            literal(c, r, 0x3b80, &[1.0, 5.0, 27.7, 1000.0]);
+            args(c, &[OBJ]);
+            stale_vbase(c, seed);
+        });
     }
 }

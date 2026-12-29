@@ -158,7 +158,7 @@ callees! {
 /// `ProtoAriesSend`: a text without a size ends at its NUL.
 fn fake_send(c: &mut Cpu) {
     if !active("lobby") {
-        return fall_back(c, prev_cell(fake_send), ssx3_ee::s14::f_003f5910__generated);
+        return fall_back(c, prev_cell(fake_send));
     }
     let size = c.g[T0][0];
     let text = if (size as i64) < 0 {

@@ -179,7 +179,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -271,12 +271,7 @@ mod tests {
             let any = junk_above(r, low);
             c.g[A3][0] = pick(r, &[0, 1, 1 << 32, u64::MAX, any, any]);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s06::f_00231250__generated),
-            |c| keep(c, a_request_state),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_request_state), SEEDS, &setup);
     }
 
     /// With and without a state to follow and a state showing, the method's offset of either
@@ -299,12 +294,7 @@ mod tests {
             c.bus.write32(METHODS + IS_DONE + 4, method);
             c.g[A0][0] = junk_above(r, MODULE);
         });
-        fakes::boundary(
-            |c| keep(c, ssx3_ee::s06::f_002312d8__generated),
-            |c| keep(c, a_is_overlay_state_done),
-            SEEDS,
-            &setup,
-        );
+        fakes::boundary(|c| keep(c, a_is_overlay_state_done), SEEDS, &setup);
     }
 
     /// Every state's own method table, with fakes for the methods and with the methods themselves.
@@ -337,7 +327,6 @@ mod tests {
                 }
             };
             fakes::boundary(
-                |c| keep(c, ssx3_ee::s06::f_002312d8__generated),
                 |c| keep(c, a_is_overlay_state_done),
                 20 * STATE_TABLES.len() as u32,
                 &scripted(0x0023_12d8, &fix),

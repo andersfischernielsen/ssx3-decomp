@@ -615,7 +615,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $old:ident, $target:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$old);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_body(c, $target);
             }
@@ -831,10 +831,6 @@ mod tests {
         install!(cache_load, s03, OVERRIDE_0019D8B8);
     }
 
-    fn old_cache_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_0019d250__generated);
-    }
-
     fn new_cache_update(c: &mut Cpu) {
         capture(c, bolt_file_cache_update_a);
     }
@@ -846,26 +842,11 @@ mod tests {
     // unwind. Every variant runs with preserved and clobbered argument lanes.
     #[test]
     fn bolt_file_cache_update_boundary() {
-        fakes::boundary_mapped(
-            old_cache_update,
-            new_cache_update,
-            96,
-            &cache_fixture,
-            call_contract,
-            &[],
-        );
-    }
-
-    fn old_unload(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a04c8__generated);
+        fakes::boundary_mapped(new_cache_update, 96, &cache_fixture, call_contract, &[]);
     }
 
     fn new_unload(c: &mut Cpu) {
         capture(c, unload_rider_previews_a);
-    }
-
-    fn old_update(c: &mut Cpu) {
-        capture(c, ssx3_ee::s03::f_001a0608__generated);
     }
 
     fn new_update(c: &mut Cpu) {
@@ -898,7 +879,6 @@ mod tests {
     #[test]
     fn unload_rider_previews_boundary() {
         fakes::boundary_mapped(
-            old_unload,
             new_unload,
             48,
             &|c, seed| preview_fixture(c, seed, 0x001a_04c8),
@@ -910,7 +890,6 @@ mod tests {
     #[test]
     fn update_rider_previews_boundary() {
         fakes::boundary_mapped(
-            old_update,
             new_update,
             48,
             &|c, seed| preview_fixture(c, seed, 0x001a_0608),
@@ -960,10 +939,6 @@ mod tests {
         slot(c, OTHER_EXECUTION_TABLE, EXECUTION_SAVE_SLOT, SAVE, delta);
     }
 
-    fn old_wait(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_00369c28__generated);
-    }
-
     fn new_wait(c: &mut Cpu) {
         capture(c, wait_for_render_idle_a);
     }
@@ -996,7 +971,6 @@ mod tests {
     #[test]
     fn wait_for_render_idle_boundary() {
         fakes::boundary_mapped(
-            old_wait,
             new_wait,
             48,
             &|c, seed| {
@@ -1032,10 +1006,6 @@ mod tests {
         assert_eq!(c.bus.read32(FATAL_COUNT), 1);
     }
 
-    fn old_snapshot(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_00369ff8__generated);
-    }
-
     fn new_snapshot(c: &mut Cpu) {
         capture(c, snapshot_texture_table_a);
     }
@@ -1045,7 +1015,6 @@ mod tests {
     #[test]
     fn snapshot_texture_table_boundary() {
         fakes::boundary_mapped(
-            old_snapshot,
             new_snapshot,
             32,
             &|c, seed| {

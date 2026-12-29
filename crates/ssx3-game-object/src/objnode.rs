@@ -320,7 +320,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -376,11 +375,7 @@ mod tests {
 
     fn fake_game_process_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_process_ctor),
-                ssx3_ee::s11::f_00354648__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_process_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -388,11 +383,7 @@ mod tests {
 
     fn fake_game_process_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_game_process_dtor),
-                ssx3_ee::s11::f_003546c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_game_process_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -400,11 +391,7 @@ mod tests {
 
     fn fake_builtin_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_builtin_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_builtin_delete));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -433,12 +420,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -448,10 +430,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -463,36 +442,26 @@ mod tests {
     // -0x8000, random aligned), full high bits in `self`/`obj` (the whole `obj` is forwarded in
     // `a3`), `self + 0x10` buffer and length 4.
 
-    pair_void!(
-        old_typed_process_save,
-        new_typed_process_save,
-        ssx3_ee::s11::f_00354948__generated,
-        a_typed_process_save
-    );
+    pair_void!(new_typed_process_save, a_typed_process_save);
 
     #[test]
     fn typed_process_save_boundary() {
         const ENTRY: u32 = 0x0035_4948;
-        fakes::boundary(
-            old_typed_process_save,
-            new_typed_process_save,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let obj = DATA + 0x21000;
-                let vt = DATA + 0x22000;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, obj, 0x40 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                set_vtable(c, vt, delta_for(seed, &mut r));
-                c.bus.write32(obj, vt);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | obj as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_typed_process_save, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let obj = DATA + 0x21000;
+            let vt = DATA + 0x22000;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, obj, 0x40 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            set_vtable(c, vt, delta_for(seed, &mut r));
+            c.bus.write32(obj, vt);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | obj as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SyncProcess_Save. --------------------------------------------------------------------
@@ -500,36 +469,26 @@ mod tests {
     // `TypedProcess_Save`; then the sync-half virtual slot call at `self + 0x14` with the live
     // `a3` left by the first call, signed delta extremes and full high bits in the pointers.
 
-    pair_void!(
-        old_sync_process_save,
-        new_sync_process_save,
-        ssx3_ee::s11::f_00354980__generated,
-        a_sync_process_save
-    );
+    pair_void!(new_sync_process_save, a_sync_process_save);
 
     #[test]
     fn sync_process_save_boundary() {
         const ENTRY: u32 = 0x0035_4980;
-        fakes::boundary(
-            old_sync_process_save,
-            new_sync_process_save,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let obj = DATA + 0x21000;
-                let vt = DATA + 0x22000;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, obj, 0x40 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                set_vtable(c, vt, delta_for(seed, &mut r));
-                c.bus.write32(obj, vt);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | obj as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_sync_process_save, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let obj = DATA + 0x21000;
+            let vt = DATA + 0x22000;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, obj, 0x40 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            set_vtable(c, vt, delta_for(seed, &mut r));
+            c.bus.write32(obj, vt);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | obj as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- GameProcess_dtor. --------------------------------------------------------------------
@@ -538,38 +497,28 @@ mod tests {
     // whole incoming `a1`, high bits ignored); `a2`/`a3` and the removed process in `a1` forwarded
     // to both calls; high bits in `self`.
 
-    pair_void!(
-        old_game_process_dtor,
-        new_game_process_dtor,
-        ssx3_ee::s11::f_003546c8__generated,
-        a_game_process_dtor
-    );
+    pair_void!(new_game_process_dtor, a_game_process_dtor);
 
     #[test]
     fn game_process_dtor_boundary() {
         const ENTRY: u32 = 0x0035_46c8;
-        fakes::boundary(
-            old_game_process_dtor,
-            new_game_process_dtor,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let prev = DATA + 0x22000;
-                let next = DATA + 0x22100;
-                fill(c, &mut r, this, 0x40 / 4);
-                fill(c, &mut r, prev, 0x10 / 4);
-                fill(c, &mut r, next, 0x10 / 4);
-                let prev_val = if seed % 3 == 0 { 0 } else { prev };
-                let next_val = if seed % 4 < 2 { 0 } else { next };
-                c.bus.write32(this + 4, prev_val);
-                c.bus.write32(this + 8, next_val);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed as u64) & 3);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_game_process_dtor, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let prev = DATA + 0x22000;
+            let next = DATA + 0x22100;
+            fill(c, &mut r, this, 0x40 / 4);
+            fill(c, &mut r, prev, 0x10 / 4);
+            fill(c, &mut r, next, 0x10 / 4);
+            let prev_val = if seed % 3 == 0 { 0 } else { prev };
+            let next_val = if seed % 4 < 2 { 0 } else { next };
+            c.bus.write32(this + 4, prev_val);
+            c.bus.write32(this + 8, next_val);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed as u64) & 3);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- TypedProcess_ctor. -------------------------------------------------------------------
@@ -578,41 +527,31 @@ mod tests {
     // call args `a0`..`a3` (including `a3`), vtable/type/zero-flag stores, count increment and
     // whole 64-bit returned `self`.
 
-    pair!(
-        old_typed_process_ctor,
-        new_typed_process_ctor,
-        ssx3_ee::s11::f_00354720__generated,
-        a_typed_process_ctor
-    );
+    pair!(new_typed_process_ctor, a_typed_process_ctor);
 
     #[test]
     fn typed_process_ctor_boundary() {
         const ENTRY: u32 = 0x0035_4720;
-        fakes::boundary(
-            old_typed_process_ctor,
-            new_typed_process_ctor,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, 0x40 / 4);
-                let type_full = match seed % 6 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 15,
-                    3 => 0xffff_ffff_0000_0006,
-                    4 => 0x0000_0001_0000_8000,
-                    _ => full64(&mut r),
-                };
-                let ty = type_full as u32;
-                let slot = PROCESS_TYPE_COUNTS.wrapping_add((((ty << 16) as i32) >> 14) as u32);
-                c.bus.write32(slot, r.next_u32() % 100);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = type_full;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_typed_process_ctor, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, 0x40 / 4);
+            let type_full = match seed % 6 {
+                0 => 0u64,
+                1 => 1,
+                2 => 15,
+                3 => 0xffff_ffff_0000_0006,
+                4 => 0x0000_0001_0000_8000,
+                _ => full64(&mut r),
+            };
+            let ty = type_full as u32;
+            let slot = PROCESS_TYPE_COUNTS.wrapping_add((((ty << 16) as i32) >> 14) as u32);
+            c.bus.write32(slot, r.next_u32() % 100);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = type_full;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- TypedProcess_dtor. -------------------------------------------------------------------
@@ -621,41 +560,31 @@ mod tests {
     // `GameProcess_dtor` call lanes (`self`, full `flags`, sign-extended count-slot pointer in
     // `a2`, incoming `a3`).
 
-    pair_void!(
-        old_typed_process_dtor,
-        new_typed_process_dtor,
-        ssx3_ee::s11::f_00354808__generated,
-        a_typed_process_dtor
-    );
+    pair_void!(new_typed_process_dtor, a_typed_process_dtor);
 
     #[test]
     fn typed_process_dtor_boundary() {
         const ENTRY: u32 = 0x0035_4808;
-        fakes::boundary(
-            old_typed_process_dtor,
-            new_typed_process_dtor,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, 0x40 / 4);
-                let ty16 = match seed % 6 {
-                    0 => 0u16,
-                    1 => 1,
-                    2 => 15,
-                    3 => 0xffff,
-                    4 => 0x8000,
-                    _ => (r.next_u32() & 0xffff) as u16,
-                };
-                c.bus.write16(this + 0x10, ty16);
-                let slot = PROCESS_TYPE_COUNTS.wrapping_add(((ty16 as i16 as i32) << 2) as u32);
-                c.bus.write32(slot, r.next_u32() % 100);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed as u64) & 3);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_typed_process_dtor, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, 0x40 / 4);
+            let ty16 = match seed % 6 {
+                0 => 0u16,
+                1 => 1,
+                2 => 15,
+                3 => 0xffff,
+                4 => 0x8000,
+                _ => (r.next_u32() & 0xffff) as u16,
+            };
+            c.bus.write16(this + 0x10, ty16);
+            let slot = PROCESS_TYPE_COUNTS.wrapping_add(((ty16 as i16 as i32) << 2) as u32);
+            c.bus.write32(slot, r.next_u32() % 100);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed as u64) & 3);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- SyncProcess_ctor. --------------------------------------------------------------------
@@ -664,52 +593,42 @@ mod tests {
     // its base constructor, vtable + id stores, both next-id counter increments (including
     // wrap), and whole 64-bit returned `self`.
 
-    pair!(
-        old_sync_process_ctor,
-        new_sync_process_ctor,
-        ssx3_ee::s11::f_00354850__generated,
-        a_sync_process_ctor
-    );
+    pair!(new_sync_process_ctor, a_sync_process_ctor);
 
     #[test]
     fn sync_process_ctor_boundary() {
         const ENTRY: u32 = 0x0035_4850;
-        fakes::boundary(
-            old_sync_process_ctor,
-            new_sync_process_ctor,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, 0x40 / 4);
-                let type_full = match seed % 6 {
-                    0 => 6u64,
-                    1 => (1u64 << 32) | 6,
-                    2 => 0u64,
-                    3 => 15u64,
-                    4 => 0x0000_0001_0000_8000,
-                    _ => full64(&mut r),
-                };
-                let ty = type_full as u32;
-                let slot = PROCESS_TYPE_COUNTS.wrapping_add((((ty << 16) as i32) >> 14) as u32);
-                c.bus.write32(slot, r.next_u32() % 100);
-                let next_common = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    1 => 0x7fff_ffff,
-                    _ => r.next_u32(),
-                };
-                let next_type6 = match seed % 4 {
-                    0 => 0xffff_ffffu32,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(GAME_GP + SYNC_NEXT_ID_GP, next_common);
-                c.bus.write32(GAME_GP + SYNC_NEXT_ID_TYPE6_GP, next_type6);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = type_full;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_sync_process_ctor, 120, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, 0x40 / 4);
+            let type_full = match seed % 6 {
+                0 => 6u64,
+                1 => (1u64 << 32) | 6,
+                2 => 0u64,
+                3 => 15u64,
+                4 => 0x0000_0001_0000_8000,
+                _ => full64(&mut r),
+            };
+            let ty = type_full as u32;
+            let slot = PROCESS_TYPE_COUNTS.wrapping_add((((ty << 16) as i32) >> 14) as u32);
+            c.bus.write32(slot, r.next_u32() % 100);
+            let next_common = match seed % 4 {
+                0 => 0xffff_ffffu32,
+                1 => 0x7fff_ffff,
+                _ => r.next_u32(),
+            };
+            let next_type6 = match seed % 4 {
+                0 => 0xffff_ffffu32,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(GAME_GP + SYNC_NEXT_ID_GP, next_common);
+            c.bus.write32(GAME_GP + SYNC_NEXT_ID_TYPE6_GP, next_type6);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = type_full;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- ProcessList_ctor. --------------------------------------------------------------------
@@ -717,18 +636,12 @@ mod tests {
     // manager words and returns the whole 64-bit incoming `self` (high bits included). The
     // manager is live (stale block) on about half the seeds.
 
-    pair!(
-        old_process_list_ctor,
-        new_process_list_ctor,
-        ssx3_ee::s11::f_003549d0__generated,
-        a_process_list_ctor
-    );
+    pair!(new_process_list_ctor, a_process_list_ctor);
 
     #[test]
     fn process_list_ctor_boundary() {
         const ENTRY: u32 = 0x0035_49d0;
         fakes::boundary_mapped(
-            old_process_list_ctor,
             new_process_list_ctor,
             40,
             &|c, seed| {

@@ -155,7 +155,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), $gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     answer(c, $addr);
                 }
@@ -224,7 +224,6 @@ mod tests {
     #[test]
     fn has_obj_script3_boundary() {
         fakes::boundary(
-            |c| keep(c, ssx3_ee::s10::f_0030a2e8__generated),
             |c| keep(c, a_has_obj_script3),
             SEEDS,
             &scripted(0x0030_a2e8, &man_and_object),
@@ -236,7 +235,6 @@ mod tests {
     #[test]
     fn run_obj_script3_boundary() {
         fakes::boundary(
-            |c| keep(c, ssx3_ee::s10::f_0030a548__generated),
             |c| keep(c, a_run_obj_script3),
             2 * SEEDS,
             &scripted(0x0030_a548, &man_and_object),

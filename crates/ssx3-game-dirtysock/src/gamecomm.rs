@@ -715,7 +715,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -762,7 +761,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, $ans:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = ($ans)(c);
                 answer(c, v);
@@ -889,11 +888,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let val = (c.g[A1][0] as u32) as u8;
@@ -962,11 +957,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -975,10 +966,7 @@ mod tests {
     }
 
     macro_rules! plain_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path $(,)?) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $newf:path $(,)?) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
             }
@@ -994,12 +982,7 @@ mod tests {
     // desynced with peer paused/unpaused and no-response below/at/limit and wrapped; timed-out end
     // session; tray opened end session. Counters and flags cross all combinations.
 
-    plain_pair!(
-        old_check_peer_timeout,
-        new_check_peer_timeout,
-        ssx3_ee::s06::f_00257a80__generated,
-        a_c_game_comm_check_peer_timeout,
-    );
+    plain_pair!(new_check_peer_timeout, a_c_game_comm_check_peer_timeout,);
 
     fn peer_fixture(c: &mut Cpu, seed: u32) {
         let mut r = start(c, seed, 0x0025_7a80);
@@ -1057,12 +1040,9 @@ mod tests {
 
     #[test]
     fn c_game_comm_check_peer_timeout_boundary() {
-        fakes::boundary(
-            old_check_peer_timeout,
-            new_check_peer_timeout,
-            256,
-            &|c, seed| peer_fixture(c, seed),
-        );
+        fakes::boundary(new_check_peer_timeout, 256, &|c, seed| {
+            peer_fixture(c, seed)
+        });
     }
 
     // --- cGameComm_UpdateMaxLatency. -----------------------------------------------------------
@@ -1097,7 +1077,6 @@ mod tests {
     #[test]
     fn c_game_comm_update_max_latency_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00258330__generated,
             a_c_game_comm_update_max_latency,
             128,
             &|c, seed| max_latency_fixture(c, seed),
@@ -1135,7 +1114,6 @@ mod tests {
     #[test]
     fn c_game_comm_set_timeout_timer_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00258870__generated,
             a_c_game_comm_set_timeout_timer,
             256,
             &|c, seed| timeout_fixture(c, seed),
@@ -1149,12 +1127,7 @@ mod tests {
     // lanes carry nonzero upper words, and the constructor's answer is stored behind gp and
     // returned whole.
 
-    result_pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s06::f_00256bf8__generated,
-        a_c_game_comm_create,
-    );
+    result_pair!(new_create, a_c_game_comm_create,);
 
     fn create_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_6bf8);
@@ -1184,21 +1157,14 @@ mod tests {
 
     #[test]
     fn c_game_comm_create_boundary() {
-        fakes::boundary(old_create, new_create, 64, &|c, seed| {
-            create_fixture(c, seed)
-        });
+        fakes::boundary(new_create, 64, &|c, seed| create_fixture(c, seed));
     }
 
     // --- cGameComm_Destroy. --------------------------------------------------------------------
     // Branches: singleton absent (no call), singleton present (destructor with flags 3, pointer
     // cleared); the destructor answer stays in v0.
 
-    result_pair!(
-        old_destroy,
-        new_destroy,
-        ssx3_ee::s06::f_00256c50__generated,
-        a_c_game_comm_destroy,
-    );
+    result_pair!(new_destroy, a_c_game_comm_destroy,);
 
     fn destroy_fixture(c: &mut Cpu, seed: u32) {
         start(c, seed, 0x0025_6c50);
@@ -1219,9 +1185,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_destroy_boundary() {
-        fakes::boundary(old_destroy, new_destroy, 64, &|c, seed| {
-            destroy_fixture(c, seed)
-        });
+        fakes::boundary(new_destroy, 64, &|c, seed| destroy_fixture(c, seed));
     }
 
     // --- cGameComm_ctor. -----------------------------------------------------------------------
@@ -1231,12 +1195,7 @@ mod tests {
     // the object pointer and arguments test the whole-register return and the stores' low words;
     // the app pointer's TimerPeriod is read around the latency stores (and an alias case).
 
-    result_pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s06::f_00256c78__generated,
-        a_c_game_comm_ctor,
-    );
+    result_pair!(new_ctor, a_c_game_comm_ctor,);
 
     fn ctor_fixture(c: &mut Cpu, seed: u32) {
         let mut r = start(c, seed, 0x0025_6c78);
@@ -1313,7 +1272,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 96, &|c, seed| ctor_fixture(c, seed));
+        fakes::boundary(new_ctor, 96, &|c, seed| ctor_fixture(c, seed));
     }
 
     // --- cGameComm_dtor. -----------------------------------------------------------------------
@@ -1323,12 +1282,7 @@ mod tests {
     // address aliases mTail (the store changes the packet pointer read back); ping socket
     // null/non-null; delete flag bit clear/set (with upper words).
 
-    plain_pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s06::f_00256ee0__generated,
-        a_c_game_comm_dtor,
-    );
+    plain_pair!(new_dtor, a_c_game_comm_dtor,);
 
     fn dtor_fixture(c: &mut Cpu, seed: u32) {
         let mut r = start(c, seed, 0x0025_6ee0);
@@ -1394,7 +1348,7 @@ mod tests {
 
     #[test]
     fn c_game_comm_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 128, &|c, seed| dtor_fixture(c, seed));
+        fakes::boundary(new_dtor, 128, &|c, seed| dtor_fixture(c, seed));
     }
 
     // --- cGameComm_SetState. -------------------------------------------------------------------
@@ -1435,15 +1389,8 @@ mod tests {
 
     #[test]
     fn c_game_comm_set_state_boundary() {
-        fakes::boundary(old_set_state, new_set_state, 180, &|c, seed| {
-            set_state_fixture(c, seed)
-        });
+        fakes::boundary(new_set_state, 180, &|c, seed| set_state_fixture(c, seed));
     }
 
-    plain_pair!(
-        old_set_state,
-        new_set_state,
-        ssx3_ee::s06::f_00257038__generated,
-        a_c_game_comm_set_state,
-    );
+    plain_pair!(new_set_state, a_c_game_comm_set_state,);
 }

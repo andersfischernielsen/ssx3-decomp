@@ -88,7 +88,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, Rng, fakes};
-    use crate::ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP};
     use ssx3_ee_rt::vu0::Src;
 
@@ -147,7 +146,6 @@ mod tests {
     #[test]
     fn vu0_rand_next_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s12::f_0036d400__generated),
             |c| run(c, a_vu0_rand_next),
             32,
             &|c, seed| {
@@ -177,10 +175,6 @@ mod tests {
         const POINT: u32 = DATA + 0x37_7220;
         const OUT: u32 = DATA + 0x37_7430;
         fakes::boundary_mapped(
-            |c| {
-                s12::f_0037dee0__generated(c);
-                record(c);
-            },
             |c| {
                 a_project_point(c);
                 record(c);

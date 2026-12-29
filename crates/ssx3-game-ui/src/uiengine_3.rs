@@ -714,11 +714,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_load),
-                ssx3_ee::s13::f_0039fe00__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_load));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -728,11 +724,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_ctor),
-                ssx3_ee::s13::f_0039fb30__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_ctor));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -749,11 +741,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -766,11 +754,7 @@ mod tests {
 
     fn fake_mem_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc_named));
         }
         c.g[V0][0] = c.bus.read64(CFG_ALLOC_RET);
         c.pc = c.g[RA][0] as u32;
@@ -778,11 +762,7 @@ mod tests {
 
     fn fake_font_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_font_ctor),
-                ssx3_ee::s12::f_003915e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_font_ctor));
         }
         c.g[V0][0] = c.bus.read64(CFG_FONT_RET);
         c.pc = c.g[RA][0] as u32;
@@ -790,11 +770,7 @@ mod tests {
 
     fn fake_add_font(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_font),
-                ssx3_ee::s13::f_003984b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_font));
         }
         if c.bus.read32(CFG_MUTATE) != 0 {
             let next = c.bus.read32(CFG_NEXT_PACK);
@@ -832,13 +808,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT + 8, c.pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -851,17 +821,11 @@ mod tests {
     // --- cUIGroup_Load. ------------------------------------------------------------------------
     // Branches: none in the wrapper; whole 64-bit self/data lanes (canonical and noncanonical
     // high halves) forwarded to the gated UIObject_Load fake, whose whole v0 is returned.
-    pair_u64!(
-        old_ui_group_load,
-        new_ui_group_load,
-        ssx3_ee::s13::f_00398618__generated,
-        a_c_ui_group_load
-    );
+    pair_u64!(new_ui_group_load, a_c_ui_group_load);
 
     #[test]
     fn c_ui_group_load_boundary() {
         fakes::boundary_mapped(
-            old_ui_group_load,
             new_ui_group_load,
             32,
             &|c, seed| {
@@ -881,17 +845,11 @@ mod tests {
     // 4- and 8-byte-aligned objects (unaligned colour copy); colour copy of both qwords; ctor and
     // memset call order (the fakes write markers the body must overwrite/keep in order); whole
     // a0/a1/a2 lanes forwarded and whole a0 returned.
-    pair_u64!(
-        old_ui_list_box_ctor,
-        new_ui_list_box_ctor,
-        ssx3_ee::s13::f_00399768__generated,
-        a_ui_list_box_ctor
-    );
+    pair_u64!(new_ui_list_box_ctor, a_ui_list_box_ctor);
 
     #[test]
     fn ui_list_box_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ui_list_box_ctor,
             new_ui_list_box_ctor,
             64,
             &|c, seed| {
@@ -917,17 +875,11 @@ mod tests {
     // iterations (v0 = 0); zero/nonzero entry name pointers; whole 64-bit allocator result
     // forwarded to the font constructor; the constructor's result (distinct from the allocation,
     // with high bits) stored as its low word at the entry's +8 font slot.
-    pair_u64!(
-        old_ui_font_set_load_fonts,
-        new_ui_font_set_load_fonts,
-        ssx3_ee::s13::f_00398568__generated,
-        a_ui_font_set_load_fonts
-    );
+    pair_u64!(new_ui_font_set_load_fonts, a_ui_font_set_load_fonts);
 
     #[test]
     fn ui_font_set_load_fonts_boundary() {
         fakes::boundary_mapped(
-            old_ui_font_set_load_fonts,
             new_ui_font_set_load_fonts,
             64,
             &|c, seed| {
@@ -963,16 +915,13 @@ mod tests {
     // incoming a0 forwarded with the key/i/name arguments; noncanonical pack high halves ignored.
     // Unreached: a negative/nonzero initial count would spin in the old body.
     pair_u64!(
-        old_ui_font_set_parse_font_pack,
         new_ui_font_set_parse_font_pack,
-        ssx3_ee::s13::f_003984e8__generated,
         a_ui_font_set_parse_font_pack
     );
 
     #[test]
     fn ui_font_set_parse_font_pack_boundary() {
         fakes::boundary_mapped(
-            old_ui_font_set_parse_font_pack,
             new_ui_font_set_parse_font_pack,
             64,
             &|c, seed| {
@@ -1024,7 +973,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1034,11 +983,7 @@ mod tests {
 
     fn tex_fake_loadpack(c: &mut Cpu) {
         if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-            return fall_back(
-                c,
-                prev_cell(tex_fake_loadpack),
-                ssx3_ee::s14::f_003e22f0__generated,
-            );
+            return fall_back(c, prev_cell(tex_fake_loadpack));
         }
         // The comparison skips the stack. Save the name while FILE_loadpack can see it.
         let name = c.g[A0][0] as u32;
@@ -1060,11 +1005,7 @@ mod tests {
     /// side formats natively.
     fn tex_fold_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE_TEX) != MAGIC_TEX {
-            return fall_back(
-                c,
-                prev_cell(tex_fold_sprintf),
-                ssx3_ee::s15::f_00417828__generated,
-            );
+            return fall_back(c, prev_cell(tex_fold_sprintf));
         }
         fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
     }
@@ -1082,10 +1023,6 @@ mod tests {
         0x0080_0000 + (fakes::mix(n << 32 ^ target as u64) & 0x3fff0) as u32
     }
 
-    fn old_ui_engine_load_textures(c: &mut Cpu) {
-        ssx3_ee::s13::f_00398138__generated(c);
-    }
-
     fn new_ui_engine_load_textures(c: &mut Cpu) {
         a_ui_engine_load_textures(c);
     }
@@ -1093,46 +1030,41 @@ mod tests {
     #[test]
     fn ui_engine_load_textures_boundary() {
         arm_tex();
-        fakes::boundary(
-            old_ui_engine_load_textures,
-            new_ui_engine_load_textures,
-            96,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC_TEX as u64, 0);
-                elf_image(c);
-                crate::difftest::put_c_str(c, TEXTURE_NAME_FORMAT, "%s_t.pic");
-                c.pc = 0x0039_8138;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                put32(c, GATE_TEX, MAGIC_TEX);
-                let pack = tex_fake_answer(0, 0x003e_22f0);
-                let shapes: i32 = [0, 1, 2, 3, -1, 4][(seed % 6) as usize];
-                put32(c, pack + 8, shapes as u32);
-                for i in 0..4u32 {
-                    let off = if (seed + i) % 3 == 0 {
-                        0u32.wrapping_sub(pack)
-                    } else {
-                        0x100 + 0x40 * i
-                    };
-                    put32(c, pack + 0x14 + 8 * i, off);
-                }
-                put32(c, GAME_GP.wrapping_sub(0x854), TEX_ENGINE);
-                put32(c, TEX_ENGINE + 0x10d8, TEX_VT);
-                let delta = [0i16, 4, -4, 0x7ffc][(seed / 5 % 4) as usize];
-                c.bus.write16(TEX_VT + 0x170, delta as u16);
-                put32(c, TEX_VT + 0x174, fakes::FAKE + 0x10);
-                fill(c, &mut r, TEX_BANK, 0x20 / 4);
-                fill(c, &mut r, TEX_SRC, 0x200 / 4);
-                let elems = [0u32, 1, 2, 3][(seed / 6 % 4) as usize];
-                put32(c, TEX_SRC, elems);
-                let name = format!("pack{}", r.next_u32() % 1000);
-                crate::difftest::put_c_str(c, TEX_ID, &name);
-                let id = TEX_ID as u64 | high_bits(&mut r, seed / 2);
-                c.g[A0][0] = high_bits(&mut r, seed) | TEX_BANK as u64;
-                c.g[A1][0] = id;
-                c.g[A2][0] = high_bits(&mut r, seed / 3 + 1) | TEX_SRC as u64;
-                c.g[A3][0] = r.next_u32() as u64;
-            },
-        );
+        fakes::boundary(new_ui_engine_load_textures, 96, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC_TEX as u64, 0);
+            elf_image(c);
+            crate::difftest::put_c_str(c, TEXTURE_NAME_FORMAT, "%s_t.pic");
+            c.pc = 0x0039_8138;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            put32(c, GATE_TEX, MAGIC_TEX);
+            let pack = tex_fake_answer(0, 0x003e_22f0);
+            let shapes: i32 = [0, 1, 2, 3, -1, 4][(seed % 6) as usize];
+            put32(c, pack + 8, shapes as u32);
+            for i in 0..4u32 {
+                let off = if (seed + i) % 3 == 0 {
+                    0u32.wrapping_sub(pack)
+                } else {
+                    0x100 + 0x40 * i
+                };
+                put32(c, pack + 0x14 + 8 * i, off);
+            }
+            put32(c, GAME_GP.wrapping_sub(0x854), TEX_ENGINE);
+            put32(c, TEX_ENGINE + 0x10d8, TEX_VT);
+            let delta = [0i16, 4, -4, 0x7ffc][(seed / 5 % 4) as usize];
+            c.bus.write16(TEX_VT + 0x170, delta as u16);
+            put32(c, TEX_VT + 0x174, fakes::FAKE + 0x10);
+            fill(c, &mut r, TEX_BANK, 0x20 / 4);
+            fill(c, &mut r, TEX_SRC, 0x200 / 4);
+            let elems = [0u32, 1, 2, 3][(seed / 6 % 4) as usize];
+            put32(c, TEX_SRC, elems);
+            let name = format!("pack{}", r.next_u32() % 1000);
+            crate::difftest::put_c_str(c, TEX_ID, &name);
+            let id = TEX_ID as u64 | high_bits(&mut r, seed / 2);
+            c.g[A0][0] = high_bits(&mut r, seed) | TEX_BANK as u64;
+            c.g[A1][0] = id;
+            c.g[A2][0] = high_bits(&mut r, seed / 3 + 1) | TEX_SRC as u64;
+            c.g[A3][0] = r.next_u32() as u64;
+        });
     }
 
     // --- UIListBox_Render. ---------------------------------------------------------------------
@@ -1163,11 +1095,7 @@ mod tests {
 
     fn lb_fake_mode_entry(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(
-                c,
-                prev_cell(lb_fake_mode_entry),
-                ssx3_ee::s13::f_00399920__generated,
-            );
+            return fall_back(c, prev_cell(lb_fake_mode_entry));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_9920, ra);
@@ -1176,11 +1104,7 @@ mod tests {
 
     fn lb_fake_draw_text(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(
-                c,
-                prev_cell(lb_fake_draw_text),
-                ssx3_ee::s12::f_00391e30__generated,
-            );
+            return fall_back(c, prev_cell(lb_fake_draw_text));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_1e30, ra);
@@ -1188,22 +1112,14 @@ mod tests {
 
     fn lb_fold_measure(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(
-                c,
-                prev_cell(lb_fold_measure),
-                ssx3_ee::s12::f_003921f0__generated,
-            );
+            return fall_back(c, prev_cell(lb_fold_measure));
         }
         fakes::fold(c, ssx3_ee::s12::f_003921f0__generated)
     }
 
     fn lb_fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
-            return fall_back(
-                c,
-                prev_cell(lb_fold_align),
-                ssx3_ee::s13::f_0039feb8__generated,
-            );
+            return fall_back(c, prev_cell(lb_fold_align));
         }
         fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated)
     }
@@ -1230,10 +1146,6 @@ mod tests {
         }
     }
 
-    fn old_ui_list_box_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_00399f00__generated(c);
-    }
-
     fn new_ui_list_box_render(c: &mut Cpu) {
         a_ui_list_box_render(c);
     }
@@ -1242,7 +1154,6 @@ mod tests {
     fn ui_list_box_render_boundary() {
         arm_lb();
         fakes::boundary_mapped(
-            old_ui_list_box_render,
             new_ui_list_box_render,
             256,
             &|c, seed| {
@@ -1382,17 +1293,11 @@ mod tests {
     // --- UIIcon_SwapWords. ---------------------------------------------------------------------
     // Branches: none; distinct and aliased 4-byte pointers; arbitrary word values; high incoming
     // address halves truncated to 32 bits; v0 left untouched.
-    pair_u64!(
-        old_ui_icon_swap_words,
-        new_ui_icon_swap_words,
-        ssx3_ee::s13::f_00398a60__generated,
-        a_ui_icon_swap_words
-    );
+    pair_u64!(new_ui_icon_swap_words, a_ui_icon_swap_words);
 
     #[test]
     fn ui_icon_swap_words_boundary() {
         fakes::boundary_mapped(
-            old_ui_icon_swap_words,
             new_ui_icon_swap_words,
             32,
             &|c, seed| {

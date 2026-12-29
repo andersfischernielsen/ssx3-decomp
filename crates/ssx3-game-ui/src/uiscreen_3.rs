@@ -602,7 +602,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -699,11 +698,7 @@ mod tests {
 
     fn fake_ui_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_dtor),
-                ssx3_ee::s13::f_0039fc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -711,11 +706,7 @@ mod tests {
 
     fn fake_ui_object_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_get_state_data),
-                ssx3_ee::s13::f_0039ff50__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_get_state_data));
         }
         c.g[V0][0] = sx(c.bus.read32(CFG_STATE));
         c.pc = c.g[RA][0] as u32;
@@ -723,11 +714,7 @@ mod tests {
 
     fn fake_ui_object_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_get_event_thread),
-                ssx3_ee::s13::f_0039ff78__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_get_event_thread));
         }
         c.g[V0][0] = c.bus.read32(CFG_EVENT) as u64;
         c.pc = c.g[RA][0] as u32;
@@ -735,11 +722,7 @@ mod tests {
 
     fn fake_ui_screen_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_screen_start_thread),
-                ssx3_ee::s13::f_0039c870__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_screen_start_thread));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -791,7 +774,7 @@ mod tests {
         ($name:ident, $generated:path, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $generated);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -857,12 +840,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -872,10 +850,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -886,40 +861,30 @@ mod tests {
     // Branches: first/second end widget null/present (all four combinations); signed vtable
     // deltas; flags and self forwarded whole (high bits included) to UIObject_dtor.
 
-    pair_void!(
-        old_c_ui_slider_dtor,
-        new_c_ui_slider_dtor,
-        ssx3_ee::s13::f_0039df28__generated,
-        a_c_ui_slider_dtor_2
-    );
+    pair_void!(new_c_ui_slider_dtor, a_c_ui_slider_dtor_2);
 
     #[test]
     fn c_ui_slider_dtor_boundary() {
-        fakes::boundary(
-            old_c_ui_slider_dtor,
-            new_c_ui_slider_dtor,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_df28);
-                fill(c, &mut r, THIS_D, 0x100 / 4);
-                fill(c, &mut r, CHILD_A, 0x40 / 4);
-                fill(c, &mut r, CHILD_B, 0x40 / 4);
-                fill(c, &mut r, VT_A, 0x20 / 4);
-                fill(c, &mut r, VT_B, 0x20 / 4);
-                let first = if seed % 3 == 0 { 0 } else { CHILD_A };
-                let second = if seed % 4 == 0 { 0 } else { CHILD_B };
-                c.bus.write32(THIS_D + SLIDER_END_A, first);
-                c.bus.write32(THIS_D + SLIDER_END_B, second);
-                c.bus.write32(CHILD_A + OBJ_VTABLE, VT_A);
-                c.bus.write32(CHILD_B + OBJ_VTABLE, VT_B);
-                put_slot(c, VT_A, 8, delta_for(seed, &mut r), fakes::FAKE + 0x10);
-                put_slot(c, VT_B, 8, delta_for(seed + 1, &mut r), fakes::FAKE + 0x20);
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS_D as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-            },
-        );
+        fakes::boundary(new_c_ui_slider_dtor, 64, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_df28);
+            fill(c, &mut r, THIS_D, 0x100 / 4);
+            fill(c, &mut r, CHILD_A, 0x40 / 4);
+            fill(c, &mut r, CHILD_B, 0x40 / 4);
+            fill(c, &mut r, VT_A, 0x20 / 4);
+            fill(c, &mut r, VT_B, 0x20 / 4);
+            let first = if seed % 3 == 0 { 0 } else { CHILD_A };
+            let second = if seed % 4 == 0 { 0 } else { CHILD_B };
+            c.bus.write32(THIS_D + SLIDER_END_A, first);
+            c.bus.write32(THIS_D + SLIDER_END_B, second);
+            c.bus.write32(CHILD_A + OBJ_VTABLE, VT_A);
+            c.bus.write32(CHILD_B + OBJ_VTABLE, VT_B);
+            put_slot(c, VT_A, 8, delta_for(seed, &mut r), fakes::FAKE + 0x10);
+            put_slot(c, VT_B, 8, delta_for(seed + 1, &mut r), fakes::FAKE + 0x20);
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS_D as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+        });
     }
 
     // --- cUISlider_HandleInput. ----------------------------------------------------------------
@@ -928,17 +893,11 @@ mod tests {
     // not below the maximum (early 1), and below it with event 0xffff / an event; state sound
     // pointer present/zero (default gp+0x2968 sound); whole incoming self/obj high bits.
 
-    pair!(
-        old_c_ui_slider_handle_input,
-        new_c_ui_slider_handle_input,
-        ssx3_ee::s13::f_0039dfe8__generated,
-        a_c_ui_slider_handle_input
-    );
+    pair!(new_c_ui_slider_handle_input, a_c_ui_slider_handle_input);
 
     #[test]
     fn c_ui_slider_handle_input_boundary() {
         fakes::boundary_mapped(
-            old_c_ui_slider_handle_input,
             new_c_ui_slider_handle_input,
             240,
             &|c, seed| {
@@ -1025,23 +984,16 @@ mod tests {
     // delivery (events off at 60 Hz).
 
     pair_void!(
-        old_ui_state_hide_flagged_screens,
         new_ui_state_hide_flagged_screens,
-        ssx3_ee::s13::f_0039e778__generated,
         a_ui_state_hide_flagged_screens
     );
 
     #[test]
     fn ui_state_hide_flagged_screens_boundary() {
-        fakes::boundary(
-            old_ui_state_hide_flagged_screens,
-            new_ui_state_hide_flagged_screens,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_e778);
-                flagged_fixture(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(new_ui_state_hide_flagged_screens, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_e778);
+            flagged_fixture(c, &mut r, seed);
+        });
     }
 
     // --- UIState_ShowFlaggedScreens. -----------------------------------------------------------
@@ -1049,23 +1001,16 @@ mod tests {
     // with 1); sentinel end. Not reached: loop-back event delivery (events off at 60 Hz).
 
     pair_void!(
-        old_ui_state_show_flagged_screens,
         new_ui_state_show_flagged_screens,
-        ssx3_ee::s13::f_0039e7f0__generated,
         a_ui_state_show_flagged_screens
     );
 
     #[test]
     fn ui_state_show_flagged_screens_boundary() {
-        fakes::boundary(
-            old_ui_state_show_flagged_screens,
-            new_ui_state_show_flagged_screens,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_e7f0);
-                flagged_fixture(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(new_ui_state_show_flagged_screens, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_e7f0);
+            flagged_fixture(c, &mut r, seed);
+        });
     }
 
     // --- cUIScroll_SetRange. -------------------------------------------------------------------
@@ -1086,12 +1031,7 @@ mod tests {
     const SR_VT: u32 = BASE + 0x8700;
     const SR_SCREEN: u32 = BASE + 0x8800;
 
-    pair_void!(
-        old_cuiscroll_set_range,
-        new_cuiscroll_set_range,
-        ssx3_ee::s13::f_0039da20__generated,
-        a_cuiscroll_set_range
-    );
+    pair_void!(new_cuiscroll_set_range, a_cuiscroll_set_range);
 
     fn size_records(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let ty = r.f32(60.0);
@@ -1109,92 +1049,87 @@ mod tests {
 
     #[test]
     fn cuiscroll_set_range_boundary() {
-        fakes::boundary(
-            old_cuiscroll_set_range,
-            new_cuiscroll_set_range,
-            300,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_da20);
-                fill(c, &mut r, SR_SELF, 0x100 / 4);
-                c.bus.write32(SALT, r.next_u32());
-                c.bus.write8(
-                    SR_SELF + SCROLL_UP_LABEL,
-                    if seed % 3 == 0 { 0 } else { b'u' },
-                );
-                c.bus.write8(
-                    SR_SELF + SCROLL_DOWN_LABEL,
-                    if seed % 5 < 2 { 0 } else { b'd' },
-                );
-                c.bus.write32(
-                    SR_SELF + SCROLL_SCREEN,
-                    if seed % 7 == 0 { 0 } else { SR_SCREEN },
-                );
-                let old_pos = (r.next_u32() % 20) as i32;
-                c.bus.write32(SR_SELF + SCROLL_POS, old_pos as u32);
-                let flags = if seed % 4 < 3 { 1 } else { 0 };
-                c.bus
-                    .write32(SR_SELF + SCROLL_FLAGS, flags | (r.next_u32() & !1));
-                let mode = [0u32, 1, 2, 3, 0xffff_ffff, r.next_u32()][(seed / 3 % 6) as usize];
-                c.bus.write32(SR_SELF + SCROLL_MODE, mode);
-                put_slot(
-                    c,
-                    SR_VT,
-                    SLOT_SHOW,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE + 0x10,
-                );
-                put_slot(
-                    c,
-                    SR_VT,
-                    SLOT_GET_SIZE,
-                    delta_for(seed + 1, &mut r),
-                    0x0039_fe00,
-                );
-                put_slot(
-                    c,
-                    SR_VT,
-                    SLOT_SET_SIZE,
-                    delta_for(seed + 2, &mut r),
-                    0x003a_0000,
-                );
-                let widgets = [
-                    (SCROLL_TRACK, SR_TRACK, seed % 13 == 1),
-                    (SCROLL_THUMB, SR_THUMB, seed % 11 == 2),
-                    (SCROLL_UP, SR_UP, seed % 5 == 3),
-                    (SCROLL_DOWN, SR_DOWN, seed % 6 == 4),
-                    (SCROLL_EXTRA, SR_EXTRA, seed % 3 == 1),
-                ];
-                for (off, at, none) in widgets {
-                    c.bus.write32(SR_SELF + off, if none { 0 } else { at });
-                    fill(c, &mut r, at, 0x80 / 4);
-                    c.bus.write32(at + OBJ_VTABLE, SR_VT);
-                    for k in [0x44u32, 0x48, 0x4c] {
-                        c.bus.write32(at + k, r.f32(100.0));
-                    }
+        fakes::boundary(new_cuiscroll_set_range, 300, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_da20);
+            fill(c, &mut r, SR_SELF, 0x100 / 4);
+            c.bus.write32(SALT, r.next_u32());
+            c.bus.write8(
+                SR_SELF + SCROLL_UP_LABEL,
+                if seed % 3 == 0 { 0 } else { b'u' },
+            );
+            c.bus.write8(
+                SR_SELF + SCROLL_DOWN_LABEL,
+                if seed % 5 < 2 { 0 } else { b'd' },
+            );
+            c.bus.write32(
+                SR_SELF + SCROLL_SCREEN,
+                if seed % 7 == 0 { 0 } else { SR_SCREEN },
+            );
+            let old_pos = (r.next_u32() % 20) as i32;
+            c.bus.write32(SR_SELF + SCROLL_POS, old_pos as u32);
+            let flags = if seed % 4 < 3 { 1 } else { 0 };
+            c.bus
+                .write32(SR_SELF + SCROLL_FLAGS, flags | (r.next_u32() & !1));
+            let mode = [0u32, 1, 2, 3, 0xffff_ffff, r.next_u32()][(seed / 3 % 6) as usize];
+            c.bus.write32(SR_SELF + SCROLL_MODE, mode);
+            put_slot(
+                c,
+                SR_VT,
+                SLOT_SHOW,
+                delta_for(seed, &mut r),
+                fakes::FAKE + 0x10,
+            );
+            put_slot(
+                c,
+                SR_VT,
+                SLOT_GET_SIZE,
+                delta_for(seed + 1, &mut r),
+                0x0039_fe00,
+            );
+            put_slot(
+                c,
+                SR_VT,
+                SLOT_SET_SIZE,
+                delta_for(seed + 2, &mut r),
+                0x003a_0000,
+            );
+            let widgets = [
+                (SCROLL_TRACK, SR_TRACK, seed % 13 == 1),
+                (SCROLL_THUMB, SR_THUMB, seed % 11 == 2),
+                (SCROLL_UP, SR_UP, seed % 5 == 3),
+                (SCROLL_DOWN, SR_DOWN, seed % 6 == 4),
+                (SCROLL_EXTRA, SR_EXTRA, seed % 3 == 1),
+            ];
+            for (off, at, none) in widgets {
+                c.bus.write32(SR_SELF + off, if none { 0 } else { at });
+                fill(c, &mut r, at, 0x80 / 4);
+                c.bus.write32(at + OBJ_VTABLE, SR_VT);
+                for k in [0x44u32, 0x48, 0x4c] {
+                    c.bus.write32(at + k, r.f32(100.0));
                 }
-                size_records(c, &mut r, seed);
-                let total = if seed % 9 == 5 {
-                    0
-                } else {
-                    1 + r.next_u32() % 30
-                };
-                let visible = match seed % 5 {
-                    0 => total,
-                    1 => total + 1 + r.next_u32() % 5,
-                    _ => r.next_u32() % 12,
-                };
-                let pos = match seed % 4 {
-                    0 => old_pos + 1 + (r.next_u32() % 5) as i32,
-                    1 => old_pos - 1 - (r.next_u32() % 5) as i32,
-                    2 => old_pos,
-                    _ => 0,
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | SR_SELF as u64;
-                c.g[A1][0] = sx(pos as u32);
-                c.g[A2][0] = (r.next_u32() as u64) << 32 | visible as u64;
-                c.g[A3][0] = (r.next_u32() as u64) << 32 | total as u64;
-            },
-        );
+            }
+            size_records(c, &mut r, seed);
+            let total = if seed % 9 == 5 {
+                0
+            } else {
+                1 + r.next_u32() % 30
+            };
+            let visible = match seed % 5 {
+                0 => total,
+                1 => total + 1 + r.next_u32() % 5,
+                _ => r.next_u32() % 12,
+            };
+            let pos = match seed % 4 {
+                0 => old_pos + 1 + (r.next_u32() % 5) as i32,
+                1 => old_pos - 1 - (r.next_u32() % 5) as i32,
+                2 => old_pos,
+                _ => 0,
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | SR_SELF as u64;
+            c.g[A1][0] = sx(pos as u32);
+            c.g[A2][0] = (r.next_u32() as u64) << 32 | visible as u64;
+            c.g[A3][0] = (r.next_u32() as u64) << 32 | total as u64;
+        });
     }
 
     // --- cUISlider_Render. ---------------------------------------------------------------------
@@ -1207,64 +1142,54 @@ mod tests {
     const SL_VT_A: u32 = BASE + 0x9400;
     const SL_VT_B: u32 = BASE + 0x9500;
 
-    pair_void!(
-        old_c_ui_slider_render,
-        new_c_ui_slider_render,
-        ssx3_ee::s13::f_0039e130__generated,
-        a_c_ui_slider_render
-    );
+    pair_void!(new_c_ui_slider_render, a_c_ui_slider_render);
 
     #[test]
     fn c_ui_slider_render_boundary() {
-        fakes::boundary(
-            old_c_ui_slider_render,
-            new_c_ui_slider_render,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0039_e130);
-                fill(c, &mut r, SL_SELF, 0x100 / 4);
-                c.bus
-                    .write32(SL_SELF + SLIDER_END_A, if seed % 7 == 0 { 0 } else { SL_A });
-                c.bus
-                    .write32(SL_SELF + SLIDER_END_B, if seed % 7 == 1 { 0 } else { SL_B });
-                c.bus.write32(SL_SELF + WIDGET_X, r.edge_f32());
-                c.bus.write32(SL_SELF + WIDGET_Y, r.edge_f32());
-                c.bus.write32(SL_SELF + SLIDER_VALUE, r.next_u32() % 9);
-                c.bus.write32(SL_SELF + SLIDER_MAX, 1 + r.next_u32() % 6);
-                for (obj, vt) in [(SL_A, SL_VT_A), (SL_B, SL_VT_B)] {
-                    fill(c, &mut r, obj, 0x80 / 4);
-                    c.bus.write32(obj + OBJ_VTABLE, vt);
-                    for k in [0x44u32, 0x48, 0x4c] {
-                        c.bus.write32(obj + k, r.edge_f32());
-                    }
+        fakes::boundary(new_c_ui_slider_render, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0039_e130);
+            fill(c, &mut r, SL_SELF, 0x100 / 4);
+            c.bus
+                .write32(SL_SELF + SLIDER_END_A, if seed % 7 == 0 { 0 } else { SL_A });
+            c.bus
+                .write32(SL_SELF + SLIDER_END_B, if seed % 7 == 1 { 0 } else { SL_B });
+            c.bus.write32(SL_SELF + WIDGET_X, r.edge_f32());
+            c.bus.write32(SL_SELF + WIDGET_Y, r.edge_f32());
+            c.bus.write32(SL_SELF + SLIDER_VALUE, r.next_u32() % 9);
+            c.bus.write32(SL_SELF + SLIDER_MAX, 1 + r.next_u32() % 6);
+            for (obj, vt) in [(SL_A, SL_VT_A), (SL_B, SL_VT_B)] {
+                fill(c, &mut r, obj, 0x80 / 4);
+                c.bus.write32(obj + OBJ_VTABLE, vt);
+                for k in [0x44u32, 0x48, 0x4c] {
+                    c.bus.write32(obj + k, r.edge_f32());
                 }
-                for (i, vt) in [SL_VT_A, SL_VT_B].into_iter().enumerate() {
-                    put_slot(
-                        c,
-                        vt,
-                        SLOT_RENDER,
-                        delta_for(seed + i as u32, &mut r),
-                        fakes::FAKE + 0x10 * i as u32,
-                    );
-                    put_slot(
-                        c,
-                        vt,
-                        SLOT_GET_SIZE,
-                        delta_for(seed + 2 + i as u32, &mut r),
-                        0x0039_fe00,
-                    );
-                }
-                for rec in 0..2u32 {
-                    c.bus.write32(SIZE_REC + 0x10 * rec, r.f32(50.0));
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | SL_SELF as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-            },
-        );
+            }
+            for (i, vt) in [SL_VT_A, SL_VT_B].into_iter().enumerate() {
+                put_slot(
+                    c,
+                    vt,
+                    SLOT_RENDER,
+                    delta_for(seed + i as u32, &mut r),
+                    fakes::FAKE + 0x10 * i as u32,
+                );
+                put_slot(
+                    c,
+                    vt,
+                    SLOT_GET_SIZE,
+                    delta_for(seed + 2 + i as u32, &mut r),
+                    0x0039_fe00,
+                );
+            }
+            for rec in 0..2u32 {
+                c.bus.write32(SIZE_REC + 0x10 * rec, r.f32(50.0));
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | SL_SELF as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.f[12] = r.edge_f32();
+            c.f[13] = r.edge_f32();
+        });
     }
 
     fn flagged_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {

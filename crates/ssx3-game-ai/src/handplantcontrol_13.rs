@@ -274,7 +274,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -348,11 +348,7 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        ssx3_ee::s01::$gen(c);
-                    }
                     fakes::boundary_mapped(
-                        old,
                         $adapter,
                         SEEDS,
                         &|c, seed| dtor_setup(c, seed, $pc, &$layout),
@@ -376,7 +372,6 @@ mod tests {
     #[test]
     fn danger_man_release_danger_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001441a0__generated,
             a_release_danger,
             SEEDS,
             &|c, seed| {
@@ -401,14 +396,10 @@ mod tests {
     /// The constructor: the base constructor call, the three words and the result `this`.
     #[test]
     fn rider_anim_ctor_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s01::f_00144630__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_rider_anim_ctor);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -429,7 +420,6 @@ mod tests {
     #[test]
     fn rider_tuning_static_init_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001448b8__generated,
             a_static_init_thunk,
             100,
             &|c, seed| {

@@ -184,13 +184,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     /// The boundary oracle for functions that call nothing (no minimum call count).
     fn boundary_leaf(
-        old: fn(&mut ssx3_ee_rt::Cpu),
         typed: fn(&mut ssx3_ee_rt::Cpu),
         seeds: u32,
         setup: &dyn Fn(&mut ssx3_ee_rt::Cpu, u32),
     ) {
         crate::difftest::fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             setup,
@@ -225,8 +223,8 @@ mod tests {
 
     /// With `obj`, the channel at `OBJ` (adopted by `obj` on half of the seeds); without it a
     /// random argument.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, obj: Option<fn(&mut Cpu, u32)>) {
-        boundary_leaf(old, typed, SEEDS, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, obj: Option<fn(&mut Cpu, u32)>) {
+        boundary_leaf(typed, SEEDS, &|c, seed| {
             let mut r: Rng = fakes::machine(c, seed, 0x7c09_0000 ^ entry as u64, 0);
             c.pc = entry;
             c.g[A0][0] = sx(OBJ);
@@ -254,165 +252,90 @@ mod tests {
     /// `InSeq_SpanTrackGetValuePtr` (0x275328) against the generated body.
     #[test]
     fn span_track_value_ptr_boundary() {
-        run(
-            ssx3_ee::s07::f_00275328__generated,
-            a_span_value_ptr,
-            0x275328,
-            None,
-        );
+        run(a_span_value_ptr, 0x275328, None);
     }
 
     /// `InSeq_SpanTrack_v05` (0x275330) against the generated body.
     #[test]
     fn span_track_v05_boundary() {
-        run(
-            ssx3_ee::s07::f_00275330__generated,
-            a_span_v05,
-            0x275330,
-            Some(block),
-        );
+        run(a_span_v05, 0x275330, Some(block));
     }
 
     /// `InSeq_SpanTrackGetType` (0x275338) against the generated body.
     #[test]
     fn span_track_type_boundary() {
-        run(
-            ssx3_ee::s07::f_00275338__generated,
-            a_span_type,
-            0x275338,
-            None,
-        );
+        run(a_span_type, 0x275338, None);
     }
 
     /// `InSeq_SpanTrackGetChannel` (0x275340) against the generated body.
     #[test]
     fn span_track_channel_boundary() {
-        run(
-            ssx3_ee::s07::f_00275340__generated,
-            a_span_channel,
-            0x275340,
-            Some(block),
-        );
+        run(a_span_channel, 0x275340, Some(block));
     }
 
     /// `InSeq_SpanTrackIsStarted` (0x275348) against the generated body; the object's words are zero, one, negative and random.
     #[test]
     fn span_track_started_boundary() {
-        run(
-            ssx3_ee::s07::f_00275348__generated,
-            a_span_started,
-            0x275348,
-            Some(block),
-        );
+        run(a_span_started, 0x275348, Some(block));
     }
 
     /// `InSeq_EventTrackGetValuePtr` (0x275358) against the generated body.
     #[test]
     fn event_track_value_ptr_boundary() {
-        run(
-            ssx3_ee::s07::f_00275358__generated,
-            a_event_value_ptr,
-            0x275358,
-            None,
-        );
+        run(a_event_value_ptr, 0x275358, None);
     }
 
     /// `InSeq_EventTrack_v05` (0x275360) against the generated body.
     #[test]
     fn event_track_v05_boundary() {
-        run(
-            ssx3_ee::s07::f_00275360__generated,
-            a_event_v05,
-            0x275360,
-            Some(event),
-        );
+        run(a_event_v05, 0x275360, Some(event));
     }
 
     /// `InSeq_EventTrackGetType` (0x275368) against the generated body.
     #[test]
     fn event_track_type_boundary() {
-        run(
-            ssx3_ee::s07::f_00275368__generated,
-            a_event_type,
-            0x275368,
-            None,
-        );
+        run(a_event_type, 0x275368, None);
     }
 
     /// `InSeq_EventTrackGetChannel` (0x275370) against the generated body.
     #[test]
     fn event_track_channel_boundary() {
-        run(
-            ssx3_ee::s07::f_00275370__generated,
-            a_event_channel,
-            0x275370,
-            Some(event),
-        );
+        run(a_event_channel, 0x275370, Some(event));
     }
 
     /// `InSeq_EventTrackIsStarted` (0x275378) against the generated body; the object's words are zero, one, negative and random.
     #[test]
     fn event_track_started_boundary() {
-        run(
-            ssx3_ee::s07::f_00275378__generated,
-            a_event_started,
-            0x275378,
-            Some(event),
-        );
+        run(a_event_started, 0x275378, Some(event));
     }
 
     /// `InSeq_RampTrackGetValuePtr` (0x275388) against the generated body.
     #[test]
     fn ramp_track_value_ptr_boundary() {
-        run(
-            ssx3_ee::s07::f_00275388__generated,
-            a_ramp_value_ptr,
-            0x275388,
-            None,
-        );
+        run(a_ramp_value_ptr, 0x275388, None);
     }
 
     /// `InSeq_RampTrack_v05` (0x275390) against the generated body.
     #[test]
     fn ramp_track_v05_boundary() {
-        run(
-            ssx3_ee::s07::f_00275390__generated,
-            a_ramp_v05,
-            0x275390,
-            Some(object),
-        );
+        run(a_ramp_v05, 0x275390, Some(object));
     }
 
     /// `InSeq_RampTrackGetType` (0x275398) against the generated body.
     #[test]
     fn ramp_track_type_boundary() {
-        run(
-            ssx3_ee::s07::f_00275398__generated,
-            a_ramp_type,
-            0x275398,
-            None,
-        );
+        run(a_ramp_type, 0x275398, None);
     }
 
     /// `InSeq_RampTrackGetChannel` (0x2753a0) against the generated body.
     #[test]
     fn ramp_track_channel_boundary() {
-        run(
-            ssx3_ee::s07::f_002753a0__generated,
-            a_ramp_channel,
-            0x2753a0,
-            Some(object),
-        );
+        run(a_ramp_channel, 0x2753a0, Some(object));
     }
 
     /// `InSeq_RampTrackIsStarted` (0x2753a8) against the generated body; the object's words are zero, one, negative and random.
     #[test]
     fn ramp_track_started_boundary() {
-        run(
-            ssx3_ee::s07::f_002753a8__generated,
-            a_ramp_started,
-            0x2753a8,
-            Some(object),
-        );
+        run(a_ramp_started, 0x2753a8, Some(object));
     }
 }

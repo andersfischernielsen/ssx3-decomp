@@ -740,7 +740,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::maybe_stale;
     use crate::difftest::{self, DATA, GAME_GP, Rng, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
@@ -824,7 +823,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
@@ -1029,12 +1028,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1044,10 +1038,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1059,12 +1050,6 @@ mod tests {
     // constructions, the script-cache constructor's whole incoming `self` in `a1`, field stores
     // (cache, script cache, painter, cleared `+0x10`/`+0x14`), path init arguments and the whole
     // 64-bit returned `self`.
-
-    fn old_world_ctor(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a6688__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     /// The world is an object from here on.
     fn new_world_ctor(c: &mut Cpu) {
@@ -1081,7 +1066,7 @@ mod tests {
     #[test]
     fn world_ctor_boundary() {
         const ENTRY: u32 = 0x003a_6688;
-        fakes::boundary(old_world_ctor, new_world_ctor, 32, &|c, seed| {
+        fakes::boundary(new_world_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..8u32 {
                 put32(c, CT_THIS + 4 * i, r.next_u32());
@@ -1099,10 +1084,6 @@ mod tests {
     // delete flag bit 0 clear/set with high bits set; virtual slot signed deltas 0, +, -, 0x7ffc,
     // -0x8000, 0x100, -0x100, 8; whole 64-bit `self`/`flags`.
 
-    fn old_world_dtor(c: &mut Cpu) {
-        ssx3_ee::s13::f_003a6740__generated(c);
-    }
-
     /// The block is free afterwards: no object may be left to be written over its next owner.
     fn new_world_dtor(c: &mut Cpu) {
         a_world_dtor(c);
@@ -1112,7 +1093,7 @@ mod tests {
     #[test]
     fn world_dtor_boundary() {
         const ENTRY: u32 = 0x003a_6740;
-        fakes::boundary(old_world_dtor, new_world_dtor, 96, &|c, seed| {
+        fakes::boundary(new_world_dtor, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..4u32 {
                 put32(c, DT_THIS + 4 * i, 0);
@@ -1153,28 +1134,18 @@ mod tests {
     // Straight line: all four whole incoming lanes reach World_ResetSections (the callee is the
     // gated fake so the call log is the wrapper's).
 
-    pair_void!(
-        old_world_on_game_enter,
-        new_world_on_game_enter,
-        ssx3_ee::s13::f_003a67e0__generated,
-        a_world_on_game_enter
-    );
+    pair_void!(new_world_on_game_enter, a_world_on_game_enter);
 
     #[test]
     fn world_on_game_enter_boundary() {
         const ENTRY: u32 = 0x003a_67e0;
-        fakes::boundary(
-            old_world_on_game_enter,
-            new_world_on_game_enter,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_world_on_game_enter, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_bits(&mut r, seed) | (F + 0x1000) as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- World_GetObjectSectionData. -----------------------------------------------------------
@@ -1182,9 +1153,7 @@ mod tests {
     // random test sign extension; whole `obj` lane.
 
     pair!(
-        old_world_get_object_section_data,
         new_world_get_object_section_data,
-        ssx3_ee::s13::f_003a6cc8__generated,
         a_world_get_object_section_data
     );
 
@@ -1192,7 +1161,6 @@ mod tests {
     fn world_get_object_section_data_boundary() {
         const ENTRY: u32 = 0x003a_6cc8;
         fakes::boundary_mapped(
-            old_world_get_object_section_data,
             new_world_get_object_section_data,
             32,
             &|c, seed| {
@@ -1222,9 +1190,7 @@ mod tests {
     // Leaf: identical chain on the second entry point; same data-word coverage.
 
     pair!(
-        old_world_get_object_section_data_2,
         new_world_get_object_section_data_2,
-        ssx3_ee::s13::f_003a6cd8__generated,
         a_world_get_object_section_data_2
     );
 
@@ -1232,7 +1198,6 @@ mod tests {
     fn world_get_object_section_data_2_boundary() {
         const ENTRY: u32 = 0x003a_6cd8;
         fakes::boundary_mapped(
-            old_world_get_object_section_data_2,
             new_world_get_object_section_data_2,
             32,
             &|c, seed| {
@@ -1262,18 +1227,12 @@ mod tests {
     // Leaf: tree base values and indices 0, 1, 2, high-junk low 3, low 0xffffffff and random,
     // exercising the 32-bit stride multiply/sum and sign extension.
 
-    pair!(
-        old_world_get_sphere_tree_at,
-        new_world_get_sphere_tree_at,
-        ssx3_ee::s13::f_003a6ce8__generated,
-        a_world_get_sphere_tree_at
-    );
+    pair!(new_world_get_sphere_tree_at, a_world_get_sphere_tree_at);
 
     #[test]
     fn world_get_sphere_tree_at_boundary() {
         const ENTRY: u32 = 0x003a_6ce8;
         fakes::boundary_mapped(
-            old_world_get_sphere_tree_at,
             new_world_get_sphere_tree_at,
             32,
             &|c, seed| {
@@ -1309,18 +1268,12 @@ mod tests {
     // Leaf: index 0, 1, 7, high-junk low 3, low 0x40000002 (shift wraps to byte 8), random low 3
     // bits with random high word; table words cover sign-extension.
 
-    pair!(
-        old_world_get_table_entry,
-        new_world_get_table_entry,
-        ssx3_ee::s13::f_003a6d00__generated,
-        a_world_get_table_entry
-    );
+    pair!(new_world_get_table_entry, a_world_get_table_entry);
 
     #[test]
     fn world_get_table_entry_boundary() {
         const ENTRY: u32 = 0x003a_6d00;
         fakes::boundary_mapped(
-            old_world_get_table_entry,
             new_world_get_table_entry,
             32,
             &|c, seed| {
@@ -1393,41 +1346,28 @@ mod tests {
     // returned lane.
 
     pair!(
-        old_world_get_section_mission_count,
         new_world_get_section_mission_count,
-        ssx3_ee::s13::f_003a6c68__generated,
         a_world_get_section_mission_count
     );
 
     #[test]
     fn world_get_section_mission_count_boundary() {
         const ENTRY: u32 = 0x003a_6c68;
-        fakes::boundary(
-            old_world_get_section_mission_count,
-            new_world_get_section_mission_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_mission_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionMissions. -------------------------------------------------------------
 
-    pair!(
-        old_world_get_section_missions,
-        new_world_get_section_missions,
-        ssx3_ee::s13::f_003a6c98__generated,
-        a_world_get_section_missions
-    );
+    pair!(new_world_get_section_missions, a_world_get_section_missions);
 
     #[test]
     fn world_get_section_missions_boundary() {
         const ENTRY: u32 = 0x003a_6c98;
-        fakes::boundary(
-            old_world_get_section_missions,
-            new_world_get_section_missions,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_missions, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_ResetSections. ------------------------------------------------------------------
@@ -1438,12 +1378,7 @@ mod tests {
     // 0x80000001 and random high-bit patterns; inner loop back edge (another sub-entry). An event at
     // each of the two loop heads, delivered with and without an unwind.
 
-    pair_void!(
-        old_world_reset_sections,
-        new_world_reset_sections,
-        ssx3_ee::s13::f_003a6800__generated,
-        a_world_reset_sections
-    );
+    pair_void!(new_world_reset_sections, a_world_reset_sections);
 
     fn target_ptr(k: u32) -> u32 {
         R_TARGET + 0x40 * k
@@ -1599,14 +1534,9 @@ mod tests {
 
     #[test]
     fn world_reset_sections_boundary() {
-        fakes::boundary(
-            old_world_reset_sections,
-            new_world_reset_sections,
-            96,
-            &|c, seed| {
-                setup_reset_sections(c, seed);
-            },
-        );
+        fakes::boundary(new_world_reset_sections, 96, &|c, seed| {
+            setup_reset_sections(c, seed);
+        });
     }
 
     /// Run to the end, and keep how often it was resumed at each head.
@@ -1629,7 +1559,6 @@ mod tests {
     #[test]
     fn world_reset_sections_resumes() {
         fakes::boundary(
-            |c| drive_reset(c, ssx3_ee::s13::f_003a6800__generated),
             |c| drive_reset(c, a_world_reset_sections),
             192,
             &|c, seed| {
@@ -1652,81 +1581,61 @@ mod tests {
     // --- World_GetSectionShutdownFuncCount. ----------------------------------------------------
 
     pair!(
-        old_world_get_section_shutdown_func_count,
         new_world_get_section_shutdown_func_count,
-        ssx3_ee::s13::f_003a6ba8__generated,
         a_world_get_section_shutdown_func_count
     );
 
     #[test]
     fn world_get_section_shutdown_func_count_boundary() {
         const ENTRY: u32 = 0x003a_6ba8;
-        fakes::boundary(
-            old_world_get_section_shutdown_func_count,
-            new_world_get_section_shutdown_func_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_shutdown_func_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionShutdownFuncs. -------------------------------------------------------
 
     pair!(
-        old_world_get_section_shutdown_funcs,
         new_world_get_section_shutdown_funcs,
-        ssx3_ee::s13::f_003a6bd8__generated,
         a_world_get_section_shutdown_funcs
     );
 
     #[test]
     fn world_get_section_shutdown_funcs_boundary() {
         const ENTRY: u32 = 0x003a_6bd8;
-        fakes::boundary(
-            old_world_get_section_shutdown_funcs,
-            new_world_get_section_shutdown_funcs,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_shutdown_funcs, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionProcessCount. --------------------------------------------------------
 
     pair!(
-        old_world_get_section_process_count,
         new_world_get_section_process_count,
-        ssx3_ee::s13::f_003a6c08__generated,
         a_world_get_section_process_count
     );
 
     #[test]
     fn world_get_section_process_count_boundary() {
         const ENTRY: u32 = 0x003a_6c08;
-        fakes::boundary(
-            old_world_get_section_process_count,
-            new_world_get_section_process_count,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_process_count, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_GetSectionProcesses. -----------------------------------------------------------
 
     pair!(
-        old_world_get_section_processes,
         new_world_get_section_processes,
-        ssx3_ee::s13::f_003a6c38__generated,
         a_world_get_section_processes
     );
 
     #[test]
     fn world_get_section_processes_boundary() {
         const ENTRY: u32 = 0x003a_6c38;
-        fakes::boundary(
-            old_world_get_section_processes,
-            new_world_get_section_processes,
-            40,
-            &|c, seed| setup_section_getter(c, seed, ENTRY),
-        );
+        fakes::boundary(new_world_get_section_processes, 40, &|c, seed| {
+            setup_section_getter(c, seed, ENTRY)
+        });
     }
 
     // --- World_Load. ---------------------------------------------------------------------------
@@ -1967,18 +1876,12 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair_void!(
-        old_world_load,
-        new_world_load,
-        ssx3_ee::s13::f_003a6ae0__generated,
-        a_world_load
-    );
+    pair_void!(new_world_load, a_world_load);
 
     #[test]
     fn world_load_boundary() {
         fakes::in_child(module_path!(), "world_load_boundary", || {
             fakes::boundary_mapped(
-                old_world_load,
                 new_world_load,
                 48,
                 &|c, seed| {
@@ -2094,18 +1997,12 @@ mod tests {
         c.g[A3][0] = 0;
     }
 
-    pair!(
-        old_world_sdb_has_sections,
-        new_world_sdb_has_sections,
-        ssx3_ee::s13::f_003a6948__generated,
-        a_world_sdb_has_sections
-    );
+    pair!(new_world_sdb_has_sections, a_world_sdb_has_sections);
 
     #[test]
     fn world_sdb_has_sections_boundary() {
         fakes::in_child(module_path!(), "world_sdb_has_sections_boundary", || {
             fakes::boundary_mapped(
-                old_world_sdb_has_sections,
                 new_world_sdb_has_sections,
                 384,
                 &|c, seed| {
@@ -2124,7 +2021,6 @@ mod tests {
     fn world_load_unwinds() {
         fakes::in_child(module_path!(), "world_load_unwinds", || {
             fakes::boundary_mapped_unwinding(
-                old_world_load,
                 new_world_load,
                 160,
                 10,

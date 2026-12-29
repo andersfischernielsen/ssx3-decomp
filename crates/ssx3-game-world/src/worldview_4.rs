@@ -868,7 +868,6 @@ mod tests {
     const STREAMER_HULLS: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::section_cache::{SECTION_STATE_SIZE, SECTION_STATES};
@@ -947,11 +946,7 @@ mod tests {
 
     fn fake_32c540(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_32c540),
-                ssx3_ee::s10::f_0032c540__generated,
-            );
+            return fall_back(c, prev_cell(fake_32c540));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -959,11 +954,7 @@ mod tests {
 
     fn fake_327da8(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_327da8),
-                ssx3_ee::s10::f_00327da8__generated,
-            );
+            return fall_back(c, prev_cell(fake_327da8));
         }
         let v = c.bus.read32(CFG + CFG_PROC_RET);
         c.g[V0][0] = sx(v);
@@ -974,7 +965,7 @@ mod tests {
         ($name:ident, $cfg:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read32(CFG + $cfg);
                 c.g[V0][0] = sx(v);
@@ -1006,11 +997,7 @@ mod tests {
 
     fn fake_check_node_box(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_check_node_box),
-                ssx3_ee::s13::f_003a9bb8__generated,
-            );
+            return fall_back(c, prev_cell(fake_check_node_box));
         }
         if c.bus.read32(CFG + CFG_CLEAR_OK) != 0 {
             let p = c.g[A3][0] as u32;
@@ -1022,11 +1009,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -1076,12 +1059,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1098,17 +1076,11 @@ mod tests {
     // flag/clear path. The tag id other than 3 or 6 is not reached: the old body loops on the
     // same tag forever.
 
-    pair_u64!(
-        old_patch_chain,
-        new_patch_chain,
-        ssx3_ee::s13::f_003ac048__generated,
-        a_cps2_chunk_resolve_patch_dma_chain
-    );
+    pair_u64!(new_patch_chain, a_cps2_chunk_resolve_patch_dma_chain);
 
     #[test]
     fn cps2_chunk_resolve_patch_dma_chain_boundary() {
         fakes::boundary_mapped(
-            old_patch_chain,
             new_patch_chain,
             28,
             &|c, seed| {
@@ -1200,16 +1172,13 @@ mod tests {
     // old body loops on the same tag forever).
 
     pair_u64!(
-        old_patch_instance,
         new_patch_instance,
-        ssx3_ee::s13::f_003ac508__generated,
         a_c_ps2_chunk_resolve_patch_instance_dma_chain
     );
 
     #[test]
     fn c_ps2_chunk_resolve_patch_instance_dma_chain_boundary() {
         fakes::boundary_mapped(
-            old_patch_instance,
             new_patch_instance,
             24,
             &|c, seed| {
@@ -1305,16 +1274,11 @@ mod tests {
     // including a -1 data pointer), 1 (empty and two variable records) and 2/7 (early return).
     // Both calibrated calls are reached; no path is left out.
 
-    pair_u64!(
-        old_v19,
-        new_v19,
-        ssx3_ee::s13::f_003aaa08__generated,
-        a_c_ps2_chunk_resolve_v19
-    );
+    pair_u64!(new_v19, a_c_ps2_chunk_resolve_v19);
 
     #[test]
     fn c_ps2_chunk_resolve_v19_boundary() {
-        fakes::boundary(old_v19, new_v19, 16, &|c, seed| {
+        fakes::boundary(new_v19, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_aa08);
             put32(c, CFG + CFG_PROC_RET, 0x20 + (seed % 3) * 0x10);
             let hdr = HDR;
@@ -1387,16 +1351,11 @@ mod tests {
     // Straight-line branches: none; the mesh relocation word is zero, negative, high-bit and
     // random; whole incoming lanes are forwarded. Every path reached.
 
-    pair_u64!(
-        old_mesh_dma,
-        new_mesh_dma,
-        ssx3_ee::s13::f_003abf20__generated,
-        a_c_ps2_chunk_resolve_relocate_mesh_dma
-    );
+    pair_u64!(new_mesh_dma, a_c_ps2_chunk_resolve_relocate_mesh_dma);
 
     #[test]
     fn c_ps2_chunk_resolve_relocate_mesh_dma_boundary() {
-        fakes::boundary(old_mesh_dma, new_mesh_dma, 16, &|c, seed| {
+        fakes::boundary(new_mesh_dma, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_bf20);
             put32(c, CFG + CFG_RET, seed as u32);
             let reloc = match seed % 4 {
@@ -1419,15 +1378,13 @@ mod tests {
     // reached.
 
     pair_u64!(
-        old_mesh_parts,
         new_mesh_parts,
-        ssx3_ee::s13::f_003abf50__generated,
         a_c_ps2_chunk_resolve_relocate_mesh_dma_parts
     );
 
     #[test]
     fn c_ps2_chunk_resolve_relocate_mesh_dma_parts_boundary() {
-        fakes::boundary(old_mesh_parts, new_mesh_parts, 16, &|c, seed| {
+        fakes::boundary(new_mesh_parts, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_bf50);
             put32(c, CFG + CFG_RET, seed as u32);
             let count = match seed % 5 {
@@ -1458,16 +1415,11 @@ mod tests {
     // Count 0, negative, 1..3; chain pointers non-null and repeated calls with incrementing
     // index; all branches reached.
 
-    pair_u64!(
-        old_mesh_part,
-        new_mesh_part,
-        ssx3_ee::s13::f_003abfc0__generated,
-        a_c_ps2_chunk_resolve_relocate_mesh_dma_part
-    );
+    pair_u64!(new_mesh_part, a_c_ps2_chunk_resolve_relocate_mesh_dma_part);
 
     #[test]
     fn c_ps2_chunk_resolve_relocate_mesh_dma_part_boundary() {
-        fakes::boundary(old_mesh_part, new_mesh_part, 16, &|c, seed| {
+        fakes::boundary(new_mesh_part, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_bfc0);
             put32(c, CFG + CFG_RET, seed as u32);
             let count = match seed % 5 {
@@ -1494,17 +1446,11 @@ mod tests {
     // 7), out-of-range index, and noncanonical high index bits with accepted and refused whole
     // comparisons; every branch reached (the jump-table entries come from the ELF table).
 
-    pair_u64!(
-        old_request_section,
-        new_request_section,
-        ssx3_ee::s13::f_003a98c8__generated,
-        a_world_cache_streamer_request_section
-    );
+    pair_u64!(new_request_section, a_world_cache_streamer_request_section);
 
     #[test]
     fn world_cache_streamer_request_section_boundary() {
         fakes::boundary_mapped(
-            old_request_section,
             new_request_section,
             32,
             &|c, seed| {
@@ -1584,16 +1530,11 @@ mod tests {
     // `EA_MemSet(state, 0, 0x130)` call is logged and faked (no-op) so both sides see the same
     // state bytes. Every branch reached.
 
-    pair_u64!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s13::f_003aa2f0__generated,
-        a_c_ps2_chunk_resolve_ctor
-    );
+    pair_u64!(new_ctor, a_c_ps2_chunk_resolve_ctor);
 
     #[test]
     fn c_ps2_chunk_resolve_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 16, &|c, seed| {
+        fakes::boundary(new_ctor, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_a2f0);
             c.g[GP][0] = GAME_GP as u64;
             put32(c, GAME_GP + GP_RESOLVER_STATE_INIT, (seed % 2) as u32);
@@ -1621,17 +1562,11 @@ mod tests {
     // 7), out-of-range index and noncanonical high index bits with accepted and refused whole
     // comparisons; every branch reached (the jump-table entries come from the ELF table).
 
-    pair_u64!(
-        old_release_section,
-        new_release_section,
-        ssx3_ee::s13::f_003a9958__generated,
-        a_cworld_cache_streamer_release_section
-    );
+    pair_u64!(new_release_section, a_cworld_cache_streamer_release_section);
 
     #[test]
     fn cworld_cache_streamer_release_section_boundary() {
         fakes::boundary_mapped(
-            old_release_section,
             new_release_section,
             32,
             &|c, seed| {
@@ -1710,15 +1645,13 @@ mod tests {
     // this/box lanes forwarded. Every branch reached.
 
     pair_u64!(
-        old_box_hulls,
         new_box_hulls,
-        ssx3_ee::s13::f_003a9ac0__generated,
         a_cworld_cache_streamer_are_box_hulls_resident
     );
 
     #[test]
     fn cworld_cache_streamer_are_box_hulls_resident_boundary() {
-        fakes::boundary(old_box_hulls, new_box_hulls, 16, &|c, seed| {
+        fakes::boundary(new_box_hulls, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_9ac0);
             let count = (seed % 4) as u32;
             put32(c, THIS + STREAMER_CACHE, CACHE);

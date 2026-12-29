@@ -500,7 +500,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -559,7 +558,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -704,20 +703,15 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        extra: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, SEEDS, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, extra: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, SEEDS, &|c, seed| {
             let mut r = fixture(c, seed, MAGIC as u64 ^ entry as u64, entry);
             extra(c, &mut r, seed);
         });
     }
 
-    fn standard(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
-        run(old, typed, entry, &|_, _, _| {});
+    fn standard(typed: fn(&mut Cpu), entry: u32) {
+        run(typed, entry, &|_, _, _| {});
     }
 
     // Shared `dj_say_line` branches: speech off (no further call), speech on with rejected event
@@ -725,74 +719,42 @@ mod tests {
 
     #[test]
     fn dj_say_20c8_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2018__generated,
-            a_dj_say_20c8,
-            0x002a_2018,
-        );
+        standard(a_dj_say_20c8, 0x002a_2018);
     }
 
     #[test]
     fn dj_say_20c9_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a20d0__generated,
-            a_dj_say_20c9,
-            0x002a_20d0,
-        );
+        standard(a_dj_say_20c9, 0x002a_20d0);
     }
 
     #[test]
     fn ssx_audio_system_dj_say_20ca_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2188__generated,
-            a_ssx_audio_system_dj_say_20ca,
-            0x002a_2188,
-        );
+        standard(a_ssx_audio_system_dj_say_20ca, 0x002a_2188);
     }
 
     #[test]
     fn dj_say_20e7_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2260__generated,
-            a_dj_say_20e7,
-            0x002a_2260,
-        );
+        standard(a_dj_say_20e7, 0x002a_2260);
     }
 
     #[test]
     fn dj_say_20e8_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2318__generated,
-            a_dj_say_20e8,
-            0x002a_2318,
-        );
+        standard(a_dj_say_20e8, 0x002a_2318);
     }
 
     #[test]
     fn dj_say_20ba_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2638__generated,
-            a_dj_say_20ba,
-            0x002a_2638,
-        );
+        standard(a_dj_say_20ba, 0x002a_2638);
     }
 
     #[test]
     fn dj_say_212b_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2ad0__generated,
-            a_dj_say_212b,
-            0x002a_2ad0,
-        );
+        standard(a_dj_say_212b, 0x002a_2ad0);
     }
 
     #[test]
     fn ssx_audio_system_dj_say_2102_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2938__generated,
-            a_ssx_audio_system_dj_say_2102,
-            0x002a_2938,
-        );
+        standard(a_ssx_audio_system_dj_say_2102, 0x002a_2938);
     }
 
     // Branches: speech off, rejected context, accepted with the full-64-bit track value compared
@@ -801,7 +763,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_20e9_boundary() {
         run(
-            ssx3_ee::s08::f_002a23d0__generated,
             a_ssx_audio_system_dj_say_20e9,
             0x002a_23d0,
             &|c, _r, seed| {
@@ -827,7 +788,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_20cc_boundary() {
         run(
-            ssx3_ee::s08::f_002a24b0__generated,
             a_ssx_audio_system_dj_say_20cc,
             0x002a_24b0,
             &|c, _r, seed| {
@@ -852,7 +812,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_20cc_2_boundary() {
         run(
-            ssx3_ee::s08::f_002a2568__generated,
             a_ssx_audio_system_dj_say_20cc_2,
             0x002a_2568,
             &|c, _r, seed| {
@@ -878,7 +837,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say20e5_boundary() {
         run(
-            ssx3_ee::s08::f_002a26f0__generated,
             a_ssx_audio_system_dj_say20e5,
             0x002a_26f0,
             &|c, _r, seed| {
@@ -904,11 +862,7 @@ mod tests {
 
     #[test]
     fn ssxaudiosystem_djsay20e6_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a27d8__generated,
-            a_ssxaudiosystem_djsay20e6,
-            0x002a_27d8,
-        );
+        standard(a_ssxaudiosystem_djsay20e6, 0x002a_27d8);
     }
 
     // Branches: speech off, rejected context, accepted with key negative (full 64-bit sign), 999,
@@ -917,7 +871,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_dj_say_20cf_boundary() {
         run(
-            ssx3_ee::s08::f_002a2860__generated,
             a_ssx_audio_system_dj_say_20cf,
             0x002a_2860,
             &|c, _r, seed| {
@@ -944,10 +897,6 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_dj_say_212c_boundary() {
-        standard(
-            ssx3_ee::s08::f_002a2b88__generated,
-            a_ssx_audio_system_dj_say_212c,
-            0x002a_2b88,
-        );
+        standard(a_ssx_audio_system_dj_say_212c, 0x002a_2b88);
     }
 }

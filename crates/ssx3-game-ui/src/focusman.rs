@@ -579,7 +579,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
     use ssx3_ee_rt::cpu::sx;
 
@@ -701,10 +700,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -716,18 +712,12 @@ mod tests {
     // set vs clear; count zero, positive and negative (the negative count wraps the list slot);
     // whole incoming pointer high halves ignored by the 32-bit stores.
 
-    pair_void!(
-        old_add_object,
-        new_add_object,
-        ssx3_ee::s00::f_001032c0__generated,
-        a_focus_man_add_object
-    );
+    pair_void!(new_add_object, a_focus_man_add_object);
 
     #[test]
     fn focus_man_add_object_boundary() {
         const ENTRY: u32 = 0x0010_32c0;
         fakes::boundary_mapped(
-            old_add_object,
             new_add_object,
             64,
             &|c, seed| {
@@ -775,18 +765,12 @@ mod tests {
     // (lq/sq mask to 16 bytes); the count is re-read before the owner store, quad copy and
     // final increment.
 
-    pair_void!(
-        old_add_focus_box,
-        new_add_focus_box,
-        ssx3_ee::s00::f_001033b0__generated,
-        a_focus_man_add_focus_box
-    );
+    pair_void!(new_add_focus_box, a_focus_man_add_focus_box);
 
     #[test]
     fn focus_man_add_focus_box_boundary() {
         const ENTRY: u32 = 0x0010_33b0;
         fakes::boundary_mapped(
-            old_add_focus_box,
             new_add_focus_box,
             64,
             &|c, seed| {
@@ -820,12 +804,7 @@ mod tests {
     // both counts through fixture writes after the first loop call, exercising the re-read
     // after each call; entries are written with stride 0x20 and values through WriteInt.
 
-    pair_void!(
-        old_save_state,
-        new_save_state,
-        ssx3_ee::s00::f_00103480__generated,
-        a_focus_man_save_state
-    );
+    pair_void!(new_save_state, a_focus_man_save_state);
 
     #[test]
     fn focus_man_save_state_boundary() {
@@ -870,10 +849,9 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | FOCUS as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM as u64;
         };
-        fakes::boundary(old_save_state, new_save_state, 66, &setup);
+        fakes::boundary(new_save_state, 66, &setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_save_state,
             new_save_state,
             264,
             10,
@@ -887,14 +865,7 @@ mod tests {
             put32(c, FOCUS + FOCUS_COUNT, 4);
             put32(c, FOCUS + FOCUS_VALUE_COUNT, 4);
         };
-        fakes::boundary_mapped_every_stop(
-            old_save_state,
-            new_save_state,
-            10,
-            &full,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_every_stop(new_save_state, 10, &full, |_, _| fakes::Map::Keep, &[]);
     }
 
     // --- FocusMan_RemoveSectionObjects. --------------------------------------------------------
@@ -903,9 +874,7 @@ mod tests {
     // equal, so all kept); the list compacts in place and stores the kept count.
 
     pair_void!(
-        old_remove_section_objects,
         new_remove_section_objects,
-        ssx3_ee::s00::f_00103308__generated,
         a_focus_man_remove_section_objects
     );
 
@@ -913,7 +882,6 @@ mod tests {
     fn focus_man_remove_section_objects_boundary() {
         const ENTRY: u32 = 0x0010_3308;
         fakes::boundary_mapped(
-            old_remove_section_objects,
             new_remove_section_objects,
             72,
             &|c, seed| {
@@ -948,18 +916,12 @@ mod tests {
     // Branches: count 0/negative (skip loop) and 1..6 objects; flags with bit 0x100 set and
     // clear (and random high bits); list count clears to 0 and current focus becomes -1.
 
-    pair_void!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s00::f_00103358__generated,
-        a_focus_man_reset
-    );
+    pair_void!(new_reset, a_focus_man_reset);
 
     #[test]
     fn focus_man_reset_boundary() {
         const ENTRY: u32 = 0x0010_3358;
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             72,
             &|c, seed| {
@@ -994,18 +956,12 @@ mod tests {
     // the low word (whole 64-bit compare rejects when high bits differ, and matches sign-extended
     // owners); count decrements on a hit and stays unchanged otherwise.
 
-    pair_void!(
-        old_remove_focus_box,
-        new_remove_focus_box,
-        ssx3_ee::s00::f_001033f8__generated,
-        a_focus_man_remove_focus_box
-    );
+    pair_void!(new_remove_focus_box, a_focus_man_remove_focus_box);
 
     #[test]
     fn focus_man_remove_focus_box_boundary() {
         const ENTRY: u32 = 0x0010_33f8;
         fakes::boundary_mapped(
-            old_remove_focus_box,
             new_remove_focus_box,
             80,
             &|c, seed| {
@@ -1051,17 +1007,12 @@ mod tests {
     // word becomes 1 before the object-count read; the seed-10 pattern shrinks both counts
     // through fixture writes after the first loop call, exercising the re-read after each call.
 
-    pair_void!(
-        old_load_state,
-        new_load_state,
-        ssx3_ee::s00::f_00103578__generated,
-        a_focus_man_load_state
-    );
+    pair_void!(new_load_state, a_focus_man_load_state);
 
     #[test]
     fn focus_man_load_state_boundary() {
         const ENTRY: u32 = 0x0010_3578;
-        fakes::boundary(old_load_state, new_load_state, 66, &|c, seed| {
+        fakes::boundary(new_load_state, 66, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, FOCUS, 0x200 / 4);
             fill(c, &mut r, STREAM, 0x10 / 4);

@@ -170,9 +170,8 @@ mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};
     use crate::driver_fakes::{
-        OBJECT, Returns, Row, Script, check_folded, pick, pointer, rand64, record, saw,
+        OBJECT, Row, Script, check_folded, pick, pointer, rand64, record, saw,
     };
-    use crate::ssx3_ee::s08::*;
     use ssx3_game_sys::snd::CONFIG_SIZE;
 
     const DEFAULT_CONFIG: u32 = 0x003c_0c90;
@@ -209,23 +208,6 @@ mod tests {
     /// calls are not compared, and the hook words it sets are put back (into the typed hooks the
     /// install adopts).
     const INSTALL_DTS: u32 = 0x003b_c930;
-    const ENCODER_HOOKS: std::ops::Range<u32> = 0x0050_c840..0x0050_c84c;
-
-    /// The game's function, without the encoder install. The translation lost one branch of it
-    /// (0x2a8ed8, `beq v0, 2` to 0x2a8e68): mono or stereo while DTS is set answers 1, as
-    /// surround does there, so those calls run as surround.
-    fn old(c: &mut Cpu) {
-        let output = c.bus.read32(c.g[A0][0] as u32 + OUTPUT);
-        if matches!(c.g[A1][0], 0 | 1) && output == 2 {
-            c.g[A1][0] = 2;
-        }
-        let hooks: Vec<u32> = ENCODER_HOOKS.step_by(4).map(|a| c.bus.read32(a)).collect();
-        f_002a8d90__generated(c);
-        // The install's port adopts the hooks as a typed object: put them back there.
-        for (a, w) in ENCODER_HOOKS.step_by(4).zip(hooks) {
-            crate::difftest::store32(c, a, w);
-        }
-    }
 
     #[test]
     fn set_output_mode_boundary() {
@@ -235,9 +217,7 @@ mod tests {
         check_folded(
             Row {
                 entry: 0x002a_8d90,
-                old,
                 table: TYPED,
-                returns: Returns::Word,
                 seeds: 700,
                 unwind_seeds: 70,
                 fixture,

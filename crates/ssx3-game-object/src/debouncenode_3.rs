@@ -782,7 +782,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -848,7 +847,7 @@ mod tests {
         ($name:ident, $module:ident, $generated:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 c.pc = c.g[RA][0] as u32;
@@ -868,11 +867,7 @@ mod tests {
     fn fake_group_reset(c: &mut Cpu) {
         use crate::debouncenode::crowd_man3d_group_reset;
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_group_reset),
-                ssx3_ee::s11::f_003442e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_group_reset));
         }
         let this = c.g[A0][0] as u32;
         crowd_man3d_group_reset(c, this);
@@ -884,11 +879,7 @@ mod tests {
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_instance),
-                ssx3_ee::s09::f_002d1bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_WORLD_RET);
         c.pc = c.g[RA][0] as u32;
@@ -896,11 +887,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let idx = c.bus.read32(CFG_ALLOC_IDX);
         c.bus.write32(CFG_ALLOC_IDX, idx.wrapping_add(1));
@@ -914,11 +901,7 @@ mod tests {
 
     fn fake_world_obj_ctor_2(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_ctor_2),
-                ssx3_ee::s11::f_0034fb90__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_ctor_2));
         }
         c.g[V0][0] = c.bus.read64(CFG_CTOR_RET);
         c.pc = c.g[RA][0] as u32;
@@ -1000,12 +983,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1015,10 +993,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1063,21 +1038,12 @@ mod tests {
         fakes::Map::Keep
     }
 
-    pair_u64!(
-        old_is_path_visible,
-        new_is_path_visible,
-        |c: &mut Cpu| {
-            c.release_object(PV_SELF);
-            ssx3_ee::s11::f_00345320__generated(c);
-        },
-        a_spline_modifier_is_path_visible
-    );
+    pair_u64!(new_is_path_visible, a_spline_modifier_is_path_visible);
 
     #[test]
     fn spline_modifier_is_path_visible_boundary() {
         const ENTRY: u32 = 0x0034_5320;
         fakes::boundary_mapped(
-            old_is_path_visible,
             new_is_path_visible,
             160,
             &|c, seed| {
@@ -1125,17 +1091,12 @@ mod tests {
     // operator_new_named (padding + record array), IntersectInfo_Clear/ResetMatrix/SetSource,
     // the record update virtual, GroupBuildMatrices, EA_MemSet; whole pointer lanes.
 
-    pair_void!(
-        old_create_meshes,
-        new_create_meshes,
-        ssx3_ee::s11::f_003443a8__generated,
-        a_crowd_man3d_group_create_meshes
-    );
+    pair_void!(new_create_meshes, a_crowd_man3d_group_create_meshes);
 
     #[test]
     fn crowd_man3d_group_create_meshes_boundary() {
         const ENTRY: u32 = 0x0034_43a8;
-        fakes::boundary(old_create_meshes, new_create_meshes, 160, &|c, seed| {
+        fakes::boundary(new_create_meshes, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..0x200u32 / 4 {
                 put32(c, 4 * i, 0);
@@ -1244,17 +1205,12 @@ mod tests {
     // with 0, +, - and extreme signed deltas); block null vs non-null; EA_MemFree of the record
     // array and of the block; both words cleared.
 
-    pair_void!(
-        old_free_meshes,
-        new_free_meshes,
-        ssx3_ee::s11::f_00344800__generated,
-        a_crowd_man3d_group_free_meshes
-    );
+    pair_void!(new_free_meshes, a_crowd_man3d_group_free_meshes);
 
     #[test]
     fn crowd_man3d_group_free_meshes_boundary() {
         const ENTRY: u32 = 0x0034_4800;
-        fakes::boundary(old_free_meshes, new_free_meshes, 96, &|c, seed| {
+        fakes::boundary(new_free_meshes, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let array = F + 0x3000;
@@ -1293,17 +1249,12 @@ mod tests {
     // positive vs zero/negative (GroupFreeMeshes + GroupReset); outer index reaches 32; whole
     // self pointer forwarded to free/reset; high section lane compares unequal.
 
-    pair_void!(
-        old_remove_section,
-        new_remove_section,
-        ssx3_ee::s11::f_00344898__generated,
-        a_crowd_man3d_group_remove_section
-    );
+    pair_void!(new_remove_section, a_crowd_man3d_group_remove_section);
 
     #[test]
     fn crowd_man3d_group_remove_section_boundary() {
         const ENTRY: u32 = 0x0034_4898;
-        fakes::boundary(old_remove_section, new_remove_section, 128, &|c, seed| {
+        fakes::boundary(new_remove_section, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..0x40u32 / 4 {
                 put32(c, 4 * i, 0);
@@ -1377,17 +1328,12 @@ mod tests {
     // (GroupSetMeshFrame + multi draw slot +0x2f8/+0x2fc with f12 = 1.0); 32 iterations; signed
     // vtable deltas; multi-draw t0..t2 recorded in RAM by the miss hook.
 
-    pair_void!(
-        old_render,
-        new_render,
-        ssx3_ee::s11::f_00344e18__generated,
-        a_crowd_man3d_group_render
-    );
+    pair_void!(new_render, a_crowd_man3d_group_render);
 
     #[test]
     fn crowd_man3d_group_render_boundary() {
         const ENTRY: u32 = 0x0034_4e18;
-        fakes::boundary(old_render, new_render, 96, &|c, seed| {
+        fakes::boundary(new_render, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             c.hooks.miss = render_miss;
             for i in 0..0x200u32 / 4 {
@@ -1473,17 +1419,12 @@ mod tests {
     // at +0xc; stream slot (+0x10/+0x14) called with `(stream+delta, self+0x1c, 0x2c)` and signed
     // delta extremes; whole 64-bit returned `self`.
 
-    pair_u64!(
-        old_conveyor_ctor_2,
-        new_conveyor_ctor_2,
-        ssx3_ee::s11::f_003430d0__generated,
-        a_conveyor_ctor_2
-    );
+    pair_u64!(new_conveyor_ctor_2, a_conveyor_ctor_2);
 
     #[test]
     fn conveyor_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_30d0;
-        fakes::boundary(old_conveyor_ctor_2, new_conveyor_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_conveyor_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let stream = F + 0x2000;

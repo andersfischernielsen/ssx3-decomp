@@ -592,7 +592,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::cell::Cell;
@@ -652,11 +651,6 @@ mod tests {
         Map::AsWith(*r, forced)
     }
 
-    fn ortho_old(c: &mut Cpu) {
-        ssx3_ee::s12::f_00377458__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn ortho_new(c: &mut Cpu) {
         a_ps2_graphics_man_set_ortho(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -684,7 +678,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_ortho_boundary() {
         fakes::boundary_mapped(
-            ortho_old,
             ortho_new,
             240,
             &|c, seed| {
@@ -778,11 +771,6 @@ mod tests {
     const ROT: u32 = FIX + 0x2000;
     const IRR_RESULT: u32 = FIX + 0x100;
 
-    fn irradiance_old(c: &mut Cpu) {
-        ssx3_ee::s12::f_00389840__generated(c);
-        c.bus.write64(IRR_RESULT, c.g[V0][0]);
-    }
-
     fn irradiance_new(c: &mut Cpu) {
         a_irradiance_rotate(c);
         c.bus.write64(IRR_RESULT, c.g[V0][0]);
@@ -801,7 +789,6 @@ mod tests {
     #[test]
     fn irradiance_rotate_boundary() {
         fakes::boundary_mapped(
-            irradiance_old,
             irradiance_new,
             200,
             &|c, seed| {

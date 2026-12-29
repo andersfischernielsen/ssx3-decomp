@@ -686,7 +686,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -748,11 +747,7 @@ mod tests {
 
     fn fake_ui_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_load),
-                ssx3_ee::s13::f_0039fe00__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_load));
         }
         let this = c.g[A0][0] as u32;
         let record = c.g[A1][0];
@@ -764,11 +759,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let idx = c.bus.read32(CFG_ALLOC);
         c.bus.write32(CFG_ALLOC, idx.wrapping_add(1));
@@ -779,11 +770,7 @@ mod tests {
 
     fn fake_ui_object_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_dtor),
-                ssx3_ee::s13::f_0039fc48__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_dtor));
         }
         let this = c.g[A0][0] as u32;
         let flags = c.g[A1][0];
@@ -796,11 +783,7 @@ mod tests {
 
     fn fake_ui_object_flags_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_flags_ctor),
-                ssx3_ee::s13::f_003a6548__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_flags_ctor));
         }
         let a0 = c.g[A0][0];
         let v = fakes::mix(a0 ^ 0x3333);
@@ -811,11 +794,7 @@ mod tests {
 
     fn fake_ui_object_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_object_ctor),
-                ssx3_ee::s13::f_0039fb30__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_object_ctor));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -832,11 +811,7 @@ mod tests {
 
     fn fake_ui_subobject_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ui_subobject_init),
-                ssx3_ee::s05::f_0021ccc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ui_subobject_init));
         }
         let a0 = c.g[A0][0];
         let p = a0 as u32;
@@ -848,11 +823,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -897,13 +868,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT + 8, c.pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -917,75 +882,60 @@ mod tests {
     // Branches: fill bit set/clear, record count 0/positive/negative and count word, bits 2..16
     // zero/nonzero (triangle pointer store), 0..3 vertex copies, line allocation size; object and
     // record pointers with noncanonical high halves. Not reached: record/table aliasing.
-    pair_u64!(
-        old_cui_vector_set_ui_data,
-        new_cui_vector_set_ui_data,
-        ssx3_ee::s13::f_003a34c0__generated,
-        a_cui_vector_set_ui_data
-    );
+    pair_u64!(new_cui_vector_set_ui_data, a_cui_vector_set_ui_data);
 
     #[test]
     fn cui_vector_set_ui_data_boundary() {
-        fakes::boundary(
-            old_cui_vector_set_ui_data,
-            new_cui_vector_set_ui_data,
-            36,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_34c0);
-                let this = OBJ + (seed % 8) * 0x20;
-                let record = OTHER + (seed % 4) * 0x20;
-                fill(c, &mut r, OBJ, 0x200);
-                fill(c, &mut r, OTHER, 0x100);
-                fill(c, &mut r, ALLOC_BASE, 0x2000);
-                let count = match seed % 6 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xff,
-                    _ => (seed as u8) & 0x7f,
-                };
-                put8(c, record + RECORD_COUNT, count);
-                let loop_word = match seed % 5 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 0x7f,
-                    3 => 0x80,
-                    _ => (seed * 13) as u8,
-                };
-                put8(c, record + RECORD_LOOP_WORD, loop_word);
-                let fill_word = ((seed / 4) as u8) & 1;
-                put8(
-                    c,
-                    record + RECORD_FILL_BYTE,
-                    fill_word | ((r.next_u32() as u8) & 0xfe),
-                );
-                put32(c, this + VECTOR_FLAGS, r.next_u32());
-                let base = ZERO_VECTOR_TABLE;
-                put32(c, base, 0x1122_3344 ^ seed);
-                put32(c, base + 4, 0x5566_7788 ^ seed);
-                put32(c, base + 8, 0x99aa_bbcc ^ seed);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed + 1) | record as u64;
-                c.g[A2][0] = lane(&mut r, seed + 2);
-                c.g[A3][0] = lane(&mut r, seed + 3);
-            },
-        );
+        fakes::boundary(new_cui_vector_set_ui_data, 36, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_34c0);
+            let this = OBJ + (seed % 8) * 0x20;
+            let record = OTHER + (seed % 4) * 0x20;
+            fill(c, &mut r, OBJ, 0x200);
+            fill(c, &mut r, OTHER, 0x100);
+            fill(c, &mut r, ALLOC_BASE, 0x2000);
+            let count = match seed % 6 {
+                0 => 0u8,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xff,
+                _ => (seed as u8) & 0x7f,
+            };
+            put8(c, record + RECORD_COUNT, count);
+            let loop_word = match seed % 5 {
+                0 => 0u8,
+                1 => 1,
+                2 => 0x7f,
+                3 => 0x80,
+                _ => (seed * 13) as u8,
+            };
+            put8(c, record + RECORD_LOOP_WORD, loop_word);
+            let fill_word = ((seed / 4) as u8) & 1;
+            put8(
+                c,
+                record + RECORD_FILL_BYTE,
+                fill_word | ((r.next_u32() as u8) & 0xfe),
+            );
+            put32(c, this + VECTOR_FLAGS, r.next_u32());
+            let base = ZERO_VECTOR_TABLE;
+            put32(c, base, 0x1122_3344 ^ seed);
+            put32(c, base + 4, 0x5566_7788 ^ seed);
+            put32(c, base + 8, 0x99aa_bbcc ^ seed);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed + 1) | record as u64;
+            c.g[A2][0] = lane(&mut r, seed + 2);
+            c.g[A3][0] = lane(&mut r, seed + 3);
+        });
     }
 
     // --- UIIcon_dtor (0x003a4e80). -------------------------------------------------------------
     // Branches: straight-line; whole a1 flags (delete bit and high bits) forwarded to
     // UIObject_dtor, whose fake overwrites the vtable word and returns noncanonical v0.
-    pair_u64!(
-        old_uiicon_dtor,
-        new_uiicon_dtor,
-        ssx3_ee::s13::f_003a4e80__generated,
-        a_uiicon_dtor
-    );
+    pair_u64!(new_uiicon_dtor, a_uiicon_dtor);
 
     #[test]
     fn uiicon_dtor_boundary() {
-        fakes::boundary(old_uiicon_dtor, new_uiicon_dtor, 32, &|c, seed| {
+        fakes::boundary(new_uiicon_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_4e80);
             let this = OBJ + (seed % 8) * 0x20;
             fill(c, &mut r, OBJ, 0x200);
@@ -999,17 +949,11 @@ mod tests {
     // --- UIVector_ReturnSelf (0x003a3f08). -----------------------------------------------------
     // Branch: straight-line varargs leaf; varies self high bits and all spilled integer/float
     // argument lanes. The old body's spill writes below sp are dead scratch (stack window).
-    pair_u64!(
-        old_ui_vector_return_self,
-        new_ui_vector_return_self,
-        ssx3_ee::s13::f_003a3f08__generated,
-        a_ui_vector_return_self
-    );
+    pair_u64!(new_ui_vector_return_self, a_ui_vector_return_self);
 
     #[test]
     fn ui_vector_return_self_boundary() {
         fakes::boundary_mapped(
-            old_ui_vector_return_self,
             new_ui_vector_return_self,
             32,
             &|c, seed| {
@@ -1032,77 +976,55 @@ mod tests {
     // initialize zero/nonzero, destroy path (vtable store), init path (colour table stores,
     // real UISound_BaseCtor call, 2.0f shadow-offset stores).
     pair_u64!(
-        old_oc1079_ui_engine_static_init_destroy,
         new_oc1079_ui_engine_static_init_destroy,
-        ssx3_ee::s13::f_003a3f48__generated,
         a_oc1079_ui_engine_static_init_destroy
     );
 
     #[test]
     fn oc1079_ui_engine_static_init_destroy_boundary() {
-        fakes::boundary(
-            old_oc1079_ui_engine_static_init_destroy,
-            new_oc1079_ui_engine_static_init_destroy,
-            60,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_3f48);
-                let lit = GAME_GP.wrapping_sub(0x2500);
-                for i in 0..0x80u32 {
-                    put32(c, lit + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 1 + (seed as u64 % 5),
-                    2 => 0xdead_beef_0000_0000,
-                    _ => 0xffff_ffff_0000_0001,
-                };
-                c.g[A1][0] = match seed % 6 {
-                    0 => 0xfffe,
-                    1 => 0xdead_beef_0000_ffff,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    _ => 0xffff,
-                };
-            },
-        );
+        fakes::boundary(new_oc1079_ui_engine_static_init_destroy, 60, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_3f48);
+            let lit = GAME_GP.wrapping_sub(0x2500);
+            for i in 0..0x80u32 {
+                put32(c, lit + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = match seed % 4 {
+                0 => 0,
+                1 => 1 + (seed as u64 % 5),
+                2 => 0xdead_beef_0000_0000,
+                _ => 0xffff_ffff_0000_0001,
+            };
+            c.g[A1][0] = match seed % 6 {
+                0 => 0xfffe,
+                1 => 0xdead_beef_0000_ffff,
+                2 => 0xffff_ffff_ffff_ffff,
+                _ => 0xffff,
+            };
+        });
     }
 
     // --- UIObject_ctor_2 (0x003a4900). ---------------------------------------------------------
     // Branches: straight-line; writes both self pointers and the object vtable, then calls the
     // flags constructor on self+0x14; returns whole self with noncanonical high bits.
-    pair_u64!(
-        old_ui_object_ctor_2,
-        new_ui_object_ctor_2,
-        ssx3_ee::s13::f_003a4900__generated,
-        a_ui_object_ctor_2
-    );
+    pair_u64!(new_ui_object_ctor_2, a_ui_object_ctor_2);
 
     #[test]
     fn ui_object_ctor_2_boundary() {
-        fakes::boundary(
-            old_ui_object_ctor_2,
-            new_ui_object_ctor_2,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_4900);
-                let this = OBJ + (seed % 8) * 0x20;
-                fill(c, &mut r, OBJ, 0x200);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = lane(&mut r, seed + 1);
-                c.g[A2][0] = lane(&mut r, seed + 2);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_ui_object_ctor_2, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_4900);
+            let this = OBJ + (seed % 8) * 0x20;
+            fill(c, &mut r, OBJ, 0x200);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = lane(&mut r, seed + 1);
+            c.g[A2][0] = lane(&mut r, seed + 2);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- UISound_BaseDtor (0x003a4da8). --------------------------------------------------------
     // Branches: flags bit 0 clear (vtable store only, v0 = vtable) vs set (vtable store then
     // operator delete; whole flags high bits masked away).
-    pair_u64!(
-        old_ui_sound_base_dtor,
-        new_ui_sound_base_dtor,
-        ssx3_ee::s13::f_003a4da8__generated,
-        a_ui_sound_base_dtor
-    );
+    pair_u64!(new_ui_sound_base_dtor, a_ui_sound_base_dtor);
 
     #[test]
     fn ui_sound_base_dtor_boundary() {
@@ -1116,10 +1038,9 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         };
-        fakes::boundary(old_ui_sound_base_dtor, new_ui_sound_base_dtor, 32, &setup);
+        fakes::boundary(new_ui_sound_base_dtor, 32, &setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            old_ui_sound_base_dtor,
             new_ui_sound_base_dtor,
             32,
             1,
@@ -1134,9 +1055,8 @@ mod tests {
             c.g[A0][0] = 0;
             c.g[A1][0] = 1;
         };
-        fakes::boundary(old_ui_sound_base_dtor, new_ui_sound_base_dtor, 1, &null);
+        fakes::boundary(new_ui_sound_base_dtor, 1, &null);
         fakes::boundary_mapped_every_stop(
-            old_ui_sound_base_dtor,
             new_ui_sound_base_dtor,
             1,
             &null,
@@ -1148,16 +1068,11 @@ mod tests {
     // --- UIIcon_ctor_2 (0x003a4df0). -----------------------------------------------------------
     // Branches: straight-line; UIObject_ctor(this,0,0), icon vtable at +8 (over the fake's
     // marker), sub-object init at this+0x74; returns whole self.
-    pair_u64!(
-        old_uiicon_ctor_2,
-        new_uiicon_ctor_2,
-        ssx3_ee::s13::f_003a4df0__generated,
-        a_uiicon_ctor_2
-    );
+    pair_u64!(new_uiicon_ctor_2, a_uiicon_ctor_2);
 
     #[test]
     fn uiicon_ctor_2_boundary() {
-        fakes::boundary(old_uiicon_ctor_2, new_uiicon_ctor_2, 32, &|c, seed| {
+        fakes::boundary(new_uiicon_ctor_2, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_4df0);
             let this = OBJ + (seed % 8) * 0x20;
             fill(c, &mut r, OBJ, 0x200);
@@ -1171,16 +1086,11 @@ mod tests {
     // --- UIIcon_ctor (0x003a4e38). -------------------------------------------------------------
     // Branches: straight-line; whole a1/a2 forwarded to UIObject_ctor, icon vtable, sub-object
     // init, then -1/0 at +0x78/+0x7c; returns whole self.
-    pair_u64!(
-        old_uiicon_ctor,
-        new_uiicon_ctor,
-        ssx3_ee::s13::f_003a4e38__generated,
-        a_uiicon_ctor
-    );
+    pair_u64!(new_uiicon_ctor, a_uiicon_ctor);
 
     #[test]
     fn uiicon_ctor_boundary() {
-        fakes::boundary(old_uiicon_ctor, new_uiicon_ctor, 32, &|c, seed| {
+        fakes::boundary(new_uiicon_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_4e38);
             let this = OBJ + (seed % 8) * 0x20;
             fill(c, &mut r, OBJ, 0x200);

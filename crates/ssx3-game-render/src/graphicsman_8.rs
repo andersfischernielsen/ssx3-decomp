@@ -774,7 +774,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -838,11 +837,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -851,10 +846,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -865,11 +857,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -878,11 +866,7 @@ mod tests {
 
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block_aligned),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block_aligned));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK_ALIGNED, ra);
@@ -920,9 +904,7 @@ mod tests {
     //   extensions in the 64-bit packet words.
     // No branch unreachable; the dead `FP == 0` branch in the generated body has identical arms.
     pair_void!(
-        old_emit_bloom_composite,
         new_emit_bloom_composite,
-        ssx3_ee::s12::f_0036c398__generated,
         a_ps2_graphics_man_emit_bloom_composite
     );
 
@@ -930,7 +912,6 @@ mod tests {
     fn ps2_graphics_man_emit_bloom_composite_boundary() {
         install_bloom_fakes();
         fakes::boundary_mapped(
-            old_emit_bloom_composite,
             new_emit_bloom_composite,
             128,
             &|c, seed| {
@@ -1021,17 +1002,11 @@ mod tests {
     // b/a at the `+0xb0`/`+0xc0`/`+0xd0` destinations so the old read-before/after-store order
     // changes the result, and pointers carry irrelevant high halves.
 
-    pair_void!(
-        old_set_desc_linear_path,
-        new_set_desc_linear_path,
-        ssx3_ee::s12::f_0036ce80__generated,
-        a_emitter_set_desc_linear_path
-    );
+    pair_void!(new_set_desc_linear_path, a_emitter_set_desc_linear_path);
 
     #[test]
     fn emitter_set_desc_linear_path_boundary() {
         fakes::boundary_mapped(
-            old_set_desc_linear_path,
             new_set_desc_linear_path,
             64,
             &|c, seed| {
@@ -1076,17 +1051,11 @@ mod tests {
     // last quarter aliases `v` onto the destination / the rate field so the old read-before-write
     // order is checked.
 
-    pair_void!(
-        old_set_desc_accel_scaled,
-        new_set_desc_accel_scaled,
-        ssx3_ee::s12::f_0036cfa8__generated,
-        a_emitter_set_desc_accel_scaled
-    );
+    pair_void!(new_set_desc_accel_scaled, a_emitter_set_desc_accel_scaled);
 
     #[test]
     fn emitter_set_desc_accel_scaled_boundary() {
         fakes::boundary_mapped(
-            old_set_desc_accel_scaled,
             new_set_desc_accel_scaled,
             96,
             &|c, seed| {
@@ -1128,16 +1097,13 @@ mod tests {
     // through `vu0_scratch` (the boundary oracle does not compare VU state).
 
     pair_void!(
-        old_c_graphics_man_render_spline,
         new_c_graphics_man_render_spline,
-        ssx3_ee::s12::f_0036a048__generated,
         a_c_graphics_man_render_spline
     );
 
     #[test]
     fn c_graphics_man_render_spline_boundary() {
         fakes::boundary_mapped(
-            old_c_graphics_man_render_spline,
             new_c_graphics_man_render_spline,
             72,
             &|c, seed| {
@@ -1185,17 +1151,11 @@ mod tests {
     // Branches: none (two stores and the live `-1` return); `out` varies over aligned words in
     // the buffer and the pointer carries ignored high halves; neighbouring words are prefilled.
 
-    pair!(
-        old_acquire_texture_ref,
-        new_acquire_texture_ref,
-        ssx3_ee::s12::f_0036a1b0__generated,
-        a_graphics_man_acquire_texture_ref
-    );
+    pair!(new_acquire_texture_ref, a_graphics_man_acquire_texture_ref);
 
     #[test]
     fn graphics_man_acquire_texture_ref_boundary() {
         fakes::boundary_mapped(
-            old_acquire_texture_ref,
             new_acquire_texture_ref,
             32,
             &|c, seed| {
@@ -1217,17 +1177,11 @@ mod tests {
     // 64-bit values (only the low 16 bits are masked and low 8 bits spread); high halves and
     // `f12`/`f13` are preserved in the call logs.
 
-    pair!(
-        old_morton_encode_8x8,
-        new_morton_encode_8x8,
-        ssx3_ee::s12::f_0036a3e0__generated,
-        a_morton_encode_8x8
-    );
+    pair!(new_morton_encode_8x8, a_morton_encode_8x8);
 
     #[test]
     fn morton_encode_8x8_boundary() {
         fakes::boundary_mapped(
-            old_morton_encode_8x8,
             new_morton_encode_8x8,
             96,
             &|c, seed| {
@@ -1284,7 +1238,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if !df_gated(c) {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s12::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     df_fake(c, $target, $reg);
                 }
@@ -1306,12 +1260,7 @@ mod tests {
         df_path3 OVERRIDE_00368138 f_00368138__generated TEX_MAN_EMIT_PATH3_WINDOW, None;
     }
 
-    pair_void!(
-        old_render_depth_fog,
-        new_render_depth_fog,
-        ssx3_ee::s12::f_0036ac00__generated,
-        a_ps2_graphics_man_render_depth_fog
-    );
+    pair_void!(new_render_depth_fog, a_ps2_graphics_man_render_depth_fog);
 
     #[test]
     fn ps2_graphics_man_render_depth_fog_boundary() {
@@ -1367,13 +1316,13 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = HANDLE as u64;
         };
-        let (old, typed) = (old_render_depth_fog, new_render_depth_fog);
-        fakes::boundary_mapped(old, typed, 160, &setup, df_map, &[]);
+        let typed = new_render_depth_fog;
+        fakes::boundary_mapped(typed, 160, &setup, df_map, &[]);
         // Seed 18 is enabled, dirty and has a weight, so it makes all 23 calls: twelve of its own
         // (reset, CLUT, three blocks begun and ended, heap block taken and freed, height, path 3)
         // and eleven inside the packet emitters. Each of them in turn does not come back. The
         // handle holds what the blocks ended so far left in it.
         let full = |c: &mut Cpu, _: u32| setup(c, 18);
-        fakes::boundary_mapped_every_stop(old, typed, 23, &full, df_map, &[]);
+        fakes::boundary_mapped_every_stop(typed, 23, &full, df_map, &[]);
     }
 }

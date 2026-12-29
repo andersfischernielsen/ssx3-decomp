@@ -620,7 +620,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -718,7 +717,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u32 = $body;
                 finish($c, v);
@@ -992,12 +991,6 @@ mod tests {
 
     // --- SSXAudioSystem_GetLanguageMask. -------------------------------------------------------
 
-    fn wrap_mask_old(c: &mut Cpu) {
-        ssx3_ee::s08::f_0029f198__generated(c);
-        let v = c.g[V0][0] as u32;
-        c.bus.write32(RESULT, v);
-    }
-
     fn wrap_mask_new(c: &mut Cpu) {
         a_ssx_audio_get_language_mask(c);
         let v = c.g[V0][0] as u32;
@@ -1010,7 +1003,7 @@ mod tests {
     /// first word to keep the old copy's reads deterministic.
     #[test]
     fn ssx_audio_get_language_mask_boundary() {
-        fakes::boundary(wrap_mask_old, wrap_mask_new, 64, &|c, seed| {
+        fakes::boundary(wrap_mask_new, 64, &|c, seed| {
             c.pc = 0x0029_f198;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f198, 0);
             arm(c);
@@ -1109,15 +1102,10 @@ mod tests {
     /// each of memset, gain lookup, play and arcade say. `CFG_T0..T2` are not used here.
     #[test]
     fn ssx_audio_system_play_multiplier_sfx_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029ced8__generated,
-            a_ssx_audio_system_play_multiplier_sfx,
-            160,
-            &|c, seed| {
-                c.pc = 0x0029_ced8;
-                pm_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_play_multiplier_sfx, 160, &|c, seed| {
+            c.pc = 0x0029_ced8;
+            pm_fixture(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_OnStartGateOpen. -------------------------------------------------------
@@ -1317,15 +1305,10 @@ mod tests {
     /// just written to the same slot word, so only its `>= 127` path is reachable.
     #[test]
     fn ssx_audio_system_on_start_gate_open_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029c7b0__generated,
-            a_ssx_audio_system_on_start_gate_open,
-            192,
-            &|c, seed| {
-                c.pc = 0x0029_c7b0;
-                gate_fixture(c, seed)
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_on_start_gate_open, 192, &|c, seed| {
+            c.pc = 0x0029_c7b0;
+            gate_fixture(c, seed)
+        });
     }
 
     // --- SSXAudioSystem_SetLanguage. -----------------------------------------------------------
@@ -1337,49 +1320,44 @@ mod tests {
     /// journals t0..t2 (`CFG_T0..T2`) so the extended argument registers are checked.
     #[test]
     fn ssx_audio_system_set_language_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029ed90__generated,
-            a_ssx_audio_system_set_language,
-            96,
-            &|c, seed| {
-                c.pc = 0x0029_ed90;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_ed90, 0);
-                arm(c);
-                clear_cfg(c);
-                let mask = [1u32, 2, 4, 8, 0, 3, 7, 0x10][((seed / 7) % 8) as usize];
-                let recorded = if seed % 4 == 0 { mask } else { mask ^ 1 };
-                let init = match seed % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0,
-                    3 => 1,
-                    _ => 1u64 << 32,
-                };
-                let stream = if seed % 3 == 0 {
-                    0
-                } else {
-                    DATA + 0x1_f200 + ((seed & 0xf) << 4)
-                };
-                let unwind = if seed % 13 == 5 {
-                    1
-                } else if seed % 13 == 6 {
-                    2
-                } else if seed % 17 == 9 {
-                    4
-                } else {
-                    0
-                };
-                put32(c, CFG + CFG_LANG, mask);
-                put32(c, CFG + CFG_EXISTS, (seed % 2) as u32);
-                put32(c, CFG + CFG_GAIN, GAIN_ANSWER + 0x10 * (seed % 16));
-                put32(c, CFG + CFG_UNWIND, unwind);
-                put32(c, LANG_SELF + S_LANGUAGE_MASK, recorded);
-                put32(c, LANG_SELF + S_SPEECH_STREAM, stream);
-                put32(c, LANG_SELF + S_SPEECH, r.next_u32() | 1);
-                c.g[A0][0] = sx(LANG_SELF);
-                c.g[A1][0] = init;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_set_language, 96, &|c, seed| {
+            c.pc = 0x0029_ed90;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_ed90, 0);
+            arm(c);
+            clear_cfg(c);
+            let mask = [1u32, 2, 4, 8, 0, 3, 7, 0x10][((seed / 7) % 8) as usize];
+            let recorded = if seed % 4 == 0 { mask } else { mask ^ 1 };
+            let init = match seed % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0,
+                3 => 1,
+                _ => 1u64 << 32,
+            };
+            let stream = if seed % 3 == 0 {
+                0
+            } else {
+                DATA + 0x1_f200 + ((seed & 0xf) << 4)
+            };
+            let unwind = if seed % 13 == 5 {
+                1
+            } else if seed % 13 == 6 {
+                2
+            } else if seed % 17 == 9 {
+                4
+            } else {
+                0
+            };
+            put32(c, CFG + CFG_LANG, mask);
+            put32(c, CFG + CFG_EXISTS, (seed % 2) as u32);
+            put32(c, CFG + CFG_GAIN, GAIN_ANSWER + 0x10 * (seed % 16));
+            put32(c, CFG + CFG_UNWIND, unwind);
+            put32(c, LANG_SELF + S_LANGUAGE_MASK, recorded);
+            put32(c, LANG_SELF + S_SPEECH_STREAM, stream);
+            put32(c, LANG_SELF + S_SPEECH, r.next_u32() | 1);
+            c.g[A0][0] = sx(LANG_SELF);
+            c.g[A1][0] = init;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        });
     }
 }

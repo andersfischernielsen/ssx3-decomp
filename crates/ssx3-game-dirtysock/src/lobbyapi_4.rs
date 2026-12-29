@@ -844,7 +844,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -925,7 +924,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1036,28 +1035,20 @@ mod tests {
         r
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = setup(c, seed, entry);
             fix(c, &mut r, seed);
         });
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1070,11 +1061,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1089,65 +1076,54 @@ mod tests {
     // with aligned and unaligned record copies (all four combinations of source/destination
     // alignment). Event back edges are not made due.
 
-    result_pair!(
-        old_add_list_entry,
-        new_add_list_entry,
-        ssx3_ee::s14::f_003e8778__generated,
-        a_lobby_api_add_list_entry
-    );
+    result_pair!(new_add_list_entry, a_lobby_api_add_list_entry);
 
     #[test]
     fn lobby_api_add_list_entry_boundary() {
-        run(
-            old_add_list_entry,
-            new_add_list_entry,
-            0x003e_8778,
-            180,
-            &|c, r, seed| {
-                let variant = seed % 18;
-                zero(c, API, 0x580 / 4);
-                fill(c, r, RECORD, 0x40);
-                fill(c, r, ALLOC, 0xc0);
-                put_cstr(c, STRINGS, b"entry_name_with_some_length");
-                cfg(c, CFG_HASH_FIND, 0);
-                cfg(c, CFG_HASH_ADD, 0);
-                cfg(c, CFG_ALLOC, ALLOC);
-                cfg(c, CFG_LIST_ADD, DATA + 0x25004);
+        run(new_add_list_entry, 0x003e_8778, 180, &|c, r, seed| {
+            let variant = seed % 18;
+            zero(c, API, 0x580 / 4);
+            fill(c, r, RECORD, 0x40);
+            fill(c, r, ALLOC, 0xc0);
+            put_cstr(c, STRINGS, b"entry_name_with_some_length");
+            cfg(c, CFG_HASH_FIND, 0);
+            cfg(c, CFG_HASH_ADD, 0);
+            cfg(c, CFG_ALLOC, ALLOC);
+            cfg(c, CFG_LIST_ADD, DATA + 0x25004);
 
-                let (kind64, kind_low, hash_on, find, name, alloc) = match variant {
-                    0 => (0u64, 0u32, false, false, STRINGS, ALLOC),
-                    1 => (1, 1, true, false, STRINGS, ALLOC),
-                    2 => (2, 2, true, false, STRINGS, ALLOC),
-                    3 => (3, 3, false, false, STRINGS, ALLOC),
-                    4 => (3, 3, true, true, STRINGS, ALLOC),
-                    5 => (3, 3, true, false, STRINGS, ALLOC),
-                    6 => (3, 3, true, false, STRINGS, ALLOC + 4),
-                    7 => (4, 4, false, false, RECORD, ALLOC),
-                    8 => (4, 4, true, true, RECORD, ALLOC),
-                    9 => (4, 4, true, false, RECORD, ALLOC),
-                    10 => (5, 5, true, false, RECORD + 4, ALLOC),
-                    11 => (6, 6, true, false, RECORD, ALLOC + 4),
-                    12 => (7, 7, true, false, RECORD + 4, ALLOC + 4),
-                    13 => (8, 8, false, false, RECORD, ALLOC),
-                    14 => (u64::MAX, 7, true, false, RECORD, ALLOC),
-                    15 => ((1u64 << 32) | 3, 3, true, false, RECORD, ALLOC),
-                    16 => (7, 7, true, false, RECORD, ALLOC),
-                    _ => (3, 3, true, false, STRINGS, ALLOC + 4),
-                };
-                if kind_low < 8 && hash_on {
-                    let slot = slot_base(API, kind_low);
-                    put32(c, slot + LOBBY_SLOT_HASH, 0x0003_4000 + kind_low);
-                    put32(c, slot + LOBBY_SLOT_LIST, LIST_BASE + kind_low * 0x10);
-                }
-                if find {
-                    cfg(c, CFG_HASH_FIND, DATA + 0x2c000);
-                }
-                cfg(c, CFG_ALLOC, alloc);
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = kind64;
-                c.g[A2][0] = sx(name);
-            },
-        );
+            let (kind64, kind_low, hash_on, find, name, alloc) = match variant {
+                0 => (0u64, 0u32, false, false, STRINGS, ALLOC),
+                1 => (1, 1, true, false, STRINGS, ALLOC),
+                2 => (2, 2, true, false, STRINGS, ALLOC),
+                3 => (3, 3, false, false, STRINGS, ALLOC),
+                4 => (3, 3, true, true, STRINGS, ALLOC),
+                5 => (3, 3, true, false, STRINGS, ALLOC),
+                6 => (3, 3, true, false, STRINGS, ALLOC + 4),
+                7 => (4, 4, false, false, RECORD, ALLOC),
+                8 => (4, 4, true, true, RECORD, ALLOC),
+                9 => (4, 4, true, false, RECORD, ALLOC),
+                10 => (5, 5, true, false, RECORD + 4, ALLOC),
+                11 => (6, 6, true, false, RECORD, ALLOC + 4),
+                12 => (7, 7, true, false, RECORD + 4, ALLOC + 4),
+                13 => (8, 8, false, false, RECORD, ALLOC),
+                14 => (u64::MAX, 7, true, false, RECORD, ALLOC),
+                15 => ((1u64 << 32) | 3, 3, true, false, RECORD, ALLOC),
+                16 => (7, 7, true, false, RECORD, ALLOC),
+                _ => (3, 3, true, false, STRINGS, ALLOC + 4),
+            };
+            if kind_low < 8 && hash_on {
+                let slot = slot_base(API, kind_low);
+                put32(c, slot + LOBBY_SLOT_HASH, 0x0003_4000 + kind_low);
+                put32(c, slot + LOBBY_SLOT_LIST, LIST_BASE + kind_low * 0x10);
+            }
+            if find {
+                cfg(c, CFG_HASH_FIND, DATA + 0x2c000);
+            }
+            cfg(c, CFG_ALLOC, alloc);
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = kind64;
+            c.g[A2][0] = sx(name);
+        });
     }
 
     // --- LobbyApi_RemoveListEntry. -------------------------------------------------------------
@@ -1155,152 +1131,119 @@ mod tests {
     // 0..2 with a non-empty slot (range fail); kinds 3..7 with no hash, not-found (0) and found
     // (hash del, list remove, free, 1). Event back edges are not made due.
 
-    result_pair!(
-        old_remove_list_entry,
-        new_remove_list_entry,
-        ssx3_ee::s14::f_003e8968__generated,
-        a_lobby_api_remove_list_entry
-    );
+    result_pair!(new_remove_list_entry, a_lobby_api_remove_list_entry);
 
     #[test]
     fn lobby_api_remove_list_entry_boundary() {
-        run(
-            old_remove_list_entry,
-            new_remove_list_entry,
-            0x003e_8968,
-            144,
-            &|c, r, seed| {
-                let variant = seed % 12;
-                zero(c, API, 0x580 / 4);
-                put_cstr(c, STRINGS, b"remove_me");
-                let (index64, idx, hash_on, find) = match variant {
-                    0 => (8u64, 8u32, false, false),
-                    1 => (u64::MAX, 7, false, false),
-                    2 => (0, 0, false, false),
-                    3 => (2, 2, true, false),
-                    4 => (3, 3, false, false),
-                    5 => (3, 3, true, false),
-                    6 => (3, 3, true, true),
-                    7 => (4, 4, true, false),
-                    8 => (5, 5, true, true),
-                    9 => (6, 6, true, true),
-                    10 => (7, 7, true, true),
-                    _ => (7, 7, true, false),
-                };
-                let _ = r;
-                if idx < 8 && hash_on {
-                    let slot = slot_base(API, idx);
-                    put32(c, slot + LOBBY_SLOT_HASH, 0x0003_5000 + idx);
-                    put32(c, slot + LOBBY_SLOT_LIST, LIST_BASE + idx * 0x10);
-                }
-                cfg(c, CFG_HASH_FIND, if find { DATA + 0x2c100 } else { 0 });
-                cfg(c, CFG_LIST_REMOVE, DATA + 0x31000 + 4 * variant);
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = index64;
-                c.g[A2][0] = sx(STRINGS);
-            },
-        );
+        run(new_remove_list_entry, 0x003e_8968, 144, &|c, r, seed| {
+            let variant = seed % 12;
+            zero(c, API, 0x580 / 4);
+            put_cstr(c, STRINGS, b"remove_me");
+            let (index64, idx, hash_on, find) = match variant {
+                0 => (8u64, 8u32, false, false),
+                1 => (u64::MAX, 7, false, false),
+                2 => (0, 0, false, false),
+                3 => (2, 2, true, false),
+                4 => (3, 3, false, false),
+                5 => (3, 3, true, false),
+                6 => (3, 3, true, true),
+                7 => (4, 4, true, false),
+                8 => (5, 5, true, true),
+                9 => (6, 6, true, true),
+                10 => (7, 7, true, true),
+                _ => (7, 7, true, false),
+            };
+            let _ = r;
+            if idx < 8 && hash_on {
+                let slot = slot_base(API, idx);
+                put32(c, slot + LOBBY_SLOT_HASH, 0x0003_5000 + idx);
+                put32(c, slot + LOBBY_SLOT_LIST, LIST_BASE + idx * 0x10);
+            }
+            cfg(c, CFG_HASH_FIND, if find { DATA + 0x2c100 } else { 0 });
+            cfg(c, CFG_LIST_REMOVE, DATA + 0x31000 + 4 * variant);
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = index64;
+            c.g[A2][0] = sx(STRINGS);
+        });
     }
 
     // --- LobbyApi_HasListEntry. ---------------------------------------------------------------
     // Branches reached: index >= 8 (8 and noncanonical high word); slot without hash; hash hit
     // (0 result), miss (nonzero including 0x80000000 -> 1), and empty slot for a valid index.
 
-    result_pair!(
-        old_has_list_entry,
-        new_has_list_entry,
-        ssx3_ee::s14::f_003e8a28__generated,
-        a_lobby_api_has_list_entry
-    );
+    result_pair!(new_has_list_entry, a_lobby_api_has_list_entry);
 
     #[test]
     fn lobby_api_has_list_entry_boundary() {
-        run(
-            old_has_list_entry,
-            new_has_list_entry,
-            0x003e_8a28,
-            144,
-            &|c, _r, seed| {
-                let variant = seed % 8;
-                zero(c, API, 0x580 / 4);
-                put_cstr(c, STRINGS, b"has_me");
-                let (index64, idx, hash_on, find_v) = match variant {
-                    0 => (8u64, 8u32, false, 0u32),
-                    1 => ((1u64 << 32) | 2, 2, false, 0),
-                    2 => (0, 0, false, 0),
-                    3 => (3, 3, false, 0),
-                    4 => (3, 3, true, 0),
-                    5 => (4, 4, true, DATA + 0x2c200),
-                    6 => (5, 5, true, 0x8000_0000),
-                    _ => (7, 7, true, 0),
-                };
-                if idx < 8 && hash_on {
-                    let slot = slot_base(API, idx);
-                    put32(c, slot + LOBBY_SLOT_HASH, 0x0003_6000 + idx);
-                }
-                cfg(c, CFG_HASH_FIND, find_v);
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = index64;
-                c.g[A2][0] = sx(STRINGS);
-            },
-        );
+        run(new_has_list_entry, 0x003e_8a28, 144, &|c, _r, seed| {
+            let variant = seed % 8;
+            zero(c, API, 0x580 / 4);
+            put_cstr(c, STRINGS, b"has_me");
+            let (index64, idx, hash_on, find_v) = match variant {
+                0 => (8u64, 8u32, false, 0u32),
+                1 => ((1u64 << 32) | 2, 2, false, 0),
+                2 => (0, 0, false, 0),
+                3 => (3, 3, false, 0),
+                4 => (3, 3, true, 0),
+                5 => (4, 4, true, DATA + 0x2c200),
+                6 => (5, 5, true, 0x8000_0000),
+                _ => (7, 7, true, 0),
+            };
+            if idx < 8 && hash_on {
+                let slot = slot_base(API, idx);
+                put32(c, slot + LOBBY_SLOT_HASH, 0x0003_6000 + idx);
+            }
+            cfg(c, CFG_HASH_FIND, find_v);
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = index64;
+            c.g[A2][0] = sx(STRINGS);
+        });
     }
 
     // --- LobbyApi_GetRecord. ------------------------------------------------------------------
     // Branches reached: every tag (user, acct, pers, room, play valid/invalid, down set with
     // positive and negative byte/unset, unknown), plus a noncanonical high word on user and acct.
 
-    result_pair!(
-        old_get_record,
-        new_get_record,
-        ssx3_ee::s14::f_003e8a70__generated,
-        a_lobby_api_get_record
-    );
+    result_pair!(new_get_record, a_lobby_api_get_record);
 
     #[test]
     fn lobby_api_get_record_boundary() {
-        run_leaf(
-            old_get_record,
-            new_get_record,
-            0x003e_8a70,
-            96,
-            &|c, r, seed| {
-                let variant = seed % 12;
-                zero(c, API, 0x400 / 4);
-                fill(c, r, API + 0x100, 0xb0);
-                let tag: u64 = match variant {
-                    0 => TAG_USER as u64,
-                    1 => TAG_ACCT as u64,
-                    2 => TAG_PERS as u64,
-                    3 => TAG_ROOM as u64,
-                    4 => {
-                        put32(c, API + LOBBY_API_PLAY_VALID, 0);
-                        TAG_PLAY as u64
-                    }
-                    5 => {
-                        put32(c, API + LOBBY_API_PLAY_VALID, 0x1234);
-                        TAG_PLAY as u64
-                    }
-                    6 => {
-                        c.bus.write8(API + LOBBY_API_DOWN_RECORD, 0);
-                        TAG_DOWN as u64
-                    }
-                    7 => {
-                        c.bus.write8(API + LOBBY_API_DOWN_RECORD, 1);
-                        TAG_DOWN as u64
-                    }
-                    8 => {
-                        c.bus.write8(API + LOBBY_API_DOWN_RECORD, 0x80);
-                        TAG_DOWN as u64
-                    }
-                    9 => 0x7878_7878,
-                    10 => (1u64 << 32) | TAG_USER as u64,
-                    _ => 0xffff_ffff_0000_0000u64 | TAG_ACCT as u64,
-                };
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = tag;
-            },
-        );
+        run_leaf(new_get_record, 0x003e_8a70, 96, &|c, r, seed| {
+            let variant = seed % 12;
+            zero(c, API, 0x400 / 4);
+            fill(c, r, API + 0x100, 0xb0);
+            let tag: u64 = match variant {
+                0 => TAG_USER as u64,
+                1 => TAG_ACCT as u64,
+                2 => TAG_PERS as u64,
+                3 => TAG_ROOM as u64,
+                4 => {
+                    put32(c, API + LOBBY_API_PLAY_VALID, 0);
+                    TAG_PLAY as u64
+                }
+                5 => {
+                    put32(c, API + LOBBY_API_PLAY_VALID, 0x1234);
+                    TAG_PLAY as u64
+                }
+                6 => {
+                    c.bus.write8(API + LOBBY_API_DOWN_RECORD, 0);
+                    TAG_DOWN as u64
+                }
+                7 => {
+                    c.bus.write8(API + LOBBY_API_DOWN_RECORD, 1);
+                    TAG_DOWN as u64
+                }
+                8 => {
+                    c.bus.write8(API + LOBBY_API_DOWN_RECORD, 0x80);
+                    TAG_DOWN as u64
+                }
+                9 => 0x7878_7878,
+                10 => (1u64 << 32) | TAG_USER as u64,
+                _ => 0xffff_ffff_0000_0000u64 | TAG_ACCT as u64,
+            };
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = tag;
+        });
     }
 
     // --- LobbyApi_CancelRequest. --------------------------------------------------------------
@@ -1308,56 +1251,40 @@ mod tests {
     // (id -1); no match on a noncanonical high word; repeated matching ids; node id -1 with a
     // noncanonical 32-bit query (no match), and multi-node walks.
 
-    result_pair!(
-        old_cancel_request,
-        new_cancel_request,
-        ssx3_ee::s14::f_003e8d70__generated,
-        a_lobby_api_cancel_request
-    );
+    result_pair!(new_cancel_request, a_lobby_api_cancel_request);
 
     #[test]
     fn lobby_api_cancel_request_boundary() {
-        run_leaf(
-            old_cancel_request,
-            new_cancel_request,
-            0x003e_8d70,
-            100,
-            &|c, r, seed| {
-                let variant = seed % 10;
-                zero(c, API, 0x580 / 4);
-                let (head, query) = match variant {
-                    0 => (build_queue(c, r, &[]), 1u64),
-                    1 => (build_queue(c, r, &[1]), 1),
-                    2 => (build_queue(c, r, &[1]), 2),
-                    3 => (build_queue(c, r, &[5, 6, 7]), 6),
-                    4 => (build_queue(c, r, &[5, 6, 7]), 5),
-                    5 => (build_queue(c, r, &[5, 6, 7]), 7),
-                    6 => (build_queue(c, r, &[5, 6, 7]), u64::MAX),
-                    7 => (build_queue(c, r, &[5, 6, 7]), (1u64 << 32) | 6),
-                    8 => (build_queue(c, r, &[4, 4]), 4),
-                    _ => (build_queue(c, r, &[0xffff_ffff]), 0x0000_0000_ffff_ffff),
-                };
-                put32(c, API + LOBBY_API_REQUESTS, head);
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = query;
-            },
-        );
+        run_leaf(new_cancel_request, 0x003e_8d70, 100, &|c, r, seed| {
+            let variant = seed % 10;
+            zero(c, API, 0x580 / 4);
+            let (head, query) = match variant {
+                0 => (build_queue(c, r, &[]), 1u64),
+                1 => (build_queue(c, r, &[1]), 1),
+                2 => (build_queue(c, r, &[1]), 2),
+                3 => (build_queue(c, r, &[5, 6, 7]), 6),
+                4 => (build_queue(c, r, &[5, 6, 7]), 5),
+                5 => (build_queue(c, r, &[5, 6, 7]), 7),
+                6 => (build_queue(c, r, &[5, 6, 7]), u64::MAX),
+                7 => (build_queue(c, r, &[5, 6, 7]), (1u64 << 32) | 6),
+                8 => (build_queue(c, r, &[4, 4]), 4),
+                _ => (build_queue(c, r, &[0xffff_ffff]), 0x0000_0000_ffff_ffff),
+            };
+            put32(c, API + LOBBY_API_REQUESTS, head);
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = query;
+        });
     }
 
     // --- LobbyApi_Status. ---------------------------------------------------------------------
     // Branches reached: every tag; 'inat' with extn zero, locl zero, equal nonzero values, two
     // differing values (including sign-bit-heavy words), plus unknown and noncanonical high word.
 
-    result_pair!(
-        old_status,
-        new_status,
-        ssx3_ee::s14::f_003e8f08__generated,
-        a_lobby_api_status
-    );
+    result_pair!(new_status, a_lobby_api_status);
 
     #[test]
     fn lobby_api_status_boundary() {
-        run_leaf(old_status, new_status, 0x003e_8f08, 120, &|c, r, seed| {
+        run_leaf(new_status, 0x003e_8f08, 120, &|c, r, seed| {
             let variant = seed % 14;
             fill(c, r, API, 0x580 / 4);
             let tag: u64 = match variant {
@@ -1409,40 +1336,29 @@ mod tests {
     // Branches reached: zero word, one-bit words (low and high bit), multi-bit words, all ones
     // and 0xdeadbeef; the stored remainder word and the returned bit are both compared.
 
-    result_pair!(
-        old_get_event,
-        new_get_event,
-        ssx3_ee::s14::f_003e8fb8__generated,
-        a_lobby_api_get_event
-    );
+    result_pair!(new_get_event, a_lobby_api_get_event);
 
     #[test]
     fn lobby_api_get_event_boundary() {
-        run_leaf(
-            old_get_event,
-            new_get_event,
-            0x003e_8fb8,
-            96,
-            &|c, _r, seed| {
-                let words: [u32; 12] = [
-                    0,
-                    1,
-                    2,
-                    3,
-                    4,
-                    0x10,
-                    0x8000_0000,
-                    0x8000_0001,
-                    0xffff_ffff,
-                    0xdead_beef,
-                    0x7fff_ffff,
-                    0x0001_0000,
-                ];
-                zero(c, API, 0x20 / 4);
-                put32(c, API + LOBBY_API_EVENTS, words[(seed % 12) as usize]);
-                c.g[A0][0] = sx(API);
-            },
-        );
+        run_leaf(new_get_event, 0x003e_8fb8, 96, &|c, _r, seed| {
+            let words: [u32; 12] = [
+                0,
+                1,
+                2,
+                3,
+                4,
+                0x10,
+                0x8000_0000,
+                0x8000_0001,
+                0xffff_ffff,
+                0xdead_beef,
+                0x7fff_ffff,
+                0x0001_0000,
+            ];
+            zero(c, API, 0x20 / 4);
+            put32(c, API + LOBBY_API_EVENTS, words[(seed % 12) as usize]);
+            c.g[A0][0] = sx(API);
+        });
     }
 
     // --- LobbyApi_DebugPacket. ----------------------------------------------------------------
@@ -1452,68 +1368,57 @@ mod tests {
     // (control), control first (empty). The fake journals the header call's t0..t3 and stack
     // words, and the text line's payload pointer, so those arguments are compared too.
 
-    result_pair!(
-        old_debug_packet,
-        new_debug_packet,
-        ssx3_ee::s14::f_003e8fd0__generated,
-        a_lobby_api_debug_packet
-    );
+    result_pair!(new_debug_packet, a_lobby_api_debug_packet);
 
     #[test]
     fn lobby_api_debug_packet_boundary() {
-        run(
-            old_debug_packet,
-            new_debug_packet,
-            0x003e_8fd0,
-            256,
-            &|c, r, seed| {
-                let variant = seed % 16;
-                let _ = r;
-                zero(c, API, 0x40 / 4);
-                zero(c, PACKET, 0x20 / 4);
-                zero(c, PAYLOAD, 0x80);
-                let (tag, kind, payload): (u32, u32, Vec<u8>) = match variant {
-                    0 => (0x4142_4344, 0x4546_4748, b"hello".to_vec()),
-                    1 => (0x0102_0304, 0x0506_0708, b"".to_vec()),
-                    2 => (0x4142_4344, 0, b"abc".to_vec()),
-                    3 => (0xffff_ffff, 0xffff_ffff, b"conn".to_vec()),
-                    4 => (0xffff_ffff, 0xfefe_fefe, b"disc".to_vec()),
-                    5 => (0xffff_ffff, 0x1234_5678, b"----".to_vec()),
-                    6 => (0xffff_ffff, 0, b"zero".to_vec()),
-                    7 => (0x4142_4344, 0x4b4b_4b4b, {
-                        let mut v = vec![0x7f];
-                        v.extend_from_slice(b"abc");
-                        v
-                    }),
-                    8 => (0x4142_4344, 0x4b4b_4b4b, b"a\x01rest".to_vec()),
-                    9 => (0x4142_4344, 0x4b4b_4b4b, b"a\tb\nc\rd".to_vec()),
-                    10 => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 241]),
-                    11 => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 240]),
-                    12 => (0x4142_4344, 0x4b4b_4b4b, {
-                        let mut v = b"ab".to_vec();
-                        v.push(0x7f);
-                        v.extend_from_slice(b"cd");
-                        v
-                    }),
-                    13 => (0x4142_4344, 0x4b4b_4b4b, {
-                        let mut v = b"ab".to_vec();
-                        v.push(0x80);
-                        v.extend_from_slice(b"cd");
-                        v
-                    }),
-                    14 => (0x4142_4344, 0x4b4b_4b4b, b"\x01abc".to_vec()),
-                    _ => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 250]),
-                };
-                put32(c, PACKET + 4, tag);
-                put32(c, PACKET + 8, kind);
-                put32(c, PACKET + 0xc, PAYLOAD);
-                for (i, b) in payload.iter().enumerate() {
-                    c.bus.write8(PAYLOAD + i as u32, *b);
-                }
-                c.g[A0][0] = sx(API);
-                c.g[A1][0] = sx(PACKET);
-            },
-        );
+        run(new_debug_packet, 0x003e_8fd0, 256, &|c, r, seed| {
+            let variant = seed % 16;
+            let _ = r;
+            zero(c, API, 0x40 / 4);
+            zero(c, PACKET, 0x20 / 4);
+            zero(c, PAYLOAD, 0x80);
+            let (tag, kind, payload): (u32, u32, Vec<u8>) = match variant {
+                0 => (0x4142_4344, 0x4546_4748, b"hello".to_vec()),
+                1 => (0x0102_0304, 0x0506_0708, b"".to_vec()),
+                2 => (0x4142_4344, 0, b"abc".to_vec()),
+                3 => (0xffff_ffff, 0xffff_ffff, b"conn".to_vec()),
+                4 => (0xffff_ffff, 0xfefe_fefe, b"disc".to_vec()),
+                5 => (0xffff_ffff, 0x1234_5678, b"----".to_vec()),
+                6 => (0xffff_ffff, 0, b"zero".to_vec()),
+                7 => (0x4142_4344, 0x4b4b_4b4b, {
+                    let mut v = vec![0x7f];
+                    v.extend_from_slice(b"abc");
+                    v
+                }),
+                8 => (0x4142_4344, 0x4b4b_4b4b, b"a\x01rest".to_vec()),
+                9 => (0x4142_4344, 0x4b4b_4b4b, b"a\tb\nc\rd".to_vec()),
+                10 => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 241]),
+                11 => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 240]),
+                12 => (0x4142_4344, 0x4b4b_4b4b, {
+                    let mut v = b"ab".to_vec();
+                    v.push(0x7f);
+                    v.extend_from_slice(b"cd");
+                    v
+                }),
+                13 => (0x4142_4344, 0x4b4b_4b4b, {
+                    let mut v = b"ab".to_vec();
+                    v.push(0x80);
+                    v.extend_from_slice(b"cd");
+                    v
+                }),
+                14 => (0x4142_4344, 0x4b4b_4b4b, b"\x01abc".to_vec()),
+                _ => (0x4142_4344, 0x4b4b_4b4b, vec![b'a'; 250]),
+            };
+            put32(c, PACKET + 4, tag);
+            put32(c, PACKET + 8, kind);
+            put32(c, PACKET + 0xc, PAYLOAD);
+            for (i, b) in payload.iter().enumerate() {
+                c.bus.write8(PAYLOAD + i as u32, *b);
+            }
+            c.g[A0][0] = sx(API);
+            c.g[A1][0] = sx(PACKET);
+        });
     }
 }
 
@@ -1522,7 +1427,6 @@ mod send_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::lobby_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
     const REQUEST: u32 = OBJECT;
@@ -1635,7 +1539,6 @@ mod send_tests {
         ];
         check(Row {
             entry: 0x003e_8b10,
-            old: s14::f_003e8b10__generated,
             table: TYPED,
             seeds: 96,
             fixture: send,
@@ -1704,7 +1607,6 @@ mod send_tests {
 
     const PING_ROW: Row = Row {
         entry: 0x003e_8dc0,
-        old: s14::f_003e8dc0__generated,
         table: TYPED,
         seeds: 40,
         fixture: ping,

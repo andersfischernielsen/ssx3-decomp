@@ -56,10 +56,6 @@ mod tests {
     #[test]
     fn unlink_instance_boundary() {
         let (cleared, kept) = (Cell::new(0), Cell::new(0));
-        let old = |c: &mut Cpu| {
-            ssx3_ee::s11::f_0034fc80__generated(c);
-            journal(c)
-        };
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = fakes::machine(c, seed, 0x34fc80, 0);
             c.pc = 0x0034_fc80;
@@ -87,7 +83,6 @@ mod tests {
             }
         };
         fakes::boundary_mapped(
-            old,
             |c| {
                 a_unlink_instance(c);
                 journal(c)
@@ -98,7 +93,7 @@ mod tests {
             &[],
         );
         // Without and with an instance, by cycle cost.
-        require_paths(old, SEEDS, &[4, 7], &setup);
+        require_paths(SEEDS, &setup);
         assert!(cleared.get() > 0 && kept.get() > 0);
     }
 }

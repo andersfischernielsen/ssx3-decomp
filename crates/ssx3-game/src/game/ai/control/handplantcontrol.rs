@@ -302,7 +302,7 @@ pub(crate) mod tests {
                 c.g[RA][0] = crate::difftest::RA as u64;
                 c.f[12] = air_last_turn_fraction(&mut c, FpuF32::ONE, fallback).0;
                 c.f[13] = cap.to_bits();
-                crate::difftest::run_generated(&mut c, s00::f_00121aa0);
+                s00::f_00121aa0(&mut c);
                 assert_eq!(c.pc, crate::difftest::RA);
             }
             // The up row of the world matrix (`+0x1c0`), through the typed rider.

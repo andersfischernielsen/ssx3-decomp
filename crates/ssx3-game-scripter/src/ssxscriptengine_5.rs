@@ -929,15 +929,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -978,7 +971,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1081,9 +1074,8 @@ mod tests {
     /// and their result.
     #[test]
     fn cam_is_bound_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d790__generated);
         store_v0!(t, a_cam_is_bound);
-        run(o, t, 0x0027_d790, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d790, SEEDS, &|c, r, _| {
             base(c, r);
             let anim = pick(r, &[0, ANIM, ANIM]);
             put32(c, OBJ + CAM_ANIM, anim);
@@ -1098,9 +1090,8 @@ mod tests {
     /// called, with a random answer.
     #[test]
     fn cam_v02_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d7f0__generated);
         store_v0!(t, a_cam_v02);
-        run(o, t, 0x0027_d7f0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d7f0, SEEDS, &|c, r, _| {
             base(c, r);
             put32(c, OBJ + CAM_BINDING, BIND);
             noise(c, r, BIND, 8);
@@ -1116,9 +1107,8 @@ mod tests {
     /// As `v02`, slot 3.
     #[test]
     fn cam_v03_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027d820__generated);
         store_v0!(t, a_cam_v03);
-        run(o, t, 0x0027_d820, SEEDS, &|c, r, _| {
+        run(t, 0x0027_d820, SEEDS, &|c, r, _| {
             base(c, r);
             put32(c, OBJ + CAM_BINDING, BIND);
             noise(c, r, BIND, 8);
@@ -1136,51 +1126,38 @@ mod tests {
     /// 0 to 7.
     #[test]
     fn cam_activate_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d850__generated,
-            a_cam_activate,
-            0x0027_d850,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                let race = r.next_u32() % 4 != 0;
-                let attached = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
-                world(c, r, race, attached);
-                put32(c, OBJ + CAM_OWNER, r.next_u32() % 8);
-                args(c, &[OBJ]);
-                maybe_stale::<ScriptObjCamera>(c, r, OBJ);
-            },
-        );
+        run(a_cam_activate, 0x0027_d850, SEEDS, &|c, r, _| {
+            base(c, r);
+            let race = r.next_u32() % 4 != 0;
+            let attached = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
+            world(c, r, race, attached);
+            put32(c, OBJ + CAM_OWNER, r.next_u32() % 8);
+            args(c, &[OBJ]);
+            maybe_stale::<ScriptObjCamera>(c, r, OBJ);
+        });
     }
 
     /// As activate: the controller attached (nothing more) or detached (state 2, cleanup and
     /// the script object's slot 4 with a random delta).
     #[test]
     fn cam_deactivate_boundary() {
-        run(
-            ssx3_ee::s07::f_0027d8d8__generated,
-            a_cam_deactivate,
-            0x0027_d8d8,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                let race = r.next_u32() % 4 != 0;
-                let attached = pick(r, &[0, 0, 1, 0xffff_ffff]);
-                world(c, r, race, attached);
-                put32(c, OBJ + CAM_OWNER, r.next_u32() % 8);
-                args(c, &[OBJ]);
-                maybe_stale::<ScriptObjCamera>(c, r, OBJ);
-            },
-        );
+        run(a_cam_deactivate, 0x0027_d8d8, SEEDS, &|c, r, _| {
+            base(c, r);
+            let race = r.next_u32() % 4 != 0;
+            let attached = pick(r, &[0, 0, 1, 0xffff_ffff]);
+            world(c, r, race, attached);
+            put32(c, OBJ + CAM_OWNER, r.next_u32() % 8);
+            args(c, &[OBJ]);
+            maybe_stale::<ScriptObjCamera>(c, r, OBJ);
+        });
     }
 
     /// Random object contents: both constructors called, the vtables, the words, the matrix and
     /// the offsets set.
     #[test]
     fn rider_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0027f968__generated);
         store_v0!(t, a_rider_ctor);
-        run(o, t, 0x0027_f968, SEEDS, &|c, r, _| {
+        run(t, 0x0027_f968, SEEDS, &|c, r, _| {
             base(c, r);
             matrix(c, r);
             args(c, &[OBJ]);
@@ -1190,17 +1167,11 @@ mod tests {
     /// Random object contents: the deactivate call, the matrix and the words reset.
     #[test]
     fn rider_deactivate_boundary() {
-        run(
-            ssx3_ee::s07::f_002803f0__generated,
-            a_rider_deactivate,
-            0x0028_03f0,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                matrix(c, r);
-                args(c, &[OBJ]);
-            },
-        );
+        run(a_rider_deactivate, 0x0028_03f0, SEEDS, &|c, r, _| {
+            base(c, r);
+            matrix(c, r);
+            args(c, &[OBJ]);
+        });
     }
 
     /// Commands 5 (mostly) and others; the rider loaded or not; characters 0 to 7 with team
@@ -1209,9 +1180,8 @@ mod tests {
     /// refusal and the wrong command; the parameters' id byte random (signed range).
     #[test]
     fn rider_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00280458__generated);
         store_v0!(t, a_rider_accept_command);
-        run(o, t, 0x0028_0458, SEEDS, &|c, r, _| {
+        run(t, 0x0028_0458, SEEDS, &|c, r, _| {
             base(c, r);
             noise(c, r, RIDER, 8);
             noise(c, r, RIDER_OBJ, 8);
@@ -1242,9 +1212,8 @@ mod tests {
     /// and above (false).
     #[test]
     fn rider_matches_slot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00280560__generated);
         store_v0!(t, a_rider_matches_slot);
-        run(o, t, 0x0028_0560, SEEDS, &|c, r, _| {
+        run(t, 0x0028_0560, SEEDS, &|c, r, _| {
             base(c, r);
             let id = pick(
                 r,
@@ -1273,9 +1242,8 @@ mod tests {
     /// four records set.
     #[test]
     fn audio_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002805b8__generated);
         store_v0!(t, a_audio_ctor);
-        run(o, t, 0x0028_05b8, SEEDS, &|c, r, _| {
+        run(t, 0x0028_05b8, SEEDS, &|c, r, _| {
             base(c, r);
             args(c, &[OBJ]);
             maybe_stale::<ScriptObjEvent>(c, r, OBJ);
@@ -1286,29 +1254,22 @@ mod tests {
     /// stored, the four records cleared.
     #[test]
     fn audio_activate_boundary() {
-        run(
-            ssx3_ee::s07::f_00280730__generated,
-            a_audio_activate,
-            0x0028_0730,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                put32(c, OBJ + AU_ENTITY, HOLDER);
-                noise(c, r, HOLDER, 4);
-                noise(c, r, INFO, 8);
-                args(c, &[OBJ]);
-                maybe_stale::<ScriptObjEvent>(c, r, OBJ);
-                maybe_stale::<ScriptPlayerEntity>(c, r, HOLDER);
-            },
-        );
+        run(a_audio_activate, 0x0028_0730, SEEDS, &|c, r, _| {
+            base(c, r);
+            put32(c, OBJ + AU_ENTITY, HOLDER);
+            noise(c, r, HOLDER, 4);
+            noise(c, r, INFO, 8);
+            args(c, &[OBJ]);
+            maybe_stale::<ScriptObjEvent>(c, r, OBJ);
+            maybe_stale::<ScriptPlayerEntity>(c, r, HOLDER);
+        });
     }
 
     /// Command 7 (accepted) and others.
     #[test]
     fn audio_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002808d8__generated);
         store_v0!(t, a_audio_accept_command);
-        run(o, t, 0x0028_08d8, SEEDS, &|c, r, _| {
+        run(t, 0x0028_08d8, SEEDS, &|c, r, _| {
             base(c, r);
             let cmd = pick(r, &[7, 7, 6, 8, 0, 0xffff_fff9, 0x8000_0007]);
             args(c, &[OBJ, MSG, cmd]);
@@ -1319,31 +1280,24 @@ mod tests {
     /// bind call); owners 0 to 7; the rider's position copied.
     #[test]
     fn view_update_boundary() {
-        run(
-            ssx3_ee::s07::f_00281100__generated,
-            a_view_update,
-            0x0028_1100,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                world(c, r, true, 0);
-                let active = pick(r, &[0, 0xffff_ffff, 1, 5, 0x8000_0000]);
-                put32(c, OBJ + O_IN_USE, active);
-                put32(c, OBJ + V_RIDER_INDEX, r.next_u32() % 8);
-                let cam = pick(r, &[0, 0, 0x0090_0000]);
-                put32(c, OBJ + V_ENTITY, cam);
-                args(c, &[OBJ]);
-                maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
-            },
-        );
+        run(a_view_update, 0x0028_1100, SEEDS, &|c, r, _| {
+            base(c, r);
+            world(c, r, true, 0);
+            let active = pick(r, &[0, 0xffff_ffff, 1, 5, 0x8000_0000]);
+            put32(c, OBJ + O_IN_USE, active);
+            put32(c, OBJ + V_RIDER_INDEX, r.next_u32() % 8);
+            let cam = pick(r, &[0, 0, 0x0090_0000]);
+            put32(c, OBJ + V_ENTITY, cam);
+            args(c, &[OBJ]);
+            maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
+        });
     }
 
     /// Index 0 (`+0x10`), small indices, a negative and large ones (the product wraps).
     #[test]
     fn view_get_binding_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281170__generated);
         store_v0!(t, a_view_get_binding);
-        run(o, t, 0x0028_1170, SEEDS, &|c, r, _| {
+        run(t, 0x0028_1170, SEEDS, &|c, r, _| {
             base(c, r);
             let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 100, 0x8000_0001, 0x1999_999a]);
             args(c, &[OBJ, index]);
@@ -1353,9 +1307,8 @@ mod tests {
     /// Both slots free (the first taken), the first taken (the second), both taken (0).
     #[test]
     fn view_add_cam_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281190__generated);
         store_v0!(t, a_view_add_cam);
-        run(o, t, 0x0028_1190, SEEDS, &|c, r, _| {
+        run(t, 0x0028_1190, SEEDS, &|c, r, _| {
             base(c, r);
             let first = pick(r, &[0, 0x0090_0000]);
             let second = pick(r, &[0, 0x0090_0010]);
@@ -1371,9 +1324,8 @@ mod tests {
     /// the owner released; an `obj`: refused while a transition is set, taken otherwise.
     #[test]
     fn view_set_transition_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_002812e0__generated);
         store_v0!(t, a_view_set_transition);
-        run(o, t, 0x0028_12e0, SEEDS, &|c, r, _| {
+        run(t, 0x0028_12e0, SEEDS, &|c, r, _| {
             base(c, r);
             noise(c, r, TRANS, 8);
             let count = pick(r, &[1, 5, 0, 0xffff_ffff, 0x8000_0000]);
@@ -1390,9 +1342,8 @@ mod tests {
     /// others.
     #[test]
     fn view_accept_command_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281a00__generated);
         store_v0!(t, a_view_accept_command);
-        run(o, t, 0x0028_1a00, SEEDS, &|c, r, _| {
+        run(t, 0x0028_1a00, SEEDS, &|c, r, _| {
             base(c, r);
             noise(c, r, MSG, 4);
             noise(c, r, INST, 4);
@@ -1411,26 +1362,19 @@ mod tests {
     /// reset.
     #[test]
     fn view_reset_boundary() {
-        run(
-            ssx3_ee::s07::f_00281a50__generated,
-            a_view_reset,
-            0x0028_1a50,
-            SEEDS,
-            &|c, r, _| {
-                base(c, r);
-                args(c, &[OBJ]);
-                maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
-            },
-        );
+        run(a_view_reset, 0x0028_1a50, SEEDS, &|c, r, _| {
+            base(c, r);
+            args(c, &[OBJ]);
+            maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
+        });
     }
 
     /// Slots 0 and 1 (and 2, past the table: another word); entries 0, 1, 2, negative and the
     /// sign bit (no camera).
     #[test]
     fn view_get_slot_cam_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281c40__generated);
         store_v0!(t, a_view_get_slot_cam);
-        run(o, t, 0x0028_1c40, SEEDS, &|c, r, _| {
+        run(t, 0x0028_1c40, SEEDS, &|c, r, _| {
             base(c, r);
             for k in 0..3 {
                 let entry = pick(r, &[0, 1, 2, 0xffff_ffff, 0x8000_0000]);
@@ -1446,9 +1390,8 @@ mod tests {
     /// two words and the process table.
     #[test]
     fn script_db_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_00281e80__generated);
         store_v0!(t, a_script_db_ctor);
-        run(o, t, 0x0028_1e80, SEEDS, &|c, r, _| {
+        run(t, 0x0028_1e80, SEEDS, &|c, r, _| {
             base(c, r);
             noise(c, r, OBJ + 0x100, 0x40);
             args(c, &[OBJ]);

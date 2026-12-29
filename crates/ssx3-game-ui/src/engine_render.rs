@@ -197,13 +197,6 @@ mod tests {
 
     journaled!(old, new, s13::f_00397df8__generated, a_render, V0);
 
-    /// The original body and pass, against the typed body with the typed pass.
-    fn old_with_pass(c: &mut Cpu) {
-        put(c, PASS, 1);
-        old(c);
-        put(c, PASS, 0);
-    }
-
     fn new_with_pass(c: &mut Cpu) {
         put(c, PASS, 2);
         new(c);
@@ -259,7 +252,7 @@ mod tests {
                 }
             }
         }
-        fall_back(c, prev_cell(keeps_lanes), s13::f_0039ebe0__generated);
+        fall_back(c, prev_cell(keeps_lanes));
     }
 
     fn arm_with_lanes() {
@@ -288,7 +281,7 @@ mod tests {
     /// at an address that is no multiple of 8.
     #[test]
     fn engine_render_boundary() {
-        compare(old, new, 512, (CALLS, 0), &[], &|c, seed| {
+        compare(new, 512, (CALLS, 0), &[], &|c, seed| {
             let mut r = engine_fixture(c, seed, CALLS);
             let global = GAME_GP - RENDERER_BELOW_GP;
             let call = r.next_u32() % CALLS;
@@ -308,7 +301,7 @@ mod tests {
     /// Draw states that cover each other, the pointer to them or the renderer's own address.
     #[test]
     fn overlapping_draw_states() {
-        compare(old, new, 320, (CALLS, 0), &[], &|c, seed| {
+        compare(new, 320, (CALLS, 0), &[], &|c, seed| {
             engine_fixture(c, seed, CALLS);
             let pointer = RENDERER[0] + DRAW_STATE;
             let global = GAME_GP - RENDERER_BELOW_GP;
@@ -359,7 +352,7 @@ mod tests {
                 }
                 store_in_call(c, 3, pointer, pointer - 4);
             };
-            compare(old, new, 96, (CALLS, 0), &[], &setup);
+            compare(new, 96, (CALLS, 0), &[], &setup);
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0);
             new(&mut c);
@@ -392,7 +385,7 @@ mod tests {
             put(c, STATE + 0x40 + 0x78, 0);
             put(c, STATE + 0x40 + 0x7c, STATE_METHOD);
         };
-        compare(old_with_pass, new_with_pass, 96, (CALLS, 0), &[], &setup);
+        compare(new_with_pass, 96, (CALLS, 0), &[], &setup);
         let mut c = crate::difftest::fresh();
         setup(&mut c, 0);
         new_with_pass(&mut c);

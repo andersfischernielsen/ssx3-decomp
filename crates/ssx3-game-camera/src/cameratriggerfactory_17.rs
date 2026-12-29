@@ -627,14 +627,7 @@ mod tests {
     const OUT: u32 = FIX + 0x100;
 
     macro_rules! wrap {
-        ($old:ident, $typed:ident, $old_fn:expr, $typed_fn:expr) => {
-            fn $old(c: &mut Cpu) {
-                ($old_fn)(c);
-                let v = c.g[V0][0];
-                let f = c.f[0];
-                c.bus.write64(RES, v);
-                c.bus.write32(RES_F, f);
-            }
+        ($typed:ident, $typed_fn:expr) => {
             fn $typed(c: &mut Cpu) {
                 ($typed_fn)(c);
                 let v = c.g[V0][0];
@@ -645,14 +638,8 @@ mod tests {
         };
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -691,37 +678,25 @@ mod tests {
         }
     }
 
-    wrap!(
-        old_4808,
-        new_4808,
-        ssx3_ee::s02::f_00174808__generated,
-        a_debug_printf_stub_4808
-    );
+    wrap!(new_4808, a_debug_printf_stub_4808);
 
     /// `DebugPrintf_Stub_4808` against the generated body: straight-line leaf, no branches.
     #[test]
     fn debug_printf_stub_4808_boundary() {
-        run(old_4808, new_4808, 0x0017_4808, &printf_stub_fix);
+        run(new_4808, 0x0017_4808, &printf_stub_fix);
     }
 
-    wrap!(
-        old_empty,
-        new_empty,
-        ssx3_ee::s02::f_001765f8__generated,
-        a_camera_action_v01_empty_001765f8
-    );
+    wrap!(new_empty, a_camera_action_v01_empty_001765f8);
 
     /// `CameraAction_v01_Empty` against the generated body: no branches, leaves every register
     /// and all RAM untouched.
     #[test]
     fn camera_action_v01_empty_001765f8_boundary() {
-        run(old_empty, new_empty, 0x0017_65f8, &|_, _, _| {});
+        run(new_empty, 0x0017_65f8, &|_, _, _| {});
     }
 
     wrap!(
-        old_dir_drop,
         new_dir_drop,
-        ssx3_ee::s02::f_00177548__generated,
         a_direction_ne_chase_camera_algorithm_get_eye_drop_00177548
     );
 
@@ -729,26 +704,19 @@ mod tests {
     /// writes `f0 = 0.0f`.
     #[test]
     fn direction_ne_chase_camera_algorithm_get_eye_drop_00177548_boundary() {
-        run(old_dir_drop, new_dir_drop, 0x0017_7548, &|_, _, _| {});
+        run(new_dir_drop, 0x0017_7548, &|_, _, _| {});
     }
 
-    wrap!(
-        old_7610,
-        new_7610,
-        ssx3_ee::s02::f_00177610__generated,
-        a_debug_printf_stub_7610
-    );
+    wrap!(new_7610, a_debug_printf_stub_7610);
 
     /// `DebugPrintf_Stub_7610` against the generated body: straight-line leaf, no branches.
     #[test]
     fn debug_printf_stub_7610_boundary() {
-        run(old_7610, new_7610, 0x0017_7610, &printf_stub_fix);
+        run(new_7610, 0x0017_7610, &printf_stub_fix);
     }
 
     wrap!(
-        old_post_drop,
         new_post_drop,
-        ssx3_ee::s02::f_00178b98__generated,
         a_post_race_1_chase_camera_algorithm_get_eye_drop_00178b98
     );
 
@@ -756,13 +724,11 @@ mod tests {
     /// writes `f0 = 0.0f`.
     #[test]
     fn post_race_1_chase_camera_algorithm_get_eye_drop_00178b98_boundary() {
-        run(old_post_drop, new_post_drop, 0x0017_8b98, &|_, _, _| {});
+        run(new_post_drop, 0x0017_8b98, &|_, _, _| {});
     }
 
     wrap!(
-        old_post_tuning,
         new_post_tuning,
-        ssx3_ee::s02::f_00178ba8__generated,
         a_post_race_1_chase_camera_algorithm_get_tuning_00178ba8
     );
 
@@ -770,48 +736,33 @@ mod tests {
     /// clears `out + 0x10` (already zero on some seeds) and leaves the rest of the block.
     #[test]
     fn post_race_1_chase_camera_algorithm_get_tuning_00178ba8_boundary() {
-        run(
-            old_post_tuning,
-            new_post_tuning,
-            0x0017_8ba8,
-            &|c, r, seed| {
-                for i in 0..0x40 / 4 {
-                    c.bus.write32(OUT + 4 * i, r.next_u32());
-                }
-                if seed % 5 == 0 {
-                    c.bus.write32(OUT + TUNING_CLEARED, 0);
-                } else {
-                    c.bus.write32(OUT + TUNING_CLEARED, r.next_u32() | 1);
-                }
-                c.g[A1][0] = sx(OUT);
-            },
-        );
+        run(new_post_tuning, 0x0017_8ba8, &|c, r, seed| {
+            for i in 0..0x40 / 4 {
+                c.bus.write32(OUT + 4 * i, r.next_u32());
+            }
+            if seed % 5 == 0 {
+                c.bus.write32(OUT + TUNING_CLEARED, 0);
+            } else {
+                c.bus.write32(OUT + TUNING_CLEARED, r.next_u32() | 1);
+            }
+            c.g[A1][0] = sx(OUT);
+        });
     }
 
-    wrap!(
-        old_8f18,
-        new_8f18,
-        ssx3_ee::s02::f_00178f18__generated,
-        a_debug_printf_stub_8f18
-    );
+    wrap!(new_8f18, a_debug_printf_stub_8f18);
 
     /// `DebugPrintf_Stub_8f18` against the generated body: straight-line leaf, no branches.
     #[test]
     fn debug_printf_stub_8f18_boundary() {
-        run(old_8f18, new_8f18, 0x0017_8f18, &printf_stub_fix);
+        run(new_8f18, 0x0017_8f18, &printf_stub_fix);
     }
 
-    wrap!(
-        old_9758,
-        new_9758,
-        ssx3_ee::s02::f_00179758__generated,
-        a_debug_printf_stub_9758
-    );
+    wrap!(new_9758, a_debug_printf_stub_9758);
 
     /// `DebugPrintf_Stub_9758` against the generated body: straight-line leaf, no branches.
     #[test]
     fn debug_printf_stub_9758_boundary() {
-        run(old_9758, new_9758, 0x0017_9758, &printf_stub_fix);
+        run(new_9758, 0x0017_9758, &printf_stub_fix);
     }
 
     // --- The world list (n47): InitWorldList, CheckWorldFiles, ParseWorldListFile. -------------
@@ -1094,12 +1045,7 @@ mod tests {
     }
 
     macro_rules! wl_pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1108,12 +1054,7 @@ mod tests {
         };
     }
 
-    wl_pair!(
-        old_check_files,
-        new_check_files,
-        ssx3_ee::s02::f_0017a978__generated,
-        a_debug_menu_check_world_files
-    );
+    wl_pair!(new_check_files, a_debug_menu_check_world_files);
 
     /// `DebugMenu_CheckWorldFiles`. Branches: `n` zero, negative (high word set) and 1..3;
     /// every name listed (answer 0 without a build), the first or a later name missing, a name
@@ -1126,7 +1067,6 @@ mod tests {
         const CHILD: &str = "SSX3_CAMERA_WL_CHECK_CHILD";
         if std::env::var_os(CHILD).is_some() {
             fakes::boundary_mapped(
-                old_check_files,
                 new_check_files,
                 96,
                 &|c, seed| {
@@ -1171,9 +1111,6 @@ mod tests {
         wl_in_child("debug_menu_check_world_files_boundary", CHILD);
     }
 
-    fn old_init_list(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017a638__generated(c);
-    }
     fn new_init_list(c: &mut Cpu) {
         a_debug_menu_init_world_list(c);
     }
@@ -1189,7 +1126,6 @@ mod tests {
         const CHILD: &str = "SSX3_CAMERA_WL_INIT_CHILD";
         if std::env::var_os(CHILD).is_some() {
             fakes::boundary_mapped(
-                old_init_list,
                 new_init_list,
                 96,
                 &|c, seed| {
@@ -1223,9 +1159,6 @@ mod tests {
         wl_in_child("debug_menu_init_world_list_boundary", CHILD);
     }
 
-    fn old_parse_list(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017a378__generated(c);
-    }
     fn new_parse_list(c: &mut Cpu) {
         a_debug_menu_parse_world_list_file(c);
     }
@@ -1242,7 +1175,6 @@ mod tests {
         const CHILD: &str = "SSX3_CAMERA_WL_PARSE_CHILD";
         if std::env::var_os(CHILD).is_some() {
             fakes::boundary_mapped(
-                old_parse_list,
                 new_parse_list,
                 96,
                 &|c, seed| {

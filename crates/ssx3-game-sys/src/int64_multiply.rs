@@ -40,7 +40,6 @@ mod tests {
     #[test]
     fn muldi3_boundary() {
         fakes::boundary_mapped(
-            |c| keep_result(c, ssx3_ee::s15::f_004114d0__generated),
             |c| keep_result(c, a_muldi3),
             1600,
             &|c, seed| {

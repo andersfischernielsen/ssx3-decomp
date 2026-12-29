@@ -776,7 +776,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -906,39 +906,20 @@ mod tests {
         }
     }
 
-    fn old_collisions(c: &mut Cpu) {
-        ssx3_ee::s00::f_00107888__generated(c);
-    }
-
     fn new_collisions(c: &mut Cpu) {
         a_rider_check_rider_collisions(c);
-    }
-
-    fn old_slew(c: &mut Cpu) {
-        ssx3_ee::s00::f_00113f38__generated(c);
     }
 
     fn new_slew(c: &mut Cpu) {
         a_rider_set_slew5_target(c);
     }
 
-    fn old_timed(c: &mut Cpu) {
-        ssx3_ee::s00::f_00115b58__generated(c);
-    }
-
     fn new_timed(c: &mut Cpu) {
         a_rider_update_timed_event_anim(c);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        salt: u64,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), salt: u64, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -991,7 +972,7 @@ mod tests {
     /// alternation; the compare with a NaN step takes the cap.
     #[test]
     fn rider_set_slew5_target_boundary() {
-        run(old_slew, new_slew, 0x113f38, 300, &|c, r, seed| {
+        run(new_slew, 0x113f38, 300, &|c, r, seed| {
             c.pc = 0x0011_3f38;
             c.g[GP][0] = GAME_GP as u64;
             c.g[A0][0] = sx(THIS);
@@ -1040,7 +1021,7 @@ mod tests {
     /// 0.75, -0.75, 1.5 or a NaN, with the sub-state 0 or 1. Not reachable: a callee unwinding.
     #[test]
     fn rider_update_timed_event_anim_boundary() {
-        run(old_timed, new_timed, 0x115b58, 700, &|c, r, _seed| {
+        run(new_timed, 0x115b58, 700, &|c, r, _seed| {
             let k = r.next_u32() % 12;
             let event = match k {
                 0 => 0,
@@ -1128,62 +1109,56 @@ mod tests {
     /// edge floats one seed in 31. Not reachable: a callee unwinding.
     #[test]
     fn rider_check_rider_collisions_boundary() {
-        run(
-            old_collisions,
-            new_collisions,
-            0x107888,
-            1500,
-            &|c, r, seed| {
-                c.pc = 0x0010_7888;
-                c.g[GP][0] = GAME_GP as u64;
-                put32(c, GAME_GP - GP_WORLD, WORLD);
-                put32(c, WORLD + WORLD_AI_LIST, LIST);
-                put32(c, LIST + 0xc, ROSTER);
-                put32(c, FX_FC_NOW, 1000);
-                // The `.lit4` constants.
-                put32(c, GAME_GP - LIT_BUMP_SELF, between(r, 0.1, 3.0));
-                put32(c, GAME_GP - LIT_BUMP_OTHER, between(r, 0.1, 3.0));
-                put32(c, GAME_GP - LIT_TOO_CLOSE, between(r, 5.0, 40.0));
-                put32(c, GAME_GP - LIT_ATTRIB_FACTOR, between(r, 0.5, 2.0));
-                put32(c, GAME_GP - LIT_KNOCK_IMPULSE, between(r, 10.0, 100.0));
-                // The fakes' answers: layer-1 entries (the first is the protection test), flags,
-                // hits, ground bits, the sphere test's vectors.
-                for i in 0..24 {
-                    let entry = match r.next_u32() % 5 {
-                        0 | 1 => ENTRY_PROTECTED,
-                        2 => ENTRY_TUMBLING,
-                        3 => 0,
-                        _ => 9,
-                    };
-                    let entry = if i == 0 && r.next_u32() % 10 < 7 {
-                        ENTRY_PROTECTED
-                    } else {
-                        entry
-                    };
-                    put32(c, FX_ENT + 4 * i, entry);
-                    put32(c, FX_FLAGS + 4 * i, r.next_u32() % 2);
-                }
-                let hits = r.next_u32() | r.next_u32();
-                put32(c, FX_HIT_BITS, hits);
-                let ground = r.next_u32();
-                put32(c, FX_GROUND_BITS, ground);
-                putq(c, FX_ISECT_A, vec3(r, 5.0));
-                putq(c, FX_ISECT_B, vec3(r, 5.0));
-                // The riders.
-                let edge = seed % 31 == 0;
-                let self_index = r.next_u32() % 6;
-                rider_fill(c, r, THIS, ANIM_SELF, self_index, edge);
-                for i in 0..RIDER_SLOTS {
-                    let slot = if r.next_u32() % 6 == 0 { 0 } else { 1 + i };
-                    put32(c, THIS + PAIR_STRIDE * i, slot);
-                    let other = OTHERS + 0x1000 * i;
-                    put32(c, ROSTER + 0x28 + 4 * i, other);
-                    let index = r.next_u32() % 6;
-                    rider_fill(c, r, other, ANIM_OTHERS + 0x100 * i, index, false);
-                    put32(c, other + R_OUT, (r.next_u32() % 6 == 0) as u32);
-                }
-                c.g[A0][0] = sx(THIS);
-            },
-        );
+        run(new_collisions, 0x107888, 1500, &|c, r, seed| {
+            c.pc = 0x0010_7888;
+            c.g[GP][0] = GAME_GP as u64;
+            put32(c, GAME_GP - GP_WORLD, WORLD);
+            put32(c, WORLD + WORLD_AI_LIST, LIST);
+            put32(c, LIST + 0xc, ROSTER);
+            put32(c, FX_FC_NOW, 1000);
+            // The `.lit4` constants.
+            put32(c, GAME_GP - LIT_BUMP_SELF, between(r, 0.1, 3.0));
+            put32(c, GAME_GP - LIT_BUMP_OTHER, between(r, 0.1, 3.0));
+            put32(c, GAME_GP - LIT_TOO_CLOSE, between(r, 5.0, 40.0));
+            put32(c, GAME_GP - LIT_ATTRIB_FACTOR, between(r, 0.5, 2.0));
+            put32(c, GAME_GP - LIT_KNOCK_IMPULSE, between(r, 10.0, 100.0));
+            // The fakes' answers: layer-1 entries (the first is the protection test), flags,
+            // hits, ground bits, the sphere test's vectors.
+            for i in 0..24 {
+                let entry = match r.next_u32() % 5 {
+                    0 | 1 => ENTRY_PROTECTED,
+                    2 => ENTRY_TUMBLING,
+                    3 => 0,
+                    _ => 9,
+                };
+                let entry = if i == 0 && r.next_u32() % 10 < 7 {
+                    ENTRY_PROTECTED
+                } else {
+                    entry
+                };
+                put32(c, FX_ENT + 4 * i, entry);
+                put32(c, FX_FLAGS + 4 * i, r.next_u32() % 2);
+            }
+            let hits = r.next_u32() | r.next_u32();
+            put32(c, FX_HIT_BITS, hits);
+            let ground = r.next_u32();
+            put32(c, FX_GROUND_BITS, ground);
+            putq(c, FX_ISECT_A, vec3(r, 5.0));
+            putq(c, FX_ISECT_B, vec3(r, 5.0));
+            // The riders.
+            let edge = seed % 31 == 0;
+            let self_index = r.next_u32() % 6;
+            rider_fill(c, r, THIS, ANIM_SELF, self_index, edge);
+            for i in 0..RIDER_SLOTS {
+                let slot = if r.next_u32() % 6 == 0 { 0 } else { 1 + i };
+                put32(c, THIS + PAIR_STRIDE * i, slot);
+                let other = OTHERS + 0x1000 * i;
+                put32(c, ROSTER + 0x28 + 4 * i, other);
+                let index = r.next_u32() % 6;
+                rider_fill(c, r, other, ANIM_OTHERS + 0x100 * i, index, false);
+                put32(c, other + R_OUT, (r.next_u32() % 6 == 0) as u32);
+            }
+            c.g[A0][0] = sx(THIS);
+        });
     }
 }

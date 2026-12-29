@@ -641,7 +641,6 @@ mod tests {
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_6`).
@@ -730,11 +729,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -749,11 +744,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_attach),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach));
         }
         let ty = c.g[A1][0] as u32;
         let buf = c.g[A2][0] as u32;
@@ -774,11 +765,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let ret = c.bus.read32(CTRL_ALLOC_RET);
         c.g[V0][0] = sx(ret);
@@ -794,11 +781,7 @@ mod tests {
 
     fn fake_counter_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_counter_ctor),
-                ssx3_ee::s11::f_00343768__generated,
-            );
+            return fall_back(c, prev_cell(fake_counter_ctor));
         }
         let buf = c.g[A3][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 3);
@@ -808,11 +791,7 @@ mod tests {
 
     fn fake_floating_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_floating_ctor),
-                ssx3_ee::s11::f_0034ec58__generated,
-            );
+            return fall_back(c, prev_cell(fake_floating_ctor));
         }
         let buf = c.g[A3][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 8);
@@ -822,11 +801,7 @@ mod tests {
 
     fn fake_boost_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_boost_ctor),
-                ssx3_ee::s11::f_00341388__generated,
-            );
+            return fall_back(c, prev_cell(fake_boost_ctor));
         }
         let buf = c.g[T0][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 9);
@@ -840,11 +815,7 @@ mod tests {
 
     fn fake_modpos(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_modpos),
-                ssx3_ee::s11::f_003558b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_modpos));
         }
         let pos = c.g[A1][0] as u32;
         journal_words(c, pos, JOURNAL_POS, 4);
@@ -854,11 +825,7 @@ mod tests {
 
     fn fake_query(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_query),
-                ssx3_ee::s10::f_002fb8d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_query));
         }
         c.g[V0][0] = c.bus.read64(CTRL_QUERY);
         c.pc = c.g[RA][0] as u32;
@@ -866,7 +833,7 @@ mod tests {
 
     fn fake_pos(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_pos), ssx3_ee::s10::f_002fbab0__generated);
+            return fall_back(c, prev_cell(fake_pos));
         }
         let ptr = c.bus.read32(CTRL_POS_PTR);
         c.g[V0][0] = ptr as u64;
@@ -875,11 +842,7 @@ mod tests {
 
     fn fake_xform(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_xform),
-                ssx3_ee::s10::f_002fbec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_xform));
         }
         let ptr = c.bus.read32(CTRL_XFORM_PTR);
         c.g[V0][0] = ptr as u64;
@@ -908,12 +871,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1176,40 +1134,30 @@ mod tests {
     // high-word-only nonzero) then allocation and constructor; buffered block content journalled
     // by the attach/ctor fakes; nil copy and whole 64-bit out return.
 
-    pair!(
-        old_world_obj_factory_counter,
-        new_world_obj_factory_counter,
-        ssx3_ee::s10::f_002fb8d0__generated,
-        a_world_obj_factory_counter
-    );
+    pair!(new_world_obj_factory_counter, a_world_obj_factory_counter);
 
     #[test]
     fn world_obj_factory_counter_boundary() {
-        fakes::boundary(
-            old_world_obj_factory_counter,
-            new_world_obj_factory_counter,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x2fb8_d0, 0x002f_b8d0);
-                seed_common(c, &mut r);
-                let (_id, count, _) = seed_factory(
-                    c,
-                    &mut r,
-                    seed,
-                    COUNTER_TEMPLATE,
-                    3,
-                    GAME_GP.wrapping_add(GP_COUNTER_TYPES),
-                    2,
-                    GP_COUNTER_FLAG,
-                    counter_kind,
-                );
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_high(seed) | PARAMS as u64;
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+        fakes::boundary(new_world_obj_factory_counter, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x2fb8_d0, 0x002f_b8d0);
+            seed_common(c, &mut r);
+            let (_id, count, _) = seed_factory(
+                c,
+                &mut r,
+                seed,
+                COUNTER_TEMPLATE,
+                3,
+                GAME_GP.wrapping_add(GP_COUNTER_TYPES),
+                2,
+                GP_COUNTER_FLAG,
+                counter_kind,
+            );
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 
     // --- WorldObjFactory_Floating. -------------------------------------------------------------
@@ -1218,40 +1166,30 @@ mod tests {
     // expected != 2 and float conversion; lookup categories and object/attach outcomes; node
     // allocation (0x7c) and floating constructor journal; nil copy and whole 64-bit return.
 
-    pair!(
-        old_world_obj_factory_floating,
-        new_world_obj_factory_floating,
-        ssx3_ee::s10::f_002fbab0__generated,
-        a_world_obj_factory_floating
-    );
+    pair!(new_world_obj_factory_floating, a_world_obj_factory_floating);
 
     #[test]
     fn world_obj_factory_floating_boundary() {
-        fakes::boundary(
-            old_world_obj_factory_floating,
-            new_world_obj_factory_floating,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x2fba_b0, 0x002f_bab0);
-                seed_common(c, &mut r);
-                let (_id, count, _) = seed_factory(
-                    c,
-                    &mut r,
-                    seed,
-                    FLOATING_TEMPLATE,
-                    8,
-                    FLOATING_TYPES,
-                    8,
-                    GP_FLOATING_FLAG,
-                    kind_at,
-                );
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_high(seed) | PARAMS as u64;
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+        fakes::boundary(new_world_obj_factory_floating, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x2fba_b0, 0x002f_bab0);
+            seed_common(c, &mut r);
+            let (_id, count, _) = seed_factory(
+                c,
+                &mut r,
+                seed,
+                FLOATING_TEMPLATE,
+                8,
+                FLOATING_TYPES,
+                8,
+                GP_FLOATING_FLAG,
+                kind_at,
+            );
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 
     // --- WorldObjFactory_Boost. ----------------------------------------------------------------
@@ -1261,40 +1199,30 @@ mod tests {
     // boost constructor with extra argument 8 and the block in t0 (journalled); nil copy and
     // whole 64-bit return.
 
-    pair!(
-        old_world_obj_factory_boost,
-        new_world_obj_factory_boost,
-        ssx3_ee::s10::f_002fbec8__generated,
-        a_world_obj_factory_boost
-    );
+    pair!(new_world_obj_factory_boost, a_world_obj_factory_boost);
 
     #[test]
     fn world_obj_factory_boost_boundary() {
-        fakes::boundary(
-            old_world_obj_factory_boost,
-            new_world_obj_factory_boost,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x2fbe_c8, 0x002f_bec8);
-                seed_common(c, &mut r);
-                let (_id, count, _) = seed_factory(
-                    c,
-                    &mut r,
-                    seed,
-                    BOOST_TEMPLATE,
-                    9,
-                    BOOST_TYPES,
-                    8,
-                    GP_BOOST_FLAG,
-                    kind_at,
-                );
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_high(seed) | PARAMS as u64;
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+        fakes::boundary(new_world_obj_factory_boost, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x2fbe_c8, 0x002f_bec8);
+            seed_common(c, &mut r);
+            let (_id, count, _) = seed_factory(
+                c,
+                &mut r,
+                seed,
+                BOOST_TEMPLATE,
+                9,
+                BOOST_TYPES,
+                8,
+                GP_BOOST_FLAG,
+                kind_at,
+            );
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 
     // --- WScriptFn_Modifier9. ------------------------------------------------------------------
@@ -1303,40 +1231,30 @@ mod tests {
     // lookup categories; object missing; active node missing vs present with attach (type 9)
     // whose buffer content is journalled; nil copy and whole 64-bit return.
 
-    pair!(
-        old_wscript_fn_modifier9,
-        new_wscript_fn_modifier9,
-        ssx3_ee::s10::f_002fcc20__generated,
-        a_wscript_fn_modifier9
-    );
+    pair!(new_wscript_fn_modifier9, a_wscript_fn_modifier9);
 
     #[test]
     fn wscript_fn_modifier9_boundary() {
-        fakes::boundary(
-            old_wscript_fn_modifier9,
-            new_wscript_fn_modifier9,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x2fcc_20, 0x002f_cc20);
-                seed_common(c, &mut r);
-                let (_id, count, _) = seed_factory(
-                    c,
-                    &mut r,
-                    seed,
-                    FENCE_TEMPLATE,
-                    4,
-                    FENCE_TYPES,
-                    4,
-                    GP_FENCE_FLAG,
-                    kind_at,
-                );
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_high(seed) | PARAMS as u64;
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+        fakes::boundary(new_wscript_fn_modifier9, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x2fcc_20, 0x002f_cc20);
+            seed_common(c, &mut r);
+            let (_id, count, _) = seed_factory(
+                c,
+                &mut r,
+                seed,
+                FENCE_TEMPLATE,
+                4,
+                FENCE_TYPES,
+                4,
+                GP_FENCE_FLAG,
+                kind_at,
+            );
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 
     // --- WScriptFn_AddPositionModifier. --------------------------------------------------------
@@ -1349,129 +1267,122 @@ mod tests {
     // and whole 64-bit return.
 
     pair!(
-        old_wscript_fn_add_position_modifier,
         new_wscript_fn_add_position_modifier,
-        ssx3_ee::s10::f_002fd758__generated,
         a_wscript_fn_add_position_modifier
     );
 
     #[test]
     fn wscript_fn_add_position_modifier_boundary() {
-        fakes::boundary(
-            old_wscript_fn_add_position_modifier,
-            new_wscript_fn_add_position_modifier,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x2fd7_58, 0x002f_d758);
-                seed_common(c, &mut r);
-                let cat = (seed / 16) % 5;
-                let id = seed_lookup(c, &mut r, cat);
-                let counts = [0u64, u64::MAX, 1, 4, 2, 4, 3, 4];
-                let count = counts[((seed / 2) % 8) as usize];
-                let initialized = seed % 2 == 0;
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(GP_ADDPOS_FLAG),
-                    if initialized { 0 } else { 1 },
-                );
-                seed_template_bytes(c, &mut r, ADDPOS_TEMPLATE, 6);
-                let being = if (seed / 8) % 2 == 0 {
-                    0xffff_ffff
+        fakes::boundary(new_wscript_fn_add_position_modifier, 192, &|c, seed| {
+            let mut r = prepare(c, seed, 0x2fd7_58, 0x002f_d758);
+            seed_common(c, &mut r);
+            let cat = (seed / 16) % 5;
+            let id = seed_lookup(c, &mut r, cat);
+            let counts = [0u64, u64::MAX, 1, 4, 2, 4, 3, 4];
+            let count = counts[((seed / 2) % 8) as usize];
+            let initialized = seed % 2 == 0;
+            put32(
+                c,
+                GAME_GP.wrapping_add(GP_ADDPOS_FLAG),
+                if initialized { 0 } else { 1 },
+            );
+            seed_template_bytes(c, &mut r, ADDPOS_TEMPLATE, 6);
+            let being = if (seed / 8) % 2 == 0 {
+                0xffff_ffff
+            } else {
+                seed % 4
+            };
+            if !initialized {
+                put32(c, ADDPOS_TEMPLATE, id);
+                put32(c, ADDPOS_TEMPLATE.wrapping_add(4), being);
+            }
+            seed_table(c, ADDPOS_TYPES, 6, seed, kind_at);
+            seed_attach_control(c, seed);
+            seed_object(c, seed);
+            // Node v-table query slot with varied signed delta and the movable target.
+            put16(
+                c,
+                VT.wrapping_add(0x80),
+                (((seed % 5) as i16 - 2) * 4) as u16,
+            );
+            put32(c, VT.wrapping_add(0x84), VIRTUAL_QUERY_TARGET);
+            let query = match seed % 3 {
+                0 => 0u64,
+                1 => 1u64,
+                _ => 0x0000_0001_0000_0000u64,
+            };
+            c.bus.write64(CTRL_QUERY, query);
+            // Rider chain and being v-table query/transform slots.
+            put32(c, APP.wrapping_add(APP_GAME), GAME);
+            put32(c, GAME.wrapping_add(GAME_MODULE_AI), AI);
+            for i in 0..4u32 {
+                put32(c, AI.wrapping_add(AI_RIDERS).wrapping_add(4 * i), RIDER);
+            }
+            if (seed / 16) % 2 == 0 {
+                put32(c, AI.wrapping_add(AI_RIDERS).wrapping_add(12), 0);
+            }
+            put32(c, RIDER.wrapping_add(RIDER_BEING), RIDER_VT);
+            put16(
+                c,
+                RIDER_VT.wrapping_add(0x28),
+                ((seed % 5) as i16 * 4 - 8) as u16,
+            );
+            put32(c, RIDER_VT.wrapping_add(0x2c), VIRTUAL_POS_TARGET);
+            put16(
+                c,
+                RIDER_VT.wrapping_add(0x30),
+                (((seed % 3) as i16 - 1) * 4) as u16,
+            );
+            put32(c, RIDER_VT.wrapping_add(0x34), VIRTUAL_XFORM_TARGET);
+            // Parameter records: id, Being (raw), and offset records covering raw/convert.
+            let iters = loop_iters(count).min(8);
+            fill(c, &mut r, PARAMS, (iters as u32 * 4).max(4));
+            for j in 0..iters {
+                let rec = PARAMS + 16 * j;
+                if j == 0 {
+                    put32(c, rec, 0);
+                    put32(c, rec.wrapping_add(4), id);
+                    put32(c, rec.wrapping_add(0x0c), kind_at(seed, 0));
+                } else if j == 1 {
+                    put32(c, rec, 1);
+                    put32(c, rec.wrapping_add(4), being);
+                    put32(c, rec.wrapping_add(0x0c), kind_at(seed, 1));
                 } else {
-                    seed % 4
-                };
-                if !initialized {
-                    put32(c, ADDPOS_TEMPLATE, id);
-                    put32(c, ADDPOS_TEMPLATE.wrapping_add(4), being);
+                    let idx = [2u32, 3, 4][((seed as usize) + j as usize) % 3];
+                    let expected = rd32(c, ADDPOS_TYPES.wrapping_add(4 * idx));
+                    let mode = ((seed as usize) + j as usize) % 3;
+                    let (value, kind) = match mode {
+                        0 => (r.next_u32(), expected),
+                        1 => (r.next_u32(), expected.wrapping_add(1)),
+                        _ => {
+                            let raw = match (seed + j) % 4 {
+                                0 => 0,
+                                1 => 1,
+                                2 => 0xffff_ffff,
+                                _ => r.next_u32(),
+                            };
+                            (raw, 0)
+                        }
+                    };
+                    put32(c, rec, idx);
+                    put32(c, rec.wrapping_add(4), value);
+                    put32(c, rec.wrapping_add(0x0c), kind);
                 }
-                seed_table(c, ADDPOS_TYPES, 6, seed, kind_at);
-                seed_attach_control(c, seed);
-                seed_object(c, seed);
-                // Node v-table query slot with varied signed delta and the movable target.
-                put16(
-                    c,
-                    VT.wrapping_add(0x80),
-                    (((seed % 5) as i16 - 2) * 4) as u16,
-                );
-                put32(c, VT.wrapping_add(0x84), VIRTUAL_QUERY_TARGET);
-                let query = match seed % 3 {
-                    0 => 0u64,
-                    1 => 1u64,
-                    _ => 0x0000_0001_0000_0000u64,
-                };
-                c.bus.write64(CTRL_QUERY, query);
-                // Rider chain and being v-table query/transform slots.
-                put32(c, APP.wrapping_add(APP_GAME), GAME);
-                put32(c, GAME.wrapping_add(GAME_MODULE_AI), AI);
-                for i in 0..4u32 {
-                    put32(c, AI.wrapping_add(AI_RIDERS).wrapping_add(4 * i), RIDER);
-                }
-                if (seed / 16) % 2 == 0 {
-                    put32(c, AI.wrapping_add(AI_RIDERS).wrapping_add(12), 0);
-                }
-                put32(c, RIDER.wrapping_add(RIDER_BEING), RIDER_VT);
-                put16(
-                    c,
-                    RIDER_VT.wrapping_add(0x28),
-                    ((seed % 5) as i16 * 4 - 8) as u16,
-                );
-                put32(c, RIDER_VT.wrapping_add(0x2c), VIRTUAL_POS_TARGET);
-                put16(
-                    c,
-                    RIDER_VT.wrapping_add(0x30),
-                    (((seed % 3) as i16 - 1) * 4) as u16,
-                );
-                put32(c, RIDER_VT.wrapping_add(0x34), VIRTUAL_XFORM_TARGET);
-                // Parameter records: id, Being (raw), and offset records covering raw/convert.
-                let iters = loop_iters(count).min(8);
-                fill(c, &mut r, PARAMS, (iters as u32 * 4).max(4));
-                for j in 0..iters {
-                    let rec = PARAMS + 16 * j;
-                    if j == 0 {
-                        put32(c, rec, 0);
-                        put32(c, rec.wrapping_add(4), id);
-                        put32(c, rec.wrapping_add(0x0c), kind_at(seed, 0));
-                    } else if j == 1 {
-                        put32(c, rec, 1);
-                        put32(c, rec.wrapping_add(4), being);
-                        put32(c, rec.wrapping_add(0x0c), kind_at(seed, 1));
-                    } else {
-                        let idx = [2u32, 3, 4][((seed as usize) + j as usize) % 3];
-                        let expected = rd32(c, ADDPOS_TYPES.wrapping_add(4 * idx));
-                        let mode = ((seed as usize) + j as usize) % 3;
-                        let (value, kind) = match mode {
-                            0 => (r.next_u32(), expected),
-                            1 => (r.next_u32(), expected.wrapping_add(1)),
-                            _ => {
-                                let raw = match (seed + j) % 4 {
-                                    0 => 0,
-                                    1 => 1,
-                                    2 => 0xffff_ffff,
-                                    _ => r.next_u32(),
-                                };
-                                (raw, 0)
-                            }
-                        };
-                        put32(c, rec, idx);
-                        put32(c, rec.wrapping_add(4), value);
-                        put32(c, rec.wrapping_add(0x0c), kind);
-                    }
-                }
-                // Ordinary lanes, so that no term swallows another.
-                for i in 0..4 {
-                    put32(c, POS + 4 * i, r.f32(1000.0));
-                }
-                for i in 0..16 {
-                    put32(c, XFORM + 4 * i, r.f32(1.0));
-                }
-                hold_live::<LiveQuads>(c, POS);
-                hold_live::<LiveQuads>(c, XFORM);
-                let out_full = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A0][0] = out_full;
-                c.g[A1][0] = count;
-                c.g[A2][0] = params_high(seed) | PARAMS as u64;
-                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
-            },
-        );
+            }
+            // Ordinary lanes, so that no term swallows another.
+            for i in 0..4 {
+                put32(c, POS + 4 * i, r.f32(1000.0));
+            }
+            for i in 0..16 {
+                put32(c, XFORM + 4 * i, r.f32(1.0));
+            }
+            hold_live::<LiveQuads>(c, POS);
+            hold_live::<LiveQuads>(c, XFORM);
+            let out_full = high_bits(&mut r, seed) | OUT as u64;
+            c.g[A0][0] = out_full;
+            c.g[A1][0] = count;
+            c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
+        });
     }
 }

@@ -924,10 +924,6 @@ mod tests {
         // walk disappear. The pairs, masks, counters and the answer remain.
         fakes::boundary_mapped(
             |c| {
-                ssx3_ee::s05::f_0022a830__generated(c);
-                journal(c)
-            },
-            |c| {
                 cull_node(c);
                 journal(c)
             },
@@ -953,10 +949,6 @@ mod tests {
     #[test]
     fn nash_collect_instances_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                ssx3_ee::s05::f_0022a5a0__generated(c);
-                journal(c)
-            },
             |c| {
                 collect_instances(c);
                 journal(c)

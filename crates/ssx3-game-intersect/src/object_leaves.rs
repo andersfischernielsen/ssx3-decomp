@@ -98,9 +98,8 @@ mod tests {
     const RECORD: u32 = DATA + 0x8_8100;
     const RESULT: u32 = DATA + 0x8_8200;
 
-    fn run(old: GuestFn, typed: GuestFn, entry: u32) {
+    fn run(typed: GuestFn, entry: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             300,
             &|c, seed| {
@@ -132,19 +131,13 @@ mod tests {
         ($test:ident, $entry:expr, $old:path, $typed:path, $returns:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $returns {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $returns {
                         c.bus.write64(RESULT, c.g[V0][0]);
                     }
                 }
-                run(old, typed, $entry);
+                run(typed, $entry);
             }
         };
     }

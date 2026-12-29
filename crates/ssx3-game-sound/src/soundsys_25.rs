@@ -772,7 +772,6 @@ mod tests {
     const WHO_FLOAT: u32 = 0x470;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill, put_words};
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2460;
     const MAGIC: u32 = 0x5e20_0037;
@@ -936,7 +935,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1139,7 +1138,6 @@ mod tests {
 
     // --- SSXAudioSystem_GetSpeechContextMask. -------------------------------------------------
 
-    wrapped!(old_get_context_mask, ssx3_ee::s08::f_002a1bd8__generated);
     wrapped!(
         new_get_context_mask,
         a_ssx_audio_system_get_speech_context_mask
@@ -1153,7 +1151,6 @@ mod tests {
         const SEEDS: u32 = 240;
         const SUBS: [u64; 8] = [u64::MAX, 0xe, 0xf, 0x10, 0x11, 0, 0x12, (1u64 << 32) | 0xe];
         fakes::boundary_mapped(
-            old_get_context_mask,
             new_get_context_mask,
             SEEDS,
             &|c, seed| {
@@ -1182,7 +1179,6 @@ mod tests {
 
     // --- SSXAudioSystem_TrackToCategory. ------------------------------------------------------
 
-    wrapped!(old_track_to_category, ssx3_ee::s08::f_002a1e20__generated);
     wrapped!(new_track_to_category, a_ssx_audio_system_track_to_category);
 
     // Branches: tracks 0..21 (all three categories and all table entries), tracks 22+, -1 and
@@ -1191,7 +1187,6 @@ mod tests {
     fn ssx_audio_system_track_to_category_boundary() {
         const SEEDS: u32 = 160;
         fakes::boundary_mapped(
-            old_track_to_category,
             new_track_to_category,
             SEEDS,
             &|c, seed| {
@@ -1225,50 +1220,45 @@ mod tests {
     #[test]
     fn ssx_audio_system_pa_say_race_intro_boundary() {
         const SEEDS: u32 = 160;
-        fakes::boundary(
-            ssx3_ee::s08::f_002a31c0__generated,
-            a_ssx_audio_system_pa_say_race_intro,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x002a_31c0;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_31c0, 0);
-                arm(c);
-                clear_cfg(c);
-                let path = seed % 8;
-                put32(c, GAME_GP.wrapping_sub(GP_WORLD_OFF), WORLD);
-                put32(c, WORLD.wrapping_add(WORLD_MODE_PTR), MODE_OBJ);
-                let mode_word = if path == 3 {
-                    2 + (r.next_u32() % 6)
-                } else if path == 7 {
-                    0xffff_ffff
+        fakes::boundary(a_ssx_audio_system_pa_say_race_intro, SEEDS, &|c, seed| {
+            c.pc = 0x002a_31c0;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_31c0, 0);
+            arm(c);
+            clear_cfg(c);
+            let path = seed % 8;
+            put32(c, GAME_GP.wrapping_sub(GP_WORLD_OFF), WORLD);
+            put32(c, WORLD.wrapping_add(WORLD_MODE_PTR), MODE_OBJ);
+            let mode_word = if path == 3 {
+                2 + (r.next_u32() % 6)
+            } else if path == 7 {
+                0xffff_ffff
+            } else {
+                r.next_u32() % 2
+            };
+            put32(c, MODE_OBJ, mode_word);
+            c.bus.write8(
+                GAME_MODE_BYTE,
+                if path == 2 {
+                    1 + (r.next_u32() % 4) as u8
                 } else {
-                    r.next_u32() % 2
-                };
-                put32(c, MODE_OBJ, mode_word);
-                c.bus.write8(
-                    GAME_MODE_BYTE,
-                    if path == 2 {
-                        1 + (r.next_u32() % 4) as u8
-                    } else {
-                        0
-                    },
-                );
-                put32(c, CFG + CFG_PA_ON, if path == 0 { 0 } else { 1 });
-                put32(c, CFG + CFG_EVENT4, if path == 1 { 1 } else { 0 });
-                put32(c, CFG + CFG_BE, DATA + 0x1e000);
-                put32(c, CFG + CFG_IFACE, DATA + 0x1e100);
-                put32(
-                    c,
-                    CFG + CFG_TRACKED,
-                    if path == 4 { 1 + (r.next_u32() % 3) } else { 0 },
-                );
-                put32(c, CFG + CFG_SET_OK, if path == 5 { 0 } else { 1 });
-                put32(c, CFG + CFG_LANG, 1 + (r.next_u32() & 0xff));
-                put32(c, CFG + CFG_ID, 0x2000 + (r.next_u32() & 0xfff));
-                put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
-                c.g[A0][0] = sx(SYS);
-            },
-        );
+                    0
+                },
+            );
+            put32(c, CFG + CFG_PA_ON, if path == 0 { 0 } else { 1 });
+            put32(c, CFG + CFG_EVENT4, if path == 1 { 1 } else { 0 });
+            put32(c, CFG + CFG_BE, DATA + 0x1e000);
+            put32(c, CFG + CFG_IFACE, DATA + 0x1e100);
+            put32(
+                c,
+                CFG + CFG_TRACKED,
+                if path == 4 { 1 + (r.next_u32() % 3) } else { 0 },
+            );
+            put32(c, CFG + CFG_SET_OK, if path == 5 { 0 } else { 1 });
+            put32(c, CFG + CFG_LANG, 1 + (r.next_u32() & 0xff));
+            put32(c, CFG + CFG_ID, 0x2000 + (r.next_u32() & 0xfff));
+            put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
+            c.g[A0][0] = sx(SYS);
+        });
     }
 
     // --- SSXAudioSystem_PASay20BB. ------------------------------------------------------------
@@ -1278,34 +1268,29 @@ mod tests {
     #[test]
     fn ssx_audio_system_pa_say_20bb_boundary() {
         const SEEDS: u32 = 120;
-        fakes::boundary(
-            ssx3_ee::s08::f_002a39e0__generated,
-            a_ssx_audio_system_pa_say_20bb,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x002a_39e0;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_39e0, 0);
-                arm(c);
-                clear_cfg(c);
-                let path = seed % 4;
-                put32(c, CFG + CFG_PA_ON, if path == 0 { 0 } else { 1 });
-                put32(c, CFG + CFG_SET_OK, if path == 1 { 0 } else { 1 });
-                put32(c, CFG + CFG_LANG, 1u32 << ((seed / 4) % 5));
-                put32(c, CFG + CFG_LIB, 0x0053_0000 | (seed << 4));
-                put32(c, CFG + CFG_IFACE, 0x0053_0000 ^ (seed << 8));
-                put32(c, CFG + CFG_TRACKINFO, TRACK_OBJ);
-                let track = [0u32, 5, 0x8000_0000, 0xffff_ffff, 1, 21][((seed / 4) % 6) as usize];
-                put32(c, TRACK_OBJ, track);
-                put32(
-                    c,
-                    CFG + CFG_MASK,
-                    [0u32, 0x200, 0x4000, 0x2_0000, 0xffff_ffff][((seed / 3) % 5) as usize],
-                );
-                put32(c, CFG + CFG_ID, 0x2000 + (r.next_u32() & 0x3ff));
-                put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
-                c.g[A0][0] = sx(SYS);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_pa_say_20bb, SEEDS, &|c, seed| {
+            c.pc = 0x002a_39e0;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_39e0, 0);
+            arm(c);
+            clear_cfg(c);
+            let path = seed % 4;
+            put32(c, CFG + CFG_PA_ON, if path == 0 { 0 } else { 1 });
+            put32(c, CFG + CFG_SET_OK, if path == 1 { 0 } else { 1 });
+            put32(c, CFG + CFG_LANG, 1u32 << ((seed / 4) % 5));
+            put32(c, CFG + CFG_LIB, 0x0053_0000 | (seed << 4));
+            put32(c, CFG + CFG_IFACE, 0x0053_0000 ^ (seed << 8));
+            put32(c, CFG + CFG_TRACKINFO, TRACK_OBJ);
+            let track = [0u32, 5, 0x8000_0000, 0xffff_ffff, 1, 21][((seed / 4) % 6) as usize];
+            put32(c, TRACK_OBJ, track);
+            put32(
+                c,
+                CFG + CFG_MASK,
+                [0u32, 0x200, 0x4000, 0x2_0000, 0xffff_ffff][((seed / 3) % 5) as usize],
+            );
+            put32(c, CFG + CFG_ID, 0x2000 + (r.next_u32() & 0x3ff));
+            put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
+            c.g[A0][0] = sx(SYS);
+        });
     }
 
     // --- SSXAudioSystem_ArcadeSay2145. --------------------------------------------------------
@@ -1325,47 +1310,42 @@ mod tests {
             0x8080_0000,
             0xbc00_0000,
         ];
-        fakes::boundary(
-            ssx3_ee::s08::f_002a3eb8__generated,
-            a_ssx_audio_system_arcade_say_2145,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x002a_3eb8;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_3eb8, 0);
-                arm(c);
-                clear_cfg(c);
-                let group = seed % 6;
-                let idx = (seed / 6) as usize;
-                let (who, bits) = match group {
-                    0 => (WHO, 0x3f80_0000),
-                    1 => (0u32, 0xbf80_0000),
-                    2 => (WHO, POS[idx % POS.len()]),
-                    _ => (WHO, NEG[idx % NEG.len()]),
-                };
-                put32(c, WHO.wrapping_add(WHO_FLOAT), bits);
-                put32(c, CFG + CFG_ARCADE_ON, if group == 0 { 0 } else { 1 });
-                put32(
-                    c,
-                    CFG + CFG_REPLAY,
-                    if group == 3 {
-                        1 + (r.next_u32() % 3)
-                    } else {
-                        0
-                    },
-                );
-                put32(c, CFG + CFG_SET_OK, if group == 4 { 0 } else { 1 });
-                put32(c, CFG + CFG_ID, 0x2100 + (r.next_u32() & 0xfff));
-                put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
-                let arg = if group == 5 && idx % 4 == 0 {
-                    0
+        fakes::boundary(a_ssx_audio_system_arcade_say_2145, SEEDS, &|c, seed| {
+            c.pc = 0x002a_3eb8;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_3eb8, 0);
+            arm(c);
+            clear_cfg(c);
+            let group = seed % 6;
+            let idx = (seed / 6) as usize;
+            let (who, bits) = match group {
+                0 => (WHO, 0x3f80_0000),
+                1 => (0u32, 0xbf80_0000),
+                2 => (WHO, POS[idx % POS.len()]),
+                _ => (WHO, NEG[idx % NEG.len()]),
+            };
+            put32(c, WHO.wrapping_add(WHO_FLOAT), bits);
+            put32(c, CFG + CFG_ARCADE_ON, if group == 0 { 0 } else { 1 });
+            put32(
+                c,
+                CFG + CFG_REPLAY,
+                if group == 3 {
+                    1 + (r.next_u32() % 3)
                 } else {
-                    r.next_u32() | 1
-                };
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = if who == 0 { 0 } else { sx(WHO) };
-                c.g[A2][0] = sx(arg);
-            },
-        );
+                    0
+                },
+            );
+            put32(c, CFG + CFG_SET_OK, if group == 4 { 0 } else { 1 });
+            put32(c, CFG + CFG_ID, 0x2100 + (r.next_u32() & 0xfff));
+            put32(c, GAME_GP.wrapping_add(GP_SPEECH_POST), fakes::FAKE);
+            let arg = if group == 5 && idx % 4 == 0 {
+                0
+            } else {
+                r.next_u32() | 1
+            };
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = if who == 0 { 0 } else { sx(WHO) };
+            c.g[A2][0] = sx(arg);
+        });
     }
 
     // --- SSXAudioSystem_ScheduleIntroMusic. ---------------------------------------------------
@@ -1377,7 +1357,6 @@ mod tests {
     fn ssx_audio_system_schedule_intro_music_boundary() {
         const SEEDS: u32 = 120;
         fakes::boundary(
-            ssx3_ee::s08::f_002a4a78__generated,
             a_ssx_audio_system_schedule_intro_music,
             SEEDS,
             &|c, seed| {
@@ -1446,7 +1425,6 @@ mod tests {
 
     // --- CrowdAudio_AddSampleFile. ------------------------------------------------------------
 
-    wrapped!(old_add_sample_file, ssx3_ee::s08::f_002a4c28__generated);
     wrapped!(new_add_sample_file, a_crowd_audio_add_sample_file);
 
     // Branches: signed count below 5 (including -1/-2 and 32-bit negative values whose shifted
@@ -1455,57 +1433,51 @@ mod tests {
     #[test]
     fn crowd_audio_add_sample_file_boundary() {
         const SEEDS: u32 = 96;
-        fakes::boundary(
-            old_add_sample_file,
-            new_add_sample_file,
-            SEEDS,
-            &|c, seed| {
-                c.pc = 0x002a_4c28;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4c28, 0);
-                arm(c);
-                clear_cfg(c);
-                fill(c, &mut r, SAMPLE_LIST.wrapping_sub(0x40), 0x240 / 4);
-                let counts = [
-                    0u32,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    0xffff_ffff,
-                    0x8000_0000,
-                    0x4000_0000,
-                    0x7fff_ffff,
-                    0xffff_fffe,
-                ];
-                let count = counts[(seed as usize) % counts.len()];
-                put32(c, SAMPLE_LIST, count);
-                let results = [
-                    (0u32, 0u32),
-                    (1, 0),
-                    (2, 0),
-                    (0, 0xdead_beef),
-                    (0xffff_ffff, 0),
-                    (0x8000_0000, 1),
-                    (3, 0),
-                    (0, 0x1234_5678),
-                ];
-                let (lo, hi) = results[((seed / 12) as usize) % results.len()];
-                put32(c, CFG + CFG_EA_LO, lo);
-                put32(c, CFG + CFG_EA_HI, hi);
-                let name = DATA + 0x1d300 + ((seed * 0x10) & 0xf0);
-                let flags = if seed % 5 == 0 { 0 } else { r.next_u32() };
-                c.g[A0][0] = sx(SAMPLE_LIST);
-                c.g[A1][0] = sx(name);
-                c.g[A2][0] = sx(flags);
-            },
-        );
+        fakes::boundary(new_add_sample_file, SEEDS, &|c, seed| {
+            c.pc = 0x002a_4c28;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4c28, 0);
+            arm(c);
+            clear_cfg(c);
+            fill(c, &mut r, SAMPLE_LIST.wrapping_sub(0x40), 0x240 / 4);
+            let counts = [
+                0u32,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0xffff_ffff,
+                0x8000_0000,
+                0x4000_0000,
+                0x7fff_ffff,
+                0xffff_fffe,
+            ];
+            let count = counts[(seed as usize) % counts.len()];
+            put32(c, SAMPLE_LIST, count);
+            let results = [
+                (0u32, 0u32),
+                (1, 0),
+                (2, 0),
+                (0, 0xdead_beef),
+                (0xffff_ffff, 0),
+                (0x8000_0000, 1),
+                (3, 0),
+                (0, 0x1234_5678),
+            ];
+            let (lo, hi) = results[((seed / 12) as usize) % results.len()];
+            put32(c, CFG + CFG_EA_LO, lo);
+            put32(c, CFG + CFG_EA_HI, hi);
+            let name = DATA + 0x1d300 + ((seed * 0x10) & 0xf0);
+            let flags = if seed % 5 == 0 { 0 } else { r.next_u32() };
+            c.g[A0][0] = sx(SAMPLE_LIST);
+            c.g[A1][0] = sx(name);
+            c.g[A2][0] = sx(flags);
+        });
     }
 
     // --- CrowdAudio_InitInstance. -------------------------------------------------------------
 
-    wrapped!(old_init_instance, ssx3_ee::s08::f_002a4d68__generated);
     wrapped!(new_init_instance, a_crowd_audio_init_instance);
 
     // Branches: all constant clear loops (the three 12-byte entry passes, the 15 twelve-byte
@@ -1514,7 +1486,6 @@ mod tests {
     fn crowd_audio_init_instance_boundary() {
         const SEEDS: u32 = 16;
         fakes::boundary_mapped(
-            old_init_instance,
             new_init_instance,
             SEEDS,
             &|c, seed| {
@@ -1530,7 +1501,6 @@ mod tests {
 
     // --- CrowdAudio_ctor. ---------------------------------------------------------------------
 
-    wrapped!(old_ctor, ssx3_ee::s08::f_002a69a0__generated);
     wrapped!(new_ctor, a_crowd_audio_ctor);
 
     // Branches: in-charge (`inchrg` zero and nonzero, including high-32-only values) vs plain;
@@ -1540,7 +1510,7 @@ mod tests {
     #[test]
     fn crowd_audio_ctor_boundary() {
         const SEEDS: u32 = 48;
-        fakes::boundary(old_ctor, new_ctor, SEEDS, &|c, seed| {
+        fakes::boundary(new_ctor, SEEDS, &|c, seed| {
             c.pc = 0x002a_69a0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_69a0, 0);
             arm(c);
@@ -1611,7 +1581,6 @@ mod tests {
     fn ssx_audio_system_load_grunt_bank_boundary() {
         const SEEDS: u32 = 120;
         fakes::boundary_mapped(
-            ssx3_ee::s08::f_0029f3f8__generated,
             a_ssx_audio_system_load_grunt_bank,
             SEEDS,
             &|c, seed| {

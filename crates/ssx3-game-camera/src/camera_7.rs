@@ -956,7 +956,6 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -964,7 +963,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -977,14 +975,8 @@ mod tests {
         );
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix)
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
@@ -1015,7 +1007,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1092,9 +1084,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_f0!(o, ssx3_ee::s01::$gen);
                 store_f0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
+                run(t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
             }
         };
     }
@@ -1103,9 +1094,8 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident) => {
             #[test]
             fn $test() {
-                store_v0!(o, ssx3_ee::s01::$gen);
                 store_v0!(t, $adapter);
-                run(o, t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
+                run(t, $addr, SEEDS, &|c, r, _| rider_chain(c, r));
             }
         };
     }
@@ -1153,9 +1143,8 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident) => {
             #[test]
             fn $test() {
-                store_f0!(o, ssx3_ee::$shard::$gen);
                 store_f0!(t, a_algorithm_get_eye_drop);
-                run(o, t, $addr, SEEDS, &|c, r, _| {
+                run(t, $addr, SEEDS, &|c, r, _| {
                     // `f0` holds garbage before the call: the answer must be zero.
                     c.f[0] = r.next_u32() | 1;
                     fill(c, r, TARGET, 0x20);
@@ -1169,18 +1158,12 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident) => {
             #[test]
             fn $test() {
-                run(
-                    ssx3_ee::$shard::$gen,
-                    a_algorithm_get_tuning,
-                    $addr,
-                    SEEDS,
-                    &|c, r, _| {
-                        // The record is random: the zero at `+0x10` must show.
-                        fill(c, r, RIDER, 0x20);
-                        let this = r.next_u32();
-                        args(c, &[this, RIDER]);
-                    },
-                );
+                run(a_algorithm_get_tuning, $addr, SEEDS, &|c, r, _| {
+                    // The record is random: the zero at `+0x10` must show.
+                    fill(c, r, RIDER, 0x20);
+                    let this = r.next_u32();
+                    args(c, &[this, RIDER]);
+                });
             }
         };
     }
@@ -1250,18 +1233,12 @@ mod tests {
         ($test:ident, $addr:expr, $shard:ident, $gen:ident) => {
             #[test]
             fn $test() {
-                run(
-                    ssx3_ee::$shard::$gen,
-                    a_algorithm_reset_for_rider,
-                    $addr,
-                    SEEDS,
-                    &|c, r, _| {
-                        fill(c, r, RIDER, 0x20);
-                        let this = r.next_u32();
-                        c.g[A0][0] = sx(this);
-                        c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                    },
-                );
+                run(a_algorithm_reset_for_rider, $addr, SEEDS, &|c, r, _| {
+                    fill(c, r, RIDER, 0x20);
+                    let this = r.next_u32();
+                    c.g[A0][0] = sx(this);
+                    c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+                });
             }
         };
     }
@@ -1283,9 +1260,8 @@ mod tests {
     /// is below `sp` (inside the stack window the oracle skips).
     #[test]
     fn debug_printf_stub_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_001673b8__generated);
         store_v0!(t, a_debug_printf_stub);
-        run(o, t, 0x0016_73b8, SEEDS, &|c, r, _| {
+        run(t, 0x0016_73b8, SEEDS, &|c, r, _| {
             c.g[A0][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
             for reg in [A1, A2, A3, T0, T1, T2, T3] {
                 c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
@@ -1471,7 +1447,6 @@ mod tests {
     #[test]
     fn apply_air_swing_boundary() {
         run_mapped(
-            ssx3_ee::s01::f_00164878__generated,
             a_chase_camera_algorithm_apply_air_swing,
             0x0016_4878,
             AIR_SEEDS,

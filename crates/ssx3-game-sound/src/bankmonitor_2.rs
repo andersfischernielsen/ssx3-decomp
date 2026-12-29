@@ -1147,7 +1147,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, Returns, Row, Script};
+    use crate::driver_fakes::{self, Row, Script};
     use crate::path_fakes;
 
     const SEEDS: u32 = 64;
@@ -1258,7 +1258,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1386,9 +1386,6 @@ mod tests {
 
     // --- PATH platform commands. -------------------------------------------------------------
 
-    fn old_path_status(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af2f0__generated, c);
-    }
     fn typed_path_status(c: &mut Cpu) {
         run_v0(a_path_plat_get_status, c);
     }
@@ -1398,7 +1395,7 @@ mod tests {
     /// out pointers.
     #[test]
     fn path_plat_get_status_boundary() {
-        fakes::boundary(old_path_status, typed_path_status, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_status, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f2f0);
             let idx = seed % 8;
             let slot = TRACK_TABLE.wrapping_add(idx * 4);
@@ -1429,9 +1426,6 @@ mod tests {
         });
     }
 
-    fn old_path_volume(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af428__generated, c);
-    }
     fn typed_path_volume(c: &mut Cpu) {
         run_v0(a_path_plat_get_track_volume, c);
     }
@@ -1440,7 +1434,7 @@ mod tests {
     /// table slot, so the reload of the slot after the call is checked; volume +0xc.
     #[test]
     fn path_plat_get_track_volume_boundary() {
-        fakes::boundary(old_path_volume, typed_path_volume, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_volume, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f428);
             let idx = seed % 8;
             let slot = TRACK_TABLE.wrapping_add(idx * 4);
@@ -1464,9 +1458,6 @@ mod tests {
         });
     }
 
-    fn old_path_aux(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af4b0__generated, c);
-    }
     fn typed_path_aux(c: &mut Cpu) {
         run_v0(a_path_plat_get_track_aux_send, c);
     }
@@ -1475,7 +1466,6 @@ mod tests {
     #[test]
     fn path_plat_get_track_aux_send_boundary() {
         fakes::boundary_mapped(
-            old_path_aux,
             typed_path_aux,
             SEEDS,
             &|c, seed| {
@@ -1494,9 +1484,6 @@ mod tests {
         );
     }
 
-    fn old_path_level(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af580__generated, c);
-    }
     fn typed_path_level(c: &mut Cpu) {
         run_v0(a_path_plat_set_track_level, c);
     }
@@ -1505,7 +1492,7 @@ mod tests {
     /// paths, lock/unlock, level written at +0x14.
     #[test]
     fn path_plat_set_track_level_boundary() {
-        fakes::boundary(old_path_level, typed_path_level, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_level, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f580);
             let idx = seed % 8;
             let slot = TRACK_TABLE.wrapping_add(idx * 4);
@@ -1523,9 +1510,6 @@ mod tests {
         });
     }
 
-    fn old_path_fade(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af608__generated, c);
-    }
     fn typed_path_fade(c: &mut Cpu) {
         run_v0(a_path_plat_fade_volume, c);
     }
@@ -1535,7 +1519,7 @@ mod tests {
     /// lock/unlock and the +8 pending-volume store.
     #[test]
     fn path_plat_fade_volume_boundary() {
-        fakes::boundary(old_path_fade, typed_path_fade, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_fade, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f608);
             let idx = seed % 8;
             let slot = TRACK_TABLE.wrapping_add(idx * 4);
@@ -1561,9 +1545,6 @@ mod tests {
         });
     }
 
-    fn old_path_paused(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af7a0__generated, c);
-    }
     fn typed_path_paused(c: &mut Cpu) {
         run_v0(a_path_plat_set_paused, c);
     }
@@ -1573,7 +1554,7 @@ mod tests {
     /// sound pitch calls; dirty byte set and result 0.
     #[test]
     fn path_plat_set_paused_boundary() {
-        fakes::boundary(old_path_paused, typed_path_paused, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_paused, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f7a0);
             let idx = seed % 8;
             let slot = TRACK_TABLE.wrapping_add(idx * 4);
@@ -1606,9 +1587,6 @@ mod tests {
 
     // --- Speech bank / instance / system. ----------------------------------------------------
 
-    fn old_bank_ctor(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002af8e0__generated, c);
-    }
     fn typed_bank_ctor(c: &mut Cpu) {
         run_v0(a_speech_bank_ctor, c);
     }
@@ -1618,7 +1596,6 @@ mod tests {
     #[test]
     fn speech_bank_ctor_boundary() {
         fakes::boundary_mapped(
-            old_bank_ctor,
             typed_bank_ctor,
             SEEDS,
             &|c, seed| {
@@ -1636,9 +1613,6 @@ mod tests {
         );
     }
 
-    fn old_bank_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002af900__generated(c);
-    }
     fn typed_bank_dtor(c: &mut Cpu) {
         a_speech_bank_dtor(c);
     }
@@ -1647,7 +1621,7 @@ mod tests {
     /// odd flags (flags bit 0).
     #[test]
     fn speech_bank_dtor_boundary() {
-        fakes::boundary(old_bank_dtor, typed_bank_dtor, SEEDS, &|c, seed| {
+        fakes::boundary(typed_bank_dtor, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002a_f900);
             fill(c, &mut r, OBJ, 0x20);
             c.bus.write32(OBJ + SPEECH_BANK_ID, r.next_u32());
@@ -1667,9 +1641,6 @@ mod tests {
         });
     }
 
-    fn old_bank_has_id(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002afa58__generated, c);
-    }
     fn typed_bank_has_id(c: &mut Cpu) {
         run_v0(a_speech_bank_has_id, c);
     }
@@ -1679,7 +1650,6 @@ mod tests {
     #[test]
     fn speech_bank_has_id_boundary() {
         fakes::boundary_mapped(
-            old_bank_has_id,
             typed_bank_has_id,
             SEEDS,
             &|c, seed| {
@@ -1706,9 +1676,6 @@ mod tests {
         );
     }
 
-    fn old_add_bank(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b0348__generated, c);
-    }
     fn typed_add_bank(c: &mut Cpu) {
         run_v0(a_speech_instance_add_bank, c);
     }
@@ -1718,7 +1685,7 @@ mod tests {
     /// four call lanes including the duplicated a3.
     #[test]
     fn speech_instance_add_bank_boundary() {
-        fakes::boundary(old_add_bank, typed_add_bank, SEEDS, &|c, seed| {
+        fakes::boundary(typed_add_bank, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_0348);
             fill(c, &mut r, OBJ, 0x80);
             let count = seed % 6;
@@ -1739,9 +1706,6 @@ mod tests {
         });
     }
 
-    fn old_shutdown(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b0da0__generated(c);
-    }
     fn typed_shutdown(c: &mut Cpu) {
         a_speechsystem_shutdown(c);
     }
@@ -1751,7 +1715,7 @@ mod tests {
     /// the buffer pointer, which is cleared.
     #[test]
     fn speechsystem_shutdown_boundary() {
-        fakes::boundary(old_shutdown, typed_shutdown, SEEDS, &|c, seed| {
+        fakes::boundary(typed_shutdown, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_0da0);
             fill(c, &mut r, OBJ, 0x20);
             let pattern = seed % 4;
@@ -1777,9 +1741,6 @@ mod tests {
         });
     }
 
-    fn old_create_instance(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b0e60__generated, c);
-    }
     fn typed_create_instance(c: &mut Cpu) {
         run_v0(a_spch_create_instance, c);
     }
@@ -1789,31 +1750,23 @@ mod tests {
     /// table slot at +4 + id*4.
     #[test]
     fn spch_create_instance_boundary() {
-        fakes::boundary(
-            old_create_instance,
-            typed_create_instance,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_0e60);
-                fill(c, &mut r, OBJ, 0x20);
-                c.bus.write32(OBJ + SPEECH_SYS_INSTANCES, INST_TABLE);
-                for i in 0..4u32 {
-                    c.bus.write32(INST_TABLE + i * 4, r.next_u32());
-                }
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(seed % 4);
-                c.g[A2][0] = sx(r.next_u32());
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = sx(r.next_u32());
-                c.g[T1][0] = sx(r.next_u32());
-                c.g[T2][0] = sx(r.next_u32());
-            },
-        );
+        fakes::boundary(typed_create_instance, SEEDS, &|c, seed| {
+            let mut r = base(c, seed, 0x002b_0e60);
+            fill(c, &mut r, OBJ, 0x20);
+            c.bus.write32(OBJ + SPEECH_SYS_INSTANCES, INST_TABLE);
+            for i in 0..4u32 {
+                c.bus.write32(INST_TABLE + i * 4, r.next_u32());
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(seed % 4);
+            c.g[A2][0] = sx(r.next_u32());
+            c.g[A3][0] = sx(r.next_u32());
+            c.g[T0][0] = sx(r.next_u32());
+            c.g[T1][0] = sx(r.next_u32());
+            c.g[T2][0] = sx(r.next_u32());
+        });
     }
 
-    fn old_stream_slot(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b1220__generated, c);
-    }
     fn typed_stream_slot(c: &mut Cpu) {
         run_v0(a_speech_system_get_instance_stream_slot, c);
     }
@@ -1823,7 +1776,6 @@ mod tests {
     #[test]
     fn speech_system_get_instance_stream_slot_boundary() {
         fakes::boundary_mapped(
-            old_stream_slot,
             typed_stream_slot,
             SEEDS,
             &|c, seed| {
@@ -1849,9 +1801,6 @@ mod tests {
         );
     }
 
-    fn old_set_ctx(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b1458__generated, c);
-    }
     fn typed_set_ctx(c: &mut Cpu) {
         run_v0(a_speech_system_set_event_context, c);
     }
@@ -1865,7 +1814,6 @@ mod tests {
     #[test]
     fn speech_system_set_event_context_boundary() {
         fakes::boundary_mapped(
-            old_set_ctx,
             typed_set_ctx,
             SEEDS,
             &|c, seed| {
@@ -1981,9 +1929,6 @@ mod tests {
         );
     }
 
-    fn old_tick_ctx(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b1720__generated(c);
-    }
     fn typed_tick_ctx(c: &mut Cpu) {
         a_speech_system_tick_event_contexts(c);
     }
@@ -1994,7 +1939,6 @@ mod tests {
     #[test]
     fn speech_system_tick_event_contexts_boundary() {
         fakes::boundary_mapped(
-            old_tick_ctx,
             typed_tick_ctx,
             SEEDS,
             &|c, seed| {
@@ -2029,9 +1973,6 @@ mod tests {
 
     // --- Song configuration. ----------------------------------------------------------------
 
-    fn old_song_cfg_ctor(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b1a98__generated, c);
-    }
     fn typed_song_cfg_ctor(c: &mut Cpu) {
         run_v0(a_csong_configuration_ctor, c);
     }
@@ -2042,7 +1983,6 @@ mod tests {
     #[test]
     fn csong_configuration_ctor_boundary() {
         fakes::boundary_mapped(
-            old_song_cfg_ctor,
             typed_song_cfg_ctor,
             SEEDS,
             &|c, seed| {
@@ -2062,9 +2002,6 @@ mod tests {
         );
     }
 
-    fn old_song_cfg_dtor(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b1b68__generated(c);
-    }
     fn typed_song_cfg_dtor(c: &mut Cpu) {
         a_c_song_configuration_dtor(c);
     }
@@ -2073,7 +2010,7 @@ mod tests {
     /// set.
     #[test]
     fn c_song_configuration_dtor_boundary() {
-        fakes::boundary(old_song_cfg_dtor, typed_song_cfg_dtor, SEEDS, &|c, seed| {
+        fakes::boundary(typed_song_cfg_dtor, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_1b68);
             fill(c, &mut r, OBJ, 0x40);
             let flags = match seed % 4 {
@@ -2089,9 +2026,6 @@ mod tests {
 
     // --- Song instance. --------------------------------------------------------------------
 
-    fn old_path_cmd_a(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b2120__generated, c);
-    }
     fn typed_path_cmd_a(c: &mut Cpu) {
         run_v0(a_song_instance_path_cmd_a, c);
     }
@@ -2100,7 +2034,7 @@ mod tests {
     /// zero, small, and high-bit; the fake answer depends on both arguments.
     #[test]
     fn song_instance_path_cmd_a_boundary() {
-        fakes::boundary(old_path_cmd_a, typed_path_cmd_a, SEEDS, &|c, seed| {
+        fakes::boundary(typed_path_cmd_a, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_2120);
             let val = match seed % 4 {
                 0 => 0u32,
@@ -2113,9 +2047,6 @@ mod tests {
         });
     }
 
-    fn old_fade_out(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b2418__generated, c);
-    }
     fn typed_fade_out(c: &mut Cpu) {
         run_v0(a_song_instance_fade_out, c);
     }
@@ -2126,7 +2057,7 @@ mod tests {
     /// PS2 float edge bits.
     #[test]
     fn song_instance_fade_out_boundary() {
-        fakes::boundary(old_fade_out, typed_fade_out, SEEDS, &|c, seed| {
+        fakes::boundary(typed_fade_out, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_2418);
             fill(c, &mut r, OBJ, 0x20);
             c.bus.write32(OBJ + SONG_FADED, r.next_u32() | 2);
@@ -2159,9 +2090,6 @@ mod tests {
         });
     }
 
-    fn old_pick_loop(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b24c0__generated, c);
-    }
     fn typed_pick_loop(c: &mut Cpu) {
         run_v0(a_song_instance_pick_random_loop, c);
     }
@@ -2171,7 +2099,7 @@ mod tests {
     /// remainder = dividend), 1, small, 0xffffffff, 0x80000000 and random counts.
     #[test]
     fn song_instance_pick_random_loop_boundary() {
-        fakes::boundary(old_pick_loop, typed_pick_loop, SEEDS, &|c, seed| {
+        fakes::boundary(typed_pick_loop, SEEDS, &|c, seed| {
             let mut r = base(c, seed, 0x002b_24c0);
             fill(c, &mut r, OBJ, 0x20);
             fill(c, &mut r, SONG, 0x20);
@@ -2193,9 +2121,6 @@ mod tests {
         });
     }
 
-    fn old_ms_to_beat(c: &mut Cpu) {
-        run_f0(ssx3_ee::s08::f_002b2718__generated, c);
-    }
     fn typed_ms_to_beat(c: &mut Cpu) {
         run_f0(a_song_instance_get_ms_to_next_beat, c);
     }
@@ -2205,7 +2130,7 @@ mod tests {
     /// f12 = position and f13 = the second beat; result is beat1 - fmodf result.
     #[test]
     fn song_instance_get_ms_to_next_beat_boundary() {
-        fakes::boundary(old_ms_to_beat, typed_ms_to_beat, SEEDS, &|c, seed| {
+        fakes::boundary(typed_ms_to_beat, SEEDS, &|c, seed| {
             base(c, seed, 0x002b_2718);
             const FLOATS: [u32; 7] = [
                 0x43fa_0000, // 500.0
@@ -2225,9 +2150,6 @@ mod tests {
         });
     }
 
-    fn old_delay(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b2850__generated, c);
-    }
     fn typed_delay(c: &mut Cpu) {
         run_v0(a_song_instance_apply_delay_params, c);
     }
@@ -2237,7 +2159,6 @@ mod tests {
     #[test]
     fn song_instance_apply_delay_params_boundary() {
         fakes::boundary_mapped(
-            old_delay,
             typed_delay,
             SEEDS,
             &|c, seed| {
@@ -2274,9 +2195,6 @@ mod tests {
 
     // --- Music player. ---------------------------------------------------------------------
 
-    fn old_set_volume(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b3c98__generated(c);
-    }
     fn typed_set_volume(c: &mut Cpu) {
         a_music_player_set_song_volume(c);
     }
@@ -2286,7 +2204,6 @@ mod tests {
     #[test]
     fn music_player_set_song_volume_boundary() {
         fakes::boundary_mapped(
-            old_set_volume,
             typed_set_volume,
             SEEDS,
             &|c, seed| {
@@ -2313,9 +2230,6 @@ mod tests {
         );
     }
 
-    fn old_set_field54(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b3cc0__generated(c);
-    }
     fn typed_set_field54(c: &mut Cpu) {
         a_music_player_set_song_field54(c);
     }
@@ -2324,7 +2238,6 @@ mod tests {
     #[test]
     fn music_player_set_song_field54_boundary() {
         fakes::boundary_mapped(
-            old_set_field54,
             typed_set_field54,
             SEEDS,
             &|c, seed| {
@@ -2343,9 +2256,6 @@ mod tests {
         );
     }
 
-    fn old_enable_by_name(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b3ee8__generated(c);
-    }
     fn typed_enable_by_name(c: &mut Cpu) {
         a_music_player_enable_song_by_name(c);
     }
@@ -2357,64 +2267,56 @@ mod tests {
     /// row patterns include all-zero and mixed zero/nonzero words.
     #[test]
     fn music_player_enable_song_by_name_boundary() {
-        fakes::boundary(
-            old_enable_by_name,
-            typed_enable_by_name,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x002b_3ee8);
-                fill(c, &mut r, OBJ, 0x260);
-                let scenario = seed % 10;
-                let w10 = seed / 10;
-                let (enabled, song_count, match_at, patch): (u32, u32, u32, u32) = match scenario {
-                    0 => (64 + w10, 3, 99, 0),
-                    1 => (0, if w10 % 2 == 0 { 0 } else { 0xffff_ffff }, 99, 0),
-                    2 => (seed % 63, 3, 99, 0),
-                    3 => (seed % 63, 3, 0, 0),
-                    4 => (seed % 63, 3, 1, 0),
-                    5 => (seed % 63, 4, 2, 0),
-                    6 => (0x8000_0000, 2, 0, 0),
-                    7 => (seed % 63, 3, 99, 1),
-                    8 => (seed % 63, 5, 3, 0),
-                    _ => (seed % 63, 5, 99, 0),
-                };
-                c.bus.write32(OBJ + MP_SONG_COUNT, song_count);
-                c.bus.write32(OBJ + MP_ENABLED_COUNT, enabled);
-                let mask = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.bus.write64(OBJ + MP_MASK, mask);
-                let pats: [[u32; 5]; 4] = [
-                    [0, 0, 0, 0, 0],
-                    [1, 0, 1, 0, 1],
-                    [0, 1, 0, 1, 0],
-                    [1, 1, 1, 1, 1],
-                ];
-                for row in 0..6u32 {
-                    let pat = pats[((seed + row) % 4) as usize];
-                    for k in 0..5u32 {
-                        c.bus.write32(
-                            OBJ + MP_GRID + row * MP_GRID_STRIDE + k * 4,
-                            pat[k as usize],
-                        );
-                    }
+        fakes::boundary(typed_enable_by_name, SEEDS, &|c, seed| {
+            let mut r = base(c, seed, 0x002b_3ee8);
+            fill(c, &mut r, OBJ, 0x260);
+            let scenario = seed % 10;
+            let w10 = seed / 10;
+            let (enabled, song_count, match_at, patch): (u32, u32, u32, u32) = match scenario {
+                0 => (64 + w10, 3, 99, 0),
+                1 => (0, if w10 % 2 == 0 { 0 } else { 0xffff_ffff }, 99, 0),
+                2 => (seed % 63, 3, 99, 0),
+                3 => (seed % 63, 3, 0, 0),
+                4 => (seed % 63, 3, 1, 0),
+                5 => (seed % 63, 4, 2, 0),
+                6 => (0x8000_0000, 2, 0, 0),
+                7 => (seed % 63, 3, 99, 1),
+                8 => (seed % 63, 5, 3, 0),
+                _ => (seed % 63, 5, 99, 0),
+            };
+            c.bus.write32(OBJ + MP_SONG_COUNT, song_count);
+            c.bus.write32(OBJ + MP_ENABLED_COUNT, enabled);
+            let mask = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.bus.write64(OBJ + MP_MASK, mask);
+            let pats: [[u32; 5]; 4] = [
+                [0, 0, 0, 0, 0],
+                [1, 0, 1, 0, 1],
+                [0, 1, 0, 1, 0],
+                [1, 1, 1, 1, 1],
+            ];
+            for row in 0..6u32 {
+                let pat = pats[((seed + row) % 4) as usize];
+                for k in 0..5u32 {
+                    c.bus.write32(
+                        OBJ + MP_GRID + row * MP_GRID_STRIDE + k * 4,
+                        pat[k as usize],
+                    );
                 }
-                for i in 0..16u32 {
-                    c.bus.write32(SCRIPT + i * 4, 0);
-                }
-                if match_at < 16 {
-                    c.bus.write32(SCRIPT + match_at * 4, 1);
-                }
-                c.bus.write32(F_STRSTR_N, 0);
-                c.bus.write32(F_STRSTR_MP, OBJ);
-                c.bus.write32(F_STRSTR_PATCH, patch);
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(NAME_PTR);
-            },
-        );
+            }
+            for i in 0..16u32 {
+                c.bus.write32(SCRIPT + i * 4, 0);
+            }
+            if match_at < 16 {
+                c.bus.write32(SCRIPT + match_at * 4, 1);
+            }
+            c.bus.write32(F_STRSTR_N, 0);
+            c.bus.write32(F_STRSTR_MP, OBJ);
+            c.bus.write32(F_STRSTR_PATCH, patch);
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(NAME_PTR);
+        });
     }
 
-    fn old_enable_song(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b3fe8__generated(c);
-    }
     fn typed_enable_song(c: &mut Cpu) {
         a_music_player_enable_song(c);
     }
@@ -2425,7 +2327,6 @@ mod tests {
     #[test]
     fn music_player_enable_song_boundary() {
         fakes::boundary_mapped(
-            old_enable_song,
             typed_enable_song,
             SEEDS,
             &|c, seed| {
@@ -2499,23 +2400,14 @@ mod tests {
         c.g[A1][0] = arg;
     }
 
-    fn old_song_title(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b40f0__generated, c);
-    }
     fn typed_song_title(c: &mut Cpu) {
         run_v0(a_music_player_get_song_title, c);
     }
 
-    fn old_song_artist(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b4120__generated, c);
-    }
     fn typed_song_artist(c: &mut Cpu) {
         run_v0(a_music_player_get_song_artist, c);
     }
 
-    fn old_song_album(c: &mut Cpu) {
-        run_v0(ssx3_ee::s08::f_002b4150__generated, c);
-    }
     fn typed_song_album(c: &mut Cpu) {
         run_v0(a_music_player_get_song_album, c);
     }
@@ -2527,7 +2419,6 @@ mod tests {
     #[test]
     fn music_player_get_song_title_boundary() {
         fakes::boundary_mapped(
-            old_song_title,
             typed_song_title,
             SEEDS,
             &|c, seed| song_part_setup(c, seed, 0x002b_40f0),
@@ -2539,7 +2430,6 @@ mod tests {
     #[test]
     fn music_player_get_song_artist_boundary() {
         fakes::boundary_mapped(
-            old_song_artist,
             typed_song_artist,
             SEEDS,
             &|c, seed| song_part_setup(c, seed, 0x002b_4120),
@@ -2551,7 +2441,6 @@ mod tests {
     #[test]
     fn music_player_get_song_album_boundary() {
         fakes::boundary_mapped(
-            old_song_album,
             typed_song_album,
             SEEDS,
             &|c, seed| song_part_setup(c, seed, 0x002b_4150),
@@ -2585,9 +2474,7 @@ mod tests {
 
     const REQUEST: Row = Row {
         entry: 0x002b_25c8,
-        old: ssx3_ee::s08::f_002b25c8__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 1200,
         unwind_seeds: 60,
         fixture: request_fixture,
@@ -2653,8 +2540,6 @@ mod tests {
     fn song_instance_get_position_ms_boundary() {
         driver_fakes::check(Row {
             entry: 0x002b_2600,
-            old: ssx3_ee::s08::f_002b2600__generated,
-            returns: Returns::Float,
             fixture: position_fixture,
             exits: &[(&[HANDLE], None), (&[HANDLE, HANDLE], None)],
             ..REQUEST

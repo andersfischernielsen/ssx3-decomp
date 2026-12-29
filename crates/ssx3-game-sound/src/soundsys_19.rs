@@ -583,7 +583,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -683,7 +682,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1312,22 +1311,17 @@ mod tests {
     // tracked sound with t0/t1 zero.
     #[test]
     fn ssx_audio_system_play_rider_grunt_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029f660__generated,
-            a_ssx_audio_system_play_rider_grunt,
-            288,
-            &|c, seed| {
-                c.pc = 0x0029_f660;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f660, 0);
-                pgr_fixture(c, &mut r, seed);
-                // The four virtual-base words, adopted (stale blocks) on about half the seeds.
-                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    for at in [SELF, SELF + SELF_HOLDER, HOLDER, MGR + MGR_SUB + SUB_RNG] {
-                        crate::difftest::adopt_stale::<VbPtr>(c, at);
-                    }
+        fakes::boundary(a_ssx_audio_system_play_rider_grunt, 288, &|c, seed| {
+            c.pc = 0x0029_f660;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f660, 0);
+            pgr_fixture(c, &mut r, seed);
+            // The four virtual-base words, adopted (stale blocks) on about half the seeds.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                for at in [SELF, SELF + SELF_HOLDER, HOLDER, MGR + MGR_SUB + SUB_RNG] {
+                    crate::difftest::adopt_stale::<VbPtr>(c, at);
                 }
-            },
-        );
+            }
+        });
     }
 
     // --- SSXAudioSystem_RiderSay2083. ----------------------------------------------------------
@@ -1342,15 +1336,10 @@ mod tests {
     // a0..a3/t0..t2, MakeId and speech queue hook (gp+0x173c) arguments.
     #[test]
     fn ssxaudio_rider_say_2083_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029fcc8__generated,
-            a_ssxaudio_rider_say_2083,
-            240,
-            &|c, seed| {
-                c.pc = 0x0029_fcc8;
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_fcc8, 0);
-                say_fixture(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(a_ssxaudio_rider_say_2083, 240, &|c, seed| {
+            c.pc = 0x0029_fcc8;
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_fcc8, 0);
+            say_fixture(c, &mut r, seed);
+        });
     }
 }

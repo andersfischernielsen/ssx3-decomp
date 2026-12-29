@@ -255,7 +255,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::BoardSparkFx;
     use ssx3_game_base::vbase::adopt_vbase;
@@ -338,11 +337,7 @@ mod tests {
     /// `mEmitter_Render`: the real body runs while the gate is off; with it on the call answers 0.
     fn fake_emitter_render(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_emitter_render),
-                ssx3_ee::s12::f_00371688__generated,
-            );
+            return fall_back(c, prev_cell(fake_emitter_render));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -359,14 +354,8 @@ mod tests {
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -394,34 +383,29 @@ mod tests {
     /// half the seeds with a typed `_vb$6cRider` word.
     #[test]
     fn spray_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002e24d0__generated,
-            a_spray_render,
-            0x002e_24d0,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x20);
-                fill(c, r, CONFIG, 0x400);
-                put32(c, OBJ, CONFIG);
-                put32(c, OBJ + 0x28, WAKES);
-                let typed = (seed / 2) % 2 == 1;
-                let enabled = if seed % 4 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, CONFIG + 0xb18, enabled);
-                for i in 0..10 {
-                    let wake = WAKES + 0x210 * i;
-                    fill(c, r, wake, 0x80);
-                    let emitter = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
-                    put32(c, wake + 0x174, emitter);
-                    let live = pick(r, &[0xffff_fffd, 0, 1, 7, 0x8000_0000]);
-                    put32(c, wake + 0x1e0, live);
-                }
-                args(c, &[OBJ]);
-                // Half the seeds: the part's `_vb$6cRider` word is a live typed word (after every
-                // raw write).
-                if typed {
-                    adopt_vbase(c, OBJ);
-                }
-            },
-        );
+        run(a_spray_render, 0x002e_24d0, &|c, r, seed| {
+            fill(c, r, OBJ, 0x20);
+            fill(c, r, CONFIG, 0x400);
+            put32(c, OBJ, CONFIG);
+            put32(c, OBJ + 0x28, WAKES);
+            let typed = (seed / 2) % 2 == 1;
+            let enabled = if seed % 4 == 0 { 0 } else { r.next_u32() | 1 };
+            put32(c, CONFIG + 0xb18, enabled);
+            for i in 0..10 {
+                let wake = WAKES + 0x210 * i;
+                fill(c, r, wake, 0x80);
+                let emitter = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
+                put32(c, wake + 0x174, emitter);
+                let live = pick(r, &[0xffff_fffd, 0, 1, 7, 0x8000_0000]);
+                put32(c, wake + 0x1e0, live);
+            }
+            args(c, &[OBJ]);
+            // Half the seeds: the part's `_vb$6cRider` word is a live typed word (after every
+            // raw write).
+            if typed {
+                adopt_vbase(c, OBJ);
+            }
+        });
     }
 
     /// The emitter step (live count at or below zero, positive), the trail (`+0x70`) and the
@@ -431,55 +415,50 @@ mod tests {
     /// a typed spark part on half the seeds.
     #[test]
     fn board_spark_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002db478__generated,
-            a_board_spark_render,
-            0x002d_b478,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40);
-                put32(c, OBJ + 0x20, WAKES);
-                let live = [0xffff_fffe, 0, 1, 5][seed as usize % 4];
-                put32(c, WAKES + 0x1e0, live);
-                let trail = (seed / 4) % 2;
-                let quads = (seed / 8) % 2;
-                put32(c, OBJ + 0x70, if trail == 0 { 0 } else { r.next_u32() | 1 });
-                put32(c, OBJ + 0x74, if quads == 0 { 0 } else { r.next_u32() | 1 });
-                for i in 0..3 {
-                    let size = pickf(r, &POOL);
-                    put32(c, OBJ + 0x60 + 4 * i, size);
-                }
-                let gfx2 = if seed % 3 == 0 { GFX } else { GFX2 };
-                for g in [GFX, GFX2] {
-                    fill(c, r, g, 0x440);
-                    put32(c, g + 0x10d8, VT);
-                    put32(c, g + 0xe84, TOP);
-                }
-                put32(c, GAME_GP.wrapping_sub(0x854), GFX);
-                put32(c, GAME_GP + 0x2a90, gfx2);
-                let d = delta(r);
-                vt_slot(c, VT, 0x290, d, V_DRAW);
-                let d = delta(r);
-                vt_slot(c, VT, 0x270, d, V_SPRITE);
-                fill(c, r, TOP, 0x20);
-                for off in [0x23e0u32, 0x23e4, 0x23f0, 0x23f4] {
-                    let v = pickf(r, &POOL);
-                    put32(c, GAME_GP + off, v);
-                }
-                for off in [0x23e8u32, 0x23f8, 0x23fc] {
-                    let flag = pick(r, &[0, 1, 7]);
-                    put32(c, GAME_GP + off, flag);
-                }
-                for i in 0..4 {
-                    let v = pickf(r, &POOL);
-                    put32(c, 0x004d_57a0 + 4 * i, v);
-                }
-                args(c, &[OBJ]);
-                // Odd sixteens of the seeds: the spark part is a live typed object (after every
-                // raw write); its draw states are read typed.
-                if (seed / 16) % 2 == 1 {
-                    c.object::<BoardSparkFx>(OBJ);
-                }
-            },
-        );
+        run(a_board_spark_render, 0x002d_b478, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40);
+            put32(c, OBJ + 0x20, WAKES);
+            let live = [0xffff_fffe, 0, 1, 5][seed as usize % 4];
+            put32(c, WAKES + 0x1e0, live);
+            let trail = (seed / 4) % 2;
+            let quads = (seed / 8) % 2;
+            put32(c, OBJ + 0x70, if trail == 0 { 0 } else { r.next_u32() | 1 });
+            put32(c, OBJ + 0x74, if quads == 0 { 0 } else { r.next_u32() | 1 });
+            for i in 0..3 {
+                let size = pickf(r, &POOL);
+                put32(c, OBJ + 0x60 + 4 * i, size);
+            }
+            let gfx2 = if seed % 3 == 0 { GFX } else { GFX2 };
+            for g in [GFX, GFX2] {
+                fill(c, r, g, 0x440);
+                put32(c, g + 0x10d8, VT);
+                put32(c, g + 0xe84, TOP);
+            }
+            put32(c, GAME_GP.wrapping_sub(0x854), GFX);
+            put32(c, GAME_GP + 0x2a90, gfx2);
+            let d = delta(r);
+            vt_slot(c, VT, 0x290, d, V_DRAW);
+            let d = delta(r);
+            vt_slot(c, VT, 0x270, d, V_SPRITE);
+            fill(c, r, TOP, 0x20);
+            for off in [0x23e0u32, 0x23e4, 0x23f0, 0x23f4] {
+                let v = pickf(r, &POOL);
+                put32(c, GAME_GP + off, v);
+            }
+            for off in [0x23e8u32, 0x23f8, 0x23fc] {
+                let flag = pick(r, &[0, 1, 7]);
+                put32(c, GAME_GP + off, flag);
+            }
+            for i in 0..4 {
+                let v = pickf(r, &POOL);
+                put32(c, 0x004d_57a0 + 4 * i, v);
+            }
+            args(c, &[OBJ]);
+            // Odd sixteens of the seeds: the spark part is a live typed object (after every
+            // raw write); its draw states are read typed.
+            if (seed / 16) % 2 == 1 {
+                c.object::<BoardSparkFx>(OBJ);
+            }
+        });
     }
 }

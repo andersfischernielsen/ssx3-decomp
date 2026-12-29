@@ -616,7 +616,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
@@ -717,11 +716,7 @@ mod tests {
 
     fn fake_memcpy(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s14::f_003e6574__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
@@ -741,11 +736,7 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let ret = c.bus.read64(CTRL_ALLOC_RET);
         c.bus.write64(JOURNAL_CTOR + 0x80, ret);
@@ -755,11 +746,7 @@ mod tests {
 
     fn fake_attach(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_attach),
-                ssx3_ee::s10::f_002fae38__generated,
-            );
+            return fall_back(c, prev_cell(fake_attach));
         }
         let ty = c.g[A1][0] as u32;
         let buf = c.g[A2][0] as u32;
@@ -777,11 +764,7 @@ mod tests {
 
     fn fake_anim_teeter_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_anim_teeter_ctor),
-                ssx3_ee::s11::f_003421a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_anim_teeter_ctor));
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 11);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3]);
@@ -791,11 +774,7 @@ mod tests {
 
     fn fake_debounce_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_debounce_ctor),
-                ssx3_ee::s11::f_00342c08__generated,
-            );
+            return fall_back(c, prev_cell(fake_debounce_ctor));
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 5);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -805,11 +784,7 @@ mod tests {
 
     fn fake_mesh_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mesh_ctor),
-                ssx3_ee::s11::f_00351b40__generated,
-            );
+            return fall_back(c, prev_cell(fake_mesh_ctor));
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 16);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0, T1]);
@@ -819,11 +794,7 @@ mod tests {
 
     fn fake_particle_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_particle_ctor),
-                ssx3_ee::s11::f_003578a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_particle_ctor));
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 11);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -833,11 +804,7 @@ mod tests {
 
     fn fake_deadfade_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_deadfade_ctor),
-                ssx3_ee::s11::f_00350750__generated,
-            );
+            return fall_back(c, prev_cell(fake_deadfade_ctor));
         }
         journal_buffer(c, c.g[A3][0] as u32, JOURNAL_CTOR, 16);
         journal_args(c, JOURNAL_CTOR, &[A0, A1, A2, A3, T0]);
@@ -847,11 +814,7 @@ mod tests {
 
     fn fake_dead_node_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_dead_node_ctor),
-                ssx3_ee::s11::f_003506d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_dead_node_ctor));
         }
         c.bus.write64(JOURNAL_CTOR, c.g[A0][0]);
         c.bus.write64(JOURNAL_CTOR + 8, c.g[A1][0]);
@@ -861,11 +824,7 @@ mod tests {
 
     fn fake_restore_node_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_restore_node_ctor),
-                ssx3_ee::s11::f_00350f60__generated,
-            );
+            return fall_back(c, prev_cell(fake_restore_node_ctor));
         }
         c.bus.write64(JOURNAL_CTOR, c.g[A0][0]);
         c.bus.write64(JOURNAL_CTOR + 8, c.g[A1][0]);
@@ -875,11 +834,7 @@ mod tests {
 
     fn fake_delete(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s11::f_00354808__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         c.bus.write64(JOURNAL_DELETE, c.g[A0][0]);
         c.bus.write64(JOURNAL_DELETE + 8, c.g[A1][0]);
@@ -930,12 +885,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1122,16 +1072,11 @@ mod tests {
     // sign-extended types, high-word types whose low word looks recognized, signed v-table deltas
     // for IsType/refresh/delete, and high lanes on node/type/data/allocator results.
 
-    pair!(
-        old_attach_modifier,
-        new_attach_modifier,
-        ssx3_ee::s10::f_002fae38__generated,
-        a_world_obj_factory_attach_modifier
-    );
+    pair!(new_attach_modifier, a_world_obj_factory_attach_modifier);
 
     #[test]
     fn world_obj_factory_attach_modifier_boundary() {
-        fakes::boundary(old_attach_modifier, new_attach_modifier, 192, &|c, seed| {
+        fakes::boundary(new_attach_modifier, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_ae38);
             seed_common(c, &mut r);
             put32(c, NODE.wrapping_add(NODE_VTABLE), NODE_VT);
@@ -1193,16 +1138,11 @@ mod tests {
     // types 6/0x13/other (delete through the signed v-table slot), random flag folds including
     // the high bit, allocation and constructor return lanes.
 
-    pair!(
-        old_dead_node,
-        new_dead_node,
-        ssx3_ee::s10::f_002fc2c0__generated,
-        a_world_obj_factory_dead_node
-    );
+    pair!(new_dead_node, a_world_obj_factory_dead_node);
 
     #[test]
     fn world_obj_factory_dead_node_boundary() {
-        fakes::boundary(old_dead_node, new_dead_node, 208, &|c, seed| {
+        fakes::boundary(new_dead_node, 208, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_c2c0);
             seed_common(c, &mut r);
             let kind: u32 = match seed % 7 {
@@ -1242,16 +1182,11 @@ mod tests {
     // and constructor with the filled block journaled, unaligned-ish out, nil copy and whole
     // 64-bit out return.
 
-    pair!(
-        old_anim_teeter,
-        new_anim_teeter,
-        ssx3_ee::s10::f_002fb498__generated,
-        a_world_obj_factory_anim_teeter
-    );
+    pair!(new_anim_teeter, a_world_obj_factory_anim_teeter);
 
     #[test]
     fn world_obj_factory_anim_teeter_boundary() {
-        fakes::boundary(old_anim_teeter, new_anim_teeter, 192, &|c, seed| {
+        fakes::boundary(new_anim_teeter, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_b498);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
@@ -1298,16 +1233,11 @@ mod tests {
     // and constructor with block and t0 journaled, unaligned-ish out, nil copy and whole 64-bit
     // out return.
 
-    pair!(
-        old_debounce,
-        new_debounce,
-        ssx3_ee::s10::f_002fc7d0__generated,
-        a_world_obj_factory_debounce
-    );
+    pair!(new_debounce, a_world_obj_factory_debounce);
 
     #[test]
     fn world_obj_factory_debounce_boundary() {
-        fakes::boundary(old_debounce, new_debounce, 192, &|c, seed| {
+        fakes::boundary(new_debounce, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_c7d0);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
@@ -1344,16 +1274,11 @@ mod tests {
     // and constructor with block, collide info and t1 journaled, unaligned-ish out, nil copy and
     // whole 64-bit out return.
 
-    pair!(
-        old_mesh_anim,
-        new_mesh_anim,
-        ssx3_ee::s10::f_002fcff0__generated,
-        a_world_obj_factory_mesh_anim
-    );
+    pair!(new_mesh_anim, a_world_obj_factory_mesh_anim);
 
     #[test]
     fn world_obj_factory_mesh_anim_boundary() {
-        fakes::boundary(old_mesh_anim, new_mesh_anim, 192, &|c, seed| {
+        fakes::boundary(new_mesh_anim, 192, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_cff0);
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;

@@ -822,11 +822,7 @@ mod tests {
     /// `__builtin_delete(ptr, flags)`: records the whole of `a0..a3` and how many times it ran.
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         let n = c.bus.read32(DELETED + 0x20);
         for (k, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
@@ -856,9 +852,6 @@ mod tests {
     static ALIAS_SEEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
     static TRIANGLE_SEEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
-    fn old_intersect(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s10::f_00329f98__generated);
-    }
     fn new_intersect(c: &mut Cpu) {
         store_v0(c, a_rider_sphere_tree_intersect);
         INTERSECT_SEEN[(c.g[V0][0] & 1) as usize].fetch_add(1, Ordering::Relaxed);
@@ -866,9 +859,6 @@ mod tests {
     fn new_intersect_alias(c: &mut Cpu) {
         store_v0(c, a_rider_sphere_tree_intersect);
         ALIAS_SEEN[(c.g[V0][0] & 1) as usize].fetch_add(1, Ordering::Relaxed);
-    }
-    fn old_triangle(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s10::f_0032b6a8__generated);
     }
     fn new_triangle(c: &mut Cpu) {
         store_v0(c, a_vu0_triangle_intersect);
@@ -878,15 +868,8 @@ mod tests {
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed, the scratch full of random words (a stray store shows in the RAM
     /// comparison), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -933,7 +916,6 @@ mod tests {
     #[test]
     fn dtor_matches_old() {
         run(
-            ssx3_ee::s10::f_00329970__generated,
             a_rider_sphere_tree_dtor,
             0x0032_9970,
             SEEDS,
@@ -971,7 +953,6 @@ mod tests {
     #[test]
     fn init_matches_old() {
         run(
-            ssx3_ee::s10::f_003299c8__generated,
             a_rider_sphere_tree_init,
             0x0032_99c8,
             SEEDS,
@@ -1006,7 +987,6 @@ mod tests {
     #[test]
     fn set_spheres_matches_old() {
         run(
-            ssx3_ee::s10::f_00329a90__generated,
             a_rider_sphere_tree_set_spheres,
             0x0032_9a90,
             SEEDS,
@@ -1034,16 +1014,10 @@ mod tests {
     /// count register the sign extension of its low word (what a typed caller's `int` is).
     #[test]
     fn set_spheres_value_matches_old() {
-        run(
-            ssx3_ee::s10::f_00329a90__generated,
-            a_set_spheres_value,
-            0x0032_9a90,
-            SEEDS,
-            &|c, r, seed| {
-                set_spheres_fixture(c, r, seed);
-                c.g[A1][0] = sx(c.g[A1][0] as u32);
-            },
-        );
+        run(a_set_spheres_value, 0x0032_9a90, SEEDS, &|c, r, seed| {
+            set_spheres_fixture(c, r, seed);
+            c.g[A1][0] = sx(c.g[A1][0] as u32);
+        });
     }
 
     /// `VU0_TriangleIntersect` on values against the pointer form (the same quads in memory).
@@ -1139,7 +1113,6 @@ mod tests {
     #[test]
     fn get_bounds_matches_old() {
         run(
-            ssx3_ee::s10::f_00329dc8__generated,
             a_rider_sphere_tree_get_bounds,
             0x0032_9dc8,
             SEEDS,
@@ -1207,7 +1180,6 @@ mod tests {
     fn get_bounds_alias_matches_old() {
         const COUNTS_3: [i32; 6] = [0, 1, 3, 24, 26, 30];
         run(
-            ssx3_ee::s10::f_00329dc8__generated,
             a_rider_sphere_tree_get_bounds,
             0x0032_9dc8,
             SEEDS,
@@ -1337,51 +1309,45 @@ mod tests {
     /// point quadwords to the (random-filled) buffers; both answers occur. Not reachable: none.
     #[test]
     fn intersect_matches_old() {
-        run(
-            old_intersect,
-            new_intersect,
-            0x0032_9f98,
-            SEEDS,
-            &|c, r, seed| {
-                const GAPS: [f32; 6] = [0.0, 1.0, 3.0, 6.0, 12.0, 40.0];
-                const N: [i32; 8] = [-1, 0, 1, 2, 3, 4, 4, 4];
-                let same_kid = seed % 7 == 3;
-                let edge = seed % 11 == 5;
-                let mut na = N[(r.next_u32() % 8) as usize];
-                let mut nb = N[(r.next_u32() % 8) as usize];
-                if same_kid {
-                    na = na.max(1);
-                    nb = nb.max(1);
-                }
-                let gap = if same_kid {
-                    0.0
-                } else {
-                    GAPS[(seed % 6) as usize]
-                };
-                let a_center = [
-                    f32::from_bits(r.f32(5.0)),
-                    f32::from_bits(r.f32(5.0)),
-                    f32::from_bits(r.f32(5.0)),
-                ];
-                let sway = if gap != 0.0 { 2.0 } else { 0.0 };
-                let b_center = [
-                    a_center[0] + gap,
-                    a_center[1] + f32::from_bits(r.f32(sway)),
-                    a_center[2] + f32::from_bits(r.f32(sway)),
-                ];
-                let (a_root, a_radius, a_kids) = scene_tree(r, a_center, na, edge);
-                let (b_root, b_radius, mut b_kids) = scene_tree(r, b_center, nb, edge);
-                if same_kid {
-                    b_kids[0].0 = a_kids[0].0;
-                }
-                put_tree(c, TREE_A, a_root, a_radius, na, &a_kids);
-                put_tree(c, TREE_B, b_root, b_radius, nb, &b_kids);
-                c.g[A0][0] = sx(TREE_A);
-                c.g[A1][0] = sx(TREE_B);
-                c.g[A2][0] = sx(PUSH);
-                c.g[A3][0] = sx(POINT);
-            },
-        );
+        run(new_intersect, 0x0032_9f98, SEEDS, &|c, r, seed| {
+            const GAPS: [f32; 6] = [0.0, 1.0, 3.0, 6.0, 12.0, 40.0];
+            const N: [i32; 8] = [-1, 0, 1, 2, 3, 4, 4, 4];
+            let same_kid = seed % 7 == 3;
+            let edge = seed % 11 == 5;
+            let mut na = N[(r.next_u32() % 8) as usize];
+            let mut nb = N[(r.next_u32() % 8) as usize];
+            if same_kid {
+                na = na.max(1);
+                nb = nb.max(1);
+            }
+            let gap = if same_kid {
+                0.0
+            } else {
+                GAPS[(seed % 6) as usize]
+            };
+            let a_center = [
+                f32::from_bits(r.f32(5.0)),
+                f32::from_bits(r.f32(5.0)),
+                f32::from_bits(r.f32(5.0)),
+            ];
+            let sway = if gap != 0.0 { 2.0 } else { 0.0 };
+            let b_center = [
+                a_center[0] + gap,
+                a_center[1] + f32::from_bits(r.f32(sway)),
+                a_center[2] + f32::from_bits(r.f32(sway)),
+            ];
+            let (a_root, a_radius, a_kids) = scene_tree(r, a_center, na, edge);
+            let (b_root, b_radius, mut b_kids) = scene_tree(r, b_center, nb, edge);
+            if same_kid {
+                b_kids[0].0 = a_kids[0].0;
+            }
+            put_tree(c, TREE_A, a_root, a_radius, na, &a_kids);
+            put_tree(c, TREE_B, b_root, b_radius, nb, &b_kids);
+            c.g[A0][0] = sx(TREE_A);
+            c.g[A1][0] = sx(TREE_B);
+            c.g[A2][0] = sx(PUSH);
+            c.g[A3][0] = sx(POINT);
+        });
         let seen = [
             INTERSECT_SEEN[0].load(Ordering::Relaxed),
             INTERSECT_SEEN[1].load(Ordering::Relaxed),
@@ -1398,57 +1364,51 @@ mod tests {
     /// roots and the spheres being a few units apart. Not reachable: none.
     #[test]
     fn intersect_output_alias_matches_old() {
-        run(
-            old_intersect,
-            new_intersect_alias,
-            0x0032_9f98,
-            SEEDS,
-            &|c, r, _| {
-                let f = |r: &mut Rng, range: f32| f32::from_bits(r.f32(range));
-                let ca = [f(r, 5.0), f(r, 5.0), f(r, 5.0)];
-                let near = |r: &mut Rng, p: [f32; 3], d: f32| {
-                    [p[0] + d + f(r, 0.4), p[1] + f(r, 0.4), p[2] + f(r, 0.4)]
-                };
-                let bits = |p: [f32; 3]| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits(), 0];
-                let pa0 = near(r, ca, 0.0);
-                let pb0 = near(r, pa0, 1.5);
-                let ten = 10.0f32.to_bits();
-                let two = 2.0f32.to_bits();
-                let a_kids = [(bits(pa0), two), (bits(near(r, ca, 3.0)), two)];
-                let b_kids = [(bits(pb0), two), (bits(near(r, pb0, 3.0)), two)];
-                put_tree(c, TREE_A, bits(ca), ten, 2, &a_kids);
-                put_tree(c, TREE_B, bits(pb0), ten, 2, &b_kids);
-                c.bus.write32(TREE_A + MASK, u32::MAX);
-                c.bus.write32(TREE_B + MASK, u32::MAX);
-                let a0_pos = child(TREE_A, 0) + CHILD_POS;
-                let a0_radius = child(TREE_A, 0) + CHILD_RADIUS;
-                let (mut push, mut point) = (PUSH, POINT);
-                match r.next_u32() % 8 {
-                    0 => push = a0_pos,
-                    1 => push = a0_radius,
-                    2 => point = push,
-                    3 => point = a0_pos,
-                    4 => point = a0_radius,
-                    5 => push = child(TREE_B, 0) + CHILD_POS,
-                    6 => push = TREE_A + CENTER,
-                    _ => {
-                        push = a0_pos;
-                        point = a0_radius;
-                    }
+        run(new_intersect_alias, 0x0032_9f98, SEEDS, &|c, r, _| {
+            let f = |r: &mut Rng, range: f32| f32::from_bits(r.f32(range));
+            let ca = [f(r, 5.0), f(r, 5.0), f(r, 5.0)];
+            let near = |r: &mut Rng, p: [f32; 3], d: f32| {
+                [p[0] + d + f(r, 0.4), p[1] + f(r, 0.4), p[2] + f(r, 0.4)]
+            };
+            let bits = |p: [f32; 3]| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits(), 0];
+            let pa0 = near(r, ca, 0.0);
+            let pb0 = near(r, pa0, 1.5);
+            let ten = 10.0f32.to_bits();
+            let two = 2.0f32.to_bits();
+            let a_kids = [(bits(pa0), two), (bits(near(r, ca, 3.0)), two)];
+            let b_kids = [(bits(pb0), two), (bits(near(r, pb0, 3.0)), two)];
+            put_tree(c, TREE_A, bits(ca), ten, 2, &a_kids);
+            put_tree(c, TREE_B, bits(pb0), ten, 2, &b_kids);
+            c.bus.write32(TREE_A + MASK, u32::MAX);
+            c.bus.write32(TREE_B + MASK, u32::MAX);
+            let a0_pos = child(TREE_A, 0) + CHILD_POS;
+            let a0_radius = child(TREE_A, 0) + CHILD_RADIUS;
+            let (mut push, mut point) = (PUSH, POINT);
+            match r.next_u32() % 8 {
+                0 => push = a0_pos,
+                1 => push = a0_radius,
+                2 => point = push,
+                3 => point = a0_pos,
+                4 => point = a0_radius,
+                5 => push = child(TREE_B, 0) + CHILD_POS,
+                6 => push = TREE_A + CENTER,
+                _ => {
+                    push = a0_pos;
+                    point = a0_radius;
                 }
-                let word = |r: &mut Rng| {
-                    if r.next_u32() % 3 == 0 {
-                        r.next_u32() & 0xc
-                    } else {
-                        0
-                    }
-                };
-                c.g[A0][0] = sx(TREE_A);
-                c.g[A1][0] = sx(TREE_B);
-                c.g[A2][0] = sx(push + word(r));
-                c.g[A3][0] = sx(point + word(r));
-            },
-        );
+            }
+            let word = |r: &mut Rng| {
+                if r.next_u32() % 3 == 0 {
+                    r.next_u32() & 0xc
+                } else {
+                    0
+                }
+            };
+            c.g[A0][0] = sx(TREE_A);
+            c.g[A1][0] = sx(TREE_B);
+            c.g[A2][0] = sx(push + word(r));
+            c.g[A3][0] = sx(point + word(r));
+        });
         let hits = ALIAS_SEEN[1].load(Ordering::Relaxed);
         assert!(hits > 0, "answers {:?}", ALIAS_SEEN);
     }
@@ -1461,24 +1421,18 @@ mod tests {
     /// Not reachable: none.
     #[test]
     fn triangle_intersect_matches_old() {
-        run(
-            old_triangle,
-            new_triangle,
-            0x0032_b6a8,
-            SEEDS,
-            &|c, r, seed| {
-                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-                    .hw
-                    .vu0
-                    .fallback = Some(ssx3_ps2::vu::vu0lib::run);
-                let t = triangle(r, seed);
-                for (k, q) in t.iter().enumerate() {
-                    let a = TRI + 0x10 * k as u32;
-                    put_vec(c, a, *q);
-                    c.g[A0 + k][0] = sx(a);
-                }
-            },
-        );
+        run(new_triangle, 0x0032_b6a8, SEEDS, &|c, r, seed| {
+            ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                .hw
+                .vu0
+                .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+            let t = triangle(r, seed);
+            for (k, q) in t.iter().enumerate() {
+                let a = TRI + 0x10 * k as u32;
+                put_vec(c, a, *q);
+                c.g[A0 + k][0] = sx(a);
+            }
+        });
         let seen = [
             TRIANGLE_SEEN[0].load(Ordering::Relaxed),
             TRIANGLE_SEEN[1].load(Ordering::Relaxed),

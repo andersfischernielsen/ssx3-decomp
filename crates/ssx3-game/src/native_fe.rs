@@ -28,11 +28,7 @@ mod tests {
 
     fn first_screen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            fakes::fall_back(
-                c,
-                fakes::prev_cell(first_screen),
-                crate::ssx3_ee::s13::f_00397840__generated,
-            );
+            fakes::fall_back(c, fakes::prev_cell(first_screen));
             return;
         }
         c.g[V0][0] = 0;

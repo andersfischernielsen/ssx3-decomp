@@ -634,7 +634,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
 
@@ -655,20 +654,16 @@ mod tests {
     /// than the private window).
     const DEFER_MAN: u32 = 0x0080_95f0;
 
-    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) -> bool {
+    fn gated(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev, generated);
+            fall_back(c, prev);
             return true;
         }
         false
     }
 
     fn fake_update(c: &mut Cpu) {
-        if gated(
-            c,
-            prev_cell(fake_update),
-            ssx3_ee::s12::f_0037d968__generated,
-        ) {
+        if gated(c, prev_cell(fake_update)) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -676,11 +671,7 @@ mod tests {
     }
 
     fn fake_width(c: &mut Cpu) {
-        if gated(
-            c,
-            prev_cell(fake_width),
-            ssx3_ee::s13::f_00395330__generated,
-        ) {
+        if gated(c, prev_cell(fake_width)) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -689,7 +680,7 @@ mod tests {
     }
 
     fn fake_mesh(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_mesh), ssx3_ee::s12::f_00386d10__generated) {
+        if gated(c, prev_cell(fake_mesh)) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -697,7 +688,7 @@ mod tests {
     }
 
     fn fake_edge(c: &mut Cpu) {
-        if gated(c, prev_cell(fake_edge), ssx3_ee::s12::f_00386dd0__generated) {
+        if gated(c, prev_cell(fake_edge)) {
             return;
         }
         let ra = c.g[RA][0] as u32;
@@ -705,11 +696,7 @@ mod tests {
     }
 
     fn fake_memset(c: &mut Cpu) {
-        if gated(
-            c,
-            prev_cell(fake_memset),
-            ssx3_ee::s14::f_003e6448__generated,
-        ) {
+        if gated(c, prev_cell(fake_memset)) {
             return;
         }
         let ptr = c.g[A0][0] as u32;
@@ -836,26 +823,13 @@ mod tests {
     #[test]
     fn draw_shadow_volume_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00386e78__generated(c);
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-        }
         fn new_entry(c: &mut Cpu) {
             a_draw_shadow_volume(c);
             let v = c.g[V0][0];
             c.bus.write64(RESULT, v);
         }
-        fakes::boundary(old_entry, new_entry, 120, &setup);
+        fakes::boundary(new_entry, 120, &setup);
         // And with each call in turn not coming back.
-        fakes::boundary_mapped_unwinding(
-            old_entry,
-            new_entry,
-            976,
-            61,
-            &setup,
-            |_, _| fakes::Map::Keep,
-            &[],
-        );
+        fakes::boundary_mapped_unwinding(new_entry, 976, 61, &setup, |_, _| fakes::Map::Keep, &[]);
     }
 }

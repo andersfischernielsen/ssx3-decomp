@@ -3309,7 +3309,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::AtomicUsize;
 
@@ -3334,16 +3333,9 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install();
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3374,7 +3366,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, ee::$shard::$gen);
+                        return fall_back(c, &$prev);
                     }
                     fakes::fake_call(c, $addr)
                 }
@@ -3401,42 +3393,35 @@ mod tests {
     /// first limit only, the second, the third, all.
     #[test]
     fn spu_mem_clamp_block_boundary() {
-        run(
-            ee::s13::f_003c4af8__generated,
-            a_spu_mem_clamp_block,
-            0x003c_4af8,
-            600,
-            &|c, r, seed| {
-                let wide = seed % 5 == 4;
-                let (addr, size) = if wide {
-                    (r.next_u32(), r.next_u32())
-                } else {
-                    (r.next_u32() & 0xffff, r.next_u32() & 0xffff)
-                };
-                let (ap, sp) = if seed % 11 == 10 {
-                    (DATA, DATA)
-                } else {
-                    (DATA, DATA + 4)
-                };
-                c.bus.write32(ap, addr);
-                c.bus.write32(sp, size);
-                c.bus
-                    .write16(SPU_STATE + SPUMEM_LIMIT1, r.next_u32() as u16);
-                c.bus
-                    .write16(SPU_STATE + SPUMEM_LIMIT2, r.next_u32() as u16);
-                c.bus
-                    .write16(SPU_STATE + SPUMEM_LIMIT3, r.next_u32() as u16);
-                args(c, &[ap, sp]);
-            },
-        );
+        run(a_spu_mem_clamp_block, 0x003c_4af8, 600, &|c, r, seed| {
+            let wide = seed % 5 == 4;
+            let (addr, size) = if wide {
+                (r.next_u32(), r.next_u32())
+            } else {
+                (r.next_u32() & 0xffff, r.next_u32() & 0xffff)
+            };
+            let (ap, sp) = if seed % 11 == 10 {
+                (DATA, DATA)
+            } else {
+                (DATA, DATA + 4)
+            };
+            c.bus.write32(ap, addr);
+            c.bus.write32(sp, size);
+            c.bus
+                .write16(SPU_STATE + SPUMEM_LIMIT1, r.next_u32() as u16);
+            c.bus
+                .write16(SPU_STATE + SPUMEM_LIMIT2, r.next_u32() as u16);
+            c.bus
+                .write16(SPU_STATE + SPUMEM_LIMIT3, r.next_u32() as u16);
+            args(c, &[ap, sp]);
+        });
     }
 
     /// `SND_SpuMemSetBase` under the faked sound lock: ordinary and -1 addresses.
     #[test]
     fn spu_mem_set_base_boundary() {
-        store_v0!(o, ee::s13::f_003b5b20__generated);
         store_v0!(t, a_spu_mem_set_base);
-        run(o, t, 0x003b_5b20, 120, &|c, r, _| {
+        run(t, 0x003b_5b20, 120, &|c, r, _| {
             let starts = [u32::MAX, 0, 0x1000, 0x1_0000, 0x7_fff0, 0x20_0000];
             let ends = [u32::MAX, 0x8_0000, 0x1f_ffff, 0x4000];
             args(c, &[pick(r, &starts), pick(r, &ends)]);
@@ -3446,9 +3431,8 @@ mod tests {
     /// `SND_SpuMemGetFree` under the faked sound lock.
     #[test]
     fn spu_mem_get_free_boundary() {
-        store_v0!(o, ee::s13::f_003b5b68__generated);
         store_v0!(t, a_spu_mem_get_free);
-        run(o, t, 0x003b_5b68, 120, &|c, r, _| {
+        run(t, 0x003b_5b68, 120, &|c, r, _| {
             args(c, &[DATA + 0x200 + (r.next_u32() & 0xf0)]);
         });
     }
@@ -3458,10 +3442,9 @@ mod tests {
     /// bits (never matches), and the segment list at an unaligned address.
     #[test]
     fn spu_mem_free_boundary() {
-        store_v0!(o, ee::s13::f_003c4d78__generated);
         store_v0!(t, a_spu_mem_free);
         const SEGMENTS: u32 = DATA + 0x2000;
-        run(o, t, 0x003c_4d78, 900, &|c, r, seed| {
+        run(t, 0x003c_4d78, 900, &|c, r, seed| {
             let n = if seed % 7 == 0 {
                 0
             } else {
@@ -3513,35 +3496,28 @@ mod tests {
     #[test]
     fn fire_events_boundary() {
         const SOURCE: u32 = DATA + 0x100;
-        run(
-            ee::s13::f_003b5f98__generated,
-            a_fire_events,
-            0x003b_5f98,
-            300,
-            &|c, r, seed| {
-                fill(c, r, SOURCE, 0x20);
-                let pending = [0u8, 1, 2, 3, 4, 0x80, 0xff, 6][seed as usize % 8];
-                c.bus.write8(SOURCE + SOURCE_PENDING, pending);
-                let handlers = [1u8, 2, 3, 0, 0xff][(seed / 8) as usize % 5];
+        run(a_fire_events, 0x003b_5f98, 300, &|c, r, seed| {
+            fill(c, r, SOURCE, 0x20);
+            let pending = [0u8, 1, 2, 3, 4, 0x80, 0xff, 6][seed as usize % 8];
+            c.bus.write8(SOURCE + SOURCE_PENDING, pending);
+            let handlers = [1u8, 2, 3, 0, 0xff][(seed / 8) as usize % 5];
+            c.bus
+                .write8(SND_EVENT_TABLE + EVENT_HANDLER_COUNT, handlers);
+            for i in 0..4 {
                 c.bus
-                    .write8(SND_EVENT_TABLE + EVENT_HANDLER_COUNT, handlers);
-                for i in 0..4 {
-                    c.bus
-                        .write32(SND_EVENT_TABLE + EVENT_HANDLERS + 4 * i, FAKE + 0x10 * i);
-                }
-                c.g[A0][0] = sx(SOURCE);
-                c.g[A1][0] = r.next_u32() as u64 | (r.next_u32() as u64) << 32;
-            },
-        );
+                    .write32(SND_EVENT_TABLE + EVENT_HANDLERS + 4 * i, FAKE + 0x10 * i);
+            }
+            c.g[A0][0] = sx(SOURCE);
+            c.g[A1][0] = r.next_u32() as u64 | (r.next_u32() as u64) << 32;
+        });
     }
 
     /// `SND_FxFlagsToMask`: every combination of the three bits, with and without random other
     /// bits.
     #[test]
     fn fx_flags_to_mask_boundary() {
-        store_v0!(o, ee::s13::f_003b8290__generated);
         store_v0!(t, a_fx_flags_to_mask);
-        run(o, t, 0x003b_8290, 256, &|c, r, seed| {
+        run(t, 0x003b_8290, 256, &|c, r, seed| {
             let bits = (seed & 1) << 4 | ((seed >> 1) & 1) << 5 | ((seed >> 2) & 1) << 6;
             let noise = r.next_u32() & !0x70;
             args(c, &[if seed % 3 == 0 { bits } else { bits | noise }]);
@@ -3551,21 +3527,15 @@ mod tests {
     /// `SND_PanLookup`: any azimuth (the table is the game image's), the output aligned.
     #[test]
     fn pan_lookup_boundary() {
-        run(
-            ee::s13::f_003c3728__generated,
-            a_pan_lookup,
-            0x003c_3728,
-            300,
-            &|c, r, seed| {
-                elf_image(c);
-                let az = if seed % 2 == 0 {
-                    (seed << 8) & 0xffff
-                } else {
-                    r.next_u32()
-                };
-                args(c, &[az, DATA + 0x100]);
-            },
-        );
+        run(a_pan_lookup, 0x003c_3728, 300, &|c, r, seed| {
+            elf_image(c);
+            let az = if seed % 2 == 0 {
+                (seed << 8) & 0xffff
+            } else {
+                r.next_u32()
+            };
+            args(c, &[az, DATA + 0x100]);
+        });
     }
 
     /// `SND_PanFixQuadrant`: every sign combination of the direction (and zero, -1, `i32::MIN`),
@@ -3573,59 +3543,48 @@ mod tests {
     /// ordered either way or equal, zeros and denormals.
     #[test]
     fn pan_fix_quadrant_boundary() {
-        run(
-            ee::s13::f_003c3780__generated,
-            a_pan_fix_quadrant,
-            0x003c_3780,
-            1200,
-            &|c, r, seed| {
-                let comp = |r: &mut Rng| {
-                    pick(
-                        r,
-                        &[
-                            0,
-                            1,
-                            0xffff_ffff,
-                            5,
-                            (-5i32) as u32,
-                            100,
-                            (-100i32) as u32,
-                            0x8000_0000,
-                            0x7fff_ffff,
-                        ],
-                    )
-                };
-                let (dx, dy) = (comp(r), comp(r));
-                let ang = match seed % 4 {
-                    0 => r.next_u32() & 0xffff,
-                    1 => 0x4000 + (r.next_u32() & 0x7fff),
-                    2 => pick(r, &[0, 0x3fff, 0x4000, 0xbfff, 0xc000, 0xffff]),
-                    _ => r.next_u32(),
-                };
-                let x = r.edge_f32();
-                let y = if seed % 5 == 0 { x } else { r.edge_f32() };
-                c.bus.write32(DATA + 0x100, x);
-                c.bus.write32(DATA + 0x104, y);
-                args(c, &[ang, DATA + 0x100, DATA + 0x104, dx, dy]);
-            },
-        );
+        run(a_pan_fix_quadrant, 0x003c_3780, 1200, &|c, r, seed| {
+            let comp = |r: &mut Rng| {
+                pick(
+                    r,
+                    &[
+                        0,
+                        1,
+                        0xffff_ffff,
+                        5,
+                        (-5i32) as u32,
+                        100,
+                        (-100i32) as u32,
+                        0x8000_0000,
+                        0x7fff_ffff,
+                    ],
+                )
+            };
+            let (dx, dy) = (comp(r), comp(r));
+            let ang = match seed % 4 {
+                0 => r.next_u32() & 0xffff,
+                1 => 0x4000 + (r.next_u32() & 0x7fff),
+                2 => pick(r, &[0, 0x3fff, 0x4000, 0xbfff, 0xc000, 0xffff]),
+                _ => r.next_u32(),
+            };
+            let x = r.edge_f32();
+            let y = if seed % 5 == 0 { x } else { r.edge_f32() };
+            c.bus.write32(DATA + 0x100, x);
+            c.bus.write32(DATA + 0x104, y);
+            args(c, &[ang, DATA + 0x100, DATA + 0x104, dx, dy]);
+        });
     }
 
     /// `SND_Sinf`: arguments below, around and above 2*pi, negative ones, zero, denormals and
     /// large multiples (the reduction loop runs long, but ends).
     #[test]
     fn sinf_boundary() {
-        fn o(c: &mut Cpu) {
-            ee::s13::f_003bc770__generated(c);
-            let v = c.f[0];
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             a_sinf(c);
             let v = c.f[0];
             c.bus.write32(RES, v);
         }
-        run(o, t, 0x003b_c770, 400, &|c, r, seed| {
+        run(t, 0x003b_c770, 400, &|c, r, seed| {
             let x = match seed % 8 {
                 0 => r.f32(1.0),
                 1 => r.f32(7.0),
@@ -3643,60 +3602,36 @@ mod tests {
     /// `SND_DspResample_SetRate`.
     #[test]
     fn dsp_resample_set_rate_boundary() {
-        run(
-            ee::s14::f_003cb538__generated,
-            a_dsp_resample_set_rate,
-            0x003c_b538,
-            40,
-            &|c, r, _| {
-                args(c, &[DATA + 0x100, r.next_u32()]);
-            },
-        );
+        run(a_dsp_resample_set_rate, 0x003c_b538, 40, &|c, r, _| {
+            args(c, &[DATA + 0x100, r.next_u32()]);
+        });
     }
 
     /// `SND_DspResample_Init`: the object holds junk beforehand.
     #[test]
     fn dsp_resample_init_boundary() {
-        run(
-            ee::s14::f_003cbb28__generated,
-            a_dsp_resample_init,
-            0x003c_bb28,
-            40,
-            &|c, r, _| {
-                fill(c, r, DATA + 0x100, 0x20);
-                args(c, &[DATA + 0x100]);
-            },
-        );
+        run(a_dsp_resample_init, 0x003c_bb28, 40, &|c, r, _| {
+            fill(c, r, DATA + 0x100, 0x20);
+            args(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspClip16_Init`.
     #[test]
     fn dsp_clip16_init_boundary() {
-        run(
-            ee::s14::f_003ca7a0__generated,
-            a_dsp_clip16_init,
-            0x003c_a7a0,
-            40,
-            &|c, r, _| {
-                fill(c, r, DATA + 0x100, 0x10);
-                args(c, &[DATA + 0x100]);
-            },
-        );
+        run(a_dsp_clip16_init, 0x003c_a7a0, 40, &|c, r, _| {
+            fill(c, r, DATA + 0x100, 0x10);
+            args(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspDistortion_Init`.
     #[test]
     fn dsp_distortion_init_boundary() {
-        run(
-            ee::s14::f_003cb528__generated,
-            a_dsp_distortion_init,
-            0x003c_b528,
-            40,
-            &|c, r, _| {
-                fill(c, r, DATA + 0x100, 0x10);
-                args(c, &[DATA + 0x100]);
-            },
-        );
+        run(a_dsp_distortion_init, 0x003c_b528, 40, &|c, r, _| {
+            fill(c, r, DATA + 0x100, 0x10);
+            args(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspClip16_Process`: no upstream stage, a faked one (positive result), or a real leaf
@@ -3705,9 +3640,8 @@ mod tests {
     /// exponent 255).
     #[test]
     fn dsp_clip16_process_boundary() {
-        store_v0!(o, ee::s14::f_003ca6a8__generated);
         store_v0!(t, a_dsp_clip16_process);
-        run(o, t, 0x003c_a6a8, 360, &|c, r, seed| {
+        run(t, 0x003c_a6a8, 360, &|c, r, seed| {
             let obj = DATA;
             let stage = DATA + 0x100;
             let input = DATA + 0x1000;
@@ -3746,9 +3680,8 @@ mod tests {
     /// scrambled, `s0`..`s2` and `t7` included: the old body reads none of them before writing.
     #[test]
     fn dsp_resample_process_boundary() {
-        store_v0!(o, ee::s14::f_003cb540__generated);
         store_v0!(t, a_dsp_resample_process);
-        run(o, t, 0x003c_b540, 480, &|c, r, seed| {
+        run(t, 0x003c_b540, 480, &|c, r, seed| {
             let obj = DATA;
             let stage = DATA + 0x100;
             let input = DATA + 0x1000;
@@ -3809,9 +3742,8 @@ mod tests {
             0xc700_0000,
             0x46ff_fe00,
         ];
-        store_v0!(o, ee::s14::f_003cb540__generated);
         store_v0!(t, a_dsp_resample_process);
-        run(o, t, 0x003c_b540, 2 * 9, &|c, _, seed| {
+        run(t, 0x003c_b540, 2 * 9, &|c, _, seed| {
             let (obj, buffer) = (DATA, DATA + 0x1000);
             let sample = |i: u32| SAMPLES[(i + seed / 2) as usize % 9];
             c.bus.write32(obj + DSP_UPSTREAM, 0);
@@ -3866,9 +3798,8 @@ mod tests {
     /// negative), the output separate or the input itself (in place).
     #[test]
     fn dsp_distortion_process_boundary() {
-        store_v0!(o, ee::s14::f_003cb328__generated);
         store_v0!(t, a_dsp_distortion_process);
-        run(o, t, 0x003c_b328, 480, &|c, r, seed| {
+        run(t, 0x003c_b328, 480, &|c, r, seed| {
             let k = DATA;
             let stage = DATA + 0x100;
             let src = DATA + 0x1000;
@@ -3904,7 +3835,6 @@ mod tests {
     #[test]
     fn dsp_distortion_set_amount_boundary() {
         run(
-            ee::s14::f_003cb4a8__generated,
             a_dsp_distortion_set_amount,
             0x003c_b4a8,
             300,
@@ -3928,52 +3858,46 @@ mod tests {
     /// in place.
     #[test]
     fn dsp_resonator_run_boundary() {
-        run(
-            ee::s14::f_003cf300__generated,
-            a_dsp_resonator_run,
-            0x003c_f300,
-            600,
-            &|c, r, seed| {
-                let s = DATA;
-                let input = DATA + 0x100;
-                let out = if seed % 4 == 0 { input } else { DATA + 0x200 };
-                fill(c, r, s, 0x20);
-                let rate = match seed % 9 {
-                    7 => 0,
-                    8 => (-4000i32) as u32,
-                    _ => 8000 + r.next_u32() % 40000,
+        run(a_dsp_resonator_run, 0x003c_f300, 600, &|c, r, seed| {
+            let s = DATA;
+            let input = DATA + 0x100;
+            let out = if seed % 4 == 0 { input } else { DATA + 0x200 };
+            fill(c, r, s, 0x20);
+            let rate = match seed % 9 {
+                7 => 0,
+                8 => (-4000i32) as u32,
+                _ => 8000 + r.next_u32() % 40000,
+            };
+            c.bus.write32(s + 0x1c, rate);
+            let half = (rate as i32 / 2).max(1) as f32;
+            let (freq, bw) = match seed % 9 {
+                0..=4 => ((half * 0.5).to_bits(), ((rate as f32) * 0.01).to_bits()),
+                5 => ((-half).to_bits(), 1.0f32.to_bits()),
+                6 => ((half * 2.0).to_bits(), 1.0f32.to_bits()),
+                _ => (r.edge_f32(), r.edge_f32()),
+            };
+            c.bus.write32(s + 0x20, freq);
+            c.bus
+                .write32(s + 0x24, if seed % 10 == 9 { 0x4800_0000 } else { bw });
+            for off in [0x28, 0x2c, 0x30, 0x38, 0x3c] {
+                c.bus.write32(s + off, r.f32(2.0));
+            }
+            let n = match seed % 12 {
+                0 => 0,
+                1 => 0xffff_fffe,
+                _ => 1 + r.next_u32() % 8,
+            };
+            for i in 0..10 {
+                let v = if seed % 5 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(1.0)
                 };
-                c.bus.write32(s + 0x1c, rate);
-                let half = (rate as i32 / 2).max(1) as f32;
-                let (freq, bw) = match seed % 9 {
-                    0..=4 => ((half * 0.5).to_bits(), ((rate as f32) * 0.01).to_bits()),
-                    5 => ((-half).to_bits(), 1.0f32.to_bits()),
-                    6 => ((half * 2.0).to_bits(), 1.0f32.to_bits()),
-                    _ => (r.edge_f32(), r.edge_f32()),
-                };
-                c.bus.write32(s + 0x20, freq);
-                c.bus
-                    .write32(s + 0x24, if seed % 10 == 9 { 0x4800_0000 } else { bw });
-                for off in [0x28, 0x2c, 0x30, 0x38, 0x3c] {
-                    c.bus.write32(s + off, r.f32(2.0));
-                }
-                let n = match seed % 12 {
-                    0 => 0,
-                    1 => 0xffff_fffe,
-                    _ => 1 + r.next_u32() % 8,
-                };
-                for i in 0..10 {
-                    let v = if seed % 5 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(1.0)
-                    };
-                    c.bus.write32(input + 4 * i, v);
-                }
-                fill(c, r, DATA + 0x200, 10);
-                args(c, &[s, n, input, out]);
-            },
-        );
+                c.bus.write32(input + 4 * i, v);
+            }
+            fill(c, r, DATA + 0x200, 10);
+            args(c, &[s, n, input, out]);
+        });
     }
 
     /// `SND_MixAddRamp16`: ordinary and edge-case samples and gains, in separate buffers, in
@@ -3981,67 +3905,55 @@ mod tests {
     /// the interleaved read order show).
     #[test]
     fn mix_add_ramp16_boundary() {
-        run(
-            ee::s14::f_003c7828__generated,
-            a_mix_add_ramp16,
-            0x003c_7828,
-            500,
-            &|c, r, seed| {
-                let src = DATA;
-                let dst = match seed % 5 {
-                    0 => DATA,
-                    1 => DATA + 4,
-                    2 => DATA - 4,
-                    _ => DATA + 0x100,
-                };
-                for i in 0..24u32 {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(2.0)
-                    };
-                    c.bus.write32(DATA - 8 + 4 * i, v);
-                    let w = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(2.0)
-                    };
-                    c.bus.write32(DATA + 0x100 + 4 * i, w);
-                }
-                args(c, &[src, dst]);
-                c.f[12] = if seed % 7 == 0 {
+        run(a_mix_add_ramp16, 0x003c_7828, 500, &|c, r, seed| {
+            let src = DATA;
+            let dst = match seed % 5 {
+                0 => DATA,
+                1 => DATA + 4,
+                2 => DATA - 4,
+                _ => DATA + 0x100,
+            };
+            for i in 0..24u32 {
+                let v = if seed % 3 == 0 {
                     r.edge_f32()
                 } else {
-                    r.f32(1.0)
+                    r.f32(2.0)
                 };
-                c.f[13] = if seed % 7 == 1 {
+                c.bus.write32(DATA - 8 + 4 * i, v);
+                let w = if seed % 3 == 0 {
                     r.edge_f32()
                 } else {
-                    r.f32(1.0)
+                    r.f32(2.0)
                 };
-            },
-        );
+                c.bus.write32(DATA + 0x100 + 4 * i, w);
+            }
+            args(c, &[src, dst]);
+            c.f[12] = if seed % 7 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(1.0)
+            };
+            c.f[13] = if seed % 7 == 1 {
+                r.edge_f32()
+            } else {
+                r.f32(1.0)
+            };
+        });
     }
 
     /// `SND_MixDeclick16`: a ramp value and sixteen samples at both alignments of the buffer
     /// (edge-case float bits).
     #[test]
     fn mix_declick16_boundary() {
-        run(
-            ee::s14::f_003c7600__generated,
-            a_mix_declick16,
-            0x003c_7600,
-            300,
-            &|c, r, seed| {
-                let ramp = DATA + 0x100;
-                let out = DATA + 0x200 + 4 * (seed % 2);
-                c.bus.write32(ramp, r.edge_f32());
-                for i in 0..16 {
-                    c.bus.write32(out + 4 * i, r.edge_f32());
-                }
-                args(c, &[ramp, out]);
-            },
-        );
+        run(a_mix_declick16, 0x003c_7600, 300, &|c, r, seed| {
+            let ramp = DATA + 0x100;
+            let out = DATA + 0x200 + 4 * (seed % 2);
+            c.bus.write32(ramp, r.edge_f32());
+            for i in 0..16 {
+                c.bus.write32(out + 4 * i, r.edge_f32());
+            }
+            args(c, &[ramp, out]);
+        });
     }
 
     // --- List 2 (`list-n5-snd_dsp-2`). The callees that would do real I/O or loop over random
@@ -4056,7 +3968,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, ee::$shard::$gen);
+                        return fall_back(c, &$prev);
                     }
                     fakes::fake_call(c, $addr)
                 }
@@ -4077,15 +3989,9 @@ mod tests {
     }
 
     /// As [`run`], with the list 2 fakes installed.
-    fn run2(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run2(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install_extra();
-        run(old, typed, entry, seeds, fix);
+        run(typed, entry, seeds, fix);
     }
 
     /// [`args`] after zeroing every argument register.
@@ -4121,17 +4027,12 @@ mod tests {
     /// large multiples.
     #[test]
     fn cosf_boundary() {
-        fn o(c: &mut Cpu) {
-            ee::s13::f_003bc840__generated(c);
-            let v = c.f[0];
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             a_cosf(c);
             let v = c.f[0];
             c.bus.write32(RES, v);
         }
-        run(o, t, 0x003b_c840, 400, &|c, r, seed| {
+        run(t, 0x003b_c840, 400, &|c, r, seed| {
             let x = match seed % 8 {
                 0 => r.f32(1.0),
                 1 => r.f32(7.0),
@@ -4153,9 +4054,8 @@ mod tests {
     /// the middle (shifting the later entries), after the last, and no fit anywhere.
     #[test]
     fn spu_mem_alloc_boundary() {
-        store_v0!(o, ee::s13::f_003c4b70__generated);
         store_v0!(t, a_spu_mem_alloc);
-        run2(o, t, 0x003c_4b70, 900, &|c, r, seed| {
+        run2(t, 0x003c_4b70, 900, &|c, r, seed| {
             let list = DATA + 0x400;
             let count = if seed % 7 == 0 {
                 0
@@ -4210,9 +4110,8 @@ mod tests {
     /// `SND_RoundSampleRate`: modes 0, 1 and others; rates around the three thresholds.
     #[test]
     fn round_sample_rate_boundary() {
-        store_v0!(o, ee::s13::f_003c5660__generated);
         store_v0!(t, a_round_sample_rate);
-        run(o, t, 0x003c_5660, 240, &|c, r, seed| {
+        run(t, 0x003c_5660, 240, &|c, r, seed| {
             let mode = match seed % 6 {
                 0 | 1 => 0,
                 2 | 3 => 1,
@@ -4246,39 +4145,32 @@ mod tests {
     /// list is one node.
     #[test]
     fn dsp_remove_boundary() {
-        run(
-            ee::s14::f_003c8fb0__generated,
-            a_dsp_remove,
-            0x003c_8fb0,
-            400,
-            &|c, r, seed| {
-                let head = DATA;
-                let k = 1 + r.next_u32() % 5;
-                let node_at = |i: u32| DATA + 0x100 + 0x40 * i;
-                for i in 0..k {
-                    fill(c, r, node_at(i), 0x10);
-                    let next = if i + 1 < k { node_at(i + 1) } else { 0 };
-                    c.bus.write32(node_at(i) + NODE_NEXT, next);
-                }
-                c.bus.write32(head, node_at(0));
-                let node = match seed % 7 {
-                    0 => node_at(0),
-                    1 => node_at(k - 1),
-                    2 => DATA + 0x600,
-                    _ => node_at(r.next_u32() % k),
-                };
-                fill(c, r, DATA + 0x600, 0x10);
-                args0(c, &[head, node]);
-            },
-        );
+        run(a_dsp_remove, 0x003c_8fb0, 400, &|c, r, seed| {
+            let head = DATA;
+            let k = 1 + r.next_u32() % 5;
+            let node_at = |i: u32| DATA + 0x100 + 0x40 * i;
+            for i in 0..k {
+                fill(c, r, node_at(i), 0x10);
+                let next = if i + 1 < k { node_at(i + 1) } else { 0 };
+                c.bus.write32(node_at(i) + NODE_NEXT, next);
+            }
+            c.bus.write32(head, node_at(0));
+            let node = match seed % 7 {
+                0 => node_at(0),
+                1 => node_at(k - 1),
+                2 => DATA + 0x600,
+                _ => node_at(r.next_u32() % k),
+            };
+            fill(c, r, DATA + 0x600, 0x10);
+            args0(c, &[head, node]);
+        });
     }
 
     /// `SND_DspNode_CallFree`: no callback, a faked one, a real leaf.
     #[test]
     fn dsp_node_call_free_boundary() {
-        store_v0!(o, ee::s14::f_003c9010__generated);
         store_v0!(t, a_dsp_node_call_free);
-        run(o, t, 0x003c_9010, 60, &|c, r, seed| {
+        run(t, 0x003c_9010, 60, &|c, r, seed| {
             let node = DATA + 0x100;
             fill(c, r, node, 0x10);
             c.bus.write32(
@@ -4298,9 +4190,8 @@ mod tests {
     /// real leaf.
     #[test]
     fn dsp_node_destroy_tree_boundary() {
-        store_v0!(o, ee::s14::f_003c9040__generated);
         store_v0!(t, a_dsp_node_destroy_tree);
-        run(o, t, 0x003c_9040, 500, &|c, r, _seed| {
+        run(t, 0x003c_9040, 500, &|c, r, _seed| {
             let node_at = |i: u32| DATA + 0x100 + 0x40 * i;
             for i in 0..6u32 {
                 let n = node_at(i);
@@ -4328,9 +4219,8 @@ mod tests {
     /// `SND_DspNode_Connect`: every slot pair (valid and not), the inputs free or taken.
     #[test]
     fn dsp_node_connect_boundary() {
-        store_v0!(o, ee::s14::f_003c90c0__generated);
         store_v0!(t, a_dsp_node_connect);
-        run(o, t, 0x003c_90c0, 400, &|c, r, seed| {
+        run(t, 0x003c_90c0, 400, &|c, r, seed| {
             let (source, dest) = (DATA + 0x100, DATA + 0x200);
             fill(c, r, source, 0x10);
             fill(c, r, dest, 0x10);
@@ -4369,9 +4259,8 @@ mod tests {
     /// and edge cases.
     #[test]
     fn dsp_lowpass_process_boundary() {
-        store_v0!(o, ee::s14::f_003ca7b8__generated);
         store_v0!(t, a_dsp_lowpass_process);
-        run(o, t, 0x003c_a7b8, 540, &|c, r, seed| {
+        run(t, 0x003c_a7b8, 540, &|c, r, seed| {
             let obj = DATA;
             stage_obj(c, r, seed, obj);
             fill_f(c, r, obj + LP_STATE, 3, seed % 4 == 0);
@@ -4391,9 +4280,8 @@ mod tests {
     /// `SND_DspLowpass_Init`.
     #[test]
     fn dsp_lowpass_init_boundary() {
-        store_v0!(o, ee::s14::f_003ca870__generated);
         store_v0!(t, a_dsp_lowpass_init);
-        run(o, t, 0x003c_a870, 40, &|c, r, _| {
+        run(t, 0x003c_a870, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -4402,34 +4290,27 @@ mod tests {
     /// `SND_DspLowpass_SetParams`: parameters of both signs, zero (the division by zero), large.
     #[test]
     fn dsp_lowpass_set_params_boundary() {
-        run(
-            ee::s14::f_003ca8a0__generated,
-            a_dsp_lowpass_set_params,
-            0x003c_a8a0,
-            400,
-            &|c, r, _| {
-                fill(c, r, DATA + 0x100, 0x20);
-                let vals = [0, 1, 0xffff_ffff, 100, 48000, 44100, 256, 0x8000_0000];
-                for i in 0..3 {
-                    let v = if r.next_u32() % 3 == 0 {
-                        r.next_u32()
-                    } else {
-                        pick(r, &vals)
-                    };
-                    c.bus.write32(DATA + 0x200 + 4 * i, v);
-                }
-                args0(c, &[DATA + 0x100, DATA + 0x200]);
-            },
-        );
+        run(a_dsp_lowpass_set_params, 0x003c_a8a0, 400, &|c, r, _| {
+            fill(c, r, DATA + 0x100, 0x20);
+            let vals = [0, 1, 0xffff_ffff, 100, 48000, 44100, 256, 0x8000_0000];
+            for i in 0..3 {
+                let v = if r.next_u32() % 3 == 0 {
+                    r.next_u32()
+                } else {
+                    pick(r, &vals)
+                };
+                c.bus.write32(DATA + 0x200 + 4 * i, v);
+            }
+            args0(c, &[DATA + 0x100, DATA + 0x200]);
+        });
     }
 
     /// `SND_DspFirHighpass_Process`: no upstream (the count is `n`, any sign), a faked one
     /// (positive result), a real leaf answering 0; `SND_FirProcess` is a gated fake.
     #[test]
     fn dsp_fir_highpass_process_boundary() {
-        store_v0!(o, ee::s14::f_003ca900__generated);
         store_v0!(t, a_dsp_fir_highpass_process);
-        run2(o, t, 0x003c_a900, 300, &|c, r, seed| {
+        run2(t, 0x003c_a900, 300, &|c, r, seed| {
             let obj = DATA;
             stage_obj(c, r, seed, obj);
             let n = match seed % 5 {
@@ -4444,9 +4325,8 @@ mod tests {
     /// `SND_DspFirHighpass_Init` (`SND_FirReset` is a gated fake).
     #[test]
     fn dsp_fir_highpass_init_boundary() {
-        store_v0!(o, ee::s14::f_003ca990__generated);
         store_v0!(t, a_dsp_fir_highpass_init);
-        run2(o, t, 0x003c_a990, 40, &|c, r, _| {
+        run2(t, 0x003c_a990, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -4457,7 +4337,6 @@ mod tests {
     #[test]
     fn dsp_fir_highpass_set_cutoff_boundary() {
         run2(
-            ee::s14::f_003ca9d8__generated,
             a_dsp_fir_highpass_set_cutoff,
             0x003c_a9d8,
             300,
@@ -4484,24 +4363,18 @@ mod tests {
     /// window, separate buffers and the output over the current or the next window.
     #[test]
     fn stretch_crossfade_boundary() {
-        run(
-            ee::s14::f_003caa28__generated,
-            a_stretch_crossfade,
-            0x003c_aa28,
-            700,
-            &|c, r, seed| {
-                let (cur, next) = (DATA + 0x400, DATA + 0x800);
-                let out = match seed % 5 {
-                    0 => cur,
-                    1 => next,
-                    _ => DATA + 0xc00,
-                };
-                fill_f(c, r, DATA + 0x300, 0x340, seed % 3 == 0);
-                let n = r.next_u32() % 13;
-                let k = (r.next_u32() % 29) as i32 - 14;
-                args0(c, &[cur, next, out, n, k as u32]);
-            },
-        );
+        run(a_stretch_crossfade, 0x003c_aa28, 700, &|c, r, seed| {
+            let (cur, next) = (DATA + 0x400, DATA + 0x800);
+            let out = match seed % 5 {
+                0 => cur,
+                1 => next,
+                _ => DATA + 0xc00,
+            };
+            fill_f(c, r, DATA + 0x300, 0x340, seed % 3 == 0);
+            let n = r.next_u32() % 13;
+            let k = (r.next_u32() % 29) as i32 - 14;
+            args0(c, &[cur, next, out, n, k as u32]);
+        });
     }
 
     /// `SND_DspStretch_ChooseSplice`: ratios below, at and above 1 (and edge cases), errors of
@@ -4509,9 +4382,8 @@ mod tests {
     /// directions with the window kept and with the action taken, both signs of each error.
     #[test]
     fn stretch_choose_splice_boundary() {
-        store_v0!(o, ee::s14::f_003cab28__generated);
         store_v0!(t, a_stretch_choose_splice);
-        run(o, t, 0x003c_ab28, 900, &|c, r, seed| {
+        run(t, 0x003c_ab28, 900, &|c, r, seed| {
             let n = match seed % 9 {
                 0 => 0,
                 1 => 1,
@@ -4553,45 +4425,38 @@ mod tests {
     /// and negative (never beyond the window, so the copy lengths stay sane), windows of 1..6.
     #[test]
     fn stretch_splice_boundary() {
-        run(
-            ee::s14::f_003cac88__generated,
-            a_stretch_splice,
-            0x003c_ac88,
-            600,
-            &|c, r, seed| {
-                let this = DATA + 0x800;
-                let ws = 1 + r.next_u32() % 6;
-                stretch_state(c, r, seed, this, ws, 256);
-                c.bus.write32(this + TS_FRAMES_LEFT, r.next_u32() % 40);
-                c.bus.write32(
-                    this + TS_INPUT_SAMPLES,
-                    match seed % 8 {
-                        0 | 1 | 2 | 3 => 0,
-                        7 => 0xffff_ffff,
-                        _ => ws,
-                    },
-                );
-                let cursor_p = DATA + 0x20;
-                let buf = DATA + 0x3000;
-                c.bus.write32(cursor_p, buf);
-                fill_f(c, r, DATA + 0x2f00, 0x100, false);
-                let shift = match seed % 5 {
-                    0 => 0,
-                    1 | 2 => 1 + r.next_u32() % (ws + 2),
-                    _ => (1 + r.next_u32() % ws).wrapping_neg(),
-                };
-                args0(c, &[this, cursor_p, shift]);
-            },
-        );
+        run(a_stretch_splice, 0x003c_ac88, 600, &|c, r, seed| {
+            let this = DATA + 0x800;
+            let ws = 1 + r.next_u32() % 6;
+            stretch_state(c, r, seed, this, ws, 256);
+            c.bus.write32(this + TS_FRAMES_LEFT, r.next_u32() % 40);
+            c.bus.write32(
+                this + TS_INPUT_SAMPLES,
+                match seed % 8 {
+                    0 | 1 | 2 | 3 => 0,
+                    7 => 0xffff_ffff,
+                    _ => ws,
+                },
+            );
+            let cursor_p = DATA + 0x20;
+            let buf = DATA + 0x3000;
+            c.bus.write32(cursor_p, buf);
+            fill_f(c, r, DATA + 0x2f00, 0x100, false);
+            let shift = match seed % 5 {
+                0 => 0,
+                1 | 2 => 1 + r.next_u32() % (ws + 2),
+                _ => (1 + r.next_u32() % ws).wrapping_neg(),
+            };
+            args0(c, &[this, cursor_p, shift]);
+        });
     }
 
     /// `SND_DspStretch_Drain`: fewer ready frames than wanted, more, none; any read index.
     /// (A negative count would copy a huge block on the console: not covered.)
     #[test]
     fn stretch_drain_boundary() {
-        store_v0!(o, ee::s14::f_003cadf0__generated);
         store_v0!(t, a_stretch_drain);
-        run(o, t, 0x003c_adf0, 300, &|c, r, seed| {
+        run(t, 0x003c_adf0, 300, &|c, r, seed| {
             let this = DATA + 0x800;
             stretch_state(c, r, seed, this, 3, 256);
             c.bus.write32(this + TS_OUTPUT_SAMPLES, r.next_u32() % 8);
@@ -4609,9 +4474,8 @@ mod tests {
     /// real `ChooseSplice` runs on both sides.
     #[test]
     fn stretch_calc_input_boundary() {
-        store_v0!(o, ee::s14::f_003caea0__generated);
         store_v0!(t, a_stretch_calc_input);
-        run(o, t, 0x003c_aea0, 900, &|c, r, seed| {
+        run(t, 0x003c_aea0, 900, &|c, r, seed| {
             let this = DATA + 0x800;
             let ws = 1 + r.next_u32() % 5;
             stretch_state(c, r, seed, this, ws, 256);
@@ -4628,9 +4492,8 @@ mod tests {
     /// `Drain`, `ChooseSplice`, `Splice`, `Crossfade` and `Util_MemCpy` run on both sides.
     #[test]
     fn stretch_run_boundary() {
-        store_v0!(o, ee::s14::f_003cafd0__generated);
         store_v0!(t, a_stretch_run);
-        run(o, t, 0x003c_afd0, 900, &|c, r, seed| {
+        run(t, 0x003c_afd0, 900, &|c, r, seed| {
             let this = DATA + 0x800;
             let ws = 2 + r.next_u32() % 4;
             stretch_state(c, r, seed, this, ws, ws / 2 + 1);
@@ -4654,37 +4517,31 @@ mod tests {
     /// negative, huge; the soft-double calls run for real on both sides.
     #[test]
     fn stretch_set_ratio_boundary() {
-        run(
-            ee::s14::f_003cb110__generated,
-            a_stretch_set_ratio,
-            0x003c_b110,
-            360,
-            &|c, r, seed| {
-                let this = DATA + 0x800;
-                fill(c, r, this, 0x20);
-                let mult = match seed % 12 {
-                    0 => 0,
-                    1 => 2048,
-                    2 => 2047,
-                    3 => 2049,
-                    4 => 8192,
-                    5 => 8191,
-                    6 => 8193,
-                    7 => 0xffff_fffb,
-                    8 => 4096,
-                    9 => 100000,
-                    10 => r.next_u32() % 20000,
-                    _ => r.next_u32(),
-                };
-                // The soft-double callees read stack words they never wrote; the old body's
-                // frame puts them 0x20 lower, so both sides see zeros there.
-                let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
-                for a in (sp - 0x400..sp).step_by(4) {
-                    c.bus.write32(a, 0);
-                }
-                args0(c, &[this, mult]);
-            },
-        );
+        run(a_stretch_set_ratio, 0x003c_b110, 360, &|c, r, seed| {
+            let this = DATA + 0x800;
+            fill(c, r, this, 0x20);
+            let mult = match seed % 12 {
+                0 => 0,
+                1 => 2048,
+                2 => 2047,
+                3 => 2049,
+                4 => 8192,
+                5 => 8191,
+                6 => 8193,
+                7 => 0xffff_fffb,
+                8 => 4096,
+                9 => 100000,
+                10 => r.next_u32() % 20000,
+                _ => r.next_u32(),
+            };
+            // The soft-double callees read stack words they never wrote; the old body's
+            // frame puts them 0x20 lower, so both sides see zeros there.
+            let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
+            for a in (sp - 0x400..sp).step_by(4) {
+                c.bus.write32(a, 0);
+            }
+            args0(c, &[this, mult]);
+        });
     }
 
     // --- List 3 (`list-n5-snd_dsp-3`). The callees with scripted or hashed answers (the stretcher's
@@ -4707,7 +4564,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, ee::$shard::$gen);
+                        return fall_back(c, &$prev);
                     }
                     fakes::fake_call(c, $addr);
                     if c.bus.read32(GATE + $script) == MAGIC {
@@ -4736,15 +4593,9 @@ mod tests {
     }
 
     /// As [`run2`], with the scripted fakes installed.
-    fn run3(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run3(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install_script();
-        run2(old, typed, entry, seeds, fix);
+        run2(typed, entry, seeds, fix);
     }
 
     /// Script the result of the fake at `off`.
@@ -4760,9 +4611,8 @@ mod tests {
     /// the real `memset`). `CalcInput`, `Run` and the byte count are scripted fakes.
     #[test]
     fn dsp_stretch_process_boundary() {
-        store_v0!(o, ee::s14::f_003cb1a8__generated);
         store_v0!(t, a_dsp_stretch_process);
-        run3(o, t, 0x003c_b1a8, 900, &|c, r, seed| {
+        run3(t, 0x003c_b1a8, 900, &|c, r, seed| {
             let this = DATA + 0x800;
             let stage = DATA + 0x100;
             fill(c, r, this, 0x20);
@@ -4807,9 +4657,8 @@ mod tests {
     /// gated fakes); header bytes random (the window `byte * 2`, the real big-endian reader).
     #[test]
     fn dsp_stretch_init_boundary() {
-        store_v0!(o, ee::s14::f_003cb280__generated);
         store_v0!(t, a_dsp_stretch_init);
-        run3(o, t, 0x003c_b280, 300, &|c, r, seed| {
+        run3(t, 0x003c_b280, 300, &|c, r, seed| {
             let this = DATA + 0x800;
             let header = DATA + 0x300;
             fill(c, r, this, 0x20);
@@ -4837,33 +4686,21 @@ mod tests {
     /// above it); the real sine and cosine run on both sides.
     #[test]
     fn fir_design_boundary() {
-        run(
-            ee::s14::f_003ce7c0__generated,
-            a_fir_design,
-            0x003c_e7c0,
-            600,
-            &|c, r, seed| {
-                let state = DATA + 0x1000;
-                fir_state(c, r, state);
-                let kind = [2, 3, 4, 2, 3, 4, 1, 5, 0][seed as usize % 9];
-                args0(c, &[state, kind]);
-            },
-        );
+        run(a_fir_design, 0x003c_e7c0, 600, &|c, r, seed| {
+            let state = DATA + 0x1000;
+            fir_state(c, r, state);
+            let kind = [2, 3, 4, 2, 3, 4, 1, 5, 0][seed as usize % 9];
+            args0(c, &[state, kind]);
+        });
     }
 
     /// `SND_FirReset`.
     #[test]
     fn fir_reset_boundary() {
-        run(
-            ee::s14::f_003ceb90__generated,
-            a_fir_reset,
-            0x003c_eb90,
-            40,
-            &|c, r, _| {
-                fill(c, r, DATA + 0x1000, 0x60);
-                args0(c, &[DATA + 0x1000]);
-            },
-        );
+        run(a_fir_reset, 0x003c_eb90, 40, &|c, r, _| {
+            fill(c, r, DATA + 0x1000, 0x60);
+            args0(c, &[DATA + 0x1000]);
+        });
     }
 
     /// `SND_FirProcess`: the coefficients changed (flag set, also as 0xff) or not (a random matrix
@@ -4871,32 +4708,26 @@ mod tests {
     /// floats and edge cases (denormals, exponent 255) in the matrix, history and input.
     #[test]
     fn fir_process_boundary() {
-        run(
-            ee::s14::f_003cebe8__generated,
-            a_fir_process,
-            0x003c_ebe8,
-            500,
-            &|c, r, seed| {
-                let state = DATA + 0x1000;
-                fill(c, r, state, 0x40);
-                let edge = seed % 4 == 0;
-                fill_f(c, r, state, 48, edge);
-                fill_f(c, r, state + FIRS_HISTORY, 8, edge);
-                fill_f(c, r, state + FIRS_COEF, 5, edge);
-                let dirty = match seed % 3 {
-                    0 => 0,
-                    1 => 1,
-                    _ => 0xff,
-                };
-                c.bus.write8(state + FIRS_DIRTY, dirty);
-                let input = DATA + 0x3000;
-                fill_f(c, r, input, 48, edge);
-                let out = if seed % 5 == 1 { input } else { DATA + 0x4000 };
-                fill(c, r, DATA + 0x4000, 0x40);
-                let n = 16 * (1 + seed % 3);
-                args0(c, &[state, n, input, out]);
-            },
-        );
+        run(a_fir_process, 0x003c_ebe8, 500, &|c, r, seed| {
+            let state = DATA + 0x1000;
+            fill(c, r, state, 0x40);
+            let edge = seed % 4 == 0;
+            fill_f(c, r, state, 48, edge);
+            fill_f(c, r, state + FIRS_HISTORY, 8, edge);
+            fill_f(c, r, state + FIRS_COEF, 5, edge);
+            let dirty = match seed % 3 {
+                0 => 0,
+                1 => 1,
+                _ => 0xff,
+            };
+            c.bus.write8(state + FIRS_DIRTY, dirty);
+            let input = DATA + 0x3000;
+            fill_f(c, r, input, 48, edge);
+            let out = if seed % 5 == 1 { input } else { DATA + 0x4000 };
+            fill(c, r, DATA + 0x4000, 0x40);
+            let n = 16 * (1 + seed % 3);
+            args0(c, &[state, n, input, out]);
+        });
     }
 
     /// `SND_DspFirLowpass_Process`: no upstream stage, a faked one (positive result: the count
@@ -4904,9 +4735,8 @@ mod tests {
     /// gated fake).
     #[test]
     fn dsp_fir_lowpass_process_boundary() {
-        store_v0!(o, ee::s14::f_003cee08__generated);
         store_v0!(t, a_dsp_fir_lowpass_process);
-        run2(o, t, 0x003c_ee08, 300, &|c, r, seed| {
+        run2(t, 0x003c_ee08, 300, &|c, r, seed| {
             let obj = DATA;
             stage_obj(c, r, seed, obj);
             let n = match seed % 5 {
@@ -4921,9 +4751,8 @@ mod tests {
     /// `SND_DspFirLowpass_Init` (`SND_FirReset` is a gated fake).
     #[test]
     fn dsp_fir_lowpass_init_boundary() {
-        store_v0!(o, ee::s14::f_003cee88__generated);
         store_v0!(t, a_dsp_fir_lowpass_init);
-        run2(o, t, 0x003c_ee88, 40, &|c, r, _| {
+        run2(t, 0x003c_ee88, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -4934,7 +4763,6 @@ mod tests {
     #[test]
     fn dsp_fir_lowpass_set_cutoff_boundary() {
         run2(
-            ee::s14::f_003ceed0__generated,
             a_dsp_fir_lowpass_set_cutoff,
             0x003c_eed0,
             300,
@@ -4961,9 +4789,8 @@ mod tests {
     /// leaf answering 0).
     #[test]
     fn dsp_fir_bandpass_process_boundary() {
-        store_v0!(o, ee::s14::f_003cef20__generated);
         store_v0!(t, a_dsp_fir_bandpass_process);
-        run2(o, t, 0x003c_ef20, 300, &|c, r, seed| {
+        run2(t, 0x003c_ef20, 300, &|c, r, seed| {
             let obj = DATA;
             stage_obj(c, r, seed, obj);
             let n = match seed % 5 {
@@ -4978,9 +4805,8 @@ mod tests {
     /// `SND_DspFirBandpass_Init` (`SND_FirReset` is a gated fake).
     #[test]
     fn dsp_fir_bandpass_init_boundary() {
-        store_v0!(o, ee::s14::f_003cefb0__generated);
         store_v0!(t, a_dsp_fir_bandpass_init);
-        run2(o, t, 0x003c_efb0, 40, &|c, r, _| {
+        run2(t, 0x003c_efb0, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -4991,7 +4817,6 @@ mod tests {
     #[test]
     fn dsp_fir_bandpass_set_range_boundary() {
         run2(
-            ee::s14::f_003ceff8__generated,
             a_dsp_fir_bandpass_set_range,
             0x003c_eff8,
             300,
@@ -5032,19 +4857,15 @@ mod tests {
     /// passes; the output separate or the input itself; ordinary and edge gains and samples.
     #[test]
     fn dsp_gain_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf060__generated);
         store_v0!(t, a_dsp_gain_process);
-        run(o, t, 0x003c_f060, 400, &|c, r, seed| {
-            gain_fixture(c, r, seed)
-        });
+        run(t, 0x003c_f060, 400, &|c, r, seed| gain_fixture(c, r, seed));
     }
 
     /// `SND_DspGain_Init`.
     #[test]
     fn dsp_gain_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf128__generated);
         store_v0!(t, a_dsp_gain_init);
-        run(o, t, 0x003c_f128, 40, &|c, r, _| {
+        run(t, 0x003c_f128, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5053,23 +4874,17 @@ mod tests {
     /// `SND_DspGain_SetGain`: any parameter word, as an integer.
     #[test]
     fn dsp_gain_set_gain_boundary() {
-        run(
-            ee::s14::f_003cf158__generated,
-            a_dsp_gain_set_gain,
-            0x003c_f158,
-            200,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x100, 0x20);
-                let v = match seed % 5 {
-                    0 => 0,
-                    1 => 256,
-                    2 => 0xffff_ff00,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(DATA + 0x200, v);
-                args0(c, &[DATA + 0x100, DATA + 0x200]);
-            },
-        );
+        run(a_dsp_gain_set_gain, 0x003c_f158, 200, &|c, r, seed| {
+            fill(c, r, DATA + 0x100, 0x20);
+            let v = match seed % 5 {
+                0 => 0,
+                1 => 256,
+                2 => 0xffff_ff00,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(DATA + 0x200, v);
+            args0(c, &[DATA + 0x100, DATA + 0x200]);
+        });
     }
 
     /// `SND_DspSum_Process`: the buffer large enough or smaller (freed first when it exists, then
@@ -5078,9 +4893,8 @@ mod tests {
     /// is).
     #[test]
     fn dsp_sum_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf178__generated);
         store_v0!(t, a_dsp_sum_process);
-        run3(o, t, 0x003c_f178, 900, &|c, r, seed| {
+        run3(t, 0x003c_f178, 900, &|c, r, seed| {
             let node = DATA + 0x100;
             let (one, two, temp) = (DATA + 0x300, DATA + 0x340, DATA + 0x5000);
             fill(c, r, node, 0x20);
@@ -5107,27 +4921,20 @@ mod tests {
     /// `SND_DspSum_Free`: a buffer or none (`SND_MemFree` is a gated fake).
     #[test]
     fn dsp_sum_free_boundary() {
-        run3(
-            ee::s14::f_003cf298__generated,
-            a_dsp_sum_free,
-            0x003c_f298,
-            40,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x100, 0x20);
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100 + SUM_BUFFER, 0);
-                }
-                args0(c, &[DATA + 0x100]);
-            },
-        );
+        run3(a_dsp_sum_free, 0x003c_f298, 40, &|c, r, seed| {
+            fill(c, r, DATA + 0x100, 0x20);
+            if seed % 2 == 0 {
+                c.bus.write32(DATA + 0x100 + SUM_BUFFER, 0);
+            }
+            args0(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspSum_Init`.
     #[test]
     fn dsp_sum_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf2c0__generated);
         store_v0!(t, a_dsp_sum_init);
-        run(o, t, 0x003c_f2c0, 40, &|c, r, _| {
+        run(t, 0x003c_f2c0, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5138,9 +4945,8 @@ mod tests {
     /// fake.
     #[test]
     fn dsp_resonator_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf408__generated);
         store_v0!(t, a_dsp_resonator_process);
-        run3(o, t, 0x003c_f408, 300, &|c, r, seed| {
+        run3(t, 0x003c_f408, 300, &|c, r, seed| {
             let obj = DATA;
             stage_obj(c, r, seed, obj);
             let n = match seed % 5 {
@@ -5155,9 +4961,8 @@ mod tests {
     /// `SND_DspResonator_Init`.
     #[test]
     fn dsp_resonator_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf498__generated);
         store_v0!(t, a_dsp_resonator_init);
-        run(o, t, 0x003c_f498, 40, &|c, r, _| {
+        run(t, 0x003c_f498, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5169,7 +4974,6 @@ mod tests {
     #[test]
     fn dsp_resonator_set_params_boundary() {
         run(
-            ee::s14::f_003cf4d0__generated,
             a_dsp_resonator_set_params,
             0x003c_f4d0,
             500,
@@ -5213,9 +5017,8 @@ mod tests {
     /// first when it exists, then reallocated); counts 0, 5 and multiples of 16.
     #[test]
     fn dsp_block_delay_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf5d0__generated);
         store_v0!(t, a_dsp_block_delay_process);
-        run3(o, t, 0x003c_f5d0, 900, &|c, r, seed| {
+        run3(t, 0x003c_f5d0, 900, &|c, r, seed| {
             let node = DATA + 0x100;
             let stage = DATA + 0x300;
             fill(c, r, node, 0x20);
@@ -5253,27 +5056,20 @@ mod tests {
     /// `SND_DspBlockDelay_Free`: a buffer or none (`SND_MemFree` is a gated fake).
     #[test]
     fn dsp_block_delay_free_boundary() {
-        run3(
-            ee::s14::f_003cf6d0__generated,
-            a_dsp_block_delay_free,
-            0x003c_f6d0,
-            40,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x100, 0x20);
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100 + BD_BUFFER, 0);
-                }
-                args0(c, &[DATA + 0x100]);
-            },
-        );
+        run3(a_dsp_block_delay_free, 0x003c_f6d0, 40, &|c, r, seed| {
+            fill(c, r, DATA + 0x100, 0x20);
+            if seed % 2 == 0 {
+                c.bus.write32(DATA + 0x100 + BD_BUFFER, 0);
+            }
+            args0(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspBlockDelay_Init`: the node holds junk beforehand.
     #[test]
     fn dsp_block_delay_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf6f8__generated);
         store_v0!(t, a_dsp_block_delay_init);
-        run(o, t, 0x003c_f6f8, 40, &|c, r, _| {
+        run(t, 0x003c_f6f8, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5283,9 +5079,8 @@ mod tests {
     /// RAM (the real `Util_MemCpy` runs on both sides).
     #[test]
     fn dsp_buffer_source_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf740__generated);
         store_v0!(t, a_dsp_buffer_source_process);
-        run(o, t, 0x003c_f740, 300, &|c, r, seed| {
+        run(t, 0x003c_f740, 300, &|c, r, seed| {
             let e = DATA + 0x100;
             fill(c, r, e, 0x20);
             c.bus.write32(e + FX_DELAY, DATA + 0x3000 + 4 * (seed % 5));
@@ -5303,9 +5098,8 @@ mod tests {
     /// `SND_DspBufferSource_Init`: the effect holds junk beforehand.
     #[test]
     fn dsp_buffer_source_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf798__generated);
         store_v0!(t, a_dsp_buffer_source_init);
-        run(o, t, 0x003c_f798, 40, &|c, r, _| {
+        run(t, 0x003c_f798, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100, r.next_u32()]);
         });
@@ -5314,9 +5108,8 @@ mod tests {
     /// `SND_DspPassThru_Init`.
     #[test]
     fn dsp_pass_thru_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf7b0__generated);
         store_v0!(t, a_dsp_pass_thru_init);
-        run(o, t, 0x003c_f7b0, 40, &|c, r, _| {
+        run(t, 0x003c_f7b0, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5330,9 +5123,8 @@ mod tests {
     /// loop never ends; the typed body halts).
     #[test]
     fn dsp_allpass_process_boundary() {
-        store_v0!(o, ee::s14::f_003cf7d0__generated);
         store_v0!(t, a_dsp_allpass_process);
-        run(o, t, 0x003c_f7d0, 900, &|c, r, seed| {
+        run(t, 0x003c_f7d0, 900, &|c, r, seed| {
             let e = DATA;
             stage_obj(c, r, seed, e);
             let blocks = 1 + seed % 4;
@@ -5358,27 +5150,20 @@ mod tests {
     /// `SND_DspAllpass_Free`: a raw block or none (`SND_MemFree` is a gated fake).
     #[test]
     fn dsp_allpass_free_boundary() {
-        run3(
-            ee::s14::f_003cf958__generated,
-            a_dsp_allpass_free,
-            0x003c_f958,
-            40,
-            &|c, r, seed| {
-                fill(c, r, DATA + 0x100, 0x20);
-                if seed % 2 == 0 {
-                    c.bus.write32(DATA + 0x100 + FX_RAW, 0);
-                }
-                args0(c, &[DATA + 0x100]);
-            },
-        );
+        run3(a_dsp_allpass_free, 0x003c_f958, 40, &|c, r, seed| {
+            fill(c, r, DATA + 0x100, 0x20);
+            if seed % 2 == 0 {
+                c.bus.write32(DATA + 0x100 + FX_RAW, 0);
+            }
+            args0(c, &[DATA + 0x100]);
+        });
     }
 
     /// `SND_DspAllpass_Init`.
     #[test]
     fn dsp_allpass_init_boundary() {
-        store_v0!(o, ee::s14::f_003cf998__generated);
         store_v0!(t, a_dsp_allpass_init);
-        run(o, t, 0x003c_f998, 40, &|c, r, _| {
+        run(t, 0x003c_f998, 40, &|c, r, _| {
             fill(c, r, DATA + 0x100, 0x20);
             args0(c, &[DATA + 0x100]);
         });
@@ -5389,45 +5174,34 @@ mod tests {
     /// on both sides); `SND_MemAlloc`/`SND_MemFree` are gated fakes, `memset` runs for real.
     #[test]
     fn dsp_allpass_set_params_boundary() {
-        run3(
-            ee::s14::f_003cf9d8__generated,
-            a_dsp_allpass_set_params,
-            0x003c_f9d8,
-            400,
-            &|c, r, seed| {
-                let e = DATA + 0x100;
-                fill(c, r, e, 0x20);
-                if seed % 2 == 0 {
-                    c.bus.write32(e + FX_RAW, 0);
-                }
-                let gain = match seed % 5 {
-                    0 => 0,
-                    1 => r.next_u32().wrapping_neg() % 300,
-                    _ => r.next_u32() % 300,
-                };
-                let p = DATA + 0x200;
-                c.bus.write32(p, gain);
-                c.bus.write32(p + 4, (8000 + r.next_u32() % 40000) << 8);
-                c.bus.write32(p + 8, (1 + r.next_u32() % 40) << 8);
-                args0(c, &[e, p]);
-            },
-        );
+        run3(a_dsp_allpass_set_params, 0x003c_f9d8, 400, &|c, r, seed| {
+            let e = DATA + 0x100;
+            fill(c, r, e, 0x20);
+            if seed % 2 == 0 {
+                c.bus.write32(e + FX_RAW, 0);
+            }
+            let gain = match seed % 5 {
+                0 => 0,
+                1 => r.next_u32().wrapping_neg() % 300,
+                _ => r.next_u32() % 300,
+            };
+            let p = DATA + 0x200;
+            c.bus.write32(p, gain);
+            c.bus.write32(p + 4, (8000 + r.next_u32() % 40000) << 8);
+            c.bus.write32(p + 8, (1 + r.next_u32() % 40) << 8);
+            args0(c, &[e, p]);
+        });
     }
 
     /// `SND_Sqrt1pSeries`: arguments around 0, of both signs, small, large, denormal and edge.
     #[test]
     fn sqrt_1p_series_boundary() {
-        fn o(c: &mut Cpu) {
-            ee::s14::f_003cfa98__generated(c);
-            let v = c.f[0];
-            c.bus.write32(RES, v);
-        }
         fn t(c: &mut Cpu) {
             a_sqrt_1p_series(c);
             let v = c.f[0];
             c.bus.write32(RES, v);
         }
-        run(o, t, 0x003c_fa98, 600, &|c, r, seed| {
+        run(t, 0x003c_fa98, 600, &|c, r, seed| {
             let x = match seed % 8 {
                 0 => r.f32(1.0),
                 1 => r.f32(0.01),
@@ -5446,25 +5220,19 @@ mod tests {
     /// one to three passes; mix samples ordinary and edge cases (clamping, truncation).
     #[test]
     fn mix_scale_wet_bus_boundary() {
-        run(
-            ee::s14::f_003cc878__generated,
-            a_mix_scale_wet_bus,
-            0x003c_c878,
-            300,
-            &|c, r, seed| {
-                let wet = DATA + 0x2000;
-                c.bus
-                    .write32(WET_BUS_PTR, if seed % 4 == 0 { 0 } else { wet });
-                fill(c, r, wet, 0x40);
-                fill_f(c, r, MIX_BUFFER, 48, seed % 3 == 0);
-                if seed % 5 == 1 {
-                    for i in 0..48 {
-                        let v = if i % 2 == 0 { 0x4b00_0000 } else { 0xcb00_0000 };
-                        c.bus.write32(MIX_BUFFER + 4 * i, v);
-                    }
+        run(a_mix_scale_wet_bus, 0x003c_c878, 300, &|c, r, seed| {
+            let wet = DATA + 0x2000;
+            c.bus
+                .write32(WET_BUS_PTR, if seed % 4 == 0 { 0 } else { wet });
+            fill(c, r, wet, 0x40);
+            fill_f(c, r, MIX_BUFFER, 48, seed % 3 == 0);
+            if seed % 5 == 1 {
+                for i in 0..48 {
+                    let v = if i % 2 == 0 { 0x4b00_0000 } else { 0xcb00_0000 };
+                    c.bus.write32(MIX_BUFFER + 4 * i, v);
                 }
-                args0(c, &[16 * (1 + seed % 3)]);
-            },
-        );
+            }
+            args0(c, &[16 * (1 + seed % 3)]);
+        });
     }
 }

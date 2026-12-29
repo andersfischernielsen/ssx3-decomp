@@ -770,8 +770,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::driver_fakes::{self, LOCK, OBJECT, REQUEST_SHAPES, Returns, Row, UNLOCK};
-    use crate::ssx3_ee;
+    use crate::driver_fakes::{self, LOCK, OBJECT, REQUEST_SHAPES, Row, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -882,7 +881,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1118,10 +1117,6 @@ mod tests {
     // Branches: flag zero (no call, 0), flag set with a zero / nonzero / sign-only / high-only
     // 64-bit IsCharacterSpeaking answer.
 
-    fn old_is_section(c: &mut Cpu) {
-        ssx3_ee::s08::f_002a4a38__generated(c);
-        c.bus.write32(RESULT, c.g[V0][0] as u32);
-    }
     fn new_is_section(c: &mut Cpu) {
         a_ssx_audio_system_is_section_speech_pending(c);
         c.bus.write32(RESULT, c.g[V0][0] as u32);
@@ -1129,7 +1124,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_section_speech_pending_boundary() {
-        fakes::boundary(old_is_section, new_is_section, 80, &|c, seed| {
+        fakes::boundary(new_is_section, 80, &|c, seed| {
             let mut r = base_fixture(c, seed, 0x2a4a38, 0x002a_4a38);
             put32(
                 c,
@@ -1159,24 +1154,19 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_pa_say_20c3_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a3400__generated,
-            a_ssx_audio_system_pa_say_20c3,
-            100,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x2a3400, 0x002a_3400);
-                let mode = seed % 6;
-                cfg(c, CFG_PA_ON, (mode != 0) as u32);
-                cfg(c, CFG_REPLAY, (mode == 1) as u32);
-                cfg(c, CFG_SET_CTX, (mode != 2) as u32);
-                cfg(c, CFG_LANGUAGE, r.next_u32() | 1);
-                cfg(c, CFG_CTX_MASK, r.next_u32() | 1);
-                cfg(c, CFG_MAKE_ID, r.next_u32() | 1);
-                cfg(c, CFG_QUEUE, r.next_u32());
-                put32(c, TRACK_INFO, r.next_u32() | 1);
-                c.g[A0][0] = sx(THIS);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_pa_say_20c3, 100, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x2a3400, 0x002a_3400);
+            let mode = seed % 6;
+            cfg(c, CFG_PA_ON, (mode != 0) as u32);
+            cfg(c, CFG_REPLAY, (mode == 1) as u32);
+            cfg(c, CFG_SET_CTX, (mode != 2) as u32);
+            cfg(c, CFG_LANGUAGE, r.next_u32() | 1);
+            cfg(c, CFG_CTX_MASK, r.next_u32() | 1);
+            cfg(c, CFG_MAKE_ID, r.next_u32() | 1);
+            cfg(c, CFG_QUEUE, r.next_u32());
+            put32(c, TRACK_INFO, r.next_u32() | 1);
+            c.g[A0][0] = sx(THIS);
+        });
     }
 
     // --- SSXAudioSystem_PASay20C7 (0x2a3860). --------------------------------------------------
@@ -1186,41 +1176,36 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_pa_say_20c7_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a3860__generated,
-            a_ssx_audio_system_pa_say_20c7,
-            120,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x2a3860, 0x002a_3860);
-                let mode = seed % 6;
-                cfg(c, CFG_PA_ON, (mode != 0) as u32);
-                cfg(c, CFG_REPLAY, (mode == 1) as u32);
-                cfg(c, CFG_SET_CTX, (mode != 2) as u32);
-                cfg(c, CFG_LANGUAGE, r.next_u32() | 1);
-                cfg(c, CFG_VOICE, r.next_u32() | 1);
-                cfg(c, CFG_MAKE_ID, r.next_u32() | 1);
-                cfg(c, CFG_QUEUE, r.next_u32());
-                let race_byte: u8 = if seed % 4 == 0 {
-                    2
-                } else {
-                    [0u8, 1, 3, 0xff][(seed / 4 % 4) as usize]
-                };
-                c.bus.write8(RACE_STATE_BYTE, race_byte);
-                let words = [0i32, 1, 2, 3, -1, 0x20];
-                let w0 = words[(seed / 3 % 6) as usize];
-                let w4 = words[(seed / 5 % 6) as usize];
-                c.bus.write32(RANKING_TABLE, w0 as u32);
-                c.bus.write32(RANKING_TABLE.wrapping_add(4), w4 as u32);
-                put32(c, RACE_MAN + RACE_MAN_RIDERS, r.next_u32() | 1);
-                put32(c, RACE_MAN + RACE_MAN_RIDERS + 4, r.next_u32() | 1);
-                put32(
-                    c,
-                    IFACE + IFACE_RACE_FLAG,
-                    if seed % 3 == 0 { 0 } else { 1 + seed % 2 },
-                );
-                c.g[A0][0] = sx(THIS);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_pa_say_20c7, 120, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x2a3860, 0x002a_3860);
+            let mode = seed % 6;
+            cfg(c, CFG_PA_ON, (mode != 0) as u32);
+            cfg(c, CFG_REPLAY, (mode == 1) as u32);
+            cfg(c, CFG_SET_CTX, (mode != 2) as u32);
+            cfg(c, CFG_LANGUAGE, r.next_u32() | 1);
+            cfg(c, CFG_VOICE, r.next_u32() | 1);
+            cfg(c, CFG_MAKE_ID, r.next_u32() | 1);
+            cfg(c, CFG_QUEUE, r.next_u32());
+            let race_byte: u8 = if seed % 4 == 0 {
+                2
+            } else {
+                [0u8, 1, 3, 0xff][(seed / 4 % 4) as usize]
+            };
+            c.bus.write8(RACE_STATE_BYTE, race_byte);
+            let words = [0i32, 1, 2, 3, -1, 0x20];
+            let w0 = words[(seed / 3 % 6) as usize];
+            let w4 = words[(seed / 5 % 6) as usize];
+            c.bus.write32(RANKING_TABLE, w0 as u32);
+            c.bus.write32(RANKING_TABLE.wrapping_add(4), w4 as u32);
+            put32(c, RACE_MAN + RACE_MAN_RIDERS, r.next_u32() | 1);
+            put32(c, RACE_MAN + RACE_MAN_RIDERS + 4, r.next_u32() | 1);
+            put32(
+                c,
+                IFACE + IFACE_RACE_FLAG,
+                if seed % 3 == 0 { 0 } else { 1 + seed % 2 },
+            );
+            c.g[A0][0] = sx(THIS);
+        });
     }
 
     // --- SSXAudioSystem_ArcadeSay20A9 (0x2a3ce8). ----------------------------------------------
@@ -1231,61 +1216,56 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_arcade_say_20a9_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a3ce8__generated,
-            a_ssx_audio_system_arcade_say_20a9,
-            140,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x2a3ce8, 0x002a_3ce8);
-                let mode = seed % 6;
-                cfg(c, CFG_ARCADE_ON, (mode != 0) as u32);
-                cfg(c, CFG_REPLAY, (mode == 1) as u32);
-                cfg(c, CFG_SET_CTX, (mode != 2) as u32);
-                cfg(c, CFG_MAKE_ID, r.next_u32());
-                cfg(c, CFG_QUEUE, r.next_u32());
-                let rider: u64 = match seed % 7 {
-                    0 => 0,
-                    1 => RIDER as u64,
-                    2 => (RIDER as u64) | (1u64 << 32),
-                    3 => (RIDER as u64) | (0x8000_0000u64 << 32),
-                    4 => (RIDER as u64) | (1u64 << 32),
-                    _ => {
-                        let hi = (r.next_u32() & 3) as u64;
-                        (RIDER as u64) | (hi << 32)
-                    }
-                };
-                let finish = [
-                    0x3f80_0000u32,
-                    0xbf80_0000,
-                    0x7fc0_0000,
-                    0xffc0_0000,
-                    0x8000_0000,
-                ][(seed / 7 % 5) as usize];
-                put32(c, RIDER + RIDER_FINISH_TIME, finish);
-                let n: u64 = match (seed / 5) % 6 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 0x0000_0001_0000_0001,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    _ => (r.next_u32() & 3) as u64,
-                };
-                let focus: u64 = if n == 0 {
-                    rider
-                } else {
-                    match seed % 4 {
-                        0 => rider,
-                        1 => (rider as u32) as u64,
-                        2 => rider ^ (1u64 << 33),
-                        _ => r.next_u32() as u64,
-                    }
-                };
-                put64(c, CFG + CFG_FOCUS_LO, focus);
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = rider;
-                c.g[A2][0] = n;
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_arcade_say_20a9, 140, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x2a3ce8, 0x002a_3ce8);
+            let mode = seed % 6;
+            cfg(c, CFG_ARCADE_ON, (mode != 0) as u32);
+            cfg(c, CFG_REPLAY, (mode == 1) as u32);
+            cfg(c, CFG_SET_CTX, (mode != 2) as u32);
+            cfg(c, CFG_MAKE_ID, r.next_u32());
+            cfg(c, CFG_QUEUE, r.next_u32());
+            let rider: u64 = match seed % 7 {
+                0 => 0,
+                1 => RIDER as u64,
+                2 => (RIDER as u64) | (1u64 << 32),
+                3 => (RIDER as u64) | (0x8000_0000u64 << 32),
+                4 => (RIDER as u64) | (1u64 << 32),
+                _ => {
+                    let hi = (r.next_u32() & 3) as u64;
+                    (RIDER as u64) | (hi << 32)
+                }
+            };
+            let finish = [
+                0x3f80_0000u32,
+                0xbf80_0000,
+                0x7fc0_0000,
+                0xffc0_0000,
+                0x8000_0000,
+            ][(seed / 7 % 5) as usize];
+            put32(c, RIDER + RIDER_FINISH_TIME, finish);
+            let n: u64 = match (seed / 5) % 6 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 0x0000_0001_0000_0001,
+                4 => 0xffff_ffff_ffff_ffff,
+                _ => (r.next_u32() & 3) as u64,
+            };
+            let focus: u64 = if n == 0 {
+                rider
+            } else {
+                match seed % 4 {
+                    0 => rider,
+                    1 => (rider as u32) as u64,
+                    2 => rider ^ (1u64 << 33),
+                    _ => r.next_u32() as u64,
+                }
+            };
+            put64(c, CFG + CFG_FOCUS_LO, focus);
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = rider;
+            c.g[A2][0] = n;
+        });
     }
 
     // --- SSXAudioSystem_ArcadeSay2133 (0x2a3de0). ----------------------------------------------
@@ -1294,42 +1274,37 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_arcade_say_2133_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a3de0__generated,
-            a_ssx_audio_system_arcade_say_2133,
-            120,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x2a3de0, 0x002a_3de0);
-                let mode = seed % 6;
-                cfg(c, CFG_ARCADE_ON, (mode != 0) as u32);
-                cfg(c, CFG_REPLAY, (mode == 1) as u32);
-                cfg(c, CFG_SET_CTX, (mode != 2) as u32);
-                cfg(c, CFG_MAKE_ID, r.next_u32());
-                cfg(c, CFG_QUEUE, r.next_u32());
-                let obj: u64 = match seed % 7 {
-                    0 => 0,
-                    1 => OBJ as u64,
-                    2 => (OBJ as u64) | (1u64 << 32),
-                    3 => (OBJ as u64) | (0x8000_0000u64 << 32),
-                    _ => {
-                        let hi = (r.next_u32() & 3) as u64;
-                        (OBJ as u64) | (hi << 32)
-                    }
-                };
-                let finish = [
-                    0x3f80_0000u32,
-                    0xbf80_0000,
-                    0x7fc0_0000,
-                    0xffc0_0000,
-                    0x8000_0000,
-                ][(seed / 7 % 5) as usize];
-                put32(c, OBJ + RIDER_FINISH_TIME, finish);
-                let ev = if seed % 4 == 0 { r.next_u32() } else { 0x2133 };
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = obj;
-                c.g[A2][0] = ev as u64;
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_arcade_say_2133, 120, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x2a3de0, 0x002a_3de0);
+            let mode = seed % 6;
+            cfg(c, CFG_ARCADE_ON, (mode != 0) as u32);
+            cfg(c, CFG_REPLAY, (mode == 1) as u32);
+            cfg(c, CFG_SET_CTX, (mode != 2) as u32);
+            cfg(c, CFG_MAKE_ID, r.next_u32());
+            cfg(c, CFG_QUEUE, r.next_u32());
+            let obj: u64 = match seed % 7 {
+                0 => 0,
+                1 => OBJ as u64,
+                2 => (OBJ as u64) | (1u64 << 32),
+                3 => (OBJ as u64) | (0x8000_0000u64 << 32),
+                _ => {
+                    let hi = (r.next_u32() & 3) as u64;
+                    (OBJ as u64) | (hi << 32)
+                }
+            };
+            let finish = [
+                0x3f80_0000u32,
+                0xbf80_0000,
+                0x7fc0_0000,
+                0xffc0_0000,
+                0x8000_0000,
+            ][(seed / 7 % 5) as usize];
+            put32(c, OBJ + RIDER_FINISH_TIME, finish);
+            let ev = if seed % 4 == 0 { r.next_u32() } else { 0x2133 };
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = obj;
+            c.g[A2][0] = ev as u64;
+        });
     }
 
     // --- SSXAudioSystem_PlayDJResultChatter (0x2a4770). ----------------------------------------
@@ -1339,10 +1314,6 @@ mod tests {
     // (+0x6254 zero, location 0x17, group 5/4/other), removal of last-picked flag (last -1/0/1/2
     // selected or not), Audio_Rand picks over every selected flag, and the three DJSay* calls.
 
-    fn old_play_dj_result(c: &mut Cpu) {
-        ssx3_ee::s08::f_002a4770__generated(c);
-        c.bus.write32(RESULT, c.g[V0][0] as u32);
-    }
     fn new_play_dj_result(c: &mut Cpu) {
         a_ssx_audio_system_play_dj_result_chatter(c);
         c.bus.write32(RESULT, c.g[V0][0] as u32);
@@ -1350,7 +1321,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_play_dj_result_chatter_boundary() {
-        fakes::boundary(old_play_dj_result, new_play_dj_result, 320, &|c, seed| {
+        fakes::boundary(new_play_dj_result, 320, &|c, seed| {
             let mut r = base_fixture(c, seed, 0x2a4770, 0x002a_4770);
             put32(c, THIS + DJR_PENDING, if seed % 11 == 0 { 0 } else { 1 });
             put32(
@@ -1433,119 +1404,114 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_play_dj_chatter_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a2e50__generated,
-            a_ssx_audio_system_play_dj_chatter,
-            320,
-            &|c, seed| {
-                let mut r = base_fixture(c, seed, 0x2a2e50, 0x002a_2e50);
-                write_table(c);
-                let case = seed / 20;
-                let k = seed % 20;
-                put32(c, THIS + DJ_PENDING, 0);
-                put32(c, THIS + DJ_BUSY, 0);
-                put32(c, THIS + DJ_LINE_INDEX, u32::MAX);
-                put32(c, THIS + DJ_FLAG_578C, 0x1234);
-                put32(
-                    c,
-                    THIS + DJ_LINE_MASK,
-                    [0x55u32, 0x00, 0x0f, 0xaa, 0x1f, 0xff, 0x81, 0x7f][(k % 8) as usize],
-                );
-                put64(c, CFG + CFG_RESULT_LO, 0);
-                let a1: u64 = match k % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    _ => 0x0000_0001_0000_0000 | 1,
-                };
-                match case {
-                    0 => {
-                        // Idle path: both flags clear.
-                        put32(c, THIS + DJ_PENDING, 0);
-                        put32(c, THIS + DJ_BUSY, 0);
-                    }
-                    1 => {
-                        // Pending clear but speech busy: result path.
-                        put32(c, THIS + DJ_PENDING, 0);
+        fakes::boundary(a_ssx_audio_system_play_dj_chatter, 320, &|c, seed| {
+            let mut r = base_fixture(c, seed, 0x2a2e50, 0x002a_2e50);
+            write_table(c);
+            let case = seed / 20;
+            let k = seed % 20;
+            put32(c, THIS + DJ_PENDING, 0);
+            put32(c, THIS + DJ_BUSY, 0);
+            put32(c, THIS + DJ_LINE_INDEX, u32::MAX);
+            put32(c, THIS + DJ_FLAG_578C, 0x1234);
+            put32(
+                c,
+                THIS + DJ_LINE_MASK,
+                [0x55u32, 0x00, 0x0f, 0xaa, 0x1f, 0xff, 0x81, 0x7f][(k % 8) as usize],
+            );
+            put64(c, CFG + CFG_RESULT_LO, 0);
+            let a1: u64 = match k % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                _ => 0x0000_0001_0000_0000 | 1,
+            };
+            match case {
+                0 => {
+                    // Idle path: both flags clear.
+                    put32(c, THIS + DJ_PENDING, 0);
+                    put32(c, THIS + DJ_BUSY, 0);
+                }
+                1 => {
+                    // Pending clear but speech busy: result path.
+                    put32(c, THIS + DJ_PENDING, 0);
+                    put32(c, THIS + DJ_BUSY, 1);
+                    put32(c, THIS + DJ_LINE_INDEX, 0);
+                }
+                2 => {
+                    // Result chatter pending: nonzero, early return.
+                    put32(c, THIS + DJ_PENDING, 1);
+                    put32(c, THIS + DJ_LINE_INDEX, 0);
+                    put64(c, CFG + CFG_RESULT_LO, 1);
+                }
+                3 => {
+                    // Nonzero only in the high word: still nonzero (full 64-bit check).
+                    put32(c, THIS + DJ_PENDING, 1);
+                    put32(c, THIS + DJ_LINE_INDEX, 0);
+                    put64(c, CFG + CFG_RESULT_LO, 0x0000_0001_0000_0000);
+                }
+                4 | 5 => {
+                    // Direct queued line path.
+                    put32(c, THIS + DJ_PENDING, 1);
+                    put32(c, THIS + DJ_BUSY, 0);
+                    let line = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 0xffff_fffe][k as usize % 10];
+                    put32(c, THIS + DJ_LINE_INDEX, line);
+                }
+                _ => {
+                    // Selection / pick path.
+                    put32(c, THIS + DJ_PENDING, 1);
+                    if k % 2 == 0 {
                         put32(c, THIS + DJ_BUSY, 1);
                         put32(c, THIS + DJ_LINE_INDEX, 0);
-                    }
-                    2 => {
-                        // Result chatter pending: nonzero, early return.
-                        put32(c, THIS + DJ_PENDING, 1);
-                        put32(c, THIS + DJ_LINE_INDEX, 0);
-                        put64(c, CFG + CFG_RESULT_LO, 1);
-                    }
-                    3 => {
-                        // Nonzero only in the high word: still nonzero (full 64-bit check).
-                        put32(c, THIS + DJ_PENDING, 1);
-                        put32(c, THIS + DJ_LINE_INDEX, 0);
-                        put64(c, CFG + CFG_RESULT_LO, 0x0000_0001_0000_0000);
-                    }
-                    4 | 5 => {
-                        // Direct queued line path.
-                        put32(c, THIS + DJ_PENDING, 1);
+                    } else {
                         put32(c, THIS + DJ_BUSY, 0);
-                        let line = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 0xffff_fffe][k as usize % 10];
-                        put32(c, THIS + DJ_LINE_INDEX, line);
+                        put32(c, THIS + DJ_LINE_INDEX, u32::MAX);
                     }
-                    _ => {
-                        // Selection / pick path.
-                        put32(c, THIS + DJ_PENDING, 1);
-                        if k % 2 == 0 {
-                            put32(c, THIS + DJ_BUSY, 1);
-                            put32(c, THIS + DJ_LINE_INDEX, 0);
-                        } else {
-                            put32(c, THIS + DJ_BUSY, 0);
-                            put32(c, THIS + DJ_LINE_INDEX, u32::MAX);
-                        }
-                        let mask = if case % 2 == 0 {
-                            // All limited bits used -> reset path.
-                            if a1 == 0 { 0xff } else { 0x1f }
-                        } else {
-                            [0x00u32, 0x01, 0x02, 0x15, 0x55, 0xaa, 0x7f, 0xfe][k as usize % 8]
-                        };
-                        put32(c, THIS + DJ_LINE_MASK, mask);
-                        cfg(c, CFG_CATEGORY, [1u32, 2, 4, 0][(k / 2 % 4) as usize]);
-                        cfg(
-                            c,
-                            CFG_CHAR,
-                            [0x41u32, 0x80, 0xff, 0x7f][(k / 3 % 4) as usize],
-                        );
-                        let best4: u64 = match k % 5 {
-                            0 => u64::MAX,
-                            1 => 0,
-                            2 => u64::MAX,
-                            3 => 0x0000_0000_ffff_ffff,
-                            _ => read64(c, CFG + CFG_BEST4_LO).wrapping_add(k as u64 + 1),
-                        };
-                        let best5: u64 = match k % 5 {
-                            0 => u64::MAX,
-                            1 => u64::MAX,
-                            2 => 0,
-                            3 => 0xffff_ffff_0000_0000,
-                            _ => r.next_u32() as u64,
-                        };
-                        put64(c, CFG + CFG_BEST4_LO, best4);
-                        put64(c, CFG + CFG_BEST5_LO, best5);
-                        cfg(
-                            c,
-                            CFG_RAND,
-                            [0u32, 0x7fff, 0x4000, 0xffff_ffff, r.next_u32()][(k % 5) as usize],
-                        );
-                        cfg(c, CFG_RIDER, 1 + r.next_u32() % 6);
-                        cfg(c, CFG_MAKE_ID, r.next_u32());
-                        cfg(c, CFG_QUEUE, r.next_u32());
-                        put32(c, THIS + SYS_MUSIC_BASE, SYS);
-                        put32(c, SYS, MGR);
-                        put32(c, MGR + MANAGER_OPTS_VBASE, r.next_u32());
-                    }
+                    let mask = if case % 2 == 0 {
+                        // All limited bits used -> reset path.
+                        if a1 == 0 { 0xff } else { 0x1f }
+                    } else {
+                        [0x00u32, 0x01, 0x02, 0x15, 0x55, 0xaa, 0x7f, 0xfe][k as usize % 8]
+                    };
+                    put32(c, THIS + DJ_LINE_MASK, mask);
+                    cfg(c, CFG_CATEGORY, [1u32, 2, 4, 0][(k / 2 % 4) as usize]);
+                    cfg(
+                        c,
+                        CFG_CHAR,
+                        [0x41u32, 0x80, 0xff, 0x7f][(k / 3 % 4) as usize],
+                    );
+                    let best4: u64 = match k % 5 {
+                        0 => u64::MAX,
+                        1 => 0,
+                        2 => u64::MAX,
+                        3 => 0x0000_0000_ffff_ffff,
+                        _ => read64(c, CFG + CFG_BEST4_LO).wrapping_add(k as u64 + 1),
+                    };
+                    let best5: u64 = match k % 5 {
+                        0 => u64::MAX,
+                        1 => u64::MAX,
+                        2 => 0,
+                        3 => 0xffff_ffff_0000_0000,
+                        _ => r.next_u32() as u64,
+                    };
+                    put64(c, CFG + CFG_BEST4_LO, best4);
+                    put64(c, CFG + CFG_BEST5_LO, best5);
+                    cfg(
+                        c,
+                        CFG_RAND,
+                        [0u32, 0x7fff, 0x4000, 0xffff_ffff, r.next_u32()][(k % 5) as usize],
+                    );
+                    cfg(c, CFG_RIDER, 1 + r.next_u32() % 6);
+                    cfg(c, CFG_MAKE_ID, r.next_u32());
+                    cfg(c, CFG_QUEUE, r.next_u32());
+                    put32(c, THIS + SYS_MUSIC_BASE, SYS);
+                    put32(c, SYS, MGR);
+                    put32(c, MGR + MANAGER_OPTS_VBASE, r.next_u32());
                 }
-                c.g[A0][0] = sx(THIS);
-                c.g[A1][0] = a1;
-                adopt_vbases(c, seed);
-            },
-        );
+            }
+            c.g[A0][0] = sx(THIS);
+            c.g[A1][0] = a1;
+            adopt_vbases(c, seed);
+        });
     }
 
     // --- SSXAudioSystem_CrowdStreamDoneCallback (0x2a3aa0). -------------------------------------
@@ -1556,9 +1522,7 @@ mod tests {
     fn ssx_audio_system_crowd_stream_done_callback_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_3aa0,
-            old: ssx3_ee::s08::f_002a3aa0__generated,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 96,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {

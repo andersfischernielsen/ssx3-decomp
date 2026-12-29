@@ -2133,7 +2133,7 @@ pub(crate) mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     callee(c, $addr);
                 }
@@ -2161,11 +2161,7 @@ pub(crate) mod tests {
     /// `WaitSema`: the old thread's wait for the next tick ends the old body (the pass is over).
     fn fake_wait(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_wait),
-                ssx3_ee::s15::f_00423de0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_wait));
         }
         callee(c, 0x0042_3de0);
         c.pc = END_OF_PASS;
@@ -2225,16 +2221,9 @@ pub(crate) mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twin needs `pc`), the callee
     /// fakes switched on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install();
         boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2292,18 +2281,12 @@ pub(crate) mod tests {
     /// Voices 0..7, channels 0..5, levels from the edge cases.
     #[test]
     fn snd_ee_voice_set_volume_matches() {
-        run(
-            ssx3_ee::s14::f_003c8560__generated,
-            a_voice_set_volume,
-            0x003c_8560,
-            100,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                c.g[A0][0] = sx(seed % 8);
-                c.g[A1][0] = sx(seed / 8 % 6);
-                c.f[12] = r.edge_f32();
-            },
-        );
+        run(a_voice_set_volume, 0x003c_8560, 100, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            c.g[A0][0] = sx(seed % 8);
+            c.g[A1][0] = sx(seed / 8 % 6);
+            c.f[12] = r.edge_f32();
+        });
     }
 
     // -- 0x3c8598 SND_EeVoiceSetAuxSend ------------------------------------------------------------
@@ -2311,18 +2294,12 @@ pub(crate) mod tests {
     /// Sends 0..3 of voices 0..7.
     #[test]
     fn snd_ee_voice_set_aux_send_matches() {
-        run(
-            ssx3_ee::s14::f_003c8598__generated,
-            a_voice_set_aux_send,
-            0x003c_8598,
-            100,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                c.g[A0][0] = sx(seed % 8);
-                c.g[A1][0] = sx(seed / 8 % 4);
-                c.f[12] = r.edge_f32();
-            },
-        );
+        run(a_voice_set_aux_send, 0x003c_8598, 100, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            c.g[A0][0] = sx(seed % 8);
+            c.g[A1][0] = sx(seed / 8 % 4);
+            c.f[12] = r.edge_f32();
+        });
     }
 
     // -- 0x3c83a0 SND_EeVoiceActivate --------------------------------------------------------------
@@ -2330,16 +2307,10 @@ pub(crate) mod tests {
     /// 0..6 outputs, voices 0..7 with random wanted gains.
     #[test]
     fn snd_ee_voice_activate_matches() {
-        run(
-            ssx3_ee::s14::f_003c83a0__generated,
-            a_voice_activate,
-            0x003c_83a0,
-            100,
-            &|c, r, seed| {
-                mixer(c, r, 8, seed / 8 % 7);
-                c.g[A0][0] = sx(seed % 8);
-            },
-        );
+        run(a_voice_activate, 0x003c_83a0, 100, &|c, r, seed| {
+            mixer(c, r, 8, seed / 8 % 7);
+            c.g[A0][0] = sx(seed % 8);
+        });
     }
 
     // -- 0x3c8468 SND_EeVoiceStop ------------------------------------------------------------------
@@ -2348,38 +2319,32 @@ pub(crate) mod tests {
     /// function is a fake or none; `SND_MemFree` is a fake.
     #[test]
     fn snd_ee_voice_stop_matches() {
-        run(
-            ssx3_ee::s14::f_003c8468__generated,
-            a_voice_stop,
-            0x003c_8468,
-            200,
-            &|c, r, seed| {
-                mixer(c, r, 8, seed / 8 % 6);
-                let voice = seed % 8;
-                let v = VOICES + VOICE_SIZE * voice;
-                for i in 0..0x18 {
-                    c.bus.write32(v + 4 * i, r.f32(2.0));
-                }
-                for i in 0..8 {
-                    c.bus.write32(MIXER + STOPPED_DRY + 4 * i, r.f32(4.0));
-                }
-                c.bus.write32(MIXER + STOPPED_WET, r.f32(4.0));
-                let n = 1 + r.next_u32() % 4;
-                for k in 0..n {
-                    let node = NODES + 0x20 * k;
-                    let restore = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        fake_target(k)
-                    };
-                    c.bus.write32(node + N_RESTORE, restore);
-                    c.bus
-                        .write32(node + N_NEXT, if k + 1 == n { 0 } else { node + 0x20 });
-                }
-                c.bus.write32(v + V_FILTER_HEAD, NODES);
-                c.g[A0][0] = sx(voice);
-            },
-        );
+        run(a_voice_stop, 0x003c_8468, 200, &|c, r, seed| {
+            mixer(c, r, 8, seed / 8 % 6);
+            let voice = seed % 8;
+            let v = VOICES + VOICE_SIZE * voice;
+            for i in 0..0x18 {
+                c.bus.write32(v + 4 * i, r.f32(2.0));
+            }
+            for i in 0..8 {
+                c.bus.write32(MIXER + STOPPED_DRY + 4 * i, r.f32(4.0));
+            }
+            c.bus.write32(MIXER + STOPPED_WET, r.f32(4.0));
+            let n = 1 + r.next_u32() % 4;
+            for k in 0..n {
+                let node = NODES + 0x20 * k;
+                let restore = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    fake_target(k)
+                };
+                c.bus.write32(node + N_RESTORE, restore);
+                c.bus
+                    .write32(node + N_NEXT, if k + 1 == n { 0 } else { node + 0x20 });
+            }
+            c.bus.write32(v + V_FILTER_HEAD, NODES);
+            c.g[A0][0] = sx(voice);
+        });
     }
 
     // -- 0x3c8430 SND_EeVoiceFinish ----------------------------------------------------------------
@@ -2387,16 +2352,10 @@ pub(crate) mod tests {
     /// The voice is stopped (`SND_EeVoiceStop` a fake), then reported through the hook.
     #[test]
     fn snd_ee_voice_finish_matches() {
-        run(
-            ssx3_ee::s14::f_003c8430__generated,
-            a_voice_finish,
-            0x003c_8430,
-            60,
-            &|c, _r, seed| {
-                c.bus.write32(MIXER + CHAN_OVER_CALLBACK, fake_target(2));
-                c.g[A0][0] = sx(seed % 8);
-            },
-        );
+        run(a_voice_finish, 0x003c_8430, 60, &|c, _r, seed| {
+            c.bus.write32(MIXER + CHAN_OVER_CALLBACK, fake_target(2));
+            c.g[A0][0] = sx(seed % 8);
+        });
     }
 
     // -- 0x3c8158 SND_EeVoiceStart -----------------------------------------------------------------
@@ -2410,51 +2369,44 @@ pub(crate) mod tests {
         const CH: [u32; 4] = [0, 1, 2, 5];
         const F: [u32; 4] = [0, 1, 5, 0xffff_fffd];
         const FMT: [u32; 7] = [8, 0xa, 4, 0x16, 0x10, 0x17, 3];
-        run(
-            o_start_v0,
-            a_voice_start_v0,
-            0x003c_8158,
-            224,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                for row in 0..6 {
-                    for col in 0..3 {
-                        let slot = row * 12 + col * 4;
-                        let f = if r.next_u32() % 5 == 0 { 0 } else { START };
-                        c.bus.write32(MIXER + 0x18 + slot, f);
-                        c.bus
-                            .write32(MIXER + 0x60 + slot, 0x40 + r.next_u32() % 0x400);
-                    }
+        run(a_voice_start_v0, 0x003c_8158, 224, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            for row in 0..6 {
+                for col in 0..3 {
+                    let slot = row * 12 + col * 4;
+                    let f = if r.next_u32() % 5 == 0 { 0 } else { START };
+                    c.bus.write32(MIXER + 0x18 + slot, f);
+                    c.bus
+                        .write32(MIXER + 0x60 + slot, 0x40 + r.next_u32() % 0x400);
                 }
-                for off in [0xc, 0x10, 0x14] {
-                    c.bus.write32(MIXER + off, 0);
-                }
-                c.bus.write32(START_RESULT, r.next_u32());
-                c.bus.write8(RESAMPLE_MODE, r.next_u32() as u8);
-                let strm = if seed / 112 % 2 == 0 {
-                    0
-                } else {
-                    DATA + 0x20_5000
-                };
-                c.g[A0][0] = sx(seed % 8);
-                c.g[A1][0] = sx(FMT[(seed % 7) as usize]);
-                c.g[A2][0] = sx(CH[(seed / 7 % 4) as usize]);
-                c.g[A3][0] = sx(r.next_u32());
-                c.g[T0][0] = sx(r.next_u32());
-                c.g[T1][0] = sx(strm);
-                c.g[T2][0] = sx(r.next_u32());
-                c.g[T3][0] = sx(r.next_u32());
-                // The stack arguments: 9th, 10th, 13th and 14th.
-                c.bus.write32(STACK, r.next_u32());
-                c.bus.write32(STACK + 8, F[(seed / 28 % 4) as usize]);
-                c.bus.write32(STACK + 0x20, r.next_u32());
-                c.bus.write32(STACK + 0x28, r.next_u32());
-            },
-        );
+            }
+            for off in [0xc, 0x10, 0x14] {
+                c.bus.write32(MIXER + off, 0);
+            }
+            c.bus.write32(START_RESULT, r.next_u32());
+            c.bus.write8(RESAMPLE_MODE, r.next_u32() as u8);
+            let strm = if seed / 112 % 2 == 0 {
+                0
+            } else {
+                DATA + 0x20_5000
+            };
+            c.g[A0][0] = sx(seed % 8);
+            c.g[A1][0] = sx(FMT[(seed % 7) as usize]);
+            c.g[A2][0] = sx(CH[(seed / 7 % 4) as usize]);
+            c.g[A3][0] = sx(r.next_u32());
+            c.g[T0][0] = sx(r.next_u32());
+            c.g[T1][0] = sx(strm);
+            c.g[T2][0] = sx(r.next_u32());
+            c.g[T3][0] = sx(r.next_u32());
+            // The stack arguments: 9th, 10th, 13th and 14th.
+            c.bus.write32(STACK, r.next_u32());
+            c.bus.write32(STACK + 8, F[(seed / 28 % 4) as usize]);
+            c.bus.write32(STACK + 0x20, r.next_u32());
+            c.bus.write32(STACK + 0x28, r.next_u32());
+        });
     }
 
     store_v0!(a_voice_start_v0, a_voice_start);
-    store_v0!(o_start_v0, ssx3_ee::s14::f_003c8158__generated);
 
     // -- 0x3c8a88 SND_EeVoiceSetPitch --------------------------------------------------------------
 
@@ -2462,29 +2414,23 @@ pub(crate) mod tests {
     /// (created: `SND_MemAlloc` is a fake); both sides of the rate code.
     #[test]
     fn snd_ee_voice_set_pitch_matches() {
-        run(
-            ssx3_ee::s14::f_003c8a88__generated,
-            a_voice_set_pitch,
-            0x003c_8a88,
-            300,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let voice = seed % 8;
-                let v = VOICES + VOICE_SIZE * voice;
-                c.bus
-                    .write32(v + V_RESAMPLER, if seed % 3 == 0 { NODES } else { 0 });
-                c.bus
-                    .write8(MIXER + RESAMPLE_QUALITY, (r.next_u32() % 100) as u8);
-                c.bus.write8(RESAMPLE_MODE, (r.next_u32() % 3) as u8);
-                c.g[A0][0] = sx(voice);
-                c.g[A1][0] = match seed % 5 {
-                    0 => 0x2_0000,
-                    1 => 0x2_0001 + (r.next_u32() % 0x1_0000) as u64,
-                    2 => sx(0u32.wrapping_sub(r.next_u32() % 0x100)),
-                    _ => (r.next_u32() % 0x2_0000) as u64,
-                };
-            },
-        );
+        run(a_voice_set_pitch, 0x003c_8a88, 300, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let voice = seed % 8;
+            let v = VOICES + VOICE_SIZE * voice;
+            c.bus
+                .write32(v + V_RESAMPLER, if seed % 3 == 0 { NODES } else { 0 });
+            c.bus
+                .write8(MIXER + RESAMPLE_QUALITY, (r.next_u32() % 100) as u8);
+            c.bus.write8(RESAMPLE_MODE, (r.next_u32() % 3) as u8);
+            c.g[A0][0] = sx(voice);
+            c.g[A1][0] = match seed % 5 {
+                0 => 0x2_0000,
+                1 => 0x2_0001 + (r.next_u32() % 0x1_0000) as u64,
+                2 => sx(0u32.wrapping_sub(r.next_u32() % 0x100)),
+                _ => (r.next_u32() % 0x2_0000) as u64,
+            };
+        });
     }
 
     // -- 0x3c8b40 SND_EeVoiceSetTimeStretch --------------------------------------------------------
@@ -2492,20 +2438,14 @@ pub(crate) mod tests {
     /// Voices 0..7 with and without a stretch node.
     #[test]
     fn snd_ee_voice_set_time_stretch_matches() {
-        run(
-            ssx3_ee::s14::f_003c8b40__generated,
-            a_voice_set_time_stretch,
-            0x003c_8b40,
-            100,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let voice = seed % 8;
-                let node = if seed % 3 == 0 { 0 } else { NODES };
-                c.bus.write32(VOICES + VOICE_SIZE * voice + V_PTSS, node);
-                c.g[A0][0] = sx(voice);
-                c.g[A1][0] = sx(r.next_u32());
-            },
-        );
+        run(a_voice_set_time_stretch, 0x003c_8b40, 100, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let voice = seed % 8;
+            let node = if seed % 3 == 0 { 0 } else { NODES };
+            c.bus.write32(VOICES + VOICE_SIZE * voice + V_PTSS, node);
+            c.g[A0][0] = sx(voice);
+            c.g[A1][0] = sx(r.next_u32());
+        });
     }
 
     // -- 0x3c8b80 SND_EeVoiceSetDistortion ---------------------------------------------------------
@@ -2514,25 +2454,19 @@ pub(crate) mod tests {
     /// freed, or absent).
     #[test]
     fn snd_ee_voice_set_distortion_matches() {
-        run(
-            ssx3_ee::s14::f_003c8b80__generated,
-            a_voice_set_distortion,
-            0x003c_8b80,
-            200,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let voice = seed % 8;
-                let v = VOICES + VOICE_SIZE * voice;
-                c.bus
-                    .write32(v + V_CLIP, if seed / 8 % 2 == 0 { 0 } else { NODES });
-                c.g[A0][0] = sx(voice);
-                c.g[A1][0] = match seed / 16 % 3 {
-                    0 => 0,
-                    1 => sx(0u32.wrapping_sub(1 + r.next_u32() % 100)),
-                    _ => sx(1 + r.next_u32() % 0x8000),
-                };
-            },
-        );
+        run(a_voice_set_distortion, 0x003c_8b80, 200, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let voice = seed % 8;
+            let v = VOICES + VOICE_SIZE * voice;
+            c.bus
+                .write32(v + V_CLIP, if seed / 8 % 2 == 0 { 0 } else { NODES });
+            c.g[A0][0] = sx(voice);
+            c.g[A1][0] = match seed / 16 % 3 {
+                0 => 0,
+                1 => sx(0u32.wrapping_sub(1 + r.next_u32() % 100)),
+                _ => sx(1 + r.next_u32() % 0x8000),
+            };
+        });
     }
 
     // -- 0x3c8c30 SND_EeVoiceSetHighpass -----------------------------------------------------------
@@ -2541,26 +2475,20 @@ pub(crate) mod tests {
     /// and 0 or less (removed or absent).
     #[test]
     fn snd_ee_voice_set_highpass_matches() {
-        run(
-            ssx3_ee::s14::f_003c8c30__generated,
-            a_voice_set_highpass,
-            0x003c_8c30,
-            200,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let voice = seed % 8;
-                let v = VOICES + VOICE_SIZE * voice;
-                c.bus
-                    .write32(v + V_HIGHPASS, if seed / 8 % 2 == 0 { 0 } else { NODES });
-                c.bus.write16(SND_STATE + S_RATE, r.next_u32() as u16);
-                c.g[A0][0] = sx(voice);
-                c.g[A1][0] = match seed / 16 % 3 {
-                    0 => 0,
-                    1 => sx(0u32.wrapping_sub(1 + r.next_u32() % 100)),
-                    _ => sx(1 + r.next_u32() % 0x4000),
-                };
-            },
-        );
+        run(a_voice_set_highpass, 0x003c_8c30, 200, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let voice = seed % 8;
+            let v = VOICES + VOICE_SIZE * voice;
+            c.bus
+                .write32(v + V_HIGHPASS, if seed / 8 % 2 == 0 { 0 } else { NODES });
+            c.bus.write16(SND_STATE + S_RATE, r.next_u32() as u16);
+            c.g[A0][0] = sx(voice);
+            c.g[A1][0] = match seed / 16 % 3 {
+                0 => 0,
+                1 => sx(0u32.wrapping_sub(1 + r.next_u32() % 100)),
+                _ => sx(1 + r.next_u32() % 0x4000),
+            };
+        });
     }
 
     // -- 0x3c8d00 SND_EeVoiceSetLowpass ------------------------------------------------------------
@@ -2570,35 +2498,27 @@ pub(crate) mod tests {
     /// remove or none.
     #[test]
     fn snd_ee_voice_set_lowpass_matches() {
-        run(
-            ssx3_ee::s14::f_003c8d00__generated,
-            a_voice_set_lowpass,
-            0x003c_8d00,
-            300,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let voice = seed % 8;
-                let v = VOICES + VOICE_SIZE * voice;
-                c.bus
-                    .write32(v + V_LOWPASS, if seed / 8 % 2 == 0 { 0 } else { NODES });
-                c.bus.write16(SND_STATE + S_RATE, r.next_u32() as u16);
-                c.g[A0][0] = sx(voice);
-                c.f[12] = match seed / 16 % 4 {
-                    0 => r.f32(1.0),
-                    1 => 0x3f80_0000,
-                    2 => r.edge_f32(),
-                    _ => 0x3f80_0000 + r.next_u32() % 0x0100_0000,
-                };
-            },
-        );
+        run(a_voice_set_lowpass, 0x003c_8d00, 300, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let voice = seed % 8;
+            let v = VOICES + VOICE_SIZE * voice;
+            c.bus
+                .write32(v + V_LOWPASS, if seed / 8 % 2 == 0 { 0 } else { NODES });
+            c.bus.write16(SND_STATE + S_RATE, r.next_u32() as u16);
+            c.g[A0][0] = sx(voice);
+            c.f[12] = match seed / 16 % 4 {
+                0 => r.f32(1.0),
+                1 => 0x3f80_0000,
+                2 => r.edge_f32(),
+                _ => 0x3f80_0000 + r.next_u32() % 0x0100_0000,
+            };
+        });
     }
 
     // -- 0x3ce0e0 SND_EeVoiceGetMasterChannel / 0x3ce118 SND_EeVoiceGetSubIndex -------------------
 
     store_v0!(a_get_master_v0, a_voice_get_master_channel);
     store_v0!(a_get_sub_index_v0, a_voice_get_sub_index);
-    store_v0!(o_get_master_v0, ssx3_ee::s14::f_003ce0e0__generated);
-    store_v0!(o_get_sub_index_v0, ssx3_ee::s14::f_003ce118__generated);
 
     /// The channel array: 24 records of random halfwords; the voice's channel (`voice + the two
     /// bases`) gets no master, or one whose sub-voice list holds the channel at slot `k` (0..4)
@@ -2633,50 +2553,30 @@ pub(crate) mod tests {
 
     #[test]
     fn snd_ee_voice_get_master_channel_matches() {
-        run(
-            o_get_master_v0,
-            a_get_master_v0,
-            0x003c_e0e0,
-            300,
-            &|c, r, seed| channel_fixture(c, r, seed),
-        );
+        run(a_get_master_v0, 0x003c_e0e0, 300, &|c, r, seed| {
+            channel_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn snd_ee_voice_get_sub_index_matches() {
-        run(
-            o_get_sub_index_v0,
-            a_get_sub_index_v0,
-            0x003c_e118,
-            300,
-            &|c, r, seed| channel_fixture(c, r, seed),
-        );
+        run(a_get_sub_index_v0, 0x003c_e118, 300, &|c, r, seed| {
+            channel_fixture(c, r, seed)
+        });
     }
 
     // -- 0x3c8128 SND_EeMixerInitMixFunc / 0x3c8148 SND_EeMixerSetMode -----------------------------
 
     #[test]
     fn snd_ee_mixer_init_mix_func_matches() {
-        run(
-            ssx3_ee::s14::f_003c8128__generated,
-            a_mixer_init_mix_func,
-            0x003c_8128,
-            4,
-            &|_c, _r, _seed| {},
-        );
+        run(a_mixer_init_mix_func, 0x003c_8128, 4, &|_c, _r, _seed| {});
     }
 
     #[test]
     fn snd_ee_mixer_set_mode_matches() {
-        run(
-            ssx3_ee::s14::f_003c8148__generated,
-            a_mixer_set_mode,
-            0x003c_8148,
-            40,
-            &|c, r, _seed| {
-                c.g[A0][0] = sx(r.next_u32());
-            },
-        );
+        run(a_mixer_set_mode, 0x003c_8148, 40, &|c, r, _seed| {
+            c.g[A0][0] = sx(r.next_u32());
+        });
     }
 
     // -- 0x3c7d00 SND_EeMixerInit ------------------------------------------------------------------
@@ -2693,77 +2593,64 @@ pub(crate) mod tests {
             0x2058 * 2 + 0x840 * 4,
             0x1_0000,
         ];
-        run(
-            ssx3_ee::s14::f_003c7d00__generated,
-            a_mixer_init,
-            0x003c_7d00,
-            200,
-            &|c, r, seed| {
-                let cfg = BASE + 0x200;
-                for i in 0..3 {
-                    c.bus.write32(cfg + 4 * i, r.next_u32());
-                }
-                c.bus.write8(cfg + 4, (seed / 5 % 4) as u8);
-                c.bus.write8(cfg + 5, (seed / 20 % 4) as u8);
-                c.bus
-                    .write32(SND_STATE + S_POOL_ADDR, BASE + 0x1_0000 + 4 * (seed % 7));
-                c.bus
-                    .write32(SND_STATE + S_POOL_SIZE, POOL[(seed % 5) as usize]);
-                // Whatever the mixer held (a random flag byte, voices).
-                for i in 0..0x1e8 / 4 {
-                    c.bus.write32(MIXER + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = sx(cfg);
-            },
-        );
+        run(a_mixer_init, 0x003c_7d00, 200, &|c, r, seed| {
+            let cfg = BASE + 0x200;
+            for i in 0..3 {
+                c.bus.write32(cfg + 4 * i, r.next_u32());
+            }
+            c.bus.write8(cfg + 4, (seed / 5 % 4) as u8);
+            c.bus.write8(cfg + 5, (seed / 20 % 4) as u8);
+            c.bus
+                .write32(SND_STATE + S_POOL_ADDR, BASE + 0x1_0000 + 4 * (seed % 7));
+            c.bus
+                .write32(SND_STATE + S_POOL_SIZE, POOL[(seed % 5) as usize]);
+            // Whatever the mixer held (a random flag byte, voices).
+            for i in 0..0x1e8 / 4 {
+                c.bus.write32(MIXER + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = sx(cfg);
+        });
     }
 
     // -- 0x3c7ab0 SND_EeVoiceMixRamp ---------------------------------------------------------------
 
     store_v0!(a_mix_ramp_v0, a_voice_mix_ramp);
-    store_v0!(o_mix_ramp_v0, ssx3_ee::s14::f_003c7ab0__generated);
 
     /// The source renders a positive count (ramping every send, equal levels at zero and not),
     /// zero or a negative count (the levels jump); 0..3 outputs, the effect bus on and off.
     #[test]
     fn snd_ee_voice_mix_ramp_matches() {
-        run(
-            o_mix_ramp_v0,
-            a_mix_ramp_v0,
-            0x003c_7ab0,
-            300,
-            &|c, r, seed| {
-                mixer(c, r, 8, seed / 3 % 4);
-                c.bus.write8(MIXER + WET_ACTIVE, (seed / 12 % 2) as u8);
-                c.bus.write32(MIXER + MIX, fake_target(3));
-                let voice = VOICES + VOICE_SIZE * (seed % 8);
-                c.bus.write32(voice + V_FILTER_HEAD, NODES);
-                c.bus.write32(NODES, fake_target(1));
-                answer(
-                    c,
-                    1,
-                    match seed % 3 {
-                        0 => 7,
-                        1 => 0xffff_fffe,
-                        _ => 0xffff_ffff,
-                    },
-                );
-                // Current and wanted levels: equal (zero or not) or different.
-                for (cur, want) in std::iter::once((V_WET_PREV, V_WET_GAIN))
-                    .chain((0..6).map(|i| (V_DRY_PREV + 4 * i, V_DRY_GAIN + 4 * i)))
-                {
-                    let w = gain(r);
-                    let cu = match r.next_u32() % 3 {
-                        0 => w,
-                        1 => 0,
-                        _ => gain(r),
-                    };
-                    c.bus.write32(voice + cur, cu);
-                    c.bus.write32(voice + want, w);
-                }
-                c.g[A0][0] = sx(voice);
-            },
-        );
+        run(a_mix_ramp_v0, 0x003c_7ab0, 300, &|c, r, seed| {
+            mixer(c, r, 8, seed / 3 % 4);
+            c.bus.write8(MIXER + WET_ACTIVE, (seed / 12 % 2) as u8);
+            c.bus.write32(MIXER + MIX, fake_target(3));
+            let voice = VOICES + VOICE_SIZE * (seed % 8);
+            c.bus.write32(voice + V_FILTER_HEAD, NODES);
+            c.bus.write32(NODES, fake_target(1));
+            answer(
+                c,
+                1,
+                match seed % 3 {
+                    0 => 7,
+                    1 => 0xffff_fffe,
+                    _ => 0xffff_ffff,
+                },
+            );
+            // Current and wanted levels: equal (zero or not) or different.
+            for (cur, want) in std::iter::once((V_WET_PREV, V_WET_GAIN))
+                .chain((0..6).map(|i| (V_DRY_PREV + 4 * i, V_DRY_GAIN + 4 * i)))
+            {
+                let w = gain(r);
+                let cu = match r.next_u32() % 3 {
+                    0 => w,
+                    1 => 0,
+                    _ => gain(r),
+                };
+                c.bus.write32(voice + cur, cu);
+                c.bus.write32(voice + want, w);
+            }
+            c.g[A0][0] = sx(voice);
+        });
     }
 
     // -- 0x3c85d0 SND_EeMixBlock -------------------------------------------------------------------
@@ -2774,77 +2661,71 @@ pub(crate) mod tests {
     /// leaves nothing to render, sends zero or not, the post-mix hook set or not.
     #[test]
     fn snd_ee_mix_block_matches() {
-        run(
-            ssx3_ee::s14::f_003c85d0__generated,
-            a_mix_block,
-            0x003c_85d0,
-            400,
-            &|c, r, seed| {
-                let outs = r.next_u32() % 4;
-                let inputs = r.next_u32() % 4;
-                mixer(c, r, inputs, outs);
-                c.bus.write8(MIXER + WET_ACTIVE, (r.next_u32() % 2) as u8);
-                c.bus.write32(MIXER + MIX, fake_target(3));
-                c.bus.write32(MIXER + CHAN_OVER_CALLBACK, fake_target(30));
-                c.bus.write32(
-                    MIXER + POST_MIX,
-                    if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        fake_target(4)
-                    },
-                );
-                c.bus.write32(MIXER + STOPPED_WET, gain(r));
+        run(a_mix_block, 0x003c_85d0, 400, &|c, r, seed| {
+            let outs = r.next_u32() % 4;
+            let inputs = r.next_u32() % 4;
+            mixer(c, r, inputs, outs);
+            c.bus.write8(MIXER + WET_ACTIVE, (r.next_u32() % 2) as u8);
+            c.bus.write32(MIXER + MIX, fake_target(3));
+            c.bus.write32(MIXER + CHAN_OVER_CALLBACK, fake_target(30));
+            c.bus.write32(
+                MIXER + POST_MIX,
+                if r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    fake_target(4)
+                },
+            );
+            c.bus.write32(MIXER + STOPPED_WET, gain(r));
+            for i in 0..6 {
+                c.bus.write32(MIXER + STOPPED_DRY + 4 * i, gain(r));
+                // The bus's effect node and output stage.
+                let bus = MIXER + MIXBUF + 4 * i;
+                let fx = if r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    NODES + 0x800 + 0x40 * i
+                };
+                c.bus.write32(bus + BUS_FX, fx);
+                c.bus.write32(NODES + 0x800 + 0x40 * i, fake_target(8 + i));
+                c.bus.write32(bus + BUS_OUT, NODES + 0xc00 + 0x40 * i);
+                c.bus.write32(NODES + 0xc00 + 0x40 * i, fake_target(16 + i));
+                c.bus.write32(OUTS + 4 * i, BASE + 0x10000 + 0x1000 * i);
+            }
+            for j in 0..4 {
+                let voice = VOICES + VOICE_SIZE * j;
+                let status = [2u8, 2, 1, 0][(r.next_u32() % 4) as usize];
+                c.bus.write8(voice + V_STATUS, status);
+                c.bus
+                    .write8(voice + V_GAIN_CHANGED, (r.next_u32() % 2) as u8);
+                c.bus.write32(voice + V_FILTER_HEAD, NODES + 0x40 * j);
+                c.bus.write32(NODES + 0x40 * j, fake_target(20 + j));
                 for i in 0..6 {
-                    c.bus.write32(MIXER + STOPPED_DRY + 4 * i, gain(r));
-                    // The bus's effect node and output stage.
-                    let bus = MIXER + MIXBUF + 4 * i;
-                    let fx = if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        NODES + 0x800 + 0x40 * i
-                    };
-                    c.bus.write32(bus + BUS_FX, fx);
-                    c.bus.write32(NODES + 0x800 + 0x40 * i, fake_target(8 + i));
-                    c.bus.write32(bus + BUS_OUT, NODES + 0xc00 + 0x40 * i);
-                    c.bus.write32(NODES + 0xc00 + 0x40 * i, fake_target(16 + i));
-                    c.bus.write32(OUTS + 4 * i, BASE + 0x10000 + 0x1000 * i);
+                    c.bus.write32(voice + V_DRY_GAIN + 4 * i, gain(r));
                 }
-                for j in 0..4 {
-                    let voice = VOICES + VOICE_SIZE * j;
-                    let status = [2u8, 2, 1, 0][(r.next_u32() % 4) as usize];
-                    c.bus.write8(voice + V_STATUS, status);
-                    c.bus
-                        .write8(voice + V_GAIN_CHANGED, (r.next_u32() % 2) as u8);
-                    c.bus.write32(voice + V_FILTER_HEAD, NODES + 0x40 * j);
-                    c.bus.write32(NODES + 0x40 * j, fake_target(20 + j));
-                    for i in 0..6 {
-                        c.bus.write32(voice + V_DRY_GAIN + 4 * i, gain(r));
-                    }
-                    c.bus.write32(voice + V_WET_GAIN, gain(r));
-                    answer(
-                        c,
-                        20 + j,
-                        match r.next_u32() % 4 {
-                            0 => 0xffff_fffe,
-                            1 => 0xffff_ffff,
-                            _ => 1 + r.next_u32() % 0x40,
-                        },
-                    );
-                }
-                c.bus.write32(
-                    RAMP_RESULT,
-                    match seed % 3 {
-                        0 => 0x10,
-                        1 => 0x8,
-                        _ => 0,
+                c.bus.write32(voice + V_WET_GAIN, gain(r));
+                answer(
+                    c,
+                    20 + j,
+                    match r.next_u32() % 4 {
+                        0 => 0xffff_fffe,
+                        1 => 0xffff_ffff,
+                        _ => 1 + r.next_u32() % 0x40,
                     },
                 );
-                let count = [0x10u32, 0x40, 0x200][(seed / 3 % 3) as usize];
-                c.g[A0][0] = sx(OUTS);
-                c.g[A1][0] = sx(count);
-            },
-        );
+            }
+            c.bus.write32(
+                RAMP_RESULT,
+                match seed % 3 {
+                    0 => 0x10,
+                    1 => 0x8,
+                    _ => 0,
+                },
+            );
+            let count = [0x10u32, 0x40, 0x200][(seed / 3 % 3) as usize];
+            c.g[A0][0] = sx(OUTS);
+            c.g[A1][0] = sx(count);
+        });
     }
 
     // -- 0x3c8968 SND_EeMix ------------------------------------------------------------------------
@@ -2854,41 +2735,19 @@ pub(crate) mod tests {
     #[test]
     fn snd_ee_mix_matches() {
         const LENS: [i32; 9] = [0, -5, 1, 0x1ff, 0x200, 0x201, 0x400, 0x600, 0x7ff];
-        run(
-            ssx3_ee::s14::f_003c8968__generated,
-            a_mix,
-            0x003c_8968,
-            90,
-            &|c, r, seed| {
-                mixer(c, r, 0, seed / 9 % 4);
-                c.bus
-                    .write16(MIXER + OUTPUT_FRAME_INCR, r.next_u32() as u16);
-                for i in 0..6 {
-                    c.bus.write32(OUTS + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = sx(OUTS);
-                c.g[A1][0] = sx(LENS[(seed % 9) as usize] as u32);
-            },
-        );
+        run(a_mix, 0x003c_8968, 90, &|c, r, seed| {
+            mixer(c, r, 0, seed / 9 % 4);
+            c.bus
+                .write16(MIXER + OUTPUT_FRAME_INCR, r.next_u32() as u16);
+            for i in 0..6 {
+                c.bus.write32(OUTS + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = sx(OUTS);
+            c.g[A1][0] = sx(LENS[(seed % 9) as usize] as u32);
+        });
     }
 
     // -- 0x3c19a8 SND_EeThread ---------------------------------------------------------------------
-
-    /// The old body from the wait's return (as the job entered it: registers of its prologue);
-    /// the wait that ends the pass ends the old body, which an idle pass leaves before the call.
-    fn old_thread_pass(c: &mut Cpu) {
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x80));
-        for r in [S4, S5, S6] {
-            c.g[r][0] = 0x510000;
-        }
-        c.g[S1][0] = sx(0x510000u32 - 0x5300);
-        c.g[S3][0] = sx(0x510000u32 - 0x5718);
-        c.pc = 0x003c_19f0;
-        ssx3_ee::s13::f_003c19a8__generated(c);
-        if c.pc == 0x003c_19e8 | ssx3_ee_rt::cpu::UNWIND {
-            c.pc = END_OF_PASS;
-        }
-    }
 
     fn typed_thread_pass(c: &mut Cpu) {
         let _ = ee_thread_pass(c);
@@ -2911,58 +2770,52 @@ pub(crate) mod tests {
     /// branch, a missed frame (negative service flag), the output hook / plain copy / neither.
     #[test]
     fn snd_ee_thread_pass_matches() {
-        run(
-            old_thread_pass,
-            typed_thread_pass,
-            0x003c_19a8,
-            300,
-            &|c, r, seed| {
-                let idle = seed % 5 == 0;
-                let optional = |r: &mut Rng, k: u32| {
-                    if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        fake_target(k)
-                    }
-                };
-                c.cop0[12] = r.next_u32();
-                c.bus.write8(
-                    SND_SYNC + Y_MIX_FLAG,
-                    if idle { 0 } else { 1 + r.next_u32() as u8 % 3 },
-                );
-                c.bus.write32(PRE_MIX_HOOK, fake_target(1));
-                c.bus.write32(LAST_HOOK, fake_target(2));
-                c.bus.write32(SND_STATE + S_HOOK_A, optional(r, 3));
-                c.bus.write32(SND_STATE + S_HOOK_B, optional(r, 4));
-                c.bus.write32(OUTPUT_HOOK, fake_target(5));
-                c.bus.write32(SND_SYNC + Y_SERVICE_FLAG, r.next_u32());
-                c.bus.write32(SND_STATE + S_TICKS, r.next_u32());
-                c.bus.write32(SND_STATE + S_TAG_WORD, r.next_u32());
-                let spr = if seed % 6 == 0 {
-                    1 + r.next_u32() as u16 % 0x100
-                } else {
+        run(typed_thread_pass, 0x003c_19a8, 300, &|c, r, seed| {
+            let idle = seed % 5 == 0;
+            let optional = |r: &mut Rng, k: u32| {
+                if r.next_u32() % 2 == 0 {
                     0
-                };
-                c.bus.write16(SND_SYNC + Y_SPR_FLAG, spr);
-                c.bus.write16(SND_SYNC + Y_BLOCK_SIZE, r.next_u32() as u16);
-                for off in [
-                    Y_MIX_OUTS,
-                    Y_COPY_DST,
-                    Y_OUT_HOOK_ARG,
-                    Y_OUT_HOOK_SIZE,
-                    Y_OUT_HOOK_BUF,
-                ] {
-                    c.bus.write32(SND_SYNC + off, r.next_u32());
+                } else {
+                    fake_target(k)
                 }
-                c.bus.write8(SND_STATE + S_OUTPUT_MODE, r.next_u32() as u8);
-                c.bus
-                    .write8(SND_STATE + S_SPEAKERS, (r.next_u32() % 3) as u8);
-                c.bus.write32(SND_SYNC + Y_SWAP_A, BASE + 0x300);
-                c.bus.write32(SND_SYNC + Y_SWAP_B, BASE + 0x310);
-                // Keep the mixer's bus count (read by the capture of `SND_EeMix`'s array) small.
-                c.bus.write8(MIXER + OUT_CHANNELS, 2);
-            },
-        );
+            };
+            c.cop0[12] = r.next_u32();
+            c.bus.write8(
+                SND_SYNC + Y_MIX_FLAG,
+                if idle { 0 } else { 1 + r.next_u32() as u8 % 3 },
+            );
+            c.bus.write32(PRE_MIX_HOOK, fake_target(1));
+            c.bus.write32(LAST_HOOK, fake_target(2));
+            c.bus.write32(SND_STATE + S_HOOK_A, optional(r, 3));
+            c.bus.write32(SND_STATE + S_HOOK_B, optional(r, 4));
+            c.bus.write32(OUTPUT_HOOK, fake_target(5));
+            c.bus.write32(SND_SYNC + Y_SERVICE_FLAG, r.next_u32());
+            c.bus.write32(SND_STATE + S_TICKS, r.next_u32());
+            c.bus.write32(SND_STATE + S_TAG_WORD, r.next_u32());
+            let spr = if seed % 6 == 0 {
+                1 + r.next_u32() as u16 % 0x100
+            } else {
+                0
+            };
+            c.bus.write16(SND_SYNC + Y_SPR_FLAG, spr);
+            c.bus.write16(SND_SYNC + Y_BLOCK_SIZE, r.next_u32() as u16);
+            for off in [
+                Y_MIX_OUTS,
+                Y_COPY_DST,
+                Y_OUT_HOOK_ARG,
+                Y_OUT_HOOK_SIZE,
+                Y_OUT_HOOK_BUF,
+            ] {
+                c.bus.write32(SND_SYNC + off, r.next_u32());
+            }
+            c.bus.write8(SND_STATE + S_OUTPUT_MODE, r.next_u32() as u8);
+            c.bus
+                .write8(SND_STATE + S_SPEAKERS, (r.next_u32() % 3) as u8);
+            c.bus.write32(SND_SYNC + Y_SWAP_A, BASE + 0x300);
+            c.bus.write32(SND_SYNC + Y_SWAP_B, BASE + 0x310);
+            // Keep the mixer's bus count (read by the capture of `SND_EeMix`'s array) small.
+            c.bus.write8(MIXER + OUT_CHANNELS, 2);
+        });
     }
 
     // -- List 2: the effect bus, the mixer's shutdown, the voices' DSP chain --------------------------
@@ -2978,7 +2831,7 @@ pub(crate) mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::s14::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     keep_words(c, $words);
                     callee(c, $addr);
@@ -3043,17 +2896,10 @@ pub(crate) mod tests {
     }
 
     /// As `run`, with the effect fakes installed and `fx_map`.
-    fn run_fx(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_fx(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         install();
         install_fx();
         boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -3080,29 +2926,23 @@ pub(crate) mod tests {
     /// scale; every fifth seed's destination overlaps its source (a pass reads before it writes).
     #[test]
     fn snd_ee_mix_scaled_vu0_matches() {
-        run(
-            ssx3_ee::s14::f_003cbb78__generated,
-            a_mix_scaled,
-            0x003c_bb78,
-            120,
-            &|c, r, seed| {
-                let passes = 1 + seed % 4;
-                let src = FX_BASE + 0x1000;
-                let dst = if seed % 5 == 0 {
-                    src + 0x20
-                } else {
-                    FX_BASE + 0x3000
-                };
-                for i in 0..passes * 16 + 16 {
-                    c.bus.write32(src + 4 * i, gain(r));
-                    c.bus.write32(FX_BASE + 0x3000 + 4 * i, gain(r));
-                }
-                c.g[A0][0] = sx(passes * 16);
-                c.g[A1][0] = sx(src);
-                c.g[A2][0] = sx(dst);
-                c.f[12] = gain(r);
-            },
-        );
+        run(a_mix_scaled, 0x003c_bb78, 120, &|c, r, seed| {
+            let passes = 1 + seed % 4;
+            let src = FX_BASE + 0x1000;
+            let dst = if seed % 5 == 0 {
+                src + 0x20
+            } else {
+                FX_BASE + 0x3000
+            };
+            for i in 0..passes * 16 + 16 {
+                c.bus.write32(src + 4 * i, gain(r));
+                c.bus.write32(FX_BASE + 0x3000 + 4 * i, gain(r));
+            }
+            c.g[A0][0] = sx(passes * 16);
+            c.g[A1][0] = sx(src);
+            c.g[A2][0] = sx(dst);
+            c.f[12] = gain(r);
+        });
     }
 
     thread_local! {
@@ -3138,42 +2978,29 @@ pub(crate) mod tests {
 
     #[test]
     fn snd_ee_mixer_shutdown_stub_matches() {
-        run(
-            ssx3_ee::s14::f_003c7aa8__generated,
-            a_mixer_shutdown_stub,
-            0x003c_7aa8,
-            4,
-            &|c, _r, _seed| {
-                c.f[12] = 0x4000_0000;
-            },
-        );
+        run(a_mixer_shutdown_stub, 0x003c_7aa8, 4, &|c, _r, _seed| {
+            c.f[12] = 0x4000_0000;
+        });
     }
 
     // -- 0x3cbc00 SND_EeSetOutputBuffer ------------------------------------------------------------
 
     #[test]
     fn snd_ee_set_output_buffer_matches() {
-        run(
-            ssx3_ee::s14::f_003cbc00__generated,
-            a_set_output_buffer,
-            0x003c_bc00,
-            30,
-            &|c, r, _seed| {
-                c.bus.write32(MIXER + WET_BUS, r.next_u32());
-                c.g[A0][0] = sx(r.next_u32());
-            },
-        );
+        run(a_set_output_buffer, 0x003c_bc00, 30, &|c, r, _seed| {
+            c.bus.write32(MIXER + WET_BUS, r.next_u32());
+            c.g[A0][0] = sx(r.next_u32());
+        });
     }
 
     // -- 0x3cbc20 SND_EeFxLookupParam --------------------------------------------------------------
 
     store_v0!(a_lookup_v0, a_fx_lookup_param);
-    store_v0!(o_lookup_v0, ssx3_ee::s14::f_003cbc20__generated);
 
     /// Layout and output counts 0..7 and codes 0..15 over a table of random bytes.
     #[test]
     fn snd_ee_fx_lookup_param_matches() {
-        run(o_lookup_v0, a_lookup_v0, 0x003c_bc20, 200, &|c, r, seed| {
+        run(a_lookup_v0, 0x003c_bc20, 200, &|c, r, seed| {
             for i in 0..0x200 {
                 c.bus.write8(FX_PARAMS - 0x100 + i, r.next_u32() as u8);
             }
@@ -3187,16 +3014,10 @@ pub(crate) mod tests {
 
     #[test]
     fn snd_ee_fx_disable_matches() {
-        run_fx(
-            ssx3_ee::s14::f_003cc848__generated,
-            a_fx_disable,
-            0x003c_c848,
-            20,
-            &|c, r, _seed| {
-                c.bus.write32(MIXER + POST_MIX, r.next_u32());
-                c.bus.write8(MIXER + WET_ACTIVE, r.next_u32() as u8);
-            },
-        );
+        run_fx(a_fx_disable, 0x003c_c848, 20, &|c, r, _seed| {
+            c.bus.write32(MIXER + POST_MIX, r.next_u32());
+            c.bus.write8(MIXER + WET_ACTIVE, r.next_u32() as u8);
+        });
     }
 
     // -- 0x3cbec8 SND_EeFxFree ---------------------------------------------------------------------
@@ -3206,55 +3027,49 @@ pub(crate) mod tests {
     /// present or not.
     #[test]
     fn snd_ee_fx_free_matches() {
-        run_fx(
-            ssx3_ee::s14::f_003cbec8__generated,
-            a_fx_free,
-            0x003c_bec8,
-            300,
-            &|c, r, seed| {
-                let count = seed % 5;
-                let index = 1 + seed / 5 % 3;
-                c.bus.write32(FX_LOADED, if seed % 7 == 0 { 0 } else { 1 });
-                c.bus.write32(FX_DESC_PTR, FX_DESC);
-                c.bus.write32(FX_INDEX, index);
-                put_be(c, FX_DESC + 4 + 4 * index, count, 4);
-                let table = FX_BASE + 0x100;
-                let objs = FX_BASE + 0x400;
-                c.bus.write32(
-                    FX_ENTRIES,
-                    if count == 0 && seed % 2 == 0 {
-                        0
-                    } else {
-                        table
-                    },
-                );
-                for i in 0..count {
-                    let obj = objs + 0x40 * i;
-                    c.bus
-                        .write32(table + 4 * i, if r.next_u32() % 4 == 0 { 0 } else { obj });
-                    let release = if r.next_u32() % 2 == 0 {
-                        fake_target(1 + i)
-                    } else {
-                        0
-                    };
-                    c.bus.write32(obj + 4, release);
-                }
-                let slots = FX_BASE + 0x800;
+        run_fx(a_fx_free, 0x003c_bec8, 300, &|c, r, seed| {
+            let count = seed % 5;
+            let index = 1 + seed / 5 % 3;
+            c.bus.write32(FX_LOADED, if seed % 7 == 0 { 0 } else { 1 });
+            c.bus.write32(FX_DESC_PTR, FX_DESC);
+            c.bus.write32(FX_INDEX, index);
+            put_be(c, FX_DESC + 4 + 4 * index, count, 4);
+            let table = FX_BASE + 0x100;
+            let objs = FX_BASE + 0x400;
+            c.bus.write32(
+                FX_ENTRIES,
+                if count == 0 && seed % 2 == 0 {
+                    0
+                } else {
+                    table
+                },
+            );
+            for i in 0..count {
+                let obj = objs + 0x40 * i;
                 c.bus
-                    .write32(FX_SLOTS, if seed % 3 == 2 { 0 } else { slots });
-                for k in 0..6 {
-                    let v = if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32()
-                    };
-                    c.bus.write32(slots + 4 * k, v);
-                }
-                for at in [FX_REC_CURSOR, FX_LINK_CURSOR, FX_LINK_COPY, FX_REC_COPY] {
-                    c.bus.write32(at, r.next_u32());
-                }
-            },
-        );
+                    .write32(table + 4 * i, if r.next_u32() % 4 == 0 { 0 } else { obj });
+                let release = if r.next_u32() % 2 == 0 {
+                    fake_target(1 + i)
+                } else {
+                    0
+                };
+                c.bus.write32(obj + 4, release);
+            }
+            let slots = FX_BASE + 0x800;
+            c.bus
+                .write32(FX_SLOTS, if seed % 3 == 2 { 0 } else { slots });
+            for k in 0..6 {
+                let v = if r.next_u32() % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32()
+                };
+                c.bus.write32(slots + 4 * k, v);
+            }
+            for at in [FX_REC_CURSOR, FX_LINK_CURSOR, FX_LINK_COPY, FX_REC_COPY] {
+                c.bus.write32(at, r.next_u32());
+            }
+        });
     }
 
     // -- 0x3cbc58 SND_EeFxProcess ------------------------------------------------------------------
@@ -3264,64 +3079,57 @@ pub(crate) mod tests {
     /// with and without a node; routes of -1 and of outputs, so outputs are marked done by others.
     #[test]
     fn snd_ee_fx_process_matches() {
-        run_fx(
-            ssx3_ee::s14::f_003cbc58__generated,
-            a_fx_process,
-            0x003c_bc58,
-            900,
-            &|c, r, seed| {
-                // The old body's `done` flags live on its stack, cleared by a `memset` the map
-                // drops: start them cleared.
-                for k in 0..6 {
-                    c.bus.write32(STACK - 0xd0 + 4 * k, 0);
-                }
-                let outs = seed % 7;
-                c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
-                c.bus.write32(
-                    MIXER + WET_BUS,
-                    if seed % 6 == 0 { FX_BASE + 0x9000 } else { 0 },
-                );
-                c.bus.write32(MIXER + TEMPBUF, SCRATCH);
-                c.bus.write32(MIXER + TEMPBUF + 4, BLOCK);
-                c.bus.write32(MIXER + MIX, fake_target(7));
-                for i in 0..6 {
-                    c.bus
-                        .write32(MIXER + MIXBUF + 4 * i, BUS_BUFFERS + 0x2000 * i);
-                }
-                let counter =
-                    [0, 2998, 2999, 3000, 0x7fff_ffff, 0xffff_fff0][(seed / 6 % 6) as usize];
-                c.bus.write32(FX_SEND_FLAG, counter);
-                let layout = 1 + seed / 36 % 6;
-                c.bus.write32(FX_CHANNELS, layout);
-                c.bus.write32(FX_DESC_PTR, FX_DESC);
-                let nodes = if seed % 4 == 1 { 0 } else { 1 + seed % 3 };
-                put_be(c, FX_DESC + 4 + 4 * layout, nodes, 4);
-                let index = r.next_u32() % 3;
-                c.bus.write32(FX_COUNT, index);
-                let table = FX_BASE + 0x100;
-                c.bus.write32(FX_ENTRIES, table);
-                for k in 0..3 {
-                    c.bus.write32(table + 4 * k, FX_BASE + 0x300 + 0x20 * k);
-                }
-                let slots = FX_BASE + 0x200;
-                c.bus.write32(FX_SLOTS, slots);
-                for k in 0..7 {
-                    let obj = FX_BASE + 0x1000 + 0x20 * k;
-                    c.bus
-                        .write32(slots + 4 * k, if r.next_u32() % 3 == 0 { 0 } else { obj });
-                    c.bus.write32(obj, fake_target(8 + k));
-                }
-                for a in 0..0x60c {
-                    let v = if r.next_u32() % 3 == 0 {
-                        0xff
-                    } else {
-                        (r.next_u32() % 6) as u8
-                    };
-                    c.bus.write8(FX_ROUTES + a, v);
-                }
-                c.g[A0][0] = sx(1 + r.next_u32() % 0x200);
-            },
-        );
+        run_fx(a_fx_process, 0x003c_bc58, 900, &|c, r, seed| {
+            // The old body's `done` flags live on its stack, cleared by a `memset` the map
+            // drops: start them cleared.
+            for k in 0..6 {
+                c.bus.write32(STACK - 0xd0 + 4 * k, 0);
+            }
+            let outs = seed % 7;
+            c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
+            c.bus.write32(
+                MIXER + WET_BUS,
+                if seed % 6 == 0 { FX_BASE + 0x9000 } else { 0 },
+            );
+            c.bus.write32(MIXER + TEMPBUF, SCRATCH);
+            c.bus.write32(MIXER + TEMPBUF + 4, BLOCK);
+            c.bus.write32(MIXER + MIX, fake_target(7));
+            for i in 0..6 {
+                c.bus
+                    .write32(MIXER + MIXBUF + 4 * i, BUS_BUFFERS + 0x2000 * i);
+            }
+            let counter = [0, 2998, 2999, 3000, 0x7fff_ffff, 0xffff_fff0][(seed / 6 % 6) as usize];
+            c.bus.write32(FX_SEND_FLAG, counter);
+            let layout = 1 + seed / 36 % 6;
+            c.bus.write32(FX_CHANNELS, layout);
+            c.bus.write32(FX_DESC_PTR, FX_DESC);
+            let nodes = if seed % 4 == 1 { 0 } else { 1 + seed % 3 };
+            put_be(c, FX_DESC + 4 + 4 * layout, nodes, 4);
+            let index = r.next_u32() % 3;
+            c.bus.write32(FX_COUNT, index);
+            let table = FX_BASE + 0x100;
+            c.bus.write32(FX_ENTRIES, table);
+            for k in 0..3 {
+                c.bus.write32(table + 4 * k, FX_BASE + 0x300 + 0x20 * k);
+            }
+            let slots = FX_BASE + 0x200;
+            c.bus.write32(FX_SLOTS, slots);
+            for k in 0..7 {
+                let obj = FX_BASE + 0x1000 + 0x20 * k;
+                c.bus
+                    .write32(slots + 4 * k, if r.next_u32() % 3 == 0 { 0 } else { obj });
+                c.bus.write32(obj, fake_target(8 + k));
+            }
+            for a in 0..0x60c {
+                let v = if r.next_u32() % 3 == 0 {
+                    0xff
+                } else {
+                    (r.next_u32() % 6) as u8
+                };
+                c.bus.write8(FX_ROUTES + a, v);
+            }
+            c.g[A0][0] = sx(1 + r.next_u32() % 0x200);
+        });
     }
 
     // -- 0x3cc070 SND_EeFxBuild --------------------------------------------------------------------
@@ -3331,81 +3139,75 @@ pub(crate) mod tests {
     /// nodes and zero to four links, record sizes of 8, 12 and 16 bytes.
     #[test]
     fn snd_ee_fx_build_matches() {
-        run_fx(
-            ssx3_ee::s14::f_003cc070__generated,
-            a_fx_build,
-            0x003c_c070,
-            600,
-            &|c, r, seed| {
-                let outs = 1 + seed % 6;
-                c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
-                let layout = 1 + seed / 6 % 6;
-                c.bus.write32(FX_CHANNELS, layout);
-                let recs = FX_BASE + 0x2000;
-                let links = FX_BASE + 0x6000;
-                c.bus.write32(FX_REC_CURSOR, recs);
-                c.bus.write32(FX_LINK_CURSOR, links);
-                let count = [0u32, 1, 2, 5, 8, 12][(seed / 36 % 6) as usize];
-                let nlinks = (seed / 7) % 5;
-                put_be(c, FX_DESC + 8 + 4 * (layout - 1), count, 4);
-                put_be(c, FX_DESC + 0x20 + 4 * (layout - 1), nlinks, 4);
-                c.bus
-                    .write8(FX_DESC + 2, if seed % 2 == 0 { 8 } else { 12 });
-                // The old body dispatches on the node kind through the jump table in the
-                // executable's rodata (not loaded in the test machine): one block per kind.
-                for (k, target) in [
-                    0x003c_c1c4u32,
-                    0x003c_c1dc,
-                    0x003c_c230,
-                    0x003c_c274,
-                    0x003c_c2b8,
-                    0x003c_c310,
-                    0x003c_c378,
-                    0x003c_c3b0,
-                    0x003c_c404,
-                    0x003c_c41c,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    c.bus.write32(0x0049_59a0 + 4 * k as u32, target);
+        run_fx(a_fx_build, 0x003c_c070, 600, &|c, r, seed| {
+            let outs = 1 + seed % 6;
+            c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
+            let layout = 1 + seed / 6 % 6;
+            c.bus.write32(FX_CHANNELS, layout);
+            let recs = FX_BASE + 0x2000;
+            let links = FX_BASE + 0x6000;
+            c.bus.write32(FX_REC_CURSOR, recs);
+            c.bus.write32(FX_LINK_CURSOR, links);
+            let count = [0u32, 1, 2, 5, 8, 12][(seed / 36 % 6) as usize];
+            let nlinks = (seed / 7) % 5;
+            put_be(c, FX_DESC + 8 + 4 * (layout - 1), count, 4);
+            put_be(c, FX_DESC + 0x20 + 4 * (layout - 1), nlinks, 4);
+            c.bus
+                .write8(FX_DESC + 2, if seed % 2 == 0 { 8 } else { 12 });
+            // The old body dispatches on the node kind through the jump table in the
+            // executable's rodata (not loaded in the test machine): one block per kind.
+            for (k, target) in [
+                0x003c_c1c4u32,
+                0x003c_c1dc,
+                0x003c_c230,
+                0x003c_c274,
+                0x003c_c2b8,
+                0x003c_c310,
+                0x003c_c378,
+                0x003c_c3b0,
+                0x003c_c404,
+                0x003c_c41c,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                c.bus.write32(0x0049_59a0 + 4 * k as u32, target);
+            }
+            // (The node-size table has ten entries and ends where the record-size table
+            // starts: writing more would clobber it.)
+            for k in 0..10 {
+                c.bus.write32(FX_NODE_SIZES + 4 * k, 0x20 + 0x10 * (k % 5));
+            }
+            for k in 0..16 {
+                c.bus.write32(FX_RECORD_SIZES + 4 * k, 8 + 4 * (k % 3));
+            }
+            for a in 0..0x100 {
+                c.bus.write8(FX_PARAMS - 0x80 + a, (r.next_u32() % 7) as u8);
+            }
+            let mut at = recs;
+            for i in 0..count {
+                let kind = (i + seed) % 12;
+                c.bus.write8(at, kind as u8);
+                let channel = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    1 + r.next_u32() % 0xff
+                };
+                c.bus.write8(at + 1, channel as u8);
+                for k in 1..4 {
+                    put_be(c, at + 2 * k, r.next_u32() & 0xffff, 2);
                 }
-                // (The node-size table has ten entries and ends where the record-size table
-                // starts: writing more would clobber it.)
-                for k in 0..10 {
-                    c.bus.write32(FX_NODE_SIZES + 4 * k, 0x20 + 0x10 * (k % 5));
-                }
-                for k in 0..16 {
-                    c.bus.write32(FX_RECORD_SIZES + 4 * k, 8 + 4 * (k % 3));
-                }
-                for a in 0..0x100 {
-                    c.bus.write8(FX_PARAMS - 0x80 + a, (r.next_u32() % 7) as u8);
-                }
-                let mut at = recs;
-                for i in 0..count {
-                    let kind = (i + seed) % 12;
-                    c.bus.write8(at, kind as u8);
-                    let channel = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        1 + r.next_u32() % 0xff
-                    };
-                    c.bus.write8(at + 1, channel as u8);
-                    for k in 1..4 {
-                        put_be(c, at + 2 * k, r.next_u32() & 0xffff, 2);
-                    }
-                    at += 8 + 4 * (kind % 3);
-                }
-                for i in 0..nlinks {
-                    let l = links + 12 * i;
-                    put_be(c, l, r.next_u32() % count.max(1), 4);
-                    put_be(c, l + 4, r.next_u32() % count.max(1), 4);
-                    c.bus.write8(l + 8, r.next_u32() as u8);
-                    c.bus.write8(l + 9, r.next_u32() as u8);
-                }
-                c.g[A0][0] = sx(r.next_u32() % 0x10000);
-            },
-        );
+                at += 8 + 4 * (kind % 3);
+            }
+            for i in 0..nlinks {
+                let l = links + 12 * i;
+                put_be(c, l, r.next_u32() % count.max(1), 4);
+                put_be(c, l + 4, r.next_u32() % count.max(1), 4);
+                c.bus.write8(l + 8, r.next_u32() as u8);
+                c.bus.write8(l + 9, r.next_u32() as u8);
+            }
+            c.g[A0][0] = sx(r.next_u32() % 0x10000);
+        });
     }
 
     // -- 0x3cc630 SND_EeFxLoad ---------------------------------------------------------------------
@@ -3414,37 +3216,31 @@ pub(crate) mod tests {
     /// none to trim; zero to three nodes and links per layout walked.
     #[test]
     fn snd_ee_fx_load_matches() {
-        run_fx(
-            ssx3_ee::s14::f_003cc630__generated,
-            a_fx_load,
-            0x003c_c630,
-            400,
-            &|c, r, seed| {
-                let outs = 1 + seed % 6;
-                c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
-                let data = FX_BASE + 0x2000;
-                for k in 0..16 {
-                    c.bus.write32(FX_RECORD_SIZES + 4 * k, 8 + 4 * (k % 4));
-                }
-                for a in 0..0x800 {
-                    c.bus.write8(data + a, (r.next_u32() % 16) as u8);
-                }
-                for k in 0..6 {
-                    let n = if k == 0 || r.next_u32() % 3 != 0 {
-                        1 + r.next_u32() % 3
-                    } else {
-                        0
-                    };
-                    put_be(c, FX_DESC + 8 + 4 * k, n, 4);
-                    put_be(c, FX_DESC + 0x20 + 4 * k, r.next_u32() % 4, 4);
-                }
-                if seed % 2 == 0 {
-                    put_be(c, FX_DESC + 8 + 4 * (outs - 1), 1 + seed % 3, 4);
-                }
-                c.g[A0][0] = sx(r.next_u32() % 0x10000);
-                c.g[A1][0] = sx(data);
-            },
-        );
+        run_fx(a_fx_load, 0x003c_c630, 400, &|c, r, seed| {
+            let outs = 1 + seed % 6;
+            c.bus.write8(MIXER + OUT_CHANNELS, outs as u8);
+            let data = FX_BASE + 0x2000;
+            for k in 0..16 {
+                c.bus.write32(FX_RECORD_SIZES + 4 * k, 8 + 4 * (k % 4));
+            }
+            for a in 0..0x800 {
+                c.bus.write8(data + a, (r.next_u32() % 16) as u8);
+            }
+            for k in 0..6 {
+                let n = if k == 0 || r.next_u32() % 3 != 0 {
+                    1 + r.next_u32() % 3
+                } else {
+                    0
+                };
+                put_be(c, FX_DESC + 8 + 4 * k, n, 4);
+                put_be(c, FX_DESC + 0x20 + 4 * k, r.next_u32() % 4, 4);
+            }
+            if seed % 2 == 0 {
+                put_be(c, FX_DESC + 8 + 4 * (outs - 1), 1 + seed % 3, 4);
+            }
+            c.g[A0][0] = sx(r.next_u32() % 0x10000);
+            c.g[A1][0] = sx(data);
+        });
     }
 
     // -- 0x3c8018 SND_EeMixerShutdown --------------------------------------------------------------
@@ -3453,54 +3249,41 @@ pub(crate) mod tests {
     /// flagged (cleared without a free) and empty.
     #[test]
     fn snd_ee_mixer_shutdown_matches() {
-        run(
-            ssx3_ee::s14::f_003c8018__generated,
-            a_mixer_shutdown,
-            0x003c_8018,
-            300,
-            &|c, r, seed| {
-                c.bus.write8(MIXER + OUT_CHANNELS, (seed % 7) as u8);
-                c.bus
-                    .write32(MIXER + SMV, if seed % 3 == 0 { 0 } else { FX_BASE + 0x100 });
-                let mut slots = vec![MIXER + UNALIGNED_TEMPBUF, MIXER + UNALIGNED_TEMPBUF + 4];
-                slots.extend((0..6).map(|i| MIXER + UNALIGNED_MIXBUF + 4 * i));
-                for (k, slot) in slots.into_iter().enumerate() {
-                    let v = match r.next_u32() % 4 {
-                        0 => 0,
-                        1 => 0x7000_0000 | (r.next_u32() & 0x0fff_fff0),
-                        _ => FX_BASE + 0x200 + 0x10 * k as u32,
-                    };
-                    c.bus.write32(slot, v);
-                }
-            },
-        );
+        run(a_mixer_shutdown, 0x003c_8018, 300, &|c, r, seed| {
+            c.bus.write8(MIXER + OUT_CHANNELS, (seed % 7) as u8);
+            c.bus
+                .write32(MIXER + SMV, if seed % 3 == 0 { 0 } else { FX_BASE + 0x100 });
+            let mut slots = vec![MIXER + UNALIGNED_TEMPBUF, MIXER + UNALIGNED_TEMPBUF + 4];
+            slots.extend((0..6).map(|i| MIXER + UNALIGNED_MIXBUF + 4 * i));
+            for (k, slot) in slots.into_iter().enumerate() {
+                let v = match r.next_u32() % 4 {
+                    0 => 0,
+                    1 => 0x7000_0000 | (r.next_u32() & 0x0fff_fff0),
+                    _ => FX_BASE + 0x200 + 0x10 * k as u32,
+                };
+                c.bus.write32(slot, v);
+            }
+        });
     }
 
     // -- 0x3c8a40 SND_EeVoiceGetPosition -----------------------------------------------------------
 
     store_v0!(a_get_position_v0, a_voice_get_position);
-    store_v0!(o_get_position_v0, ssx3_ee::s14::f_003c8a40__generated);
 
     /// Voices 0..7, with and without a position callback.
     #[test]
     fn snd_ee_voice_get_position_matches() {
-        run(
-            o_get_position_v0,
-            a_get_position_v0,
-            0x003c_8a40,
-            60,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let v = seed % 8;
-                let voice = VOICES + VOICE_SIZE * v;
-                c.bus.write32(
-                    voice + V_GETFRAME,
-                    if seed % 3 == 0 { 0 } else { fake_target(1) },
-                );
-                c.bus.write32(voice + V_PUPS, r.next_u32());
-                c.g[A0][0] = sx(v);
-            },
-        );
+        run(a_get_position_v0, 0x003c_8a40, 60, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let v = seed % 8;
+            let voice = VOICES + VOICE_SIZE * v;
+            c.bus.write32(
+                voice + V_GETFRAME,
+                if seed % 3 == 0 { 0 } else { fake_target(1) },
+            );
+            c.bus.write32(voice + V_PUPS, r.next_u32());
+            c.g[A0][0] = sx(v);
+        });
     }
 
     // -- 0x3c8e28 SND_EeVoiceAddDsp ----------------------------------------------------------------
@@ -3508,25 +3291,19 @@ pub(crate) mod tests {
     /// Voices 0..7 and random descriptors (state size, priority, callbacks).
     #[test]
     fn snd_ee_voice_add_dsp_matches() {
-        run(
-            ssx3_ee::s14::f_003c8e28__generated,
-            a_voice_add_dsp,
-            0x003c_8e28,
-            80,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let desc = FX_BASE + 0x200;
-                c.bus.write32(desc, r.next_u32());
-                c.bus.write32(desc + 4, 0x20 + r.next_u32() % 0x60);
-                c.bus.write16(desc + 8, r.next_u32() as u16);
-                c.bus.write32(desc + 0xc, fake_target(2));
-                c.bus.write32(desc + 0x10, r.next_u32());
-                c.bus.write32(desc + 0x14, r.next_u32());
-                c.g[A0][0] = sx(seed % 8);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(desc);
-            },
-        );
+        run(a_voice_add_dsp, 0x003c_8e28, 80, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let desc = FX_BASE + 0x200;
+            c.bus.write32(desc, r.next_u32());
+            c.bus.write32(desc + 4, 0x20 + r.next_u32() % 0x60);
+            c.bus.write16(desc + 8, r.next_u32() as u16);
+            c.bus.write32(desc + 0xc, fake_target(2));
+            c.bus.write32(desc + 0x10, r.next_u32());
+            c.bus.write32(desc + 0x14, r.next_u32());
+            c.g[A0][0] = sx(seed % 8);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(desc);
+        });
     }
 
     // -- 0x3c8ec0 SND_EeVoiceRemoveDsp -------------------------------------------------------------
@@ -3535,40 +3312,34 @@ pub(crate) mod tests {
     /// priority at the head, in the middle, last, or absent.
     #[test]
     fn snd_ee_voice_remove_dsp_matches() {
-        run(
-            ssx3_ee::s14::f_003c8ec0__generated,
-            a_voice_remove_dsp,
-            0x003c_8ec0,
-            200,
-            &|c, r, seed| {
-                mixer(c, r, 8, 0);
-                let v = seed % 8;
-                let voice = VOICES + VOICE_SIZE * v;
-                let len = seed / 8 % 5;
-                let nodes = FX_BASE + 0x400;
+        run(a_voice_remove_dsp, 0x003c_8ec0, 200, &|c, r, seed| {
+            mixer(c, r, 8, 0);
+            let v = seed % 8;
+            let voice = VOICES + VOICE_SIZE * v;
+            let len = seed / 8 % 5;
+            let nodes = FX_BASE + 0x400;
+            c.bus
+                .write32(voice + V_FILTER_HEAD, if len == 0 { 0 } else { nodes });
+            for k in 0..len {
+                let n = nodes + 0x40 * k;
+                c.bus.write16(n + N_ORDER, (1 + r.next_u32() % 3) as u16);
                 c.bus
-                    .write32(voice + V_FILTER_HEAD, if len == 0 { 0 } else { nodes });
-                for k in 0..len {
-                    let n = nodes + 0x40 * k;
-                    c.bus.write16(n + N_ORDER, (1 + r.next_u32() % 3) as u16);
-                    c.bus
-                        .write32(n + N_NEXT, if k + 1 < len { n + 0x40 } else { 0 });
-                    c.bus.write32(
-                        n + N_RESTORE,
-                        if r.next_u32() % 2 == 0 {
-                            0
-                        } else {
-                            fake_target(3)
-                        },
-                    );
-                }
-                c.g[A0][0] = sx(v);
-                c.g[A1][0] = sx(if seed % 4 == 3 {
-                    99
-                } else {
-                    1 + r.next_u32() % 3
-                });
-            },
-        );
+                    .write32(n + N_NEXT, if k + 1 < len { n + 0x40 } else { 0 });
+                c.bus.write32(
+                    n + N_RESTORE,
+                    if r.next_u32() % 2 == 0 {
+                        0
+                    } else {
+                        fake_target(3)
+                    },
+                );
+            }
+            c.g[A0][0] = sx(v);
+            c.g[A1][0] = sx(if seed % 4 == 3 {
+                99
+            } else {
+                1 + r.next_u32() % 3
+            });
+        });
     }
 }

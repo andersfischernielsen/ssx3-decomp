@@ -501,15 +501,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the dispatcher needs `pc`), the game's
     /// image (the jump table and the literal pool), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -536,7 +529,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     answer($c, v);
@@ -617,7 +610,6 @@ mod tests {
     #[test]
     fn game_camera_set_collision_flag4a4_boundary() {
         run(
-            ssx3_ee::s01::f_0015dac0__generated,
             a_game_camera_set_collision_flag4a4,
             0x0015_dac0,
             60,
@@ -629,22 +621,15 @@ mod tests {
     /// slot's state words start random.
     #[test]
     fn game_camera_reset_all_boundary() {
-        run(
-            ssx3_ee::s01::f_0015db58__generated,
-            a_game_camera_reset_all,
-            0x0015_db58,
-            80,
-            &|c, r, _| {
-                let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
-                camera_chain(c, r, count);
-            },
-        );
+        run(a_game_camera_reset_all, 0x0015_db58, 80, &|c, r, _| {
+            let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+            camera_chain(c, r, count);
+        });
     }
 
     #[test]
     fn game_camera_reset_all_chase_algorithms_boundary() {
         run(
-            ssx3_ee::s01::f_0015dae0__generated,
             a_game_camera_reset_all_chase_algorithms,
             0x0015_dae0,
             80,
@@ -664,7 +649,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_set_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_0015d078__generated,
             a_chase_cam_controller_set_algorithm,
             0x0015_d078,
             400,

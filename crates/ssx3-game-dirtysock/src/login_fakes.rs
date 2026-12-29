@@ -115,11 +115,7 @@ fn hash_directory(c: &mut Cpu) {
     if active("login") && !on_stack(c.g[A0][0]) {
         return answer(c, HASH_DIRECTORY, 1, &[]);
     }
-    fall_back(
-        c,
-        prev_cell(hash_directory),
-        ssx3_ee::s15::f_003fbbe0__generated,
-    );
+    fall_back(c, prev_cell(hash_directory));
 }
 
 // The installed key and hash producers are frameless. Use the original
@@ -129,7 +125,7 @@ fn key_char_frame(c: &mut Cpu) {
     if active("login") && row_fakes::row().entry == 0x003f_6838 {
         body(c)
     } else {
-        fall_back(c, prev_cell(key_char_frame), body)
+        fall_back(c, prev_cell(key_char_frame))
     }
 }
 
@@ -143,7 +139,7 @@ fn hash_frame(c: &mut Cpu) {
     {
         body(c)
     } else {
-        fall_back(c, prev_cell(hash_frame), body)
+        fall_back(c, prev_cell(hash_frame))
     }
 }
 

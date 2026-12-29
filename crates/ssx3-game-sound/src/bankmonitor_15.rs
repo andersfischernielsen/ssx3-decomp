@@ -1141,9 +1141,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::driver_fakes::{self, Returns, Row, Script};
+    use crate::driver_fakes::{self, Row, Script};
     use crate::path_fakes;
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`).
     const GATE: u32 = DATA + 0x2270;
@@ -1258,7 +1257,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1458,13 +1457,8 @@ mod tests {
         };
     }
 
-    fn run_calls(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run_calls(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ seed as u64, 0);
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
             arm(c);
@@ -1482,13 +1476,12 @@ mod tests {
     /// [`run_calls`], then adopt the virtual-base words at `words` as `VbPtr`s (their blocks made
     /// stale) on about half the seeds, after every raw write of the fixture.
     fn run_calls_vb(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         seeds: u32,
         words: &[u32],
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run_calls(old, typed, seeds, &|c, r, seed| {
+        run_calls(typed, seeds, &|c, r, seed| {
             fix(c, r, seed);
             if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
                 for &at in words {
@@ -1500,7 +1493,6 @@ mod tests {
 
     // --- MusicPlayer_CreateStream. ---------------------------------------------------------------
 
-    wrapped!(old_create_stream, ssx3_ee::s08::f_002b1780__generated);
     wrapped!(new_create_stream, a_music_player_create_stream);
 
     // Straight-line: mInst++ and mDefault -> mCurrent copy, per-level resets, memset of the
@@ -1510,7 +1502,6 @@ mod tests {
     #[test]
     fn music_player_create_stream_boundary() {
         run_calls_vb(
-            old_create_stream,
             new_create_stream,
             80,
             &[MUSIC, STREAM, ALT_MUSIC, ALT_STREAM],
@@ -1582,7 +1573,6 @@ mod tests {
     #[test]
     fn music_player_stop_stream_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b1a70__generated,
             a_music_player_stop_stream,
             40,
             &[MUSIC, STREAM],
@@ -1598,14 +1588,13 @@ mod tests {
 
     // --- SongInstance_PathCmdB. -----------------------------------------------------------------
 
-    wrapped!(old_path_cmd_b, ssx3_ee::s08::f_002b2140__generated);
     wrapped!(new_path_cmd_b, a_song_instance_path_cmd_b);
 
     // One branch: the constant PATH id 0x11000001 is in a0 and the caller's a1 is forwarded; a0
     // in the fixture is deliberately different.
     #[test]
     fn song_instance_path_cmd_b_boundary() {
-        run_calls(old_path_cmd_b, new_path_cmd_b, 80, &|c, r, seed| {
+        run_calls(new_path_cmd_b, 80, &|c, r, seed| {
             c.pc = 0x002b_2140;
             let value = match seed % 5 {
                 0 => 0,
@@ -1624,12 +1613,11 @@ mod tests {
     // Branches: Audio_Rand result and phrasesPerBank-1 (including 0 -> divu by zero) and
     // phraseAlign variants; Audio_Rand mutates the song's configuration pointer to the alternate
     // config on some seeds, so the typed side must reload it after the call.
-    wrapped!(old_pick_phrase, ssx3_ee::s08::f_002b2500__generated);
     wrapped!(new_pick_phrase, a_song_instance_pick_random_phrase_offset);
 
     #[test]
     fn song_instance_pick_random_phrase_offset_boundary() {
-        run_calls(old_pick_phrase, new_pick_phrase, 100, &|c, r, seed| {
+        run_calls(new_pick_phrase, 100, &|c, r, seed| {
             c.pc = 0x002b_2500;
             put32(c, GAME_GP + GP_SOUND_RAND, r.next_u32() | 1);
             fill(c, r, CONFIG, 0x80 / 4);
@@ -1673,12 +1661,11 @@ mod tests {
     // (including a non-canonical positive 0x00000000_ffffffff) -> second handle lookup; the
     // second handle negative/non-negative is passed whole to SNDSTRM_GetStatus with the out
     // pointer. The fake answers each call from CFG_IDX and the two scripted 64-bit pairs.
-    wrapped!(old_stream_status, ssx3_ee::s08::f_002b2578__generated);
     wrapped!(new_stream_status, a_song_instance_get_stream_status);
 
     #[test]
     fn song_instance_get_stream_status_boundary() {
-        run_calls(old_stream_status, new_stream_status, 120, &|c, r, seed| {
+        run_calls(new_stream_status, 120, &|c, r, seed| {
             c.pc = 0x002b_2578;
             let (l0, h0) = if seed % 4 == 0 {
                 (0xffff_ffff, 0xffff_ffff)
@@ -1709,12 +1696,11 @@ mod tests {
     // Branches: the beat length from GetBeatMs times the two conversion fields; GetBeatMs
     // mutates the song's configuration pointer to the alternate config on some seeds, so the
     // typed side must read the pointer after the call. Edge float bits exercise FpuF32 mul.
-    wrapped!(old_phrase_ms, ssx3_ee::s08::f_002b26b8__generated, f0);
     wrapped!(new_phrase_ms, a_song_instance_get_phrase_ms, f0);
 
     #[test]
     fn song_instance_get_phrase_ms_boundary() {
-        run_calls(old_phrase_ms, new_phrase_ms, 100, &|c, r, seed| {
+        run_calls(new_phrase_ms, 100, &|c, r, seed| {
             c.pc = 0x002b_26b8;
             fill(c, r, CONFIG, 0x80 / 4);
             fill(c, r, CONFIG2, 0x80 / 4);
@@ -1746,11 +1732,6 @@ mod tests {
 
     // One branch: forwards a0 to GetTimeRemaining and leaves its f0 answer.
     wrapped!(
-        old_remaining_wrapper,
-        ssx3_ee::s08::f_002b26f8__generated,
-        f0
-    );
-    wrapped!(
         new_remaining_wrapper,
         a_song_instance_get_time_remaining_wrapper,
         f0
@@ -1758,29 +1739,23 @@ mod tests {
 
     #[test]
     fn song_instance_get_time_remaining_wrapper_boundary() {
-        run_calls(
-            old_remaining_wrapper,
-            new_remaining_wrapper,
-            60,
-            &|c, r, _| {
-                c.pc = 0x002b_26f8;
-                put32(c, CFG_FLOAT0, r.edge_f32());
-                put32(c, CFG_ANS0, r.next_u32());
-                c.g[A0][0] = sx(SELF);
-            },
-        );
+        run_calls(new_remaining_wrapper, 60, &|c, r, _| {
+            c.pc = 0x002b_26f8;
+            put32(c, CFG_FLOAT0, r.edge_f32());
+            put32(c, CFG_ANS0, r.next_u32());
+            c.g[A0][0] = sx(SELF);
+        });
     }
 
     // --- SongInstance_GetBeatIndex. -------------------------------------------------------------
 
     // Branches: GetPositionMs/GetBeatMs float results (including zero/denormal divisors) are
     // divided with PS2 div.s and truncated with cvt.w.s into v0.
-    wrapped!(old_beat_index, ssx3_ee::s08::f_002b2778__generated);
     wrapped!(new_beat_index, a_song_instance_get_beat_index);
 
     #[test]
     fn song_instance_get_beat_index_boundary() {
-        run_calls(old_beat_index, new_beat_index, 100, &|c, r, _| {
+        run_calls(new_beat_index, 100, &|c, r, _| {
             c.pc = 0x002b_2778;
             let rnd_a = r.edge_f32();
             let rnd_b = r.f32(1000.0);
@@ -1830,12 +1805,11 @@ mod tests {
     // (lock, skip query, unlock -> 0); status == 1 with SND_BankIsInUse full-64-bit 0/1/other
     // answers; SND_Lock mutates the song bank index on some seeds so the saved slot must be
     // captured before the lock.
-    wrapped!(old_loop_busy, ssx3_ee::s08::f_002b27c0__generated);
     wrapped!(new_loop_busy, a_song_instance_is_loop_bank_busy);
 
     #[test]
     fn song_instance_is_loop_bank_busy_boundary() {
-        run_calls(old_loop_busy, new_loop_busy, 200, &|c, r, seed| {
+        run_calls(new_loop_busy, 200, &|c, r, seed| {
             c.pc = 0x002b_27c0;
             fill(c, r, SELF, 0x80 / 4);
             fill(c, r, BM, 0x40 / 4);
@@ -1902,7 +1876,6 @@ mod tests {
     #[test]
     fn music_player_dtor_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b3398__generated,
             a_music_player_dtor,
             180,
             &[SELF, STREAM, BM + BANK_MONITOR_OFFSET],
@@ -1982,29 +1955,24 @@ mod tests {
     // position to SongInstance_PathCmdB).
     #[test]
     fn music_player_path_cmd_b_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b3c60__generated,
-            a_music_player_path_cmd_b,
-            180,
-            &|c, r, seed| {
-                c.pc = 0x002b_3c60;
-                fill(c, r, SELF, 0x420 / 4);
-                fill(c, r, SONG, 0x100 / 4);
-                put32(
-                    c,
-                    SELF.wrapping_add(MUSIC_SONG_PLAYING),
-                    if seed % 3 == 0 { 0 } else { 1 },
-                );
-                put32(
-                    c,
-                    SELF.wrapping_add(MUSIC_SONG_INSTANCE),
-                    if seed % 3 == 1 { 0 } else { SONG },
-                );
-                put32(c, CFG_ANS0, r.next_u32());
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
-            },
-        );
+        run_calls(a_music_player_path_cmd_b, 180, &|c, r, seed| {
+            c.pc = 0x002b_3c60;
+            fill(c, r, SELF, 0x420 / 4);
+            fill(c, r, SONG, 0x100 / 4);
+            put32(
+                c,
+                SELF.wrapping_add(MUSIC_SONG_PLAYING),
+                if seed % 3 == 0 { 0 } else { 1 },
+            );
+            put32(
+                c,
+                SELF.wrapping_add(MUSIC_SONG_INSTANCE),
+                if seed % 3 == 1 { 0 } else { SONG },
+            );
+            put32(c, CFG_ANS0, r.next_u32());
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
+        });
     }
 
     // --- MusicPlayer_ApplySongVolume. -----------------------------------------------------------
@@ -2013,29 +1981,24 @@ mod tests {
     // volume to SongInstance_SetVolume).
     #[test]
     fn music_player_apply_song_volume_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b3cd8__generated,
-            a_music_player_apply_song_volume,
-            180,
-            &|c, r, seed| {
-                c.pc = 0x002b_3cd8;
-                fill(c, r, SELF, 0x420 / 4);
-                fill(c, r, SONG, 0x100 / 4);
-                put32(
-                    c,
-                    SELF.wrapping_add(MUSIC_SONG_PLAYING),
-                    if seed % 3 == 0 { 0 } else { 1 },
-                );
-                put32(
-                    c,
-                    SELF.wrapping_add(MUSIC_SONG_INSTANCE),
-                    if seed % 3 == 1 { 0 } else { SONG },
-                );
-                put32(c, CFG_ANS0, r.next_u32());
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
-            },
-        );
+        run_calls(a_music_player_apply_song_volume, 180, &|c, r, seed| {
+            c.pc = 0x002b_3cd8;
+            fill(c, r, SELF, 0x420 / 4);
+            fill(c, r, SONG, 0x100 / 4);
+            put32(
+                c,
+                SELF.wrapping_add(MUSIC_SONG_PLAYING),
+                if seed % 3 == 0 { 0 } else { 1 },
+            );
+            put32(
+                c,
+                SELF.wrapping_add(MUSIC_SONG_INSTANCE),
+                if seed % 3 == 1 { 0 } else { SONG },
+            );
+            put32(c, CFG_ANS0, r.next_u32());
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(if seed % 4 == 0 { 0 } else { r.next_u32() });
+        });
     }
 
     // --- MusicPlayer_FadeSongVolume. ------------------------------------------------------------
@@ -2047,7 +2010,6 @@ mod tests {
     #[test]
     fn music_player_fade_song_volume_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b3d80__generated,
             a_music_player_fade_song_volume,
             160,
             &[SELF, STREAM],
@@ -2125,27 +2087,22 @@ mod tests {
     // decrement-before-call order); the current-song word is reset to -1 first.
     #[test]
     fn music_player_skip_songs_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b4180__generated,
-            a_music_player_skip_songs,
-            120,
-            &|c, r, seed| {
-                c.pc = 0x002b_4180;
-                fill(c, r, SELF, 0x420 / 4);
-                put32(c, SELF.wrapping_add(MUSIC_CURRENT_SONG_NUM), r.next_u32());
-                let n: i64 = match seed % 6 {
-                    0 => 0,
-                    1 => -1,
-                    2 => -7,
-                    3 => 1,
-                    4 => 2,
-                    _ => 3,
-                };
-                put32(c, CFG_ANS0, 0);
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = n as u64;
-            },
-        );
+        run_calls(a_music_player_skip_songs, 120, &|c, r, seed| {
+            c.pc = 0x002b_4180;
+            fill(c, r, SELF, 0x420 / 4);
+            put32(c, SELF.wrapping_add(MUSIC_CURRENT_SONG_NUM), r.next_u32());
+            let n: i64 = match seed % 6 {
+                0 => 0,
+                1 => -1,
+                2 => -7,
+                3 => 1,
+                4 => 2,
+                _ => 3,
+            };
+            put32(c, CFG_ANS0, 0);
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = n as u64;
+        });
     }
 
     // --- MusicPlayer_StartLoops. ----------------------------------------------------------------
@@ -2156,7 +2113,6 @@ mod tests {
     #[test]
     fn music_player_start_loops_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b4470__generated,
             a_music_player_start_loops,
             160,
             &[SELF, STREAM],
@@ -2193,7 +2149,6 @@ mod tests {
     #[test]
     fn music_player_stop_loops_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b44d8__generated,
             a_music_player_stop_loops,
             120,
             &[SELF, STREAM],
@@ -2220,29 +2175,24 @@ mod tests {
     // vtable function pointer; a0 becomes self+delta and the caller's a1 cue is forwarded.
     #[test]
     fn music_player_timer_forward_slot1_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b4540__generated,
-            a_music_player_timer_forward_slot1,
-            120,
-            &|c, r, seed| {
-                c.pc = 0x002b_4540;
-                fill(c, r, OBJ_ADDRESS, 0x20 / 4);
-                put32(c, SELF.wrapping_add(MUSIC_LOOP_OBJ), OBJ_ADDRESS);
-                let delta: i16 = match seed % 5 {
-                    0 => 0,
-                    1 => 0x10,
-                    2 => -0x10,
-                    3 => i16::MAX,
-                    _ => i16::MIN,
-                };
-                put16(c, OBJ_ADDRESS + VSLOT_DELTA, delta as u16);
-                put32(c, OBJ_ADDRESS + VSLOT_FN, VMETH_TIMER_TARGET);
-                put32(c, CFG_ANS0, r.next_u32());
-                c.g[A0][0] = sx(SELF);
-                let rnd_cue = r.next_u32() | 1;
-                c.g[A1][0] = sx(pick(r, &[0, 1, 0xffff_ffff, rnd_cue]));
-            },
-        );
+        run_calls(a_music_player_timer_forward_slot1, 120, &|c, r, seed| {
+            c.pc = 0x002b_4540;
+            fill(c, r, OBJ_ADDRESS, 0x20 / 4);
+            put32(c, SELF.wrapping_add(MUSIC_LOOP_OBJ), OBJ_ADDRESS);
+            let delta: i16 = match seed % 5 {
+                0 => 0,
+                1 => 0x10,
+                2 => -0x10,
+                3 => i16::MAX,
+                _ => i16::MIN,
+            };
+            put16(c, OBJ_ADDRESS + VSLOT_DELTA, delta as u16);
+            put32(c, OBJ_ADDRESS + VSLOT_FN, VMETH_TIMER_TARGET);
+            put32(c, CFG_ANS0, r.next_u32());
+            c.g[A0][0] = sx(SELF);
+            let rnd_cue = r.next_u32() | 1;
+            c.g[A1][0] = sx(pick(r, &[0, 1, 0xffff_ffff, rnd_cue]));
+        });
     }
 
     // --- MusicPlayer_ScheduleLoop. --------------------------------------------------------------
@@ -2254,7 +2204,6 @@ mod tests {
     #[test]
     fn music_player_schedule_loop_boundary() {
         run_calls_vb(
-            ssx3_ee::s08::f_002b4568__generated,
             a_music_player_schedule_loop,
             160,
             &[SELF, STREAM, ALT_STREAM],
@@ -2331,104 +2280,90 @@ mod tests {
     // (0); state 1 with bank status 1 (PATH_requestPart(0x11000002, 0, handle), moves the song
     // to state 2, returns 1). PATH_requestPart mutates self+0x408 on some seeds so the state
     // write must target the reloaded song.
-    wrapped!(old_attach_loop, ssx3_ee::s08::f_002b4620__generated);
     wrapped!(new_attach_loop, a_music_player_attach_loop_bank);
 
     #[test]
     fn music_player_attach_loop_bank_boundary() {
-        run_calls_vb(
-            old_attach_loop,
-            new_attach_loop,
-            180,
-            &[SELF, STREAM],
-            &|c, r, seed| {
-                c.pc = 0x002b_4620;
-                fill(c, r, SELF, 0x420 / 4);
-                fill(c, r, SONG, 0x100 / 4);
-                fill(c, r, ALT_SONG, 0x100 / 4);
-                fill(c, r, TABLE, 0x300 / 4);
-                put32(c, SELF, STREAM);
-                put32(c, STREAM, BM);
-                put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
-                put32(c, ALT_SONG.wrapping_add(SONG_LOOP_STATE), 0x55);
-                put32(c, CFG_ANS0, 0);
-                if seed % 6 == 0 {
-                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), 0);
-                } else if seed % 3 == 0 {
-                    let state = pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff]);
-                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-                    put32(c, SONG.wrapping_add(SONG_LOOP_STATE), state);
-                    put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0x77);
+        run_calls_vb(new_attach_loop, 180, &[SELF, STREAM], &|c, r, seed| {
+            c.pc = 0x002b_4620;
+            fill(c, r, SELF, 0x420 / 4);
+            fill(c, r, SONG, 0x100 / 4);
+            fill(c, r, ALT_SONG, 0x100 / 4);
+            fill(c, r, TABLE, 0x300 / 4);
+            put32(c, SELF, STREAM);
+            put32(c, STREAM, BM);
+            put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
+            put32(c, ALT_SONG.wrapping_add(SONG_LOOP_STATE), 0x55);
+            put32(c, CFG_ANS0, 0);
+            if seed % 6 == 0 {
+                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), 0);
+            } else if seed % 3 == 0 {
+                let state = pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff]);
+                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+                put32(c, SONG.wrapping_add(SONG_LOOP_STATE), state);
+                put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0x77);
+            } else {
+                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+                put32(c, SONG.wrapping_add(SONG_LOOP_STATE), 1);
+                put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0);
+                let idx = (seed % 5) + 1;
+                put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
+                let status = if (seed / 3) % 2 == 0 {
+                    1
                 } else {
-                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-                    put32(c, SONG.wrapping_add(SONG_LOOP_STATE), 1);
-                    put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0);
-                    let idx = (seed % 5) + 1;
-                    put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
-                    let status = if (seed / 3) % 2 == 0 {
-                        1
-                    } else {
-                        pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff])
-                    };
-                    let entry = TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE));
-                    put32(c, entry, status);
-                    put32(
-                        c,
-                        entry.wrapping_add(BANK_HANDLE),
-                        if seed % 7 == 0 { 0 } else { r.next_u32() | 1 },
-                    );
-                    if status == 1 && seed % 5 == 0 {
-                        put32(c, CFG_MUTATE, MUT_PATH_REQUEST);
-                        put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
-                        put32(c, CFG_MUT_VAL, ALT_SONG);
-                    } else {
-                        put32(c, CFG_MUTATE, 0);
-                    }
+                    pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff])
+                };
+                let entry = TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE));
+                put32(c, entry, status);
+                put32(
+                    c,
+                    entry.wrapping_add(BANK_HANDLE),
+                    if seed % 7 == 0 { 0 } else { r.next_u32() | 1 },
+                );
+                if status == 1 && seed % 5 == 0 {
+                    put32(c, CFG_MUTATE, MUT_PATH_REQUEST);
+                    put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
+                    put32(c, CFG_MUT_VAL, ALT_SONG);
+                } else {
+                    put32(c, CFG_MUTATE, 0);
                 }
-                c.g[A0][0] = sx(SELF);
-            },
-        );
+            }
+            c.g[A0][0] = sx(SELF);
+        });
     }
 
     // --- MusicPlayer_LoopTimerCallback. ---------------------------------------------------------
 
     // Branches: bank status 1 (schedule the next loop, return 1), status 2 (loading, return 0),
     // and every other status (0, -1, 3, 0x7fffffff, 0x80000000 -> 1).
-    wrapped!(old_loop_timer, ssx3_ee::s08::f_002b4740__generated);
     wrapped!(new_loop_timer, a_music_player_loop_timer_callback);
 
     #[test]
     fn music_player_loop_timer_callback_boundary() {
-        run_calls_vb(
-            old_loop_timer,
-            new_loop_timer,
-            160,
-            &[SELF, STREAM],
-            &|c, r, seed| {
-                c.pc = 0x002b_4740;
-                fill(c, r, SELF, 0x420 / 4);
-                fill(c, r, SONG, 0x100 / 4);
-                fill(c, r, TABLE, 0x300 / 4);
-                put32(c, SELF, STREAM);
-                put32(c, STREAM, BM);
-                put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
-                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-                let idx = seed % 4;
-                put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
-                let status = if seed % 2 == 0 {
-                    1
-                } else {
-                    pick(r, &[0, 2, 3, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff])
-                };
-                put32(
-                    c,
-                    TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE)),
-                    status,
-                );
-                put32(c, CFG_ANS0, r.next_u32());
-                c.g[A0][0] = sx(SELF);
-            },
-        );
+        run_calls_vb(new_loop_timer, 160, &[SELF, STREAM], &|c, r, seed| {
+            c.pc = 0x002b_4740;
+            fill(c, r, SELF, 0x420 / 4);
+            fill(c, r, SONG, 0x100 / 4);
+            fill(c, r, TABLE, 0x300 / 4);
+            put32(c, SELF, STREAM);
+            put32(c, STREAM, BM);
+            put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
+            put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+            let idx = seed % 4;
+            put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
+            let status = if seed % 2 == 0 {
+                1
+            } else {
+                pick(r, &[0, 2, 3, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff])
+            };
+            put32(
+                c,
+                TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE)),
+                status,
+            );
+            put32(c, CFG_ANS0, r.next_u32());
+            c.g[A0][0] = sx(SELF);
+        });
     }
 
     // --- SongInstance_GetPathStatusField and SongInstance_GetTimeRemaining. --------------------
@@ -2447,9 +2382,7 @@ mod tests {
         const MAP: u32 = path_fakes::FIND_MAP;
         driver_fakes::check(Row {
             entry: 0x002b_2550,
-            old: ssx3_ee::s08::f_002b2550__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 2400,
             unwind_seeds: 90,
             fixture: path_status_fixture,
@@ -2478,9 +2411,7 @@ mod tests {
         }
         driver_fakes::check(Row {
             entry: 0x002b_2578,
-            old: ssx3_ee::s08::f_002b2578__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 300,
             unwind_seeds: 30,
             fixture,
@@ -2502,9 +2433,7 @@ mod tests {
         const PHRASE: u32 = SONG_INSTANCE_GET_PHRASE_MS;
         driver_fakes::check(Row {
             entry: 0x002b_2640,
-            old: ssx3_ee::s08::f_002b2640__generated,
             table: TYPED,
-            returns: Returns::Float,
             seeds: 1200,
             unwind_seeds: 60,
             fixture: time_remaining_fixture,

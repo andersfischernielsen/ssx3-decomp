@@ -1194,9 +1194,6 @@ mod tests {
     fn journal(c: &mut Cpu, tag: u64, regs: &[u64]) -> (u32, u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        if c.state::<ChildMode>().ran {
-            reached(1);
-        }
         let at = JOURNAL + 0x40 * (n % 32);
         put64(c, at, tag);
         for (i, v) in regs.iter().enumerate() {
@@ -1216,14 +1213,12 @@ mod tests {
     }
 
     /// What the `applyBoost` call of a boost caller (`Boost_Update`, `BoostModifier_v02`) runs in
-    /// the real-consumer tests: the scripted fake (every other test), the original child, or
-    /// world23's native one. Kept in the machine's typed state: no guest word differs between
-    /// the two runs.
+    /// the real-consumer tests: the scripted fake (every other test) or world23's native one.
+    /// Kept in the machine's typed state.
     #[derive(Default, Clone, Copy, PartialEq)]
     enum Child {
         #[default]
         Scripted,
-        Original,
         Native,
     }
 
@@ -1233,22 +1228,6 @@ mod tests {
         /// The word whose sign every `applyBoost` a being gets flips (the caller's factor: the
         /// next rider takes the other of `applyBoost` and `applyDrag`); zero for none.
         flip_at: u32,
-        /// A child or a real `applyDrag` has returned: the calls after it are the tail.
-        ran: bool,
-    }
-
-    thread_local! {
-        /// Native children run, journaled calls made after a child or drag returned, real
-        /// `applyDrag` runs (of this thread's test).
-        static REACHED: std::cell::Cell<[u32; 3]> = const { std::cell::Cell::new([0; 3]) };
-    }
-
-    fn reached(which: usize) {
-        REACHED.with(|r| {
-            let mut v = r.get();
-            v[which] += 1;
-            r.set(v);
-        });
     }
 
     /// The native replacement world23 installed at `address`, from its public table.
@@ -1260,23 +1239,15 @@ mod tests {
             .expect("world23 replaces the child")
     }
 
-    /// The `applyBoost` child of a boost caller: the scripted answer of call `n`, or the body the
-    /// mode selects (`original`, or world23's at `native`) with the caller-saved registers it
-    /// left replaced by what any callee may leave (the same for both: `clobber`), `v0` the
-    /// scripted answer. The callee-saved registers, the FPU, the vector unit and RAM are the
-    /// child's own.
-    fn child_body(c: &mut Cpu, n: u32, original: fn(&mut Cpu), native: u32) -> u64 {
-        let mode = c.state::<ChildMode>().child;
-        let body: fn(&mut Cpu) = match mode {
-            Child::Scripted => return scripted(c, n),
-            Child::Original => original,
-            Child::Native => {
-                reached(0);
-                world23_child(native)
-            }
-        };
-        body(c);
-        c.state::<ChildMode>().ran = true;
+    /// The `applyBoost` child of a boost caller: the scripted answer of call `n`, or world23's
+    /// body at `native` with the caller-saved registers it left replaced by what any callee may
+    /// leave (`clobber`), `v0` the scripted answer. The callee-saved registers, the FPU, the
+    /// vector unit and RAM are the child's own.
+    fn child_body(c: &mut Cpu, n: u32, native: u32) -> u64 {
+        if c.state::<ChildMode>().child == Child::Scripted {
+            return scripted(c, n);
+        }
+        world23_child(native)(c);
         clobber(c, n);
         scripted(c, n)
     }
@@ -1295,24 +1266,13 @@ mod tests {
     }
 
     /// The `applyDrag` method of a boost caller: scripted, or (when a child runs for real) a real
-    /// consumer of the vector state the child left: the original body beside the original child,
-    /// its port (the slot's previous occupant, `prev`) beside the native one.
-    fn drag_body(
-        c: &mut Cpu,
-        n: u32,
-        original: fn(&mut Cpu),
-        prev: &std::sync::atomic::AtomicUsize,
-    ) -> u64 {
-        let mode = c.state::<ChildMode>().child;
-        if mode == Child::Scripted {
+    /// consumer of the vector state the child left: its port (the slot's previous occupant,
+    /// `prev`).
+    fn drag_body(c: &mut Cpu, n: u32, prev: &std::sync::atomic::AtomicUsize) -> u64 {
+        if c.state::<ChildMode>().child == Child::Scripted {
             return scripted(c, n);
         }
-        reached(2);
-        match mode {
-            Child::Native => fall_back(c, prev, original),
-            _ => original(c),
-        }
-        c.state::<ChildMode>().ran = true;
+        fall_back(c, prev);
         c.g[V0][0]
     }
 
@@ -1337,7 +1297,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -1431,16 +1391,11 @@ mod tests {
         };
         fake_node_apply_boost s11 OVERRIDE_00341818 f_00341818__generated |c| {
             let n = method(c, NODE_APPLY_BOOST, &[A0, A1]);
-            child_body(c, n, ssx3_ee::s11::f_00341818__generated, NODE_APPLY_BOOST)
+            child_body(c, n, NODE_APPLY_BOOST)
         };
         fake_node_apply_drag s11 OVERRIDE_00341770 f_00341770__generated |c| {
             let n = method(c, NODE_APPLY_DRAG, &[A0, A1]);
-            drag_body(
-                c,
-                n,
-                ssx3_ee::s11::f_00341770__generated,
-                prev_cell(fake_node_apply_drag),
-            )
+            drag_body(c, n, prev_cell(fake_node_apply_drag))
         };
         fake_node_start s12 OVERRIDE_00360AF0 f_00360af0__generated |c| {
             let n = method(c, NODE_START, &[A0]);
@@ -1453,16 +1408,11 @@ mod tests {
         };
         fake_modifier_apply_boost s11 OVERRIDE_00342A88 f_00342a88__generated |c| {
             let n = method(c, MODIFIER_APPLY_BOOST, &[A0, A1]);
-            child_body(c, n, ssx3_ee::s11::f_00342a88__generated, MODIFIER_APPLY_BOOST)
+            child_body(c, n, MODIFIER_APPLY_BOOST)
         };
         fake_modifier_apply_drag s11 OVERRIDE_003429E0 f_003429e0__generated |c| {
             let n = method(c, MODIFIER_APPLY_DRAG, &[A0, A1]);
-            drag_body(
-                c,
-                n,
-                ssx3_ee::s11::f_003429e0__generated,
-                prev_cell(fake_modifier_apply_drag),
-            )
+            drag_body(c, n, prev_cell(fake_modifier_apply_drag))
         };
         fake_modifier_start s12 OVERRIDE_003614C0 f_003614c0__generated |c| {
             let n = method(c, MODIFIER_START, &[A0]);
@@ -1587,9 +1537,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool), the fakes armed, the
     /// stack window zeroed, the world set up, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1681,14 +1630,13 @@ mod tests {
 
     // --- CollSphere. ---------------------------------------------------------------------------
 
-    wrapped_f0!(old_diameter, ssx3_ee::s11::f_00340a18__generated);
     wrapped_f0!(typed_diameter, a_coll_sphere_get_diameter);
 
     // Branches: no shape (the shape word zero): -1.0; a shape: the radius doubled (edge floats,
     // zero and the largest float included).
     #[test]
     fn coll_sphere_get_diameter_boundary() {
-        run(old_diameter, typed_diameter, 0x0034_0a18, &|c, r| {
+        run(typed_diameter, 0x0034_0a18, &|c, r| {
             fill(c, r, THIS, 0x40);
             let shape = pick(r, &[0, 0, THIS, 0xffff_ffff, 0x8000_0000]);
             put32(c, THIS + SPHERE_SHAPE, shape);
@@ -1700,7 +1648,6 @@ mod tests {
 
     // --- Boost. --------------------------------------------------------------------------------
 
-    wrapped64!(old_boost_ctor_2, ssx3_ee::s11::f_00341548__generated);
     wrapped64!(typed_boost_ctor_2, a_boost_ctor_2);
 
     // Branches: the world constructor with `this`, `a1` and the stream whole (random upper
@@ -1708,16 +1655,11 @@ mod tests {
     // as the whole result.
     #[test]
     fn boost_ctor_2_boundary() {
-        run(
-            old_boost_ctor_2,
-            typed_boost_ctor_2,
-            0x0034_1548,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_boost_ctor_2, 0x0034_1548, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
     // Branches: kind 0, 1, 2 and others; the count negative, zero, one, two (the count-down
@@ -1729,27 +1671,22 @@ mod tests {
     // both there).
     #[test]
     fn boost_update_boundary() {
-        run(
-            ssx3_ee::s11::f_003415d0__generated,
-            a_boost_update,
-            0x0034_15d0,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                // The original counts ticks, so the two sides agree at 60.
-                put32(c, RATE + RATE_PER_SECOND, 60);
-                put32(c, THIS + B_VTABLE, BOOST_VT);
-                let kind = pick(r, &[0, 1, 1, 2, 2, 3, 0xffff_ffff]);
-                put32(c, THIS + B_KIND, kind);
-                let count = pick(r, &[0xffff_ffff, 0, 1, 1, 2, 3, 0x8000_0000]);
-                put32(c, THIS + B_COUNT, count);
-                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
-                put32(c, THIS + B_RECORD, record);
-                let factor = fpick(r, &[-1.0, 0.0, 1.0, -0.5]);
-                put32(c, THIS + B_FACTOR, factor);
-                mutation(c, r, &[0, 1, 2, 3]);
-                args64(c, &[sx(THIS)]);
-            },
-        );
+        run(a_boost_update, 0x0034_15d0, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            // The original counts ticks, so the two sides agree at 60.
+            put32(c, RATE + RATE_PER_SECOND, 60);
+            put32(c, THIS + B_VTABLE, BOOST_VT);
+            let kind = pick(r, &[0, 1, 1, 2, 2, 3, 0xffff_ffff]);
+            put32(c, THIS + B_KIND, kind);
+            let count = pick(r, &[0xffff_ffff, 0, 1, 1, 2, 3, 0x8000_0000]);
+            put32(c, THIS + B_COUNT, count);
+            let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+            put32(c, THIS + B_RECORD, record);
+            let factor = fpick(r, &[-1.0, 0.0, 1.0, -0.5]);
+            put32(c, THIS + B_FACTOR, factor);
+            mutation(c, r, &[0, 1, 2, 3]);
+            args64(c, &[sx(THIS)]);
+        });
     }
 
     /// Typed only: a delay of 90 frames of 60 Hz lasts 1.5 s at any rate.
@@ -1787,51 +1724,35 @@ mod tests {
     // edge floats), set back through a buffer: the whole quad compared.
     #[test]
     fn boost_v48_boundary() {
-        run(
-            ssx3_ee::s11::f_00341770__generated,
-            a_boost_v48,
-            0x0034_1770,
-            &|c, r| {
-                let obj = velocity(c, r, B_FACTOR);
-                args64(c, &[sx(THIS), obj]);
-            },
-        );
+        run(a_boost_v48, 0x0034_1770, &|c, r| {
+            let obj = velocity(c, r, B_FACTOR);
+            args64(c, &[sx(THIS), obj]);
+        });
     }
 
     // Branches: event 1 reloads the count; other events (also with a nonzero upper half) do not.
     #[test]
     fn boost_handle_event_boundary() {
-        run(
-            ssx3_ee::s11::f_00341a30__generated,
-            a_boost_handle_event,
-            0x0034_1a30,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let event = pick64(r, &[1, 1, 0, 2, 1 << 32 | 1, !0, 0x8000_0001]);
-                args64(c, &[sx(THIS), event]);
-            },
-        );
+        run(a_boost_handle_event, 0x0034_1a30, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let event = pick64(r, &[1, 1, 0, 2, 1 << 32 | 1, !0, 0x8000_0001]);
+            args64(c, &[sx(THIS), event]);
+        });
     }
 
     // Branches: the world object's save with `this` and the stream whole; the stream's write of
     // `this + 0x20` for 0x30 bytes.
     #[test]
     fn boost_save_boundary() {
-        run(
-            ssx3_ee::s11::f_00341a50__generated,
-            a_boost_save,
-            0x0034_1a50,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let (this, stream) = (junk(r, THIS), junk(r, STREAM));
-                args64(c, &[this, stream]);
-            },
-        );
+        run(a_boost_save, 0x0034_1a50, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let (this, stream) = (junk(r, THIS), junk(r, STREAM));
+            args64(c, &[this, stream]);
+        });
     }
 
     // --- AnimObject. ---------------------------------------------------------------------------
 
-    wrapped64!(old_anim_ctor_2, ssx3_ee::s11::f_00341c80__generated);
     wrapped64!(typed_anim_ctor_2, a_anim_object_ctor_2);
 
     // Branches: the base constructor with `this + 0x1c`, `a1` and the stream whole; the v-table
@@ -1839,7 +1760,7 @@ mod tests {
     // halfword (random before, so set and clear); `this` as the whole result.
     #[test]
     fn anim_object_ctor_2_boundary() {
-        run(old_anim_ctor_2, typed_anim_ctor_2, 0x0034_1c80, &|c, r| {
+        run(typed_anim_ctor_2, 0x0034_1c80, &|c, r| {
             fill(c, r, THIS, 0x40);
             let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
             args64(c, &[this, a1, stream]);
@@ -1851,24 +1772,16 @@ mod tests {
     // copy.
     #[test]
     fn anim_object_step_loop_boundary() {
-        run(
-            ssx3_ee::s11::f_00341e48__generated,
-            a_anim_object_step_loop,
-            0x0034_1e48,
-            &|c, r| stepper(c, r),
-        );
+        run(a_anim_object_step_loop, 0x0034_1e48, &|c, r| stepper(c, r));
     }
 
     // Branches: the value reflected at the maximum (speed not negative) or the minimum (speed
     // negative) with the speed turned around, or kept inside.
     #[test]
     fn anim_object_step_ping_pong_boundary() {
-        run(
-            ssx3_ee::s11::f_00341ec0__generated,
-            a_anim_object_step_ping_pong,
-            0x0034_1ec0,
-            &|c, r| stepper(c, r),
-        );
+        run(a_anim_object_step_ping_pong, 0x0034_1ec0, &|c, r| {
+            stepper(c, r)
+        });
     }
 
     // Branches: the done flag set when the value is at the limit it moves toward (the maximum
@@ -1876,28 +1789,18 @@ mod tests {
     // limit or kept; every field reloaded after the flag store.
     #[test]
     fn anim_object_step_clamp_boundary() {
-        run(
-            ssx3_ee::s11::f_00341f38__generated,
-            a_anim_object_step_clamp,
-            0x0034_1f38,
-            &|c, r| stepper(c, r),
-        );
+        run(a_anim_object_step_clamp, 0x0034_1f38, &|c, r| stepper(c, r));
     }
 
     // Branches: no kill (zero); a kill (one, a register with a zero low word and a nonzero
     // upper half: the register is compared whole) runs the kill script of `this + 0x30`.
     #[test]
     fn anim_object_kill_restorable_boundary() {
-        run(
-            ssx3_ee::s11::f_00341fc8__generated,
-            a_anim_object_kill_restorable,
-            0x0034_1fc8,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let kill = pick64(r, &[0, 0, 1, 1 << 32, !0, 0x8000_0000]);
-                args64(c, &[sx(THIS), kill]);
-            },
-        );
+        run(a_anim_object_kill_restorable, 0x0034_1fc8, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let kill = pick64(r, &[0, 0, 1, 1 << 32, !0, 0x8000_0000]);
+            args64(c, &[sx(THIS), kill]);
+        });
     }
 
     // Branches: every message 0x64..0x69 (time: float to int with the ticks per second, also
@@ -1907,74 +1810,62 @@ mod tests {
     // `f12` unchanged; the `.lit4` factors random.
     #[test]
     fn anim_object_v36_boundary() {
-        run(
-            ssx3_ee::s11::f_00341fe8__generated,
-            a_anim_object_v36,
-            0x0034_1fe8,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let vals = [-2.0f32, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 4.0];
-                for off in [S_MIN, S_MAX, S_VALUE] {
-                    let v = fpick(r, &vals);
-                    put32(c, THIS + off, v);
-                }
-                put32(c, THIS + A_OWNER, OWNER);
-                put32(c, OWNER + OWNER_BLOCK, BLOCK);
-                let limit = fpick(r, &vals);
-                put32(c, BLOCK + BLOCK_LIMIT, limit);
-                for off in [LIT_VALUE, LIT_SPEED, LIT_MAX, LIT_MIN] {
-                    let v = fpick(r, &[1.0, 0.5, 2.0, 0.1, -1.0, 100.0]);
-                    put32(c, GAME_GP - off, v);
-                }
-                c.f[12] = fpick(r, &[-1.0, 0.0, 0.5, 1.0, 3.0, 10.0]);
-                let messages = [
-                    0x64,
-                    0x64,
-                    0x65,
-                    0x65,
-                    0x66,
-                    0x66,
-                    0x67,
-                    0x67,
-                    0x68,
-                    0x68,
-                    0x69,
-                    0x69,
-                    0x6a,
-                    0,
-                    0x63,
-                    1 << 32 | 0x64,
-                    0xffff_ffff_0000_0065,
-                    !0,
-                ];
-                let message = pick64(r, &messages);
-                args64(c, &[sx(THIS), message]);
-            },
-        );
+        run(a_anim_object_v36, 0x0034_1fe8, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let vals = [-2.0f32, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0, 4.0];
+            for off in [S_MIN, S_MAX, S_VALUE] {
+                let v = fpick(r, &vals);
+                put32(c, THIS + off, v);
+            }
+            put32(c, THIS + A_OWNER, OWNER);
+            put32(c, OWNER + OWNER_BLOCK, BLOCK);
+            let limit = fpick(r, &vals);
+            put32(c, BLOCK + BLOCK_LIMIT, limit);
+            for off in [LIT_VALUE, LIT_SPEED, LIT_MAX, LIT_MIN] {
+                let v = fpick(r, &[1.0, 0.5, 2.0, 0.1, -1.0, 100.0]);
+                put32(c, GAME_GP - off, v);
+            }
+            c.f[12] = fpick(r, &[-1.0, 0.0, 0.5, 1.0, 3.0, 10.0]);
+            let messages = [
+                0x64,
+                0x64,
+                0x65,
+                0x65,
+                0x66,
+                0x66,
+                0x67,
+                0x67,
+                0x68,
+                0x68,
+                0x69,
+                0x69,
+                0x6a,
+                0,
+                0x63,
+                1 << 32 | 0x64,
+                0xffff_ffff_0000_0065,
+                !0,
+            ];
+            let message = pick64(r, &messages);
+            args64(c, &[sx(THIS), message]);
+        });
     }
 
     // --- AnimTeeter. ---------------------------------------------------------------------------
 
-    wrapped64!(old_teeter_ctor_2, ssx3_ee::s11::f_003422e8__generated);
     wrapped64!(typed_teeter_ctor_2, a_anim_teeter_ctor_2);
 
     // Branches: as the animated object's constructor with the teeter's base (`this + 0x30`),
     // v-table, 0x30-byte block and flags halfword (`this + 0x56`).
     #[test]
     fn anim_teeter_ctor_2_boundary() {
-        run(
-            old_teeter_ctor_2,
-            typed_teeter_ctor_2,
-            0x0034_22e8,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
-                args64(c, &[this, a1, stream]);
-            },
-        );
+        run(typed_teeter_ctor_2, 0x0034_22e8, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let (this, a1, stream) = (junk(r, THIS), word64(r), junk(r, STREAM));
+            args64(c, &[this, a1, stream]);
+        });
     }
 
-    wrapped_f0!(old_teeter_v53, ssx3_ee::s11::f_003424d0__generated);
     wrapped_f0!(typed_teeter_v53, a_anim_teeter_v53);
 
     // Branches: the value at or below the lower limit with a negative lean (zero), at or above
@@ -1982,7 +1873,7 @@ mod tests {
     // the value equal to either limit).
     #[test]
     fn anim_teeter_v53_boundary() {
-        run(old_teeter_v53, typed_teeter_v53, 0x0034_24d0, &|c, r| {
+        run(typed_teeter_v53, 0x0034_24d0, &|c, r| {
             fill(c, r, THIS, 0x40);
             let vals = [-1.0f32, -0.0, 0.0, 1.0, 2.0];
             let lo = fpick(r, &vals);
@@ -2003,7 +1894,6 @@ mod tests {
 
     // --- BoostModifier. ------------------------------------------------------------------------
 
-    wrapped64!(old_modifier_ctor, ssx3_ee::s11::f_00342768__generated);
     wrapped64!(typed_modifier_ctor, a_boost_modifier_ctor);
 
     // Branches: the mode halfword (1, 0, 2, negative, sign bit; the mode-1 count taken from the
@@ -2014,36 +1904,30 @@ mod tests {
     // three (its ticks-per-second word is the mode just stored).
     #[test]
     fn boost_modifier_ctor_boundary() {
-        run(
-            old_modifier_ctor,
-            typed_modifier_ctor,
-            0x0034_2768,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                fill(c, r, PARAMS, 0x10);
-                let params = match r.next_u32() % 4 {
-                    0 => THIS + pick(r, &[0, 4, 8, 0xc, 0x10, 0x14, 0x20, 0x28, 0x30, 0x38]),
-                    _ => PARAMS,
-                };
-                let mode = pick(r, &[1, 1, 0, 2, 0xffff, 0x8000]);
-                let padding = r.next_u32() << 16;
-                put32(c, params + P_MODE, mode | padding);
-                let vals = [0.0f32, 0.5, 1.0, 2.0, -1.0, 100.0, 1.0e10];
-                for off in [P_TIME, P_FACTOR, P_SCALE, P_POS, P_POS + 4, P_POS + 8] {
-                    let v = fpick(r, &vals);
-                    put32(c, params + off, v);
-                }
-                if r.next_u32() % 3 == 0 {
-                    put32(c, GAME_GP + GP_RATE, THIS + 0x20);
-                }
-                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
-                let (this, params, record) = (junk(r, THIS), junk(r, params), junk(r, record));
-                args64(c, &[this, params, record]);
-            },
-        );
+        run(typed_modifier_ctor, 0x0034_2768, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            fill(c, r, PARAMS, 0x10);
+            let params = match r.next_u32() % 4 {
+                0 => THIS + pick(r, &[0, 4, 8, 0xc, 0x10, 0x14, 0x20, 0x28, 0x30, 0x38]),
+                _ => PARAMS,
+            };
+            let mode = pick(r, &[1, 1, 0, 2, 0xffff, 0x8000]);
+            let padding = r.next_u32() << 16;
+            put32(c, params + P_MODE, mode | padding);
+            let vals = [0.0f32, 0.5, 1.0, 2.0, -1.0, 100.0, 1.0e10];
+            for off in [P_TIME, P_FACTOR, P_SCALE, P_POS, P_POS + 4, P_POS + 8] {
+                let v = fpick(r, &vals);
+                put32(c, params + off, v);
+            }
+            if r.next_u32() % 3 == 0 {
+                put32(c, GAME_GP + GP_RATE, THIS + 0x20);
+            }
+            let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+            let (this, params, record) = (junk(r, THIS), junk(r, params), junk(r, record));
+            args64(c, &[this, params, record]);
+        });
     }
 
-    wrapped64!(old_modifier_ctor_2, ssx3_ee::s11::f_00342808__generated);
     wrapped64!(typed_modifier_ctor_2, a_boost_modifier_ctor_2);
 
     // Branches: the v-table and active flag stored; the stream's read of `this + 0x10` for 0x30
@@ -2051,16 +1935,11 @@ mod tests {
     // with a zero low word); `this` as the whole result.
     #[test]
     fn boost_modifier_ctor_2_boundary() {
-        run(
-            old_modifier_ctor_2,
-            typed_modifier_ctor_2,
-            0x0034_2808,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let (this, stream) = (junk(r, THIS), junk(r, STREAM));
-                args64(c, &[this, stream]);
-            },
-        );
+        run(typed_modifier_ctor_2, 0x0034_2808, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let (this, stream) = (junk(r, THIS), junk(r, STREAM));
+            args64(c, &[this, stream]);
+        });
     }
 
     // Branches: mode 0, 1, 2 and negative; the count negative, zero, one, two, three and large
@@ -2070,86 +1949,61 @@ mod tests {
     // flag it sets; the mode and the count read again after the start hook (the mutation switch).
     #[test]
     fn boost_modifier_v02_boundary() {
-        run(
-            ssx3_ee::s11::f_00342880__generated,
-            a_boost_modifier_v02,
-            0x0034_2880,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                put32(c, THIS + M_VTABLE, MODIFIER_VT);
-                let mode = pick(r, &[0, 1, 1, 2, 0xffff_ffff]);
-                put32(c, THIS + M_MODE, mode);
-                let count = pick(r, &[0xffff_ffff, 0, 1, 1, 2, 3, 0x8000_0000]);
-                put32(c, THIS + M_COUNT, count);
-                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
-                put32(c, THIS + M_RECORD, record);
-                let factor = fpick(r, &[-1.0, 0.0, 1.0, -0.5]);
-                put32(c, THIS + M_FACTOR, factor);
-                mutation(c, r, &[0, 1, 2]);
-                args64(c, &[sx(THIS)]);
-            },
-        );
+        run(a_boost_modifier_v02, 0x0034_2880, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            put32(c, THIS + M_VTABLE, MODIFIER_VT);
+            let mode = pick(r, &[0, 1, 1, 2, 0xffff_ffff]);
+            put32(c, THIS + M_MODE, mode);
+            let count = pick(r, &[0xffff_ffff, 0, 1, 1, 2, 3, 0x8000_0000]);
+            put32(c, THIS + M_COUNT, count);
+            let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+            put32(c, THIS + M_RECORD, record);
+            let factor = fpick(r, &[-1.0, 0.0, 1.0, -0.5]);
+            put32(c, THIS + M_FACTOR, factor);
+            mutation(c, r, &[0, 1, 2]);
+            args64(c, &[sx(THIS)]);
+        });
     }
 
     // Branches: as `Boost_v48` with the factor at `this + 0x24`.
     #[test]
     fn boost_modifier_v08_boundary() {
-        run(
-            ssx3_ee::s11::f_003429e0__generated,
-            a_boost_modifier_v08,
-            0x0034_29e0,
-            &|c, r| {
-                let obj = velocity(c, r, M_FACTOR);
-                args64(c, &[sx(THIS), obj]);
-            },
-        );
+        run(a_boost_modifier_v08, 0x0034_29e0, &|c, r| {
+            let obj = velocity(c, r, M_FACTOR);
+            args64(c, &[sx(THIS), obj]);
+        });
     }
 
     // Branches: event 0x258 reloads the count from the time; other events (also with a nonzero
     // upper half) do not.
     #[test]
     fn boost_modifier_handle_event_boundary() {
-        run(
-            ssx3_ee::s11::f_00342b80__generated,
-            a_boost_modifier_handle_event,
-            0x0034_2b80,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let events = [0x258, 0x258, 0, 0x259, 1 << 32 | 0x258, !0, 0x1_0000_0258];
-                let event = pick64(r, &events);
-                args64(c, &[sx(THIS), event]);
-            },
-        );
+        run(a_boost_modifier_handle_event, 0x0034_2b80, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let events = [0x258, 0x258, 0, 0x259, 1 << 32 | 0x258, !0, 0x1_0000_0258];
+            let event = pick64(r, &events);
+            args64(c, &[sx(THIS), event]);
+        });
     }
 
     // Branches: the base save with `this` and the stream whole; the stream's writes of `this +
     // 0x10` for 0x30 bytes and of the record (sign-extended) through `WriteRecord`.
     #[test]
     fn boost_modifier_v06_boundary() {
-        run(
-            ssx3_ee::s11::f_00342ba0__generated,
-            a_boost_modifier_v06,
-            0x0034_2ba0,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                let (this, stream) = (junk(r, THIS), junk(r, STREAM));
-                args64(c, &[this, stream]);
-            },
-        );
+        run(a_boost_modifier_v06, 0x0034_2ba0, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            let (this, stream) = (junk(r, THIS), junk(r, STREAM));
+            args64(c, &[this, stream]);
+        });
     }
 
     // Branches: the stream's write of `this` (the whole register) for 4 bytes.
     #[test]
     fn boost_modifier_base_save_boundary() {
-        run(
-            ssx3_ee::s11::f_003584b8__generated,
-            a_boost_modifier_base_save,
-            0x0035_84b8,
-            &|c, r| {
-                let (this, stream) = (junk(r, THIS), junk(r, STREAM));
-                args64(c, &[this, stream]);
-            },
-        );
+        run(a_boost_modifier_base_save, 0x0035_84b8, &|c, r| {
+            let (this, stream) = (junk(r, THIS), junk(r, STREAM));
+            args64(c, &[this, stream]);
+        });
     }
 
     // --- The real consumers of the `applyBoost` children (world23). ----------------------------
@@ -2199,9 +2053,8 @@ mod tests {
         c.state::<ChildMode>().flip_at = THIS + factor_at;
     }
 
-    /// Run the caller `caller` (the original with the original child, the typed one with the
-    /// native child) with its `applyBoost` child `child`, then store what it must hand back
-    /// whatever the child was: `v0`, the callee-saved registers and `sp`.
+    /// Run the typed caller `caller` with its `applyBoost` child `child`, then store what it must
+    /// hand back whatever the child was: `v0`, the callee-saved registers and `sp`.
     fn with_child(c: &mut Cpu, child: Child, caller: fn(&mut Cpu)) {
         c.state::<ChildMode>().child = child;
         caller(c);
@@ -2216,55 +2069,18 @@ mod tests {
         }
     }
 
-    // The original caller runs the original child and `applyDrag`; the typed caller runs
-    // world23's native child and the typed `applyDrag`. (A replay has no original caller: the
-    // typed side is the whole typed chain, and the live run compares it with the original one.)
-    macro_rules! consumer_pair {
-        ($original:ident, $native:ident, $caller:expr, $typed:expr) => {
-            fn $original(c: &mut Cpu) {
-                with_child(c, Child::Original, $caller)
-            }
-
-            fn $native(c: &mut Cpu) {
-                with_child(c, Child::Native, $typed)
-            }
-        };
+    // The typed caller with world23's native child and the typed `applyDrag`.
+    fn update_native_child(c: &mut Cpu) {
+        with_child(c, Child::Native, a_boost_update)
     }
 
-    consumer_pair!(
-        update_original_child,
-        update_native_child,
-        ssx3_ee::s11::f_003415d0__generated,
-        a_boost_update
-    );
-    consumer_pair!(
-        modifier_original_child,
-        modifier_native_child,
-        ssx3_ee::s11::f_00342880__generated,
-        a_boost_modifier_v02
-    );
-
-    fn reset_reached() {
-        REACHED.with(|r| r.set([0; 3]));
+    fn modifier_native_child(c: &mut Cpu) {
+        with_child(c, Child::Native, a_boost_modifier_v02)
     }
 
-    /// The fixtures reached what the tests claim (with all seeds): native children ran, the
-    /// caller made calls after them, the real `applyDrag` ran between them.
-    fn assert_reached() {
-        // Counted over both sides: only the live run has the original one.
-        if crate::difftest::seed_count(SEEDS) < SEEDS || crate::difftest::vectors::replay() {
-            return;
-        }
-        let [native, tail, drag] = REACHED.with(|r| r.get());
-        assert!(native >= 30, "native children run: {native}");
-        assert!(tail >= native, "calls after a child: {tail}");
-        assert!(drag >= 5, "real applyDrag runs: {drag}");
-    }
-
-    // `Boost_Update` as the consumer of its `applyBoost` child 0x341818: the original caller
-    // with the original child against the typed caller with world23's native one, the rest of
-    // the caller (the next riders, the real `applyDrag` 0x341770, original or typed, when the
-    // factor turns negative between them, `getRiderCount`, the end hook, expire) running from
+    // `Boost_Update` as the consumer of its `applyBoost` child 0x341818: the typed caller with
+    // world23's native one, the rest of the caller (the next riders, the typed `applyDrag`
+    // 0x341770 when the factor turns negative between them, `getRiderCount`, the end hook, expire) running from
     // the same seeded machine: random `VF`/`ACC`/`Q`/FPU/FCC,
     // the factor flipped by every rider's `applyBoost`, beings answering with velocity quads
     // (direction none or not, kinds 0..3 so type 2 too). Compared: every call and its arguments
@@ -2273,34 +2089,27 @@ mod tests {
     // above `Boost_Update` (`ProcessList_UpdatePriority`) are not run.
     #[test]
     fn boost_update_real_child_tail() {
-        reset_reached();
-        run(
-            update_original_child,
-            update_native_child,
-            0x0034_15d0,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                // The original counts ticks, so the two callers agree at 60.
-                put32(c, RATE + RATE_PER_SECOND, 60);
-                put32(c, THIS + B_VTABLE, BOOST_VT);
-                let kind = pick(r, &[0, 0, 1, 2, 2, 3, 0xffff_ffff]);
-                put32(c, THIS + B_KIND, kind);
-                let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
-                put32(c, THIS + B_COUNT, count);
-                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
-                put32(c, THIS + B_RECORD, record);
-                direction(c, r, THIS + B_DATA);
-                let speed = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
-                put32(c, THIS + B_MAX_SPEED, speed);
-                let factor = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
-                put32(c, THIS + B_FACTOR, factor);
-                mutation(c, r, &[0, 1, 2, 3]);
-                let slots = [BOOST_APPLY_BOOST, BOOST_APPLY_DRAG];
-                consumer_world(c, r, B_FACTOR, BOOST_VT, slots);
-                args64(c, &[sx(THIS)]);
-            },
-        );
-        assert_reached();
+        run(update_native_child, 0x0034_15d0, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            // The original counts ticks: run it at 60.
+            put32(c, RATE + RATE_PER_SECOND, 60);
+            put32(c, THIS + B_VTABLE, BOOST_VT);
+            let kind = pick(r, &[0, 0, 1, 2, 2, 3, 0xffff_ffff]);
+            put32(c, THIS + B_KIND, kind);
+            let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
+            put32(c, THIS + B_COUNT, count);
+            let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+            put32(c, THIS + B_RECORD, record);
+            direction(c, r, THIS + B_DATA);
+            let speed = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
+            put32(c, THIS + B_MAX_SPEED, speed);
+            let factor = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
+            put32(c, THIS + B_FACTOR, factor);
+            mutation(c, r, &[0, 1, 2, 3]);
+            let slots = [BOOST_APPLY_BOOST, BOOST_APPLY_DRAG];
+            consumer_world(c, r, B_FACTOR, BOOST_VT, slots);
+            args64(c, &[sx(THIS)]);
+        });
     }
 
     // `BoostModifier_v02` as the consumer of its `applyBoost` child 0x342a88, as above (the
@@ -2308,31 +2117,24 @@ mod tests {
     // at `+ 0x24`; the real `applyDrag` is 0x3429e0). The callers above it are not run.
     #[test]
     fn boost_modifier_v02_real_child_tail() {
-        reset_reached();
-        run(
-            modifier_original_child,
-            modifier_native_child,
-            0x0034_2880,
-            &|c, r| {
-                fill(c, r, THIS, 0x40);
-                put32(c, THIS + M_VTABLE, MODIFIER_VT);
-                let mode = pick(r, &[0, 1, 1, 1, 2, 0xffff_ffff]);
-                put32(c, THIS + M_MODE, mode);
-                let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
-                put32(c, THIS + M_COUNT, count);
-                let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
-                put32(c, THIS + M_RECORD, record);
-                direction(c, r, THIS + M_POS);
-                let limit = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
-                put32(c, THIS + M_SCALE, limit);
-                let gain = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
-                put32(c, THIS + M_FACTOR, gain);
-                mutation(c, r, &[0, 1, 2]);
-                let slots = [MOD_APPLY_BOOST, MOD_APPLY_DRAG];
-                consumer_world(c, r, M_FACTOR, MODIFIER_VT, slots);
-                args64(c, &[sx(THIS)]);
-            },
-        );
-        assert_reached();
+        run(modifier_native_child, 0x0034_2880, &|c, r| {
+            fill(c, r, THIS, 0x40);
+            put32(c, THIS + M_VTABLE, MODIFIER_VT);
+            let mode = pick(r, &[0, 1, 1, 1, 2, 0xffff_ffff]);
+            put32(c, THIS + M_MODE, mode);
+            let count = pick(r, &[0xffff_ffff, 0, 0, 1, 1, 2, 3]);
+            put32(c, THIS + M_COUNT, count);
+            let record = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000]);
+            put32(c, THIS + M_RECORD, record);
+            direction(c, r, THIS + M_POS);
+            let limit = plain(r, &[0.0, 1.0, 2.0, 5.0, -1.0, 0.5]);
+            put32(c, THIS + M_SCALE, limit);
+            let gain = plain(r, &[-1.0, -0.5, 0.0, 0.25, 0.5, 1.0, 1.0, 2.0]);
+            put32(c, THIS + M_FACTOR, gain);
+            mutation(c, r, &[0, 1, 2]);
+            let slots = [MOD_APPLY_BOOST, MOD_APPLY_DRAG];
+            consumer_world(c, r, M_FACTOR, MODIFIER_VT, slots);
+            args64(c, &[sx(THIS)]);
+        });
     }
 }

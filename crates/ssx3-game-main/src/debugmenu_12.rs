@@ -971,7 +971,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1085,11 +1084,7 @@ mod tests {
 
     fn fake_on_activate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_on_activate),
-                ssx3_ee::s09::f_002cbf60__generated,
-            );
+            return fall_back(c, prev_cell(fake_on_activate));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -1101,11 +1096,7 @@ mod tests {
 
     fn fake_on_deactivate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_on_deactivate),
-                ssx3_ee::s09::f_002cbfd0__generated,
-            );
+            return fall_back(c, prev_cell(fake_on_deactivate));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -1117,11 +1108,7 @@ mod tests {
 
     fn fake_static_init_destroy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_static_init_destroy),
-                ssx3_ee::s06::f_0024e8d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_static_init_destroy));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -1133,11 +1120,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_ctor),
-                ssx3_ee::s09::f_002caa58__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -1149,11 +1132,7 @@ mod tests {
 
     fn fake_label_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_label_ctor),
-                ssx3_ee::s09::f_002cd2a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_label_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -1165,11 +1144,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spacer_ctor),
-                ssx3_ee::s09::f_002cd350__generated,
-            );
+            return fall_back(c, prev_cell(fake_spacer_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -1181,11 +1156,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_int_ctor),
-                ssx3_ee::s09::f_002cd8f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_int_ctor));
         }
         let n = next_call(c);
         record(
@@ -1208,11 +1179,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_float_ctor),
-                ssx3_ee::s09::f_002cdce8__generated,
-            );
+            return fall_back(c, prev_cell(fake_float_ctor));
         }
         let n = next_call(c);
         record(
@@ -1235,11 +1202,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_item),
-                ssx3_ee::s09::f_002cbcc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_item));
         }
         let n = next_call(c);
         record(
@@ -1294,12 +1257,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1308,8 +1266,8 @@ mod tests {
         };
     }
 
-    fn run_activate(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 32, &|c, seed| {
+    fn run_activate(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 32, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = full64(&mut r);
@@ -1324,8 +1282,8 @@ mod tests {
         });
     }
 
-    fn run_deactivate(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 32, &|c, seed| {
+    fn run_deactivate(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 32, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = 0;
@@ -1340,8 +1298,8 @@ mod tests {
         });
     }
 
-    fn run_global(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32) {
-        fakes::boundary(old, new, 24, &|c, seed| {
+    fn run_global(new: fn(&mut Cpu), entry: u32) {
+        fakes::boundary(new, 24, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = full64(&mut r);
@@ -1362,285 +1320,186 @@ mod tests {
     // live whole v0 from the callee is written to RESULT and compared.
 
     pair_result!(
-        old_screen_tint_menu_on_deactivate,
         new_screen_tint_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fce0__generated,
         a_screen_tint_menu_on_deactivate
     );
     #[test]
     fn screen_tint_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_screen_tint_menu_on_deactivate,
             new_screen_tint_menu_on_deactivate,
             ENTRY_SCREEN_TINT_DEACTIVATE,
         );
     }
 
-    pair_result!(
-        old_shadow_menu_on_activate,
-        new_shadow_menu_on_activate,
-        ssx3_ee::s06::f_0024fdc0__generated,
-        a_shadow_menu_on_activate
-    );
+    pair_result!(new_shadow_menu_on_activate, a_shadow_menu_on_activate);
     #[test]
     fn shadow_menu_on_activate_boundary() {
-        run_activate(
-            old_shadow_menu_on_activate,
-            new_shadow_menu_on_activate,
-            ENTRY_SHADOW_ACTIVATE,
-        );
+        run_activate(new_shadow_menu_on_activate, ENTRY_SHADOW_ACTIVATE);
     }
 
-    pair_result!(
-        old_shadow_menu_on_deactivate,
-        new_shadow_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fde0__generated,
-        a_shadow_menu_on_deactivate
-    );
+    pair_result!(new_shadow_menu_on_deactivate, a_shadow_menu_on_deactivate);
     #[test]
     fn shadow_menu_on_deactivate_boundary() {
-        run_deactivate(
-            old_shadow_menu_on_deactivate,
-            new_shadow_menu_on_deactivate,
-            ENTRY_SHADOW_DEACTIVATE,
-        );
+        run_deactivate(new_shadow_menu_on_deactivate, ENTRY_SHADOW_DEACTIVATE);
     }
 
     pair_result!(
-        old_snow_surface_menu_on_activate,
         new_snow_surface_menu_on_activate,
-        ssx3_ee::s06::f_0024fea8__generated,
         a_snow_surface_menu_on_activate
     );
     #[test]
     fn snow_surface_menu_on_activate_boundary() {
         run_activate(
-            old_snow_surface_menu_on_activate,
             new_snow_surface_menu_on_activate,
             ENTRY_SNOW_SURFACE_ACTIVATE,
         );
     }
 
     pair_result!(
-        old_snow_surface_menu_on_deactivate,
         new_snow_surface_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fec8__generated,
         a_snow_surface_menu_on_deactivate
     );
     #[test]
     fn snow_surface_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_snow_surface_menu_on_deactivate,
             new_snow_surface_menu_on_deactivate,
             ENTRY_SNOW_SURFACE_DEACTIVATE,
         );
     }
 
     pair_result!(
-        old_board_trail_menu_on_activate,
         new_board_trail_menu_on_activate,
-        ssx3_ee::s06::f_0024fee8__generated,
         a_board_trail_menu_on_activate
     );
     #[test]
     fn board_trail_menu_on_activate_boundary() {
-        run_activate(
-            old_board_trail_menu_on_activate,
-            new_board_trail_menu_on_activate,
-            ENTRY_BOARD_TRAIL_ACTIVATE,
-        );
+        run_activate(new_board_trail_menu_on_activate, ENTRY_BOARD_TRAIL_ACTIVATE);
     }
 
     pair_result!(
-        old_board_trail_menu_on_deactivate,
         new_board_trail_menu_on_deactivate,
-        ssx3_ee::s06::f_0024ff08__generated,
         a_board_trail_menu_on_deactivate
     );
     #[test]
     fn board_trail_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_board_trail_menu_on_deactivate,
             new_board_trail_menu_on_deactivate,
             ENTRY_BOARD_TRAIL_DEACTIVATE,
         );
     }
 
-    pair_result!(
-        old_flags_menu_on_activate,
-        new_flags_menu_on_activate,
-        ssx3_ee::s06::f_0024ff90__generated,
-        a_flags_menu_on_activate
-    );
+    pair_result!(new_flags_menu_on_activate, a_flags_menu_on_activate);
     #[test]
     fn flags_menu_on_activate_boundary() {
-        run_activate(
-            old_flags_menu_on_activate,
-            new_flags_menu_on_activate,
-            ENTRY_FLAGS_ACTIVATE,
-        );
+        run_activate(new_flags_menu_on_activate, ENTRY_FLAGS_ACTIVATE);
     }
 
-    pair_result!(
-        old_flags_menu_on_deactivate,
-        new_flags_menu_on_deactivate,
-        ssx3_ee::s06::f_0024ffb0__generated,
-        a_flags_menu_on_deactivate
-    );
+    pair_result!(new_flags_menu_on_deactivate, a_flags_menu_on_deactivate);
     #[test]
     fn flags_menu_on_deactivate_boundary() {
-        run_deactivate(
-            old_flags_menu_on_deactivate,
-            new_flags_menu_on_deactivate,
-            ENTRY_FLAGS_DEACTIVATE,
-        );
+        run_deactivate(new_flags_menu_on_deactivate, ENTRY_FLAGS_DEACTIVATE);
     }
 
     pair_result!(
-        old_power_up_fx_toggles_menu_on_activate,
         new_power_up_fx_toggles_menu_on_activate,
-        ssx3_ee::s06::f_0024ffd0__generated,
         a_power_up_fx_toggles_menu_on_activate
     );
     #[test]
     fn power_up_fx_toggles_menu_on_activate_boundary() {
         run_activate(
-            old_power_up_fx_toggles_menu_on_activate,
             new_power_up_fx_toggles_menu_on_activate,
             ENTRY_POWER_UP_FX_ACTIVATE,
         );
     }
 
     pair_result!(
-        old_power_up_fx_toggles_menu_on_deactivate,
         new_power_up_fx_toggles_menu_on_deactivate,
-        ssx3_ee::s06::f_0024fff0__generated,
         a_power_up_fx_toggles_menu_on_deactivate
     );
     #[test]
     fn power_up_fx_toggles_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_power_up_fx_toggles_menu_on_deactivate,
             new_power_up_fx_toggles_menu_on_deactivate,
             ENTRY_POWER_UP_FX_DEACTIVATE,
         );
     }
 
     pair_result!(
-        old_snowfall_toggles_menu_on_activate,
         new_snowfall_toggles_menu_on_activate,
-        ssx3_ee::s06::f_00250010__generated,
         a_snowfall_toggles_menu_on_activate
     );
     #[test]
     fn snowfall_toggles_menu_on_activate_boundary() {
         run_activate(
-            old_snowfall_toggles_menu_on_activate,
             new_snowfall_toggles_menu_on_activate,
             ENTRY_SNOWFALL_ACTIVATE,
         );
     }
 
     pair_result!(
-        old_snowfall_toggles_menu_on_deactivate,
         new_snowfall_toggles_menu_on_deactivate,
-        ssx3_ee::s06::f_00250030__generated,
         a_snowfall_toggles_menu_on_deactivate
     );
     #[test]
     fn snowfall_toggles_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_snowfall_toggles_menu_on_deactivate,
             new_snowfall_toggles_menu_on_deactivate,
             ENTRY_SNOWFALL_DEACTIVATE,
         );
     }
 
     pair_result!(
-        old_camera_splash_menu_on_activate,
         new_camera_splash_menu_on_activate,
-        ssx3_ee::s06::f_00250050__generated,
         a_camera_splash_menu_on_activate
     );
     #[test]
     fn camera_splash_menu_on_activate_boundary() {
         run_activate(
-            old_camera_splash_menu_on_activate,
             new_camera_splash_menu_on_activate,
             ENTRY_CAMERA_SPLASH_ACTIVATE,
         );
     }
 
     pair_result!(
-        old_camera_splash_menu_on_deactivate,
         new_camera_splash_menu_on_deactivate,
-        ssx3_ee::s06::f_00250070__generated,
         a_camera_splash_menu_on_deactivate
     );
     #[test]
     fn camera_splash_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_camera_splash_menu_on_deactivate,
             new_camera_splash_menu_on_deactivate,
             ENTRY_CAMERA_SPLASH_DEACTIVATE,
         );
     }
 
-    pair_result!(
-        old_tube_menu_on_activate,
-        new_tube_menu_on_activate,
-        ssx3_ee::s06::f_00250128__generated,
-        a_tube_menu_on_activate
-    );
+    pair_result!(new_tube_menu_on_activate, a_tube_menu_on_activate);
     #[test]
     fn tube_menu_on_activate_boundary() {
-        run_activate(
-            old_tube_menu_on_activate,
-            new_tube_menu_on_activate,
-            ENTRY_TUBE_ACTIVATE,
-        );
+        run_activate(new_tube_menu_on_activate, ENTRY_TUBE_ACTIVATE);
     }
 
-    pair_result!(
-        old_tube_menu_on_deactivate,
-        new_tube_menu_on_deactivate,
-        ssx3_ee::s06::f_00250148__generated,
-        a_tube_menu_on_deactivate
-    );
+    pair_result!(new_tube_menu_on_deactivate, a_tube_menu_on_deactivate);
     #[test]
     fn tube_menu_on_deactivate_boundary() {
-        run_deactivate(
-            old_tube_menu_on_deactivate,
-            new_tube_menu_on_deactivate,
-            ENTRY_TUBE_DEACTIVATE,
-        );
+        run_deactivate(new_tube_menu_on_deactivate, ENTRY_TUBE_DEACTIVATE);
     }
 
     pair_result!(
-        old_path_arrow_menu_on_activate,
         new_path_arrow_menu_on_activate,
-        ssx3_ee::s06::f_00250168__generated,
         a_path_arrow_menu_on_activate
     );
     #[test]
     fn path_arrow_menu_on_activate_boundary() {
-        run_activate(
-            old_path_arrow_menu_on_activate,
-            new_path_arrow_menu_on_activate,
-            ENTRY_PATH_ARROW_ACTIVATE,
-        );
+        run_activate(new_path_arrow_menu_on_activate, ENTRY_PATH_ARROW_ACTIVATE);
     }
 
     pair_result!(
-        old_path_arrow_menu_on_deactivate,
         new_path_arrow_menu_on_deactivate,
-        ssx3_ee::s06::f_00250188__generated,
         a_path_arrow_menu_on_deactivate
     );
     #[test]
     fn path_arrow_menu_on_deactivate_boundary() {
         run_deactivate(
-            old_path_arrow_menu_on_deactivate,
             new_path_arrow_menu_on_deactivate,
             ENTRY_PATH_ARROW_DEACTIVATE,
         );
@@ -1651,33 +1510,21 @@ mod tests {
     // at call 0 / normal return; the callee's whole v0 is written to RESULT and compared.
 
     pair_result!(
-        old_visual_effects_menus_global_ctors,
         new_visual_effects_menus_global_ctors,
-        ssx3_ee::s06::f_002501a8__generated,
         a_visual_effects_menus_global_ctors
     );
     #[test]
     fn visual_effects_menus_global_ctors_boundary() {
-        run_global(
-            old_visual_effects_menus_global_ctors,
-            new_visual_effects_menus_global_ctors,
-            ENTRY_GLOBAL_CTORS,
-        );
+        run_global(new_visual_effects_menus_global_ctors, ENTRY_GLOBAL_CTORS);
     }
 
     pair_result!(
-        old_visual_effects_menus_global_dtors,
         new_visual_effects_menus_global_dtors,
-        ssx3_ee::s06::f_002501c8__generated,
         a_visual_effects_menus_global_dtors
     );
     #[test]
     fn visual_effects_menus_global_dtors_boundary() {
-        run_global(
-            old_visual_effects_menus_global_dtors,
-            new_visual_effects_menus_global_dtors,
-            ENTRY_GLOBAL_DTORS,
-        );
+        run_global(new_visual_effects_menus_global_dtors, ENTRY_GLOBAL_DTORS);
     }
 
     // --- AvalancheMenu_ctor. ------------------------------------------------------------------
@@ -1687,43 +1534,33 @@ mod tests {
     // seeds 0..68), plus the full normal path (seed 69) returning whole this; high bits of this
     // vary, and the item argument journals compare a0..a3/t0/t1/f12/f13 across the RAM diff.
 
-    pair_result!(
-        old_avalanche_menu_ctor,
-        new_avalanche_menu_ctor,
-        ssx3_ee::s06::f_002501e8__generated,
-        a_avalanche_menu_ctor
-    );
+    pair_result!(new_avalanche_menu_ctor, a_avalanche_menu_ctor);
     #[test]
     fn avalanche_menu_ctor_boundary() {
-        fakes::boundary(
-            old_avalanche_menu_ctor,
-            new_avalanche_menu_ctor,
-            70,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_AVALANCHE_CTOR as u64, 0);
-                c.pc = ENTRY_AVALANCHE_CTOR;
-                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-                put64(c, RESULT, 0);
-                put32(c, CFG + CFG_CALL_INDEX, 0);
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                let unwind = match seed % 72 {
-                    0..=68 => seed % 72,
-                    69 => u32::MAX,
-                    70 => 0,
-                    _ => 68,
-                };
-                put32(c, CFG + CFG_UNWIND_AT, unwind);
-                fill(c, &mut r, SELF, SELF_WORDS);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.g[T0][0] = 0;
-                c.g[T1][0] = 0;
-                c.g[T2][0] = 0;
-                c.g[T3][0] = 0;
-                arm(c);
-            },
-        );
+        fakes::boundary(new_avalanche_menu_ctor, 70, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_AVALANCHE_CTOR as u64, 0);
+            c.pc = ENTRY_AVALANCHE_CTOR;
+            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+            put64(c, RESULT, 0);
+            put32(c, CFG + CFG_CALL_INDEX, 0);
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            let unwind = match seed % 72 {
+                0..=68 => seed % 72,
+                69 => u32::MAX,
+                70 => 0,
+                _ => 68,
+            };
+            put32(c, CFG + CFG_UNWIND_AT, unwind);
+            fill(c, &mut r, SELF, SELF_WORDS);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            c.g[T0][0] = 0;
+            c.g[T1][0] = 0;
+            c.g[T2][0] = 0;
+            c.g[T3][0] = 0;
+            arm(c);
+        });
     }
 }

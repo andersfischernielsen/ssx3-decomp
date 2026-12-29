@@ -61,7 +61,7 @@ mod tests {
 
     fn fake_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy), ssx3_ee::s14::f_003e6574__generated);
+            return fall_back(c, prev_cell(fake_copy));
         }
         assert_eq!(c.bus.read32(COUNT), 0);
         c.bus.write32(COUNT, 1);
@@ -141,10 +141,6 @@ mod tests {
         c.bus.write32(OUTCOME, c.pc);
     }
 
-    fn old_snapshot(c: &mut Cpu) {
-        capture(c, ssx3_ee::s12::f_0037c808__generated);
-    }
-
     fn new_snapshot(c: &mut Cpu) {
         capture(c, snapshot_texture_table_a);
     }
@@ -153,6 +149,6 @@ mod tests {
     // source mutation, callee clobbers, normal return and unwind after copying.
     #[test]
     fn snapshot_texture_table_boundary() {
-        fakes::boundary(old_snapshot, new_snapshot, 32, &setup);
+        fakes::boundary(new_snapshot, 32, &setup);
     }
 }

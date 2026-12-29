@@ -208,7 +208,7 @@ mod tests {
         ($($name:ident $slot:ident $body:ident $address:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s01::$body);
+                    return fall_back(c, prev_cell($name));
                 }
                 callee(c, $address)
             })*
@@ -244,7 +244,6 @@ mod tests {
     /// Compare over `seeds` fixtures, then with each of the `calls` of fixture 0 unwinding. The
     /// fixture answers how many calls it makes.
     fn check(
-        old: GuestFn,
         typed: GuestFn,
         entry: u32,
         seeds: u32,
@@ -253,7 +252,6 @@ mod tests {
     ) {
         for stop in (0..calls).chain([NEVER]) {
             fakes::boundary_mapped(
-                old,
                 typed,
                 if stop == NEVER { seeds } else { 1 },
                 &|c, seed| {
@@ -289,22 +287,15 @@ mod tests {
             (39, 0x7fff_ffff),
             (u32::MAX, 0x8000_0000),
         ];
-        check(
-            journaled!(ssx3_ee::s01::f_00144c98__generated),
-            journaled!(track_peak),
-            0x0014_4c98,
-            5,
-            0,
-            &|c, seed| {
-                let (track, peak) = CASES[seed as usize];
-                c.bus.write32(0x0053_5c08, track);
-                let record = 0x0043_d950u32.wrapping_add(track.wrapping_mul(100));
-                c.bus.write32(record + 0x50, 0x1111);
-                c.bus.write32(record + 0x54, peak);
-                c.bus.write32(record + 0x58, 0x2222);
-                0
-            },
-        );
+        check(journaled!(track_peak), 0x0014_4c98, 5, 0, &|c, seed| {
+            let (track, peak) = CASES[seed as usize];
+            c.bus.write32(0x0053_5c08, track);
+            let record = 0x0043_d950u32.wrapping_add(track.wrapping_mul(100));
+            c.bus.write32(record + 0x50, 0x1111);
+            c.bus.write32(record + 0x54, peak);
+            c.bus.write32(record + 0x58, 0x2222);
+            0
+        });
     }
 
     /// Every set of human players, asking for the first and the second. The slots are shuffled, and
@@ -315,42 +306,35 @@ mod tests {
         const SECOND: [u64; 4] = [0, 1, NOISE, u64::MAX];
         const HUMAN: [u32; 3] = [0, 1, 0x7fff_ffff];
         const CPU: [u32; 2] = [u32::MAX, 0x8000_0000];
-        check(
-            journaled!(ssx3_ee::s01::f_00146e98__generated),
-            journaled!(human_rider),
-            0x0014_6e98,
-            320,
-            6,
-            &|c, seed| {
-                let (humans, second) = (seed % 64, SECOND[seed as usize / 64 % 4]);
-                let quiet = (seed >= 256).then_some(1 + seed % 5);
-                c.bus.write32(QUIET, quiet.map_or(0, |k| 1 << k));
-                c.g[A1][0] = second;
-                let mut wanted = if second == 0 { 1 } else { 2 };
-                let mut calls = 0;
-                for player in 0..6u32 {
-                    let slot = (player * 5 + seed) % 6;
-                    let human = humans >> player & 1 != 0;
-                    let pad = if human {
-                        HUMAN[(seed + player) as usize % 3]
-                    } else {
-                        CPU[(seed + player) as usize % 2]
-                    };
-                    let noise = if player % 2 == 0 { 0 } else { NOISE };
-                    let (answer, record) = if quiet == Some(player) {
-                        (0, 0x0053_4fe0 - 28)
-                    } else {
-                        (noise | slot as u64, 0x0053_4fe0 + 28 * slot)
-                    };
-                    script(c, player, answer, record + 0xc, pad);
-                    if wanted > 0 {
-                        calls += 1;
-                        wanted -= human as u32;
-                    }
+        check(journaled!(human_rider), 0x0014_6e98, 320, 6, &|c, seed| {
+            let (humans, second) = (seed % 64, SECOND[seed as usize / 64 % 4]);
+            let quiet = (seed >= 256).then_some(1 + seed % 5);
+            c.bus.write32(QUIET, quiet.map_or(0, |k| 1 << k));
+            c.g[A1][0] = second;
+            let mut wanted = if second == 0 { 1 } else { 2 };
+            let mut calls = 0;
+            for player in 0..6u32 {
+                let slot = (player * 5 + seed) % 6;
+                let human = humans >> player & 1 != 0;
+                let pad = if human {
+                    HUMAN[(seed + player) as usize % 3]
+                } else {
+                    CPU[(seed + player) as usize % 2]
+                };
+                let noise = if player % 2 == 0 { 0 } else { NOISE };
+                let (answer, record) = if quiet == Some(player) {
+                    (0, 0x0053_4fe0 - 28)
+                } else {
+                    (noise | slot as u64, 0x0053_4fe0 + 28 * slot)
+                };
+                script(c, player, answer, record + 0xc, pad);
+                if wanted > 0 {
+                    calls += 1;
+                    wanted -= human as u32;
                 }
-                calls
-            },
-        );
+            }
+            calls
+        });
     }
 
     const SLOTS: [u64; 5] = [0, 1, 5, u64::MAX, NOISE | 3];
@@ -367,30 +351,18 @@ mod tests {
     #[test]
     fn be_new_player_int_get_pad_index_boundary() {
         const PADS: [u32; 4] = [0, 3, u32::MAX, 0x8000_0000];
-        check(
-            journaled!(ssx3_ee::s01::f_00147290__generated),
-            journaled!(pad_index),
-            0x0014_7290,
-            20,
-            1,
-            &|c, seed| slot_fixture(c, seed, 0xc, PADS[seed as usize / 5]),
-        );
+        check(journaled!(pad_index), 0x0014_7290, 20, 1, &|c, seed| {
+            slot_fixture(c, seed, 0xc, PADS[seed as usize / 5])
+        });
     }
 
     #[test]
     fn be_new_player_int_get_character_boundary() {
         const CHARACTERS: [u32; 4] = [0, 0x7f, 0x80, 0xff];
-        check(
-            journaled!(ssx3_ee::s01::f_00147398__generated),
-            journaled!(character),
-            0x0014_7398,
-            20,
-            1,
-            &|c, seed| {
-                let word = 0x5522_0033 | CHARACTERS[seed as usize / 5] << 8;
-                slot_fixture(c, seed, 0x10, word)
-            },
-        );
+        check(journaled!(character), 0x0014_7398, 20, 1, &|c, seed| {
+            let word = 0x5522_0033 | CHARACTERS[seed as usize / 5] << 8;
+            slot_fixture(c, seed, 0x10, word)
+        });
     }
 
     /// The peak rival equal to the rider's character, equal in its low half only, and one either
@@ -403,7 +375,6 @@ mod tests {
         const LEVELS: [u32; 5] = [0, 1, 4, 0x80, 0xff];
         const RACE: u64 = NOISE | 0x1230;
         check(
-            journaled!(ssx3_ee::s01::f_00155b50__generated),
             journaled!(rival_level),
             0x0015_5b50,
             4 * 4 * 3 * 3,

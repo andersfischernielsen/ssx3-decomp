@@ -1479,7 +1479,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u32 = $ans;
                     let v = f(c);
@@ -2132,19 +2132,13 @@ mod tests {
         /// the landing-blend jump table) and fake callees that unwind.
         #[test]
         fn rider_spin_sub_handle_input_moved_fixture() {
-            crate::difftest::fakes::boundary_unwinding(
-                ssx3_ee::s01::f_00133308__generated,
-                a_rider_spin_sub_handle_input,
-                300,
-                &setup,
-            );
+            crate::difftest::fakes::boundary_unwinding(a_rider_spin_sub_handle_input, 300, &setup);
         }
     }
 
     #[test]
     fn rider_spin_sub_handle_input_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00133308__generated,
             a_rider_spin_sub_handle_input,
             SEEDS,
             &|c, seed| {

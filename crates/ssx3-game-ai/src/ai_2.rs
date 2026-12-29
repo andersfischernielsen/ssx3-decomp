@@ -1103,7 +1103,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1151,15 +1151,8 @@ mod tests {
 
     /// A scrambled machine at `entry` (the dispatcher-shaped twins need `pc`), the fakes armed
     /// with scripts of results, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1350,7 +1343,7 @@ mod tests {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, |$c:ident, $r:ident| $fix:expr) => {
             #[test]
             fn $test() {
-                run(ssx3_ee::s00::$gen, $adapter, $addr, SEEDS, &|$c, $r| $fix);
+                run($adapter, $addr, SEEDS, &|$c, $r| $fix);
             }
         };
     }
@@ -1372,23 +1365,16 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_sync_checksum, ssx3_ee::s00::f_0012b420__generated);
     wrapped_v0!(new_sync_checksum, a_ai_get_sync_checksum);
 
     // Branches: no roster / a negative count (just the random value), riders summed (the
     // result goes to RAM for comparison).
     #[test]
     fn ai_get_sync_checksum_boundary() {
-        run(
-            old_sync_checksum,
-            new_sync_checksum,
-            0x0012_b420,
-            SEEDS,
-            &|c, r| {
-                world(c, r);
-                args(c, &[AI]);
-            },
-        );
+        run(new_sync_checksum, 0x0012_b420, SEEDS, &|c, r| {
+            world(c, r);
+            args(c, &[AI]);
+        });
     }
 
     // Branches: each boost setting (global bit 3 -> 3, global bit 0 -> 0, player bit 5 -> 2,
@@ -1447,16 +1433,14 @@ mod tests {
 
     // --- The rider gate. ---------------------------------------------------------------------
 
-    wrapped_v0!(old_is_start, ssx3_ee::s00::f_0012c028__generated);
     wrapped_v0!(new_is_start, a_ridergate_sub_is_start_time_reached);
-    wrapped_v0!(old_can_start, ssx3_ee::s00::f_0012c078__generated);
     wrapped_v0!(new_can_start, a_rider_gate_sub_can_start);
 
     // Branches: the race state is 5 or not; reached or not (the clock against the rider's
     // start time: both signs and the exact value).
     #[test]
     fn ridergate_sub_is_start_time_reached_boundary() {
-        run(old_is_start, new_is_start, 0x0012_c028, SEEDS, &|c, r| {
+        run(new_is_start, 0x0012_c028, SEEDS, &|c, r| {
             world(c, r);
             let rd = rider(r.next_u32() % 6);
             put32(c, SUB + GATE_RIDER, rd);
@@ -1479,7 +1463,7 @@ mod tests {
     // positive (true).
     #[test]
     fn rider_gate_sub_can_start_boundary() {
-        run(old_can_start, new_can_start, 0x0012_c078, SEEDS, &|c, r| {
+        run(new_can_start, 0x0012_c078, SEEDS, &|c, r| {
             world(c, r);
             stale_vbases(c, r, &[SUB + GATE_RIDER]);
             args(c, &[SUB]);
@@ -1533,15 +1517,13 @@ mod tests {
         }
     );
 
-    wrapped_v0!(old_gate_load, ssx3_ee::s00::f_0012c590__generated);
     wrapped_v0!(new_gate_load, a_rider_gate_sub_load_state);
-    wrapped_v0!(old_finish_load, ssx3_ee::s00::f_0012c9f8__generated);
     wrapped_v0!(new_finish_load, a_rider_finish_line_sub_load_state);
 
     // The slot call with tag 0x14 and the interface in `a3` (the result goes to RAM).
     #[test]
     fn rider_gate_sub_load_state_boundary() {
-        run(old_gate_load, new_gate_load, 0x0012_c590, SEEDS, &|c, r| {
+        run(new_gate_load, 0x0012_c590, SEEDS, &|c, r| {
             world(c, r);
             args(c, &[SUB, IFACE]);
         });
@@ -1619,16 +1601,10 @@ mod tests {
     // The slot call with tag 4 and the interface in `a3`.
     #[test]
     fn rider_finish_line_sub_load_state_boundary() {
-        run(
-            old_finish_load,
-            new_finish_load,
-            0x0012_c9f8,
-            SEEDS,
-            &|c, r| {
-                world(c, r);
-                args(c, &[SUB, IFACE]);
-            },
-        );
+        run(new_finish_load, 0x0012_c9f8, SEEDS, &|c, r| {
+            world(c, r);
+            args(c, &[SUB, IFACE]);
+        });
     }
 
     // --- The rider wipeout. ------------------------------------------------------------------

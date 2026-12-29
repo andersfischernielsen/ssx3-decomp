@@ -505,7 +505,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -576,7 +575,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fake_finish(c);
             }
@@ -668,12 +667,7 @@ mod tests {
     }
 
     macro_rules! pair_result {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -688,16 +682,11 @@ mod tests {
     // and flags with high garbage and flag bit 0; unwinds at call 0..4 and none; live v0 from
     // the final callee.
 
-    pair_result!(
-        old_flags_menu_dtor,
-        new_flags_menu_dtor,
-        ssx3_ee::s06::f_0024ff28__generated,
-        a_flags_menu_dtor
-    );
+    pair_result!(new_flags_menu_dtor, a_flags_menu_dtor);
 
     #[test]
     fn flags_menu_dtor_boundary() {
-        fakes::boundary(old_flags_menu_dtor, new_flags_menu_dtor, 48, &|c, seed| {
+        fakes::boundary(new_flags_menu_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FLAGS_DTOR);
             fill(c, &mut r, SELF, 0x200 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -721,16 +710,11 @@ mod tests {
     // destructor with the whole self and flags); whole 64-bit self and flags with high garbage
     // and flag bit 0; unwinds at call 0..8 and none; live v0 from the final callee.
 
-    pair_result!(
-        old_tube_menu_dtor,
-        new_tube_menu_dtor,
-        ssx3_ee::s06::f_00250090__generated,
-        a_tube_menu_dtor
-    );
+    pair_result!(new_tube_menu_dtor, a_tube_menu_dtor);
 
     #[test]
     fn tube_menu_dtor_boundary() {
-        fakes::boundary(old_tube_menu_dtor, new_tube_menu_dtor, 44, &|c, seed| {
+        fakes::boundary(new_tube_menu_dtor, 44, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_TUBE_DTOR);
             fill(c, &mut r, SELF, 0x300 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -756,30 +740,23 @@ mod tests {
     // none.
 
     pair_result!(
-        old_aivisual_effects_main_menu_ctor,
         new_aivisual_effects_main_menu_ctor,
-        ssx3_ee::s06::f_002509d8__generated,
         a_aivisual_effects_main_menu_ctor
     );
 
     #[test]
     fn aivisual_effects_main_menu_ctor_boundary() {
-        fakes::boundary(
-            old_aivisual_effects_main_menu_ctor,
-            new_aivisual_effects_main_menu_ctor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_AI_CTOR);
-                fill(c, &mut r, SELF, 0x200 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                let m = seed % 8;
-                put32(c, CFG + CFG_UNWIND_AT, if m <= 4 { m } else { u32::MAX });
-            },
-        );
+        fakes::boundary(new_aivisual_effects_main_menu_ctor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_AI_CTOR);
+            fill(c, &mut r, SELF, 0x200 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            let m = seed % 8;
+            put32(c, CFG + CFG_UNWIND_AT, if m <= 4 { m } else { u32::MAX });
+        });
     }
 
     // --- AIVisualEffectsMainMenu_OnActivate. --------------------------------------------------
@@ -788,16 +765,13 @@ mod tests {
     // the callee survives the wrapper.
 
     pair_result!(
-        old_aivisual_effects_main_menu_on_activate,
         new_aivisual_effects_main_menu_on_activate,
-        ssx3_ee::s06::f_00250a60__generated,
         a_aivisual_effects_main_menu_on_activate
     );
 
     #[test]
     fn aivisual_effects_main_menu_on_activate_boundary() {
         fakes::boundary(
-            old_aivisual_effects_main_menu_on_activate,
             new_aivisual_effects_main_menu_on_activate,
             32,
             &|c, seed| {
@@ -822,16 +796,13 @@ mod tests {
     // and high garbage; unwind at call 0 and none; live whole v0 from the callee survives.
 
     pair_result!(
-        old_aivisual_effects_main_menu_on_deactivate,
         new_aivisual_effects_main_menu_on_deactivate,
-        ssx3_ee::s06::f_00250a80__generated,
         a_aivisual_effects_main_menu_on_deactivate
     );
 
     #[test]
     fn aivisual_effects_main_menu_on_deactivate_boundary() {
         fakes::boundary(
-            old_aivisual_effects_main_menu_on_deactivate,
             new_aivisual_effects_main_menu_on_deactivate,
             32,
             &|c, seed| {
@@ -856,34 +827,24 @@ mod tests {
     // self and menuSys and high garbage in both; unwind at call 0 and none; live whole v0 from
     // the callee survives the wrapper.
 
-    pair_result!(
-        old_avalanche_menu_on_activate,
-        new_avalanche_menu_on_activate,
-        ssx3_ee::s06::f_002515f0__generated,
-        a_avalanche_menu_on_activate
-    );
+    pair_result!(new_avalanche_menu_on_activate, a_avalanche_menu_on_activate);
 
     #[test]
     fn avalanche_menu_on_activate_boundary() {
-        fakes::boundary(
-            old_avalanche_menu_on_activate,
-            new_avalanche_menu_on_activate,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_AVALANCHE_ACTIVATE);
-                fill(c, &mut r, SELF, 0x200 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 4 == 0 { 0 } else { u32::MAX },
-                );
-            },
-        );
+        fakes::boundary(new_avalanche_menu_on_activate, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_AVALANCHE_ACTIVATE);
+            fill(c, &mut r, SELF, 0x200 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 4 == 0 { 0 } else { u32::MAX },
+            );
+        });
     }
 
     // --- AvalancheMenu_OnDeactivate. ----------------------------------------------------------
@@ -891,33 +852,26 @@ mod tests {
     // and high garbage; unwind at call 0 and none; live whole v0 from the callee survives.
 
     pair_result!(
-        old_avalanche_menu_on_deactivate,
         new_avalanche_menu_on_deactivate,
-        ssx3_ee::s06::f_00251610__generated,
         a_avalanche_menu_on_deactivate
     );
 
     #[test]
     fn avalanche_menu_on_deactivate_boundary() {
-        fakes::boundary(
-            old_avalanche_menu_on_deactivate,
-            new_avalanche_menu_on_deactivate,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_AVALANCHE_DEACTIVATE);
-                fill(c, &mut r, SELF, 0x200 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 4 == 0 { 0 } else { u32::MAX },
-                );
-            },
-        );
+        fakes::boundary(new_avalanche_menu_on_deactivate, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_AVALANCHE_DEACTIVATE);
+            fill(c, &mut r, SELF, 0x200 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 4 == 0 { 0 } else { u32::MAX },
+            );
+        });
     }
 
     // --- AIVisualEffectsMainMenu_dtor. --------------------------------------------------------
@@ -926,35 +880,28 @@ mod tests {
     // high garbage and flag bit 0; unwinds at call 0..3 and none; live v0 from the final callee.
 
     pair_result!(
-        old_aivisual_effects_main_menu_dtor,
         new_aivisual_effects_main_menu_dtor,
-        ssx3_ee::s06::f_00251630__generated,
         a_aivisual_effects_main_menu_dtor
     );
 
     #[test]
     fn aivisual_effects_main_menu_dtor_boundary() {
-        fakes::boundary(
-            old_aivisual_effects_main_menu_dtor,
-            new_aivisual_effects_main_menu_dtor,
-            36,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_AI_DTOR);
-                fill(c, &mut r, SELF, 0x200 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = match seed % 4 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 0xdead_beef_0000_0001,
-                    _ => full64(&mut r),
-                };
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                let m = seed % 6;
-                put32(c, CFG + CFG_UNWIND_AT, if m <= 3 { m } else { u32::MAX });
-            },
-        );
+        fakes::boundary(new_aivisual_effects_main_menu_dtor, 36, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_AI_DTOR);
+            fill(c, &mut r, SELF, 0x200 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = match seed % 4 {
+                0 => 0,
+                1 => 2,
+                2 => 0xdead_beef_0000_0001,
+                _ => full64(&mut r),
+            };
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            let m = seed % 6;
+            put32(c, CFG + CFG_UNWIND_AT, if m <= 3 { m } else { u32::MAX });
+        });
     }
 
     // --- AIVisualEffectsMenus_GlobalCtors. ----------------------------------------------------
@@ -962,32 +909,25 @@ mod tests {
     // whole v0 from the callee survives.
 
     pair_result!(
-        old_aivisual_effects_menus_global_ctors,
         new_aivisual_effects_menus_global_ctors,
-        ssx3_ee::s06::f_00251690__generated,
         a_aivisual_effects_menus_global_ctors
     );
 
     #[test]
     fn aivisual_effects_menus_global_ctors_boundary() {
-        fakes::boundary(
-            old_aivisual_effects_menus_global_ctors,
-            new_aivisual_effects_menus_global_ctors,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GLOBAL_CTORS);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 4 == 0 { 0 } else { u32::MAX },
-                );
-            },
-        );
+        fakes::boundary(new_aivisual_effects_menus_global_ctors, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GLOBAL_CTORS);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 4 == 0 { 0 } else { u32::MAX },
+            );
+        });
     }
 
     // --- AIVisualEffectsMenus_GlobalDtors. ----------------------------------------------------
@@ -995,32 +935,25 @@ mod tests {
     // whole v0 from the callee survives.
 
     pair_result!(
-        old_aivisual_effects_menus_global_dtors,
         new_aivisual_effects_menus_global_dtors,
-        ssx3_ee::s06::f_002516b0__generated,
         a_aivisual_effects_menus_global_dtors
     );
 
     #[test]
     fn aivisual_effects_menus_global_dtors_boundary() {
-        fakes::boundary(
-            old_aivisual_effects_menus_global_dtors,
-            new_aivisual_effects_menus_global_dtors,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_GLOBAL_DTORS);
-                c.g[A0][0] = 0;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
-                put32(
-                    c,
-                    CFG + CFG_UNWIND_AT,
-                    if seed % 4 == 0 { 0 } else { u32::MAX },
-                );
-            },
-        );
+        fakes::boundary(new_aivisual_effects_menus_global_dtors, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_GLOBAL_DTORS);
+            c.g[A0][0] = 0;
+            c.g[A1][0] = 0;
+            c.g[A2][0] = 0;
+            c.g[A3][0] = 0;
+            put64(c, CFG + CFG_FAKE_RET, full64(&mut r));
+            put32(
+                c,
+                CFG + CFG_UNWIND_AT,
+                if seed % 4 == 0 { 0 } else { u32::MAX },
+            );
+        });
     }
 
     // --- MEM_InitBlockHeader. -----------------------------------------------------------------
@@ -1028,17 +961,11 @@ mod tests {
     // none; low-word size/flags/prev/next with random high halves, the "MB" tag, the 16-byte
     // return size sign-extended, and aligned block addresses.
 
-    pair_result!(
-        old_mem_init_block_header,
-        new_mem_init_block_header,
-        ssx3_ee::s06::f_002516d0__generated,
-        a_mem_init_block_header
-    );
+    pair_result!(new_mem_init_block_header, a_mem_init_block_header);
 
     #[test]
     fn mem_init_block_header_boundary() {
         fakes::boundary_mapped(
-            old_mem_init_block_header,
             new_mem_init_block_header,
             32,
             &|c, seed| {

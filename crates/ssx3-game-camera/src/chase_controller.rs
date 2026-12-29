@@ -435,7 +435,7 @@ mod tests {
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec, store32,
     };
-    use crate::ssx3_ee::{s00, s01};
+
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
@@ -636,7 +636,7 @@ mod tests {
         ($($name:ident $shard:ident $slot:ident $body:ident $target:literal;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, fakes::prev_cell($name), $shard::$body);
+                    return fakes::fall_back(c, fakes::prev_cell($name));
                 }
                 fake(c, $target);
             })*
@@ -669,7 +669,6 @@ mod tests {
     #[test]
     fn is_script_camera_active_boundary() {
         fakes::boundary_mapped(
-            |c| run(c, s01::f_0015d020__generated),
             |c| run(c, a_is_script_camera_active),
             16,
             &|c, seed| {
@@ -690,7 +689,6 @@ mod tests {
     fn set_override_algorithm_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00162060__generated),
             |c| run(c, a_set_override_algorithm),
             75,
             &|c, seed| {
@@ -807,7 +805,6 @@ mod tests {
     fn update_auto_mode_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00161ab0__generated),
             |c| run(c, a_update_auto_mode),
             182,
             &|c, seed| auto_setup(c, seed / 14, seed % 14),
@@ -931,7 +928,6 @@ mod tests {
     fn chase_cam_controller_update_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00161bb8__generated),
             |c| run(c, a_chase_cam_controller_update),
             17 * 21,
             &|c, seed| {
@@ -978,7 +974,6 @@ mod tests {
     fn chase_cam_controller_update_event_boundary() {
         hook_fakes();
         fakes::boundary_mapped(
-            |c| run(c, s01::f_00161bb8__generated),
             |c| run(c, a_chase_cam_controller_update),
             18,
             &|c, seed| {

@@ -1164,15 +1164,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
     /// window zeroed (words the old body reads but never writes), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1214,7 +1207,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1390,7 +1383,6 @@ mod tests {
     #[test]
     fn update_race_progress_boundary() {
         run(
-            ssx3_ee::s00::f_00112338__generated,
             a_rider_update_race_progress,
             0x0011_2338,
             1500,
@@ -1431,7 +1423,6 @@ mod tests {
     #[test]
     fn update_ai_path_progress_boundary() {
         run(
-            ssx3_ee::s00::f_001125c0__generated,
             a_rider_update_ai_path_progress,
             0x0011_25c0,
             1800,
@@ -1467,9 +1458,8 @@ mod tests {
 
     #[test]
     fn get_ai_path_look_ahead_dist_boundary() {
-        store_f0!(o, ssx3_ee::s00::f_00112588__generated);
         store_f0!(t, a_rider_get_ai_path_look_ahead_dist);
-        run(o, t, 0x0011_2588, 40, &|c, r, _| {
+        run(t, 0x0011_2588, 40, &|c, r, _| {
             let flag = pick(r, &[0, 1, 0xffff_ffff, 0x8000_0000, 7]);
             args(c, &[RIDER, flag]);
             if r.next_u32() % 4 == 0 {
@@ -1492,7 +1482,6 @@ mod tests {
     #[test]
     fn save_ai_path_look_ahead_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_001125a8__generated,
             a_rider_save_ai_path_look_ahead,
             40,
             &|c, seed| {
@@ -1508,16 +1497,14 @@ mod tests {
 
     #[test]
     fn return_zero_25b8_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_001125b8__generated);
         store_v0!(t, a_rider_return_zero_25b8);
-        run(o, t, 0x0011_25b8, 20, &|c, _, _| args(c, &[RIDER]));
+        run(t, 0x0011_25b8, 20, &|c, _, _| args(c, &[RIDER]));
     }
 
     #[test]
     fn get_dist_to_finish_boundary() {
-        store_f0!(o, ssx3_ee::s00::f_00113128__generated);
         store_f0!(t, a_rider_get_dist_to_finish);
-        run(o, t, 0x0011_3128, 60, &|c, r, _| {
+        run(t, 0x0011_3128, 60, &|c, r, _| {
             fill(c, r, RIDER + 0x4c0, 0x10);
             let v = rf(r);
             put32(c, RIDER + R_DIST, v);
@@ -1545,9 +1532,8 @@ mod tests {
 
     #[test]
     fn air_predictor_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_00113138__generated);
         store_v0!(t, a_air_predictor_ctor);
-        run(o, t, 0x0011_3138, 60, &|c, r, _| {
+        run(t, 0x0011_3138, 60, &|c, r, _| {
             arm(c);
             fill(c, r, F + 0x100, 0x40);
             let this = pick(r, &[F + 0x100, F + 0x140, F + 0x180]);
@@ -1557,17 +1543,11 @@ mod tests {
 
     #[test]
     fn rider_dtor_free_boundary() {
-        run(
-            ssx3_ee::s00::f_00113170__generated,
-            a_rider_dtor_free,
-            0x0011_3170,
-            100,
-            &|c, r, _| {
-                arm(c);
-                let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0001]);
-                args(c, &[RIDER, flags]);
-            },
-        );
+        run(a_rider_dtor_free, 0x0011_3170, 100, &|c, r, _| {
+            arm(c);
+            let flags = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x8000_0001]);
+            args(c, &[RIDER, flags]);
+        });
     }
 
     // --- Rider_UpdateDistToFinish. -----------------------------------------------------------------
@@ -1578,7 +1558,6 @@ mod tests {
     #[test]
     fn update_dist_to_finish_boundary() {
         run(
-            ssx3_ee::s00::f_00112fb0__generated,
             a_rider_update_dist_to_finish,
             0x0011_2fb0,
             2000,
@@ -1628,9 +1607,8 @@ mod tests {
     /// through the vtable (random `this` delta).
     #[test]
     fn find_jump_marker_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010b980__generated);
         store_v0!(t, a_computer_actor_rider_find_jump_marker);
-        run(o, t, 0x0010_b980, 1500, &|c, r, seed| {
+        run(t, 0x0010_b980, 1500, &|c, r, seed| {
             arm(c);
             fill(c, r, AI, 0x400);
             fill(c, r, RIDER2, 0x400);
@@ -1706,9 +1684,8 @@ mod tests {
     /// and every roll (below, at and above 25, and a huge one).
     #[test]
     fn should_attack_back_boundary() {
-        store_v0!(o, ssx3_ee::s00::f_0010da10__generated);
         store_v0!(t, a_computer_actor_rider_should_attack_back);
-        run(o, t, 0x0010_da10, 2500, &|c, r, seed| {
+        run(t, 0x0010_da10, 2500, &|c, r, seed| {
             arm(c);
             fill(c, r, AI, 0x400);
             fill(c, r, RIDER2, 0x400);

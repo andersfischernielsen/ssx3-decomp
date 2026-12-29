@@ -875,7 +875,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr, 0);
                     $body
@@ -1035,12 +1035,6 @@ mod tests {
 
     // --- RiderAirState_CollideWalls. -------------------------------------------------------
 
-    fn old_air(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013aa48__generated(c);
-        store_v0(c, ra);
-    }
-
     fn typed_air(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         a_rider_air_state_collide_walls(c);
@@ -1114,14 +1108,7 @@ mod tests {
     #[test]
     fn rider_air_state_collide_walls_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_air,
-            typed_air,
-            SEEDS,
-            &air_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(typed_air, SEEDS, &air_setup, fakes::kernel_map, &[]);
         if !full_run() {
             return;
         }
@@ -1258,7 +1245,6 @@ mod tests {
     fn rider_railslide_state_collide_walls_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013c140__generated,
             a_rider_railslide_state_collide_walls,
             SEEDS,
             &rs_setup,
@@ -1286,12 +1272,6 @@ mod tests {
     }
 
     // --- RiderRailslideState_ComputeRailFrame. ---------------------------------------------
-
-    fn old_rail_frame(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013bd80__generated(c);
-        store_v0(c, ra);
-    }
 
     fn typed_rail_frame(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1360,7 +1340,6 @@ mod tests {
     fn rider_railslide_state_compute_rail_frame_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            old_rail_frame,
             typed_rail_frame,
             SEEDS,
             &rail_frame_setup,
@@ -1425,7 +1404,6 @@ mod tests {
     fn rider_railslide_state_compute_entry_angle_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_0013adc0__generated,
             a_rider_railslide_state_compute_entry_angle,
             SEEDS,
             &entry_setup,
@@ -1444,12 +1422,6 @@ mod tests {
     }
 
     // --- RiderGroundState_ctor. ------------------------------------------------------------
-
-    fn old_ctor(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ssx3_ee::s01::f_0013c650__generated(c);
-        store_v0(c, ra);
-    }
 
     fn typed_ctor(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
@@ -1503,14 +1475,7 @@ mod tests {
     #[test]
     fn rider_ground_state_ctor_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
-        fakes::boundary_mapped(
-            old_ctor,
-            typed_ctor,
-            SEEDS,
-            &ctor_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(typed_ctor, SEEDS, &ctor_setup, fakes::kernel_map, &[]);
         if !full_run() {
             return;
         }

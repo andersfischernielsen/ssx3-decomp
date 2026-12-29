@@ -3543,7 +3543,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
 
     const DATA: u32 = 0x0118_0000;
@@ -3612,7 +3611,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -5886,11 +5885,7 @@ mod tests {
     }
 
     macro_rules! result_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -5898,13 +5893,12 @@ mod tests {
         };
     }
 
-    fn boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: fn(&mut Cpu), entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
-    fn leaf_boundary(old: fn(&mut Cpu), new: fn(&mut Cpu), entry: u32, seeds: u32) {
+    fn leaf_boundary(new: fn(&mut Cpu), entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -5913,788 +5907,473 @@ mod tests {
         );
     }
 
-    result_pair!(
-        old_001a77a0,
-        new_001a77a0,
-        ee::s03::f_001a77a0__generated,
-        rmp_ctor_a
-    );
-    result_pair!(
-        old_001a7d10,
-        new_001a7d10,
-        ee::s03::f_001a7d10__generated,
-        rmp_on_widget_notify_a
-    );
-    result_pair!(
-        old_001a7d40,
-        new_001a7d40,
-        ee::s03::f_001a7d40__generated,
-        rmp_v31_a
-    );
-    result_pair!(
-        old_001a7d90,
-        new_001a7d90,
-        ee::s03::f_001a7d90__generated,
-        rmp_transition_in_a
-    );
-    result_pair!(
-        old_001addd0,
-        new_001addd0,
-        ee::s03::f_001addd0__generated,
-        chal_ctor_a
-    );
-    result_pair!(
-        old_001adfb8,
-        new_001adfb8,
-        ee::s03::f_001adfb8__generated,
-        chal_transition_in_a
-    );
-    result_pair!(
-        old_001ae100,
-        new_001ae100,
-        ee::s03::f_001ae100__generated,
-        chal_on_widget_notify_a
-    );
-    result_pair!(
-        old_001af470,
-        new_001af470,
-        ee::s03::f_001af470__generated,
-        chal_v31_a
-    );
-    result_pair!(
-        old_001ba3e0,
-        new_001ba3e0,
-        ee::s03::f_001ba3e0__generated,
-        cs2_ctor_a
-    );
-    result_pair!(
-        old_001bab28,
-        new_001bab28,
-        ee::s03::f_001bab28__generated,
-        cs2_v31_a
-    );
-    result_pair!(
-        old_001bb968,
-        new_001bb968,
-        ee::s03::f_001bb968__generated,
-        cs2_is_leap_year_a
-    );
-    result_pair!(
-        old_001bb9b0,
-        new_001bb9b0,
-        ee::s03::f_001bb9b0__generated,
-        cs2_get_days_in_month_a
-    );
-    result_pair!(
-        old_001bba18,
-        new_001bba18,
-        ee::s03::f_001bba18__generated,
-        cs2_is_email_format_valid_a
-    );
-    result_pair!(
-        old_001bbaa8,
-        new_001bbaa8,
-        ee::s03::f_001bbaa8__generated,
-        cs2_validate_fields_a
-    );
-    result_pair!(
-        old_001bbac8,
-        new_001bbac8,
-        ee::s03::f_001bbac8__generated,
-        cs2_check_age_a
-    );
-    result_pair!(
-        old_001bbc40,
-        new_001bbc40,
-        ee::s03::f_001bbc40__generated,
-        cs2_check_legal_accepted_a
-    );
-    result_pair!(
-        old_001c5018,
-        new_001c5018,
-        ee::s03::f_001c5018__generated,
-        news_ctor_a
-    );
-    result_pair!(
-        old_001c5058,
-        new_001c5058,
-        ee::s03::f_001c5058__generated,
-        news_ctor_2_a
-    );
-    result_pair!(
-        old_001c5198,
-        new_001c5198,
-        ee::s03::f_001c5198__generated,
-        news_transition_in_a
-    );
-    result_pair!(
-        old_001c5420,
-        new_001c5420,
-        ee::s03::f_001c5420__generated,
-        news_on_widget_notify_a
-    );
-    result_pair!(
-        old_001c5430,
-        new_001c5430,
-        ee::s03::f_001c5430__generated,
-        news_v31_a
-    );
+    result_pair!(new_001a77a0, rmp_ctor_a);
+    result_pair!(new_001a7d10, rmp_on_widget_notify_a);
+    result_pair!(new_001a7d40, rmp_v31_a);
+    result_pair!(new_001a7d90, rmp_transition_in_a);
+    result_pair!(new_001addd0, chal_ctor_a);
+    result_pair!(new_001adfb8, chal_transition_in_a);
+    result_pair!(new_001ae100, chal_on_widget_notify_a);
+    result_pair!(new_001af470, chal_v31_a);
+    result_pair!(new_001ba3e0, cs2_ctor_a);
+    result_pair!(new_001bab28, cs2_v31_a);
+    result_pair!(new_001bb968, cs2_is_leap_year_a);
+    result_pair!(new_001bb9b0, cs2_get_days_in_month_a);
+    result_pair!(new_001bba18, cs2_is_email_format_valid_a);
+    result_pair!(new_001bbaa8, cs2_validate_fields_a);
+    result_pair!(new_001bbac8, cs2_check_age_a);
+    result_pair!(new_001bbc40, cs2_check_legal_accepted_a);
+    result_pair!(new_001c5018, news_ctor_a);
+    result_pair!(new_001c5058, news_ctor_2_a);
+    result_pair!(new_001c5198, news_transition_in_a);
+    result_pair!(new_001c5420, news_on_widget_notify_a);
+    result_pair!(new_001c5430, news_v31_a);
 
     // The base constructor's whole argument words reach it; the text pointer has a noncanonical upper
     // word in some seeds; the fields and the four colour floats are compared in RAM.
     #[test]
     fn rmp_ctor_boundary() {
-        boundary(old_001a77a0, new_001a77a0, 0x001a_77a0, 36);
+        boundary(new_001a77a0, 0x001a_77a0, 36);
     }
 
     // Vectors of 0..3 messages (a null slot in some), no storage / storage of one slot / of many;
     // flags with an upper word; the virtual deleters, the erase/free calls and the unwind at each call.
     #[test]
     fn rmp_dtor_boundary() {
-        boundary(ee::s03::f_001a7848__generated, rmp_dtor_a, 0x001a_7848, 36);
+        boundary(rmp_dtor_a, 0x001a_7848, 36);
     }
 
     // Screen made or not (fake answers 0 for one call in four), widgets found or null, the colour
     // buffer's call, the colour copy with mutated source words and the screen word flipped.
     #[test]
     fn rmp_init_boundary() {
-        boundary(ee::s03::f_001a7970__generated, rmp_init_a, 0x001a_7970, 36);
+        boundary(rmp_init_a, 0x001a_7970, 36);
     }
 
     // Single path (forwards the receiver); wide receiver words, call answers and unwinds vary.
     #[test]
     fn rmp_update_boundary() {
-        boundary(
-            ee::s03::f_001a7b20__generated,
-            rmp_update_a,
-            0x001a_7b20,
-            36,
-        );
+        boundary(rmp_update_a, 0x001a_7b20, 36);
     }
 
     // Session manager absent/present, connected or not (callee answers), the lobby fallback; the global
     // flips after every call so each reread is checked.
     #[test]
     fn rmp_v32_boundary() {
-        boundary(ee::s03::f_001a7b40__generated, rmp_v32_a, 0x001a_7b40, 36);
+        boundary(rmp_v32_a, 0x001a_7b40, 36);
     }
 
     // Single path: returns at once (leaf oracle; nothing to compare beyond the register state).
     #[test]
     fn rmp_on_widget_created_boundary() {
-        leaf_boundary(
-            ee::s03::f_001a7bb0__generated,
-            rmp_on_widget_created_a,
-            0x001a_7bb0,
-            36,
-        );
+        leaf_boundary(rmp_on_widget_created_a, 0x001a_7bb0, 36);
     }
 
     // Actions 5 (keyboard), 6 (parent virtual), 7, 13 (send), default (0, 4, 8, wide 13) with a3 forwarded.
     #[test]
     fn rmp_on_widget_action_boundary() {
-        boundary(
-            ee::s03::f_001a7bb8__generated,
-            rmp_on_widget_action_a,
-            0x001a_7bb8,
-            60,
-        );
+        boundary(rmp_on_widget_action_a, 0x001a_7bb8, 60);
     }
 
     // Notification 4 (wide and non-4 answers 0x101) and its value store.
     #[test]
     fn rmp_on_widget_notify_boundary() {
-        boundary(old_001a7d10, new_001a7d10, 0x001a_7d10, 36);
+        boundary(new_001a7d10, 0x001a_7d10, 36);
     }
 
     // Event 0x109 (load + refresh, answer 0) and the forwarded net event (whole 64-bit answer).
     #[test]
     fn rmp_v31_boundary() {
-        boundary(old_001a7d40, new_001a7d40, 0x001a_7d40, 36);
+        boundary(new_001a7d40, 0x001a_7d40, 36);
     }
 
     // Single path: the virtual publisher (slot 0x100, receiver delta), load, refresh; answer 1.
     #[test]
     fn rmp_transition_in_boundary() {
-        boundary(old_001a7d90, new_001a7d90, 0x001a_7d90, 36);
+        boundary(new_001a7d90, 0x001a_7d90, 36);
     }
 
     // Queues of 0, 3, 29..33 messages (full queues delete the oldest through its virtual deleter, the
     // erase call shifts) and room / no room for the new one (the insert helper with the one-word slot).
     #[test]
     fn rmp_add_message_boundary() {
-        boundary(
-            ee::s03::f_001a7dd8__generated,
-            rmp_add_message_a,
-            0x001a_7dd8,
-            56,
-        );
+        boundary(rmp_add_message_a, 0x001a_7dd8, 56);
     }
 
     // Single path: allocation, three string constructors (lobby name, text, empty), AddMessage; wide text pointer.
     #[test]
     fn rmp_add_sent_message_boundary() {
-        boundary(
-            ee::s03::f_001a7ed8__generated,
-            rmp_add_sent_message_a,
-            0x001a_7ed8,
-            36,
-        );
+        boundary(rmp_add_sent_message_a, 0x001a_7ed8, 36);
     }
 
     // 0..3 buddy messages, null and non-null items, matching and non-matching senders, the copy
     // constructors, the session fallback flipped between calls.
     #[test]
     fn rmp_load_messages_boundary() {
-        boundary(
-            ee::s03::f_001a7f78__generated,
-            rmp_load_messages_a,
-            0x001a_7f78,
-            36,
-        );
+        boundary(rmp_load_messages_a, 0x001a_7f78, 36);
     }
 
     // Null screen; 0..3 entries with or without the caption widget; locale virtual call; sprintf and the
     // strcpy/strcat line buffers; the scroll flag word consumed and cleared; screen flipped between calls.
     #[test]
     fn rmp_refresh_text_boundary() {
-        boundary(
-            ee::s03::f_001a81f0__generated,
-            rmp_refresh_text_a,
-            0x001a_81f0,
-            48,
-        );
+        boundary(rmp_refresh_text_a, 0x001a_81f0, 48);
     }
 
     // Single path: base constructor, preset/id/vtable stores, race interface defaults, commit virtual; returns this whole.
     #[test]
     fn chal_ctor_boundary() {
-        boundary(old_001addd0, new_001addd0, 0x001a_ddd0, 36);
+        boundary(new_001addd0, 0x001a_ddd0, 36);
     }
 
     // Screen made or not; first-open flag set or clear (menu selection); lobby connected or not.
     #[test]
     fn chal_init_boundary() {
-        boundary(ee::s03::f_001ade88__generated, chal_init_a, 0x001a_de88, 48);
+        boundary(chal_init_a, 0x001a_de88, 48);
     }
 
     // Single path: the virtual publisher (slot 0x100), answer 1.
     #[test]
     fn chal_transition_in_boundary() {
-        boundary(old_001adfb8, new_001adfb8, 0x001a_dfb8, 36);
+        boundary(new_001adfb8, 0x001a_dfb8, 36);
     }
 
     // All six mode bytes plus a negative and a too-large one (the preset table indexes).
     #[test]
     fn chal_on_activate_boundary() {
-        boundary(
-            ee::s03::f_001adfe8__generated,
-            chal_on_activate_a,
-            0x001a_dfe8,
-            54,
-        );
+        boundary(chal_on_activate_a, 0x001a_dfe8, 54);
     }
 
     // Single path (forwards the receiver).
     #[test]
     fn chal_update_boundary() {
-        boundary(
-            ee::s03::f_001ae0e0__generated,
-            chal_update_a,
-            0x001a_e0e0,
-            36,
-        );
+        boundary(chal_update_a, 0x001a_e0e0, 36);
     }
 
     // Keys 0, 7, 8, 9 (answer 0x100) and 10, 11, wide and -1 (answer 0x101).
     #[test]
     fn chal_on_widget_notify_boundary() {
-        leaf_boundary(old_001ae100, new_001ae100, 0x001a_e100, 36);
+        leaf_boundary(new_001ae100, 0x001a_e100, 36);
     }
 
     // Each of the sixteen named widgets and a non-matching one, with the name read before every hash.
     #[test]
     fn chal_on_widget_created_boundary() {
-        boundary(
-            ee::s03::f_001ae128__generated,
-            chal_on_widget_created_a,
-            0x001a_e128,
-            68,
-        );
+        boundary(chal_on_widget_created_a, 0x001a_e128, 68);
     }
 
     // Screen present/absent (this+0x6d8 untouched), list answers 0/1/2/3/wide-1; every option bit write; commit virtuals.
     #[test]
     fn chal_apply_settings_boundary() {
-        boundary(
-            ee::s03::f_001ae680__generated,
-            chal_apply_settings_a,
-            0x001a_e680,
-            36,
-        );
+        boundary(chal_apply_settings_a, 0x001a_e680, 36);
     }
 
     // All table actions (1, 2, 3, 4, 5, 6, 7, 8, 9, 10), the widget ids 9 / 7 / 10 / other under
     // action 5, each of the five lists and an unrelated widget under 9, null widget, wide action words.
     #[test]
     fn chal_on_widget_action_boundary() {
-        boundary(
-            ee::s03::f_001ae7a0__generated,
-            chal_on_widget_action_a,
-            0x001a_e7a0,
-            216,
-        );
+        boundary(chal_on_widget_action_a, 0x001a_e7a0, 216);
     }
 
     // Session manager absent/present, connected or not, lobby fallback; the global flips between calls (rereads).
     #[test]
     fn chal_v32_boundary() {
-        boundary(ee::s03::f_001aebf0__generated, chal_v32_a, 0x001a_ebf0, 36);
+        boundary(chal_v32_a, 0x001a_ebf0, 36);
     }
 
     // Screen present/absent; on = 0, 1 and wide; locked and preset words clear/set; null widgets.
     #[test]
     fn chal_set_settings_locked_boundary() {
-        boundary(
-            ee::s03::f_001aec60__generated,
-            chal_set_settings_locked_a,
-            0x001a_ec60,
-            48,
-        );
+        boundary(chal_set_settings_locked_a, 0x001a_ec60, 48);
     }
 
     // all = 0, 1, wide; the three saved option bits; mode byte zero / nonzero / negative.
     #[test]
     fn chal_init_setting_lists_boundary() {
-        boundary(
-            ee::s03::f_001af098__generated,
-            chal_init_setting_lists_a,
-            0x001a_f098,
-            48,
-        );
+        boundary(chal_init_setting_lists_a, 0x001a_f098, 48);
     }
 
     // Items named like each of the five lists, an unnamed item, and no item; on = 0/1/wide.
     #[test]
     fn chal_update_inform_arrows_boundary() {
-        boundary(
-            ee::s03::f_001af208__generated,
-            chal_update_inform_arrows_a,
-            0x001a_f208,
-            56,
-        );
+        boundary(chal_update_inform_arrows_a, 0x001a_f208, 56);
     }
 
     // Events 0x0f, 0x14 (close all popups), other and wide (forwarded).
     #[test]
     fn chal_v33_boundary() {
-        boundary(ee::s03::f_001af3e0__generated, chal_v33_a, 0x001a_f3e0, 36);
+        boundary(chal_v33_a, 0x001a_f3e0, 36);
     }
 
     // Child ids 0x835 (virtual call with a3 = this) and others (forwarded).
     #[test]
     fn chal_on_child_event_boundary() {
-        boundary(
-            ee::s03::f_001af428__generated,
-            chal_on_child_event_a,
-            0x001a_f428,
-            36,
-        );
+        boundary(chal_on_child_event_a, 0x001a_f428, 36);
     }
 
     // Every distinct jump-table class plus default and wide / negative events (low-word dispatch, whole
     // word forwarded to the default).
     #[test]
     fn chal_v31_boundary() {
-        boundary(old_001af470, new_001af470, 0x001a_f470, 76);
+        boundary(new_001af470, 0x001a_f470, 76);
     }
 
     // Caption widget found or not, locale virtual, sprintf buffer, static/menu/settings-lock calls; screen flipped.
     #[test]
     fn chal_show_waiting_for_challenge_boundary() {
-        boundary(
-            ee::s03::f_001af568__generated,
-            chal_show_waiting_a,
-            0x001a_f568,
-            36,
-        );
+        boundary(chal_show_waiting_a, 0x001a_f568, 36);
     }
 
     // Caption widget found or not; flag store, text id, static call, settings-lock call; screen flipped.
     #[test]
     fn chal_show_set_options_boundary() {
-        boundary(
-            ee::s03::f_001af688__generated,
-            chal_show_set_options_a,
-            0x001a_f688,
-            36,
-        );
+        boundary(chal_show_set_options_a, 0x001a_f688, 36);
     }
 
     // Race 0 / non-zero, screen 0 / present, every peak answer (0, 1, 2, other, wide), mode byte clear/set.
     #[test]
     fn chal_fill_challenge_text_boundary() {
-        boundary(
-            ee::s03::f_001af728__generated,
-            chal_fill_challenge_text_a,
-            0x001a_f728,
-            36,
-        );
+        boundary(chal_fill_challenge_text_a, 0x001a_f728, 36);
     }
 
     // Single path: base constructor (a2 = 0), id and vtable, animation word; returns this whole.
     #[test]
     fn cs2_ctor_boundary() {
-        boundary(old_001ba3e0, new_001ba3e0, 0x001b_a3e0, 36);
+        boundary(new_001ba3e0, 0x001b_a3e0, 36);
     }
 
     // Screen made or not; the five selection setters and the base init run in order; ready flag set last; screen flipped.
     #[test]
     fn cs2_init_boundary() {
-        boundary(ee::s03::f_001ba428__generated, cs2_init_a, 0x001b_a428, 36);
+        boundary(cs2_init_a, 0x001b_a428, 36);
     }
 
     // Single path (forwards the receiver).
     #[test]
     fn cs2_update_boundary() {
-        boundary(
-            ee::s03::f_001ba4e0__generated,
-            cs2_update_a,
-            0x001b_a4e0,
-            36,
-        );
+        boundary(cs2_update_a, 0x001b_a4e0, 36);
     }
 
     // Each of the five named widgets and a stranger (name read before each hash).
     #[test]
     fn cs2_on_widget_created_boundary() {
-        boundary(
-            ee::s03::f_001ba500__generated,
-            cs2_on_widget_created_a,
-            0x001b_a500,
-            36,
-        );
+        boundary(cs2_on_widget_created_a, 0x001b_a500, 36);
     }
 
     // Actions 5 (submit, validation answers 0/1), 6, 8, 9 (all five widgets and a stranger, ready flag
     // set / clear), others and a wide 6; the account record flipped between two copies.
     #[test]
     fn cs2_on_widget_action_boundary() {
-        boundary(
-            ee::s03::f_001ba618__generated,
-            cs2_on_widget_action_a,
-            0x001b_a618,
-            72,
-        );
+        boundary(cs2_on_widget_action_a, 0x001b_a618, 72);
     }
 
     // Single path: the help popup layout (five button helps, three body texts, two hash stores).
     #[test]
     fn cs2_v25_boundary() {
-        boundary(ee::s03::f_001ba8b8__generated, cs2_v25_a, 0x001b_a8b8, 24);
+        boundary(cs2_v25_a, 0x001b_a8b8, 24);
     }
 
     // Existing flag 0 (create account) and non-zero/wide (connect); popup fields written in the old order, a2 = 0x820 reaches ShowPopup.
     #[test]
     fn cs2_submit_account_boundary() {
-        boundary(
-            ee::s03::f_001ba9f8__generated,
-            cs2_submit_account_a,
-            0x001b_a9f8,
-            36,
-        );
+        boundary(cs2_submit_account_a, 0x001b_a9f8, 36);
     }
 
     // Each id class of the jump table (0x80e, 0x81f, 0x821, 0x822, 0x82c) and the default (ids below/above the table); a3 = receiver.
     #[test]
     fn cs2_on_child_event_boundary() {
-        boundary(
-            ee::s03::f_001baa88__generated,
-            cs2_on_child_event_a,
-            0x001b_aa88,
-            36,
-        );
+        boundary(cs2_on_child_event_a, 0x001b_aa88, 36);
     }
 
     // Events 0xcb, 0xc9, 0xd4, 0x102, other, wide and negative (answer -1 or the forwarded answer).
     #[test]
     fn cs2_v31_boundary() {
-        boundary(old_001bab28, new_001bab28, 0x001b_ab28, 48);
+        boundary(new_001bab28, 0x001b_ab28, 48);
     }
 
     // All three message kinds plus unknown and negative; empty / non-empty account string header.
     #[test]
     fn cs2_on_submit_result_boundary() {
-        boundary(
-            ee::s03::f_001bac90__generated,
-            cs2_on_submit_result_a,
-            0x001b_ac90,
-            60,
-        );
+        boundary(cs2_on_submit_result_a, 0x001b_ac90, 60);
     }
 
     // Events 0x0f / 0x14 (session teardown, account memory popup) and others.
     #[test]
     fn cs2_on_error_popup_event_boundary() {
-        boundary(
-            ee::s03::f_001bade8__generated,
-            cs2_on_error_popup_event_a,
-            0x001b_ade8,
-            40,
-        );
+        boundary(cs2_on_error_popup_event_a, 0x001b_ade8, 40);
     }
 
     // Every table class of events 0x0f..0x16 plus others; the created flag set / clear.
     #[test]
     fn cs2_on_created_popup_event_boundary() {
-        boundary(
-            ee::s03::f_001baed8__generated,
-            cs2_on_created_popup_event_a,
-            0x001b_aed8,
-            66,
-        );
+        boundary(cs2_on_created_popup_event_a, 0x001b_aed8, 66);
     }
 
     // Event 0x16 (forward with a2 = 0x16, ask again with 0x11), other events, wide.
     #[test]
     fn cs2_on_age_popup_event_boundary() {
-        boundary(
-            ee::s03::f_001bb098__generated,
-            cs2_on_age_popup_event_a,
-            0x001b_b098,
-            36,
-        );
+        boundary(cs2_on_age_popup_event_a, 0x001b_b098, 36);
     }
 
     #[test]
     fn cs2_on_parent_email_entered_boundary() {
-        boundary(
-            ee::s03::f_001bb0e8__generated,
-            cs2_on_parent_email_entered_a,
-            0x001b_b0e8,
-            36,
-        );
+        boundary(cs2_on_parent_email_entered_a, 0x001b_b0e8, 36);
     }
 
     #[test]
     fn cs2_on_save_account_answer_boundary() {
-        boundary(
-            ee::s03::f_001bb158__generated,
-            cs2_on_save_account_answer_a,
-            0x001b_b158,
-            48,
-        );
+        boundary(cs2_on_save_account_answer_a, 0x001b_b158, 48);
     }
 
     // Screen present, list found or not, the out byte answered by the callee; screen flipped.
     #[test]
     fn cs2_set_month_selection_boundary() {
-        boundary(
-            ee::s03::f_001bb2d0__generated,
-            cs2_set_month_selection_a,
-            0x001b_b2d0,
-            36,
-        );
+        boundary(cs2_set_month_selection_a, 0x001b_b2d0, 36);
     }
 
     #[test]
     fn cs2_set_day_selection_boundary() {
-        boundary(
-            ee::s03::f_001bb340__generated,
-            cs2_set_day_selection_a,
-            0x001b_b340,
-            36,
-        );
+        boundary(cs2_set_day_selection_a, 0x001b_b340, 36);
     }
 
     #[test]
     fn cs2_set_year_selection_boundary() {
-        boundary(
-            ee::s03::f_001bb3b0__generated,
-            cs2_set_year_selection_a,
-            0x001b_b3b0,
-            36,
-        );
+        boundary(cs2_set_year_selection_a, 0x001b_b3b0, 36);
     }
 
     #[test]
     fn cs2_set_gender_selection_boundary() {
-        boundary(
-            ee::s03::f_001bb440__generated,
-            cs2_set_gender_selection_a,
-            0x001b_b440,
-            36,
-        );
+        boundary(cs2_set_gender_selection_a, 0x001b_b440, 36);
     }
 
     #[test]
     fn cs2_set_legal_selection_boundary() {
-        boundary(
-            ee::s03::f_001bb4b0__generated,
-            cs2_set_legal_selection_a,
-            0x001b_b4b0,
-            36,
-        );
+        boundary(cs2_set_legal_selection_a, 0x001b_b4b0, 36);
     }
 
     // Flag 0 / 1 / wide / 2; both entries added; out byte answered by the callee.
     #[test]
     fn cs2_fill_gender_list_boundary() {
-        boundary(
-            ee::s03::f_001bb520__generated,
-            cs2_fill_gender_list_a,
-            0x001b_b520,
-            36,
-        );
+        boundary(cs2_fill_gender_list_a, 0x001b_b520, 36);
     }
 
     // Twelve months added with their string ids, out byte, forced selection of January.
     #[test]
     fn cs2_fill_month_list_boundary() {
-        boundary(
-            ee::s03::f_001bb5d0__generated,
-            cs2_fill_month_list_a,
-            0x001b_b5d0,
-            36,
-        );
+        boundary(cs2_fill_month_list_a, 0x001b_b5d0, 36);
     }
 
     // Years 1985, 2000, 1900 and wide/odd words; the selection byte is (year - 0x6c) & 0xff.
     #[test]
     fn cs2_fill_year_list_boundary() {
-        boundary(
-            ee::s03::f_001bb798__generated,
-            cs2_fill_year_list_a,
-            0x001b_b798,
-            36,
-        );
+        boundary(cs2_fill_year_list_a, 0x001b_b798, 36);
     }
 
     // Months 1..12, 0, 13 and a wide one; years; the selection clamp when the month is shorter.
     #[test]
     fn cs2_fill_day_list_boundary() {
-        boundary(
-            ee::s03::f_001bb840__generated,
-            cs2_fill_day_list_a,
-            0x001b_b840,
-            72,
-        );
+        boundary(cs2_fill_day_list_a, 0x001b_b840, 72);
     }
 
     // Years divisible by 4 / 100 / 400, negative and wide years.
     #[test]
     fn cs2_is_leap_year_boundary() {
-        leaf_boundary(old_001bb968, new_001bb968, 0x001b_b968, 48);
+        leaf_boundary(new_001bb968, 0x001b_b968, 48);
     }
 
     // February (leap answers 0/1), months before and after July, wide and negative months.
     #[test]
     fn cs2_get_days_in_month_boundary() {
-        leaf_boundary(old_001bb9b0, new_001bb9b0, 0x001b_b9b0, 48);
+        leaf_boundary(new_001bb9b0, 0x001b_b9b0, 48);
     }
 
     // Nine strings: both marks, one mark, empty, double mark.
     #[test]
     fn cs2_is_email_format_valid_boundary() {
-        boundary(old_001bba18, new_001bba18, 0x001b_ba18, 36);
+        boundary(new_001bba18, 0x001b_ba18, 36);
     }
 
     // Check answers 0, 1, 2 and wide 0x1_0000_0000 (non-zero test on the whole word).
     #[test]
     fn cs2_validate_fields_boundary() {
-        boundary(old_001bbaa8, new_001bbaa8, 0x001b_baa8, 36);
+        boundary(new_001bbaa8, 0x001b_baa8, 36);
     }
 
     // Codes below 13 (popup), 13..17 (parent popup), 18 and above (accepted), negative and wide.
     #[test]
     fn cs2_check_age_boundary() {
-        boundary(old_001bbac8, new_001bbac8, 0x001b_bac8, 54);
+        boundary(new_001bbac8, 0x001b_bac8, 54);
     }
 
     // Legal flag 0 (popup) / 1 / 2.
     #[test]
     fn cs2_check_legal_accepted_boundary() {
-        boundary(old_001bbc40, new_001bbc40, 0x001b_bc40, 36);
+        boundary(new_001bbc40, 0x001b_bc40, 36);
     }
 
     // Single path: base constructor (a2 = 0), id and vtable; returns this whole.
     #[test]
     fn news_ctor_boundary() {
-        boundary(old_001c5018, new_001c5018, 0x001c_5018, 36);
+        boundary(new_001c5018, 0x001c_5018, 36);
     }
 
     // Single path: base constructor (a1 = a2 = 0), vtable; returns this whole.
     #[test]
     fn news_ctor_2_boundary() {
-        boundary(old_001c5058, new_001c5058, 0x001c_5058, 36);
+        boundary(new_001c5058, 0x001c_5058, 36);
     }
 
     // Screen made or not (news request only when made); engine flipped between calls.
     #[test]
     fn news_init_boundary() {
-        boundary(ee::s03::f_001c5098__generated, news_init_a, 0x001c_5098, 36);
+        boundary(news_init_a, 0x001c_5098, 36);
     }
 
     // Session manager absent/present, connected or not, lobby fallback; the global flips between calls.
     #[test]
     fn news_v32_boundary() {
-        boundary(ee::s03::f_001c5108__generated, news_v32_a, 0x001c_5108, 36);
+        boundary(news_v32_a, 0x001c_5108, 36);
     }
 
     // Single path (forwards the receiver).
     #[test]
     fn news_update_boundary() {
-        boundary(
-            ee::s03::f_001c5178__generated,
-            news_update_a,
-            0x001c_5178,
-            36,
-        );
+        boundary(news_update_a, 0x001c_5178, 36);
     }
 
     // Not entering; entering with the first source string short/long and the second short/long.
     #[test]
     fn news_transition_in_boundary() {
-        boundary(old_001c5198, new_001c5198, 0x001c_5198, 48);
+        boundary(new_001c5198, 0x001c_5198, 48);
     }
 
     // Widget with and without the focus-box name.
     #[test]
     fn news_on_widget_created_boundary() {
-        boundary(
-            ee::s03::f_001c5310__generated,
-            news_on_widget_created_a,
-            0x001c_5310,
-            36,
-        );
+        boundary(news_on_widget_created_a, 0x001c_5310, 36);
     }
 
     // Actions 5, 6, 8 (messenger only when the state flags clear), 0, 7, 9, wide; null widget.
     #[test]
     fn news_on_widget_action_boundary() {
-        boundary(
-            ee::s03::f_001c5368__generated,
-            news_on_widget_action_a,
-            0x001c_5368,
-            56,
-        );
+        boundary(news_on_widget_action_a, 0x001c_5368, 56);
     }
 
     // Key 4 (0), other keys, wide and -1 (0x101).
     #[test]
     fn news_on_widget_notify_boundary() {
-        leaf_boundary(old_001c5420, new_001c5420, 0x001c_5420, 36);
+        leaf_boundary(new_001c5420, 0x001c_5420, 36);
     }
 
     // Event 0xe2: the text's newlines become spaces or carriage-return pairs; other events forward.
     #[test]
     fn news_v31_boundary() {
-        boundary(old_001c5430, new_001c5430, 0x001c_5430, 40);
+        boundary(new_001c5430, 0x001c_5430, 40);
     }
 
     // Single path: the help popup layout (three button helps, one body text, one hash store).
     #[test]
     fn news_v25_boundary() {
-        boundary(ee::s03::f_001c5540__generated, news_v25_a, 0x001c_5540, 36);
+        boundary(news_v25_a, 0x001c_5540, 36);
     }
 }

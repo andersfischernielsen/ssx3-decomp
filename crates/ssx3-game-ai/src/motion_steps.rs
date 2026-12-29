@@ -283,7 +283,7 @@ pub(crate) mod vu0_controls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fakes, fill, fresh, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fakes, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::SP;
     use ssx3_game_base::vbase::VbPtr;
 
@@ -293,7 +293,6 @@ mod tests {
     const RESULT: u32 = DATA + 0x30_0000;
     const RIDER_WORDS: u32 = 0x180;
     const STEP: u32 = 0x3d08_8889;
-    const ONE: u32 = 0x3f80_0000;
 
     fn start(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, 0x57e9_5000, 0);
@@ -311,10 +310,6 @@ mod tests {
         ($shard:ident::$twin:ident, $typed:ident, $journal:ident, $seeds:expr, $setup:expr) => {
             fakes::boundary_mapped(
                 |c| {
-                    ssx3_ee::$shard::$twin(c);
-                    $journal(c)
-                },
-                |c| {
                     $typed(c);
                     $journal(c)
                 },
@@ -324,14 +319,6 @@ mod tests {
                 &[],
             )
         };
-    }
-
-    /// The machine as the generated body leaves it.
-    fn after(twin: GuestFn, setup: &dyn Fn(&mut Cpu, u32), seed: u32) -> Box<Cpu> {
-        let mut c = fresh();
-        setup(&mut c, seed);
-        twin(&mut c);
-        c
     }
 
     /// Where a case puts the state, the rider and the constants.
@@ -425,25 +412,6 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
-        // The old body's own results: only the oracle has it (a replay checks the digests).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let after = |seed| after(ssx3_ee::s00::f_0012fe98__generated, &setup, seed);
-        let mut c = after(2);
-        assert_eq!(c.g[V0][0], 0);
-        assert_eq!(c.bus.read32(0x278), PIVOT);
-        assert_eq!(c.bus.read32(0x26c), STEP);
-        let mut c = after(3);
-        assert_eq!(c.g[V0][0], (STATE + POINTER - 0x278) as u64);
-        assert_eq!(c.bus.read32(OTHER + 0x26c), STEP);
-        let mut c = after(4);
-        assert_eq!(c.g[V0][0], (STATE + POINTER - 0x27c) as u64);
-        assert_eq!(c.bus.read32(0x26c), STEP);
-        for (seed, field, value) in [(5, 0x278, PIVOT), (6, 0x26c, 0), (7, 0x26c, STEP)] {
-            let rider = cases[seed as usize].rider;
-            assert_eq!(after(seed).bus.read32(rider + field), value, "case {seed}");
-        }
     }
 
     #[test]
@@ -486,25 +454,6 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
-        // The old body's own results: only the oracle has it (a replay checks the digests).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let after = |seed| after(ssx3_ee::s00::f_00131d08__generated, &setup, seed);
-        let mut c = after(2);
-        assert_eq!(c.g[V0][0], 0);
-        assert_eq!(c.bus.read32(0x200), STEP);
-        for (seed, at, value) in [
-            (3, CONSTANT - 0x360 + 0x200, 0),
-            (4, RIDER + 0x200, 0),
-            (5, RIDER + 0x200, STEP),
-            (6, STATE + 4, u32::MAX),
-            (7, STATE + 4, STEP),
-            (8, STATE + 4, 0),
-            (9, STATE + POINTER, STEP),
-        ] {
-            assert_eq!(after(seed).bus.read32(at), value, "case {seed}");
-        }
     }
 
     #[test]
@@ -519,12 +468,6 @@ mod tests {
             8,
             &setup
         );
-        // The old body's own results: only the oracle has it (a replay checks the digests).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let c = after(ssx3_ee::s01::f_00136978__generated, &setup, 0);
-        assert_eq!(c.pc, crate::difftest::RA);
     }
 
     /// The common journal, `f0` and everything VU0 keeps except its arithmetic flags.
@@ -607,22 +550,11 @@ mod tests {
             SHAPES * DURATIONS.len() as u32,
             &setup
         );
-        // The old body's own results: only the oracle has it (a replay checks the digests).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        // Q after a division by each zero and by one.
-        for (duration, q) in [(0, 0x7f7f_ffff), (1, 0xff7f_ffff), (5, ONE)] {
-            let twin = ssx3_ee::s01::f_00138b48__generated;
-            let mut c = after(twin, &setup, SHAPES * duration);
-            assert_eq!(c.vu0().read_ctrl(22), q, "duration {duration}");
-        }
     }
 
     #[test]
     fn railslide_exit_boundary() {
         const POINTER: u32 = 0x50;
-        const POSE_START: u32 = 0xbe80_0000;
         let plain = Case {
             state: STATE,
             rider: RIDER,
@@ -663,21 +595,5 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
-        // The old body's own results: only the oracle has it (a replay checks the digests).
-        if crate::difftest::vectors::replay() {
-            return;
-        }
-        let after = |seed| after(ssx3_ee::s01::f_0013c5a0__generated, &setup, seed);
-        let mut c = after(2);
-        assert_eq!(c.g[V0][0], 0);
-        assert_eq!(c.bus.read32(0x260), STEP);
-        assert_eq!(c.bus.read32(0x264), ONE);
-        let mut c = after(3);
-        assert_eq!(c.g[V0][0], OTHER as u64);
-        assert_eq!(c.bus.read32(OTHER + 0x5ac), 0);
-        for (seed, step) in [(4, 0), (5, POSE_START), (6, POSE_START)] {
-            let rider = cases[seed as usize].rider;
-            assert_eq!(after(seed).bus.read32(rider + 0x260), step, "case {seed}");
-        }
     }
 }

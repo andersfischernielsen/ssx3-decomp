@@ -279,7 +279,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -305,11 +304,7 @@ mod tests {
     /// `SprStream_BeginBlock` gated fake: boundary mode answers a deterministic block pointer.
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -318,11 +313,7 @@ mod tests {
     /// `SprStream_EndBlockAligned` gated fake.
     fn fake_end_block_aligned(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block_aligned),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block_aligned));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK_ALIGNED, ra);
@@ -338,13 +329,6 @@ mod tests {
                 prev_cell(fake_end_block_aligned),
             );
         });
-    }
-
-    /// Boundary pair: run the generated twin or the typed adapter, then publish `v0` so the RAM
-    /// comparison includes the function's live return word.
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038d690__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_entry(c: &mut Cpu) {
@@ -368,7 +352,7 @@ mod tests {
     #[test]
     fn ps2_bezier_man_draw_patch_fx_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 96, &|c, seed| {
+        fakes::boundary(new_entry, 96, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
             c.pc = ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

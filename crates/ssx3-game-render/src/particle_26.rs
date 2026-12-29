@@ -294,7 +294,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -432,11 +431,7 @@ mod tests {
     /// packet size (0x70) and logs the call through `fakes::fake`.
     fn fake_build_sprite_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_sprite_packet),
-                ssx3_ee::s12::f_00367f18__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_sprite_packet));
         }
         let ra = c.g[RA][0] as u32;
         let cursor_ptr = c.g[A3][0] as u32;
@@ -457,18 +452,8 @@ mod tests {
         });
     }
 
-    fn old_restore(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037d450__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_restore(c: &mut Cpu) {
         a_restore_render_target(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_fill(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037d800__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -490,7 +475,6 @@ mod tests {
     #[test]
     fn restore_render_target_boundary() {
         fakes::boundary_mapped(
-            old_restore,
             new_restore,
             160,
             &|c, seed| {
@@ -537,7 +521,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_fill_render_target_boundary() {
         install_fakes();
-        fakes::boundary(old_fill, new_fill, 160, &|c, seed| {
+        fakes::boundary(new_fill, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FILL);
             let count = ring_count(seed, &mut r);
             seed_ring(c, &mut r, count);

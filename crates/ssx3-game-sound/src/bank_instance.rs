@@ -693,8 +693,6 @@ mod tests {
     thread_local! {
         /// The fixture range as the unwinding fake left it.
         static AT_UNWIND: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
-        /// The outcomes of the wrapped runs: the callees in order and `v0`.
-        static OUTCOMES: RefCell<BTreeSet<(Vec<u32>, u64)>> = const { RefCell::new(BTreeSet::new()) };
     }
 
     fn snapshot(c: &mut Cpu) -> Vec<u32> {
@@ -732,14 +730,13 @@ mod tests {
     /// the gate off it runs what the slot held.
     fn fake_common(
         c: &mut Cpu,
-        generated: fn(&mut Cpu),
         prev: &'static AtomicUsize,
         target: u32,
         lanes: usize,
         effect: Effect,
     ) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev, generated);
+            return fall_back(c, prev);
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
@@ -849,7 +846,6 @@ mod tests {
                 fn $fake(c: &mut Cpu) {
                     fake_common(
                         c,
-                        ssx3_ee::$shard::$generated,
                         prev_cell($fake),
                         $target,
                         $lanes,
@@ -895,30 +891,6 @@ mod tests {
         fake_umul s13 f_003c6380__generated OVERRIDE_003C6380 UMUL 2 Answer;
         fake_udiv s13 f_003c64a8__generated OVERRIDE_003C64A8 UDIV 2 Answer;
     );
-
-    /// `SNDSTRM_GetRequestStatus` for the old body: the installed adapter where the fixture asks
-    /// for it, the generated frame for the unwind comparison, else the prior slot.
-    fn status_query(c: &mut Cpu) {
-        if c.bus.read32(GATE) == MAGIC && c.bus.read32(INSTALLED_STATUS) == 2 {
-            return ssx3_ee::s13::f_003b7c40__generated(c);
-        }
-        if c.bus.read32(GATE) != MAGIC || c.bus.read32(INSTALLED_STATUS) == 0 {
-            let generated = ssx3_ee::s13::f_003b7c40__generated;
-            return fall_back(c, prev_cell(status_query), generated);
-        }
-        let installed = ssx3_game_sys::sndstrm::TYPED
-            .iter()
-            .find(|(at, ..)| *at == GET_REQUEST_STATUS)
-            .expect("the status query's adapter");
-        (installed.1)(c)
-    }
-
-    fn arm_status_query() {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            hook(0x003b_7c40, status_query, prev_cell(status_query));
-        });
-    }
 
     type Fix = dyn Fn(&mut Cpu, &mut Rng, u32);
 
@@ -982,22 +954,16 @@ mod tests {
         fakes::kernel_map(c, call)
     }
 
-    /// Records `v0` (whole), `pc` and `sp` in `RESULT` and the outcome in `OUTCOMES`.
+    /// Records `v0` (whole), `pc` and `sp` in `RESULT`.
     fn record(c: &mut Cpu) {
         let (v0, pc, sp) = (c.g[V0][0], c.pc, c.g[SP][0]);
         c.bus.write64(RESULT, v0);
         put32(c, RESULT + 8, pc);
         c.bus.write64(RESULT + 0x10, sp);
-        let calls = callees(c);
-        OUTCOMES.with(|o| o.borrow_mut().insert((calls, v0)));
     }
 
     macro_rules! sides {
-        ($old:ident = $generated:ident, $typed:ident = $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s08::$generated(c);
-                record(c);
-            }
+        ($typed:ident = $adapter:ident) => {
             fn $typed(c: &mut Cpu) {
                 $adapter(c);
                 record(c);
@@ -1005,126 +971,57 @@ mod tests {
         };
     }
 
-    sides!(old_is_done = f_002aba40__generated, new_is_done = a_is_done);
-    sides!(
-        old_poll_free = f_002abb80__generated,
-        new_poll_free = a_poll_free
-    );
-    sides!(
-        old_calc = f_002abc18__generated,
-        new_calc = a_calc_falloff_volume
-    );
-    sides!(
-        old_get = f_002abc80__generated,
-        new_get = a_get_falloff_volume
-    );
-    sides!(old_set_pan = f_002abd90__generated, new_set_pan = a_set_pan);
-    sides!(
-        old_set_pitch = f_002abe78__generated,
-        new_set_pitch = a_set_pitch
-    );
-    sides!(
-        old_set_volume = f_002abf60__generated,
-        new_set_volume = a_set_volume
-    );
+    sides!(new_is_done = a_is_done);
+    sides!(new_poll_free = a_poll_free);
+    sides!(new_calc = a_calc_falloff_volume);
+    sides!(new_get = a_get_falloff_volume);
+    sides!(new_set_pan = a_set_pan);
+    sides!(new_set_pitch = a_set_pitch);
+    sides!(new_set_volume = a_set_volume);
 
-    /// Both sides agree over the seeds, and every listed exit (the callees in order, and `v0`
-    /// where the exit fixes it) was taken by some seed.
-    fn run(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &Fix,
-        exits: &[(&[u32], Option<u64>)],
-    ) {
-        OUTCOMES.with(|o| o.borrow_mut().clear());
+    /// The typed side over the seeds, against its recorded outcomes.
+    fn run(entry: u32, typed: fn(&mut Cpu), fix: &Fix) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| setup(c, seed, entry, fix),
             map,
             &[],
         );
-        let seen = OUTCOMES.with(|o| o.take());
-        // A replay has no old side: the exits were checked when the outcomes were recorded.
-        let exits = if crate::difftest::vectors::replay() {
-            &[][..]
-        } else {
-            exits
-        };
-        for (calls, v0) in exits {
-            assert!(
-                seen.iter()
-                    .any(|(s, v)| s == calls && v0.is_none_or(|want| want == *v)),
-                "no seed took the exit with calls {calls:x?} and v0 {v0:x?}"
-            );
-        }
     }
 
-    /// Forced unwinds: on each seed, every call the run makes unwinds in turn. Both bodies must
-    /// stop there: no later call, nothing stored after it (the fixture range is the snapshot the
-    /// unwinding fake took), `pc` the unwind address, `v0` the fake's, and the same fixture range
-    /// on both sides (not `sp`: the old body leaves its frame open, the typed side has none).
-    /// Every call of every path in `paths` must have unwound on some seed.
-    fn unwinds(
-        entry: u32,
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        fix: &Fix,
-        seeds: u32,
-        paths: &[&[u32]],
-    ) {
+    /// Forced unwinds: on each seed, every call the run makes unwinds in turn. The typed side
+    /// must stop there: no later call, nothing stored after it (the fixture range is the snapshot
+    /// the unwinding fake took), `pc` the unwind address; `v0` and the fixture range are checked
+    /// against the recorded outcome (not `sp`). Every call of every path in `paths` must have
+    /// unwound on some seed.
+    fn unwinds(entry: u32, typed: fn(&mut Cpu), fix: &Fix, seeds: u32, paths: &[&[u32]]) {
+        use crate::difftest::vectors;
         let mut unwound: BTreeSet<Vec<u32>> = BTreeSet::new();
         for seed in 0..seeds {
             for n in 0..MAX_CALLS {
-                let mut ends = Vec::new();
-                let mut typed_only = false;
-                for (side, f) in [("old", old), ("typed", typed)] {
-                    use crate::difftest::vectors;
-                    // A replay has no old side: the typed side's outcome is checked against
-                    // what was recorded when the oracle certified it.
-                    if side == "old" && vectors::replay() {
-                        typed_only = true;
-                        continue;
-                    }
-                    let mut c = crate::difftest::fresh();
-                    setup(&mut c, seed, entry, fix);
-                    put32(&mut c, UNWIND_AT, n);
-                    f(&mut c);
-                    let made = c.bus.read32(FAKE_N);
-                    if made <= n {
-                        continue;
-                    }
-                    let at = format!("{side} seed {seed} unwind at call {n}");
-                    assert_eq!(made, n + 1, "{at}: calls after the unwind");
-                    assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
-                    let then = AT_UNWIND.with(|a| a.take());
-                    let now = snapshot(&mut c);
-                    assert!(then == now, "{at}: stored after it");
-                    let calls = callees(&mut c);
-                    // Not `sp`: the old body left its frame open where the call unwound, the
-                    // typed side has none.
-                    if side == "typed" {
-                        let mut d = vectors::Digest::default();
-                        d.u64(c.g[V0][0]);
-                        for &w in &now {
-                            d.u64(w.into());
-                        }
-                        vectors::check_outcome(seed * MAX_CALLS + n, &d);
-                    }
-                    unwound.insert(calls);
-                    ends.push((now, c.g[V0][0]));
+                let mut c = crate::difftest::fresh();
+                setup(&mut c, seed, entry, fix);
+                put32(&mut c, UNWIND_AT, n);
+                typed(&mut c);
+                let made = c.bus.read32(FAKE_N);
+                if made <= n {
+                    break;
                 }
-                match &ends[..] {
-                    [] => break,
-                    [_] if typed_only => {}
-                    [a, b] => {
-                        assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory differs");
-                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: v0");
-                    }
-                    _ => panic!("seed {seed} call {n}: one side only unwound"),
+                let at = format!("seed {seed} unwind at call {n}");
+                assert_eq!(made, n + 1, "{at}: calls after the unwind");
+                assert_eq!(c.pc, 0xdead_0000 | n << 4, "{at}: pc");
+                let then = AT_UNWIND.with(|a| a.take());
+                let now = snapshot(&mut c);
+                assert!(then == now, "{at}: stored after it");
+                let calls = callees(&mut c);
+                let mut d = vectors::Digest::default();
+                d.u64(c.g[V0][0]);
+                for &w in &now {
+                    d.u64(w.into());
                 }
+                vectors::check_outcome(seed * MAX_CALLS + n, &d);
+                unwound.insert(calls);
             }
         }
         for path in paths {
@@ -1142,8 +1039,8 @@ mod tests {
     /// or whoever sees the unwind, then finds what the function put there.
     fn keeps_v0(
         entry: u32,
-        [old, typed]: [fn(&mut Cpu); 2],
-        [old_kept, typed_kept]: [fn(&mut Cpu); 2],
+        typed: fn(&mut Cpu),
+        typed_kept: fn(&mut Cpu),
         fix: &'static Fix,
         paths: &[&[u32]],
     ) {
@@ -1151,8 +1048,8 @@ mod tests {
             fix(c, r, seed);
             put32(c, KEEP_V0, 1);
         };
-        run(entry, old_kept, typed_kept, &keep, &[]);
-        unwinds(entry, old, typed, &keep, 160, paths);
+        run(entry, typed_kept, &keep);
+        unwinds(entry, typed, &keep, 160, paths);
     }
 
     // --- IsDone. ------------------------------------------------------------------------------
@@ -1247,32 +1144,13 @@ mod tests {
     /// without a stream, unknown (done), inactive, current and queued (not done).
     #[test]
     fn is_done_matches() {
-        run(
-            0x002a_ba40,
-            old_is_done,
-            new_is_done,
-            &is_done_fix,
-            &[
-                (&[], Some(1)),
-                (VOICE_DONE, Some(0)),
-                (VOICE_DONE, Some(1)),
-                (MIDI_STATUS, Some(0)),
-                (MIDI_STATUS, Some(1)),
-                (REQUEST_BAD, Some(1)),
-                (REQUEST_NO_STREAM, Some(1)),
-                (REQUEST_FOUND, Some(0)),
-                (REQUEST_FOUND, Some(1)),
-                (REQUEST_ACTIVE, Some(0)),
-            ],
-        );
+        run(0x002a_ba40, new_is_done, &is_done_fix);
     }
 
     #[test]
     fn is_done_unwinds() {
-        arm_status_query();
         unwinds(
             0x002a_ba40,
-            ssx3_ee::s08::f_002aba40__generated,
             a_is_done,
             &|c, r, seed| {
                 is_done_fix(c, r, seed);
@@ -1290,14 +1168,12 @@ mod tests {
         );
     }
 
-    /// The same unwinds with the status query that is installed in the game below the old body:
-    /// now the two sides agree on the raw `sp` at every call.
+    /// The same unwinds with the status word at 1 (once the game's installed status query below
+    /// the old body), over the stream paths.
     #[test]
     fn is_done_unwinds_like_the_installed_pair() {
-        arm_status_query();
         unwinds(
             0x002a_ba40,
-            ssx3_ee::s08::f_002aba40__generated,
             a_is_done,
             &|c, r, seed| {
                 is_done_fix(c, r, seed);
@@ -1336,25 +1212,13 @@ mod tests {
     /// Branches: free already; not marked to close; still playing; ended and reset.
     #[test]
     fn poll_free_matches() {
-        run(
-            0x002a_bb80,
-            old_poll_free,
-            new_poll_free,
-            &poll_free_fix,
-            &[
-                (&[], Some(1)),
-                (&[], Some(0)),
-                (&[INSTANCE_IS_DONE], Some(0)),
-                (&[INSTANCE_IS_DONE, INSTANCE_RESET], Some(1)),
-            ],
-        );
+        run(0x002a_bb80, new_poll_free, &poll_free_fix);
     }
 
     #[test]
     fn poll_free_unwinds() {
         unwinds(
             0x002a_bb80,
-            ssx3_ee::s08::f_002abb80__generated,
             a_poll_free,
             &poll_free_fix,
             24,
@@ -1401,13 +1265,7 @@ mod tests {
     /// cannot fail. The full volume comes back at 0.5 and nearer.
     #[test]
     fn calc_falloff_volume_matches() {
-        run(
-            0x002a_bc18,
-            old_calc,
-            new_calc,
-            &calc_fix,
-            &[(&[], Some(0)), (&[], Some(0x7f))],
-        );
+        run(0x002a_bc18, new_calc, &calc_fix);
     }
 
     /// `a0` and the upper word of `a1` are random; every register the calculation reads, and its
@@ -1421,20 +1279,13 @@ mod tests {
 
     #[test]
     fn get_falloff_volume_matches() {
-        run(
-            0x002a_bc80,
-            old_get,
-            new_get,
-            &get_fix,
-            &[(&[CALC_FALLOFF_VOLUME], None)],
-        );
+        run(0x002a_bc80, new_get, &get_fix);
     }
 
     #[test]
     fn get_falloff_volume_unwinds() {
         unwinds(
             0x002a_bc80,
-            ssx3_ee::s08::f_002abc80__generated,
             a_get_falloff_volume,
             &get_fix,
             4,
@@ -1495,26 +1346,13 @@ mod tests {
     /// below 3 and one above it.
     #[test]
     fn set_pan_matches() {
-        run(
-            0x002a_bd90,
-            old_set_pan,
-            new_set_pan,
-            &set_pan_fix,
-            &[
-                (&[], Some(1)),
-                (&[], Some(3)),
-                (VOICE_PAN, None),
-                (MIDI_PAN, None),
-                (STREAM_PAN, None),
-            ],
-        );
+        run(0x002a_bd90, new_set_pan, &set_pan_fix);
     }
 
     #[test]
     fn set_pan_unwinds() {
         unwinds(
             0x002a_bd90,
-            ssx3_ee::s08::f_002abd90__generated,
             a_set_pan,
             &set_pan_fix,
             40,
@@ -1522,8 +1360,8 @@ mod tests {
         );
         keeps_v0(
             0x002a_bd90,
-            [ssx3_ee::s08::f_002abd90__generated, a_set_pan],
-            [old_set_pan, new_set_pan],
+            a_set_pan,
+            new_set_pan,
             &set_pan_fix,
             &[VOICE_PAN, MIDI_PAN, STREAM_PAN],
         );
@@ -1579,26 +1417,13 @@ mod tests {
     /// MIDI; stream; a kind below 3 and one above it.
     #[test]
     fn set_pitch_matches() {
-        run(
-            0x002a_be78,
-            old_set_pitch,
-            new_set_pitch,
-            &set_pitch_fix,
-            &[
-                (&[], Some(1)),
-                (&[], Some(3)),
-                (VOICE_PITCH, None),
-                (MIDI_PITCH, None),
-                (STREAM_PITCH, None),
-            ],
-        );
+        run(0x002a_be78, new_set_pitch, &set_pitch_fix);
     }
 
     #[test]
     fn set_pitch_unwinds() {
         unwinds(
             0x002a_be78,
-            ssx3_ee::s08::f_002abe78__generated,
             a_set_pitch,
             &set_pitch_fix,
             40,
@@ -1606,8 +1431,8 @@ mod tests {
         );
         keeps_v0(
             0x002a_be78,
-            [ssx3_ee::s08::f_002abe78__generated, a_set_pitch],
-            [old_set_pitch, new_set_pitch],
+            a_set_pitch,
+            new_set_pitch,
             &set_pitch_fix,
             &[VOICE_PITCH, MIDI_PITCH, STREAM_PITCH],
         );
@@ -1692,30 +1517,13 @@ mod tests {
     /// stream's volume exit leaves 0 or 1.
     #[test]
     fn set_volume_matches() {
-        run(
-            0x002a_bf60,
-            old_set_volume,
-            new_set_volume,
-            &set_volume_fix,
-            &[
-                (&[], Some(1)),
-                (&[], Some(3)),
-                (VOICE_VOLUME, None),
-                (VOICE_STOP, None),
-                (MIDI_VOLUME, None),
-                (MIDI_STOP, None),
-                (STREAM_VOLUME, Some(0)),
-                (STREAM_VOLUME, Some(1)),
-                (STREAM_STOP, None),
-            ],
-        );
+        run(0x002a_bf60, new_set_volume, &set_volume_fix);
     }
 
     #[test]
     fn set_volume_unwinds() {
         unwinds(
             0x002a_bf60,
-            ssx3_ee::s08::f_002abf60__generated,
             a_set_volume,
             &set_volume_fix,
             80,
@@ -1730,8 +1538,8 @@ mod tests {
         );
         keeps_v0(
             0x002a_bf60,
-            [ssx3_ee::s08::f_002abf60__generated, a_set_volume],
-            [old_set_volume, new_set_volume],
+            a_set_volume,
+            new_set_volume,
             &set_volume_fix,
             &[
                 VOICE_VOLUME,
@@ -1745,7 +1553,7 @@ mod tests {
     }
 
     /// A stop counts as volume 0: a last volume of 0..4 keeps the sound playing (no call, nothing
-    /// stored), 5 and up or none yet stops it, on both sides and for each back end.
+    /// stored), 5 and up or none yet stops it, for each back end.
     #[test]
     fn a_stop_close_to_silence_is_ignored() {
         for (kind, path) in [
@@ -1761,29 +1569,20 @@ mod tests {
                         put32(c, INST + INST_LAST_VOLUME, last as u32);
                         c.g[A1][0] = u64::MAX;
                     };
-                    for (side, f) in [
-                        ("old", old_set_volume as fn(&mut Cpu)),
-                        ("typed", new_set_volume as fn(&mut Cpu)),
-                    ] {
-                        // A replay has no old side; the typed side meets the same expectations.
-                        if side == "old" && crate::difftest::vectors::replay() {
-                            continue;
-                        }
-                        let mut c = crate::difftest::fresh();
-                        setup(&mut c, 0, 0x002a_bf60, &fix);
-                        f(&mut c);
-                        let at = format!("{side} kind {kind} last {last} gain {gain:x}");
-                        let ignored = (0..=4).contains(&last);
-                        let (calls, stored): (&[u32], i32) =
-                            if ignored { (&[], last) } else { (path, 0) };
-                        assert_eq!(callees(&mut c), calls, "{at}: calls");
-                        c.flush_objects();
-                        assert_eq!(
-                            c.bus.read32(INST + INST_LAST_VOLUME) as i32,
-                            stored,
-                            "{at}: last volume"
-                        );
-                    }
+                    let mut c = crate::difftest::fresh();
+                    setup(&mut c, 0, 0x002a_bf60, &fix);
+                    new_set_volume(&mut c);
+                    let at = format!("kind {kind} last {last} gain {gain:x}");
+                    let ignored = (0..=4).contains(&last);
+                    let (calls, stored): (&[u32], i32) =
+                        if ignored { (&[], last) } else { (path, 0) };
+                    assert_eq!(callees(&mut c), calls, "{at}: calls");
+                    c.flush_objects();
+                    assert_eq!(
+                        c.bus.read32(INST + INST_LAST_VOLUME) as i32,
+                        stored,
+                        "{at}: last volume"
+                    );
                 }
             }
         }
@@ -1795,9 +1594,7 @@ mod tests {
 mod update_3d_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng, fill};
-    use crate::driver_fakes::{
-        self, LOCK, OBJECT, OTHER, Returns, Row, Script, UNLOCK, pick, rand64,
-    };
+    use crate::driver_fakes::{self, LOCK, OBJECT, OTHER, Row, Script, UNLOCK, pick, rand64};
 
     const POSITION: u32 = OBJECT + 0x200;
     const GAIN: u32 = OBJECT + 0x210;
@@ -2030,20 +1827,11 @@ mod update_3d_tests {
         }
     }
 
-    /// The generated body, with the audio system written back first (the harness's unwinding
-    /// runs do not release it).
-    fn old_update_3d(c: &mut Cpu) {
-        c.release_object(AUDIO);
-        ssx3_ee::s08::f_002ac868__generated(c);
-    }
-
     #[test]
     fn update_3d_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_c868,
-            old: old_update_3d,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 2400,
             unwind_seeds: 160,
             fixture: update_3d_fixture,
@@ -2105,9 +1893,7 @@ mod update_3d_tests {
     fn update_3d_reads_the_doppler_flag_after_the_listener() {
         let row = Row {
             entry: 0x002a_c868,
-            old: old_update_3d,
             table: TYPED,
-            returns: Returns::LastCall,
             seeds: 2,
             unwind_seeds: 0,
             // The seed is what the call leaves in the flag.

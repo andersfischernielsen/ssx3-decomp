@@ -794,7 +794,6 @@ mod tests {
     const RGO_ANIM: u32 = 0x784;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -825,14 +824,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -863,7 +855,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1005,16 +997,11 @@ mod tests {
     // hidden result pointer (unaligned 4-byte offsets, noncanonical high word) and the 12-byte
     // result copy; unwinds at EA_MemCopy, BindInstanceFrame, Add and Remove.
 
-    pair!(
-        old_crowd2d,
-        new_crowd2d,
-        ssx3_ee::s10::f_00303ba0__generated,
-        a_wscript_fn_crowd2d_control
-    );
+    pair!(new_crowd2d, a_wscript_fn_crowd2d_control);
 
     #[test]
     fn wscript_fn_crowd2d_control_boundary() {
-        fakes::boundary(old_crowd2d, new_crowd2d, 240, &|c, seed| {
+        fakes::boundary(new_crowd2d, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0030_3ba0);
             arm(c);
             let gp = GAME_GP;
@@ -1139,17 +1126,11 @@ mod tests {
     // matching the first, a later or no entry; masks all / some / no bits; result word random;
     // input high register bits ignored; v0 sign-extended result or -2; return pc.
 
-    pair!(
-        old_stream,
-        new_stream,
-        ssx3_ee::s14::f_003dfe88__generated,
-        a_stream_file_classify_chunk
-    );
+    pair!(new_stream, a_stream_file_classify_chunk);
 
     #[test]
     fn stream_file_classify_chunk_boundary() {
         fakes::boundary_mapped(
-            old_stream,
             new_stream,
             120,
             &|c, seed| {
@@ -1208,12 +1189,7 @@ mod tests {
     // and up-axis fixtures); v0 from Rider_EmptyStanceHook; unwinds at GetMainState,
     // RotateAroundAxis, RotateRoots, Play and EmptyStanceHook.
 
-    pair!(
-        old_rider,
-        new_rider,
-        ssx3_ee::s00::f_00115640__generated,
-        a_rider_reset_grind_orientation
-    );
+    pair!(new_rider, a_rider_reset_grind_orientation);
 
     fn drop_sin_cos(c: &mut Cpu, r: &[u64; 7]) -> Map {
         if r[0] as u32 == 0x0031_be50 {
@@ -1226,7 +1202,6 @@ mod tests {
     #[test]
     fn rider_reset_grind_orientation_boundary() {
         fakes::boundary_mapped(
-            old_rider,
             new_rider,
             200,
             &|c, seed| {
@@ -1317,16 +1292,11 @@ mod tests {
     // force-visible journal) or non-zero (kept); 4-word block journal; unwinds at EA_MemCopy,
     // AttachModifier, alloc and ctor; hidden result pointer unaligned 4-byte offsets / high word.
 
-    pair!(
-        old_world_obj,
-        new_world_obj,
-        ssx3_ee::s10::f_002fc0d0__generated,
-        a_world_obj_factory_object
-    );
+    pair!(new_world_obj, a_world_obj_factory_object);
 
     #[test]
     fn world_obj_factory_object_boundary() {
-        fakes::boundary(old_world_obj, new_world_obj, 240, &|c, seed| {
+        fakes::boundary(new_world_obj, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_c0d0);
             arm(c);
             c.g[GP][0] = if seed % 3 == 0 {
@@ -1456,16 +1426,11 @@ mod tests {
     // modifier) or RiderIface_HasVisited 0x1406c0 (returns 0); result copy; unwinds at
     // EA_MemCopy and ModObj_AddUVScrollModifier.
 
-    pair!(
-        old_uvscroll,
-        new_uvscroll,
-        ssx3_ee::s10::f_002fe2c0__generated,
-        a_wscript_fn_add_uv_scroll_modifier
-    );
+    pair!(new_uvscroll, a_wscript_fn_add_uv_scroll_modifier);
 
     #[test]
     fn wscript_fn_add_uv_scroll_modifier_boundary() {
-        fakes::boundary(old_uvscroll, new_uvscroll, 200, &|c, seed| {
+        fakes::boundary(new_uvscroll, 200, &|c, seed| {
             let mut r = prepare(c, seed, 0x002f_e2c0);
             arm(c);
             c.g[GP][0] = GAME_GP as u64;
@@ -1621,11 +1586,7 @@ mod natural_air_tests {
     /// call and run the real body (its own callees stay recorded).
     fn fake_get_steer_target(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_steer_target),
-                ssx3_ee::s00::f_00100610__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_steer_target));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_ee::s00::f_00100610__generated(c);
@@ -1633,11 +1594,7 @@ mod natural_air_tests {
 
     fn fake_compute_steer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compute_steer),
-                ssx3_ee::s00::f_00100348__generated,
-            );
+            return fall_back(c, prev_cell(fake_compute_steer));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
         ssx3_ee::s00::f_00100348__generated(c);
@@ -1665,12 +1622,6 @@ mod natural_air_tests {
         Map::Keep
     }
 
-    fn old_natural_air(c: &mut Cpu) {
-        ssx3_ee::s00::f_0010b590__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_natural_air(c: &mut Cpu) {
         a_computer_actor_rider_think_natural_air(c);
         let v = c.g[V0][0];
@@ -1680,7 +1631,6 @@ mod natural_air_tests {
     #[test]
     fn computer_actor_rider_think_natural_air_boundary() {
         fakes::boundary_mapped(
-            old_natural_air,
             new_natural_air,
             240,
             &|c, seed| {

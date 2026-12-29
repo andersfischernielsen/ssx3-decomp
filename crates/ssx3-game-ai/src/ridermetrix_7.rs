@@ -464,7 +464,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx);
                 }
@@ -498,15 +498,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -591,11 +584,10 @@ mod tests {
 
     // `FinishHandplant`: random counter (also the wrap), random answers (`f0` of the finish is
     // the result); unwind in either call.
-    store_f0!(finish_old, ssx3_ee::s00::f_00119c38__generated);
     store_f0!(finish_new, a_finish_handplant);
     #[test]
     fn finish_handplant_boundary() {
-        run(finish_old, finish_new, 0x0011_9c38, SEEDS, &|c, r, seed| {
+        run(finish_new, 0x0011_9c38, SEEDS, &|c, r, seed| {
             base(c, r);
             if seed % 7 == 0 {
                 put32(c, M + RM_HANDPLANTS, u32::MAX);
@@ -611,11 +603,10 @@ mod tests {
     // around zero; random scale constant; unwind in any of the up to eight calls. The jump
     // table is written with the ELF's words (the old body reads it). Not reached: a kind that passes the compare with
     // a table word outside the five code addresses (the table is read-only).
-    store_f0!(award_old, ssx3_ee::s00::f_00119ef8__generated);
     store_f0!(award_new, a_award_points);
     #[test]
     fn award_points_boundary() {
-        run(award_old, award_new, 0x0011_9ef8, 600, &|c, r, seed| {
+        run(award_new, 0x0011_9ef8, 600, &|c, r, seed| {
             base(c, r);
             fill(c, r, RIDER, 0x1c0);
             put32(c, M + RM_RIDER, RIDER);
@@ -667,11 +658,10 @@ mod tests {
     }
 
     // `ShowWrongWay`: random `a1`..`a3`; unwind in the text call.
-    store_f0!(wrong_old, ssx3_ee::s00::f_0011a088__generated);
     store_f0!(wrong_new, a_show_wrong_way);
     #[test]
     fn show_wrong_way_boundary() {
-        run(wrong_old, wrong_new, 0x0011_a088, SEEDS, &|c, r, seed| {
+        run(wrong_new, 0x0011_a088, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, RESF, 0);
             unwinds(c, r, seed, 3, 1);
@@ -679,11 +669,10 @@ mod tests {
     }
 
     // `ShowHUDMsg1A`: as above.
-    store_f0!(msg_old, ssx3_ee::s00::f_0011a0e0__generated);
     store_f0!(msg_new, a_show_hud_msg_1a);
     #[test]
     fn show_hud_msg_1a_boundary() {
-        run(msg_old, msg_new, 0x0011_a0e0, SEEDS, &|c, r, seed| {
+        run(msg_new, 0x0011_a0e0, SEEDS, &|c, r, seed| {
             base(c, r);
             put32(c, RESF, 0);
             unwinds(c, r, seed, 3, 1);
@@ -695,7 +684,6 @@ mod tests {
     #[test]
     fn fill_table_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_0011b2c0__generated,
             a_fill_table_4a6310,
             40,
             &|c, seed| {
@@ -714,50 +702,43 @@ mod tests {
     // last one zero for some seeds: bit 42 clear), random `size` and `a3`; unwind in either call.
     #[test]
     fn get_bonus_trick_name_boundary() {
-        run(
-            ssx3_ee::s00::f_00116e08__generated,
-            a_get_bonus_trick_name,
-            0x0011_6e08,
-            400,
-            &|c, r, seed| {
-                base(c, r);
-                for i in 0..MONSTER_COUNT {
-                    let e = MONSTER_TABLE + MONSTER_SIZE * i;
-                    fill(c, r, e, 4);
-                    if seed % 7 == 0 {
-                        c.bus.write8(e + 14, 0);
-                    }
+        run(a_get_bonus_trick_name, 0x0011_6e08, 400, &|c, r, seed| {
+            base(c, r);
+            for i in 0..MONSTER_COUNT {
+                let e = MONSTER_TABLE + MONSTER_SIZE * i;
+                fill(c, r, e, 4);
+                if seed % 7 == 0 {
+                    c.bus.write8(e + 14, 0);
                 }
-                let hit = r.next_u32() % MONSTER_COUNT;
-                let e = MONSTER_TABLE + MONSTER_SIZE * hit;
-                let w = if seed % 4 == 0 {
-                    r.next_u32() | 0x8000_0000
-                } else {
-                    r.next_u32()
-                };
-                put32(c, e, w);
-                let trick = if seed % 3 == 0 {
-                    r.next_u32() as u64 | 1 << 40
-                } else if seed % 5 == 0 {
-                    w as u64
-                } else {
-                    w as i32 as i64 as u64
-                };
-                seta(c, 0, BUF);
-                c.g[A1][0] = trick;
-                seta(c, 2, r.next_u32());
-                put32(c, BUF, 0x1234_5678);
-                unwinds(c, r, seed, 4, 2);
-            },
-        );
+            }
+            let hit = r.next_u32() % MONSTER_COUNT;
+            let e = MONSTER_TABLE + MONSTER_SIZE * hit;
+            let w = if seed % 4 == 0 {
+                r.next_u32() | 0x8000_0000
+            } else {
+                r.next_u32()
+            };
+            put32(c, e, w);
+            let trick = if seed % 3 == 0 {
+                r.next_u32() as u64 | 1 << 40
+            } else if seed % 5 == 0 {
+                w as u64
+            } else {
+                w as i32 as i64 as u64
+            };
+            seta(c, 0, BUF);
+            c.g[A1][0] = trick;
+            seta(c, 2, r.next_u32());
+            put32(c, BUF, 0x1234_5678);
+            unwinds(c, r, seed, 4, 2);
+        });
     }
 
     // `ctor`: random object words and `a1`..`a3`; the result `m`; unwind in the reset.
-    store_v0!(ctor_old, ssx3_ee::s00::f_00117248__generated);
     store_v0!(ctor_new, a_ctor);
     #[test]
     fn ctor_boundary() {
-        run(ctor_old, ctor_new, 0x0011_7248, SEEDS, &|c, r, seed| {
+        run(ctor_new, 0x0011_7248, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             seta(c, 2, r.next_u32());
@@ -770,21 +751,15 @@ mod tests {
     // 64-bit test is the low bit); unwind in either call.
     #[test]
     fn dtor_boundary() {
-        run(
-            ssx3_ee::s00::f_00117290__generated,
-            a_dtor,
-            0x0011_7290,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                if seed % 3 == 0 {
-                    put32(c, M + RM_HUDFX, 0);
-                }
-                let flags = r.next_u32();
-                seta(c, 1, if seed % 2 == 0 { flags & !1 } else { flags | 1 });
-                seta(c, 2, r.next_u32());
-                unwinds(c, r, seed, 4, 2);
-            },
-        );
+        run(a_dtor, 0x0011_7290, SEEDS, &|c, r, seed| {
+            base(c, r);
+            if seed % 3 == 0 {
+                put32(c, M + RM_HUDFX, 0);
+            }
+            let flags = r.next_u32();
+            seta(c, 1, if seed % 2 == 0 { flags & !1 } else { flags | 1 });
+            seta(c, 2, r.next_u32());
+            unwinds(c, r, seed, 4, 2);
+        });
     }
 }

@@ -866,7 +866,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE_WORD) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1003,14 +1003,10 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    fn old(c: &mut Cpu) {
-                        store_v0(c, ssx3_ee::s01::$gen);
-                    }
                     fn typed(c: &mut Cpu) {
                         store_v0(c, $adapter);
                     }
                     fakes::boundary_mapped(
-                        old,
                         typed,
                         20,
                         &|c, seed| {
@@ -1040,7 +1036,6 @@ mod tests {
     #[test]
     fn rider_iface_add_velocity_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001406c8__generated,
             a_add_velocity,
             20,
             &|c, seed| {
@@ -1054,7 +1049,6 @@ mod tests {
     #[test]
     fn rider_iface_reset_at_matrix_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00140708__generated,
             a_reset_at_matrix,
             20,
             &|c, seed| {
@@ -1071,7 +1065,6 @@ mod tests {
     #[test]
     fn race_state_race_enter_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00113d88__generated,
             a_race_enter,
             100,
             &|c, seed| {
@@ -1135,13 +1128,10 @@ mod tests {
 
     #[test]
     fn rider_handplant_state_update_velocity_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s01::f_00139548__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_update_velocity);
         }
-        fakes::boundary_mapped(old, typed, 600, &uv_setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, 600, &uv_setup, fakes::kernel_map, &[]);
     }
 
     // --- RiderHandplantState_Update. ---
@@ -1202,14 +1192,7 @@ mod tests {
 
     #[test]
     fn rider_handplant_state_update_boundary() {
-        fakes::boundary_mapped(
-            ssx3_ee::s01::f_001391a8__generated,
-            a_update,
-            600,
-            &update_setup,
-            fakes::kernel_map,
-            &[],
-        );
+        fakes::boundary_mapped(a_update, 600, &update_setup, fakes::kernel_map, &[]);
     }
 
     // --- DangerMan_GetRiderDangerLevel. ---
@@ -1272,13 +1255,10 @@ mod tests {
 
     #[test]
     fn danger_man_get_rider_danger_level_boundary() {
-        fn old(c: &mut Cpu) {
-            store_v0(c, ssx3_ee::s01::f_001441b8__generated);
-        }
         fn typed(c: &mut Cpu) {
             store_v0(c, a_danger_level);
         }
-        fakes::boundary_mapped(old, typed, 800, &danger_setup, fakes::kernel_map, &[]);
+        fakes::boundary_mapped(typed, 800, &danger_setup, fakes::kernel_map, &[]);
     }
 
     // --- MissionRider_dtor. ---
@@ -1289,7 +1269,6 @@ mod tests {
     #[test]
     fn mission_rider_dtor_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001446f8__generated,
             a_mission_rider_dtor,
             SEEDS,
             &|c, seed| {

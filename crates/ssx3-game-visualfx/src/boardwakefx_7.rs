@@ -566,7 +566,6 @@ mod tests {
     const BOOST_POINTS: u32 = 0x3ac;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, adopt_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -612,11 +611,7 @@ mod tests {
 
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin),
-                ssx3_ee::s12::f_0037a260__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin));
         }
         let cfg = c.bus.read32(CFG_BEGIN);
         if cfg & 2 != 0 {
@@ -635,7 +630,7 @@ mod tests {
 
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end), ssx3_ee::s12::f_0037a430__generated);
+            return fall_back(c, prev_cell(fake_end));
         }
         c.bus.write32(JOURNAL + 0x2010, c.g[A0][0] as u32);
         if c.bus.read32(CFG_END) & 1 != 0 {
@@ -698,17 +693,13 @@ mod tests {
     // event delivery at the streamer/flame loop back edges (no fixture makes an event due: native
     // code charges no cycles and the old body stays far below the cycle budget).
 
-    fn old_render(c: &mut Cpu) {
-        ssx3_ee::s09::f_002e7a10__generated(c);
-    }
-
     fn new_render(c: &mut Cpu) {
         a_c_speed_boost_streamer_fx_render(c);
     }
 
     #[test]
     fn c_speed_boost_streamer_fx_render_boundary() {
-        fakes::boundary(old_render, new_render, 256, &|c, seed| {
+        fakes::boundary(new_render, 256, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002e_7a10, 0);
             c.pc = 0x002e_7a10;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

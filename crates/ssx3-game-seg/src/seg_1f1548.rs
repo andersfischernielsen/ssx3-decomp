@@ -272,7 +272,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -357,11 +356,7 @@ mod tests {
     /// `DynamicEmitter_ctor` (0x370b60): fake call for the constructor boundary.
     fn fake_base_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_base_ctor),
-                ssx3_ee::s12::f_00370b60__generated,
-            );
+            return fall_back(c, prev_cell(fake_base_ctor));
         }
         let step = take_step(c);
         c.g[V0][0] = 0x0037_0b60;
@@ -375,7 +370,7 @@ mod tests {
     /// `DynamicEmitter_dtor` (0x370c08): fake call for the deleting-destructor boundary.
     fn fake_dtor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_dtor), ssx3_ee::s12::f_00370c08__generated);
+            return fall_back(c, prev_cell(fake_dtor));
         }
         let step = take_step(c);
         c.g[V0][0] = 0x1234_5678_9abc_def0;
@@ -390,11 +385,7 @@ mod tests {
     /// type-table global at the first post-alloc table base.
     fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         let step = take_step(c);
         let table = c.bus.read32(CFG_TABLE_1);
@@ -411,11 +402,7 @@ mod tests {
     /// point the type-table global at the second post-alloc table base.
     fn fake_create_ctor(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_create_ctor),
-                ssx3_ee::s09::f_002f1768__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_ctor));
         }
         let step = take_step(c);
         let table = c.bus.read32(CFG_TABLE_2);
@@ -450,14 +437,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -468,24 +448,9 @@ mod tests {
         };
     }
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s09::f_002f1768__generated,
-        a_c_attached_dynamic_emitter_ctor
-    );
-    pair!(
-        old_v04,
-        new_v04,
-        ssx3_ee::s09::f_002f17a8__generated,
-        a_c_attached_dynamic_emitter_v04
-    );
-    pair!(
-        old_create,
-        new_create,
-        ssx3_ee::s09::f_002f2130__generated,
-        a_c_attached_dynamic_emitter_create
-    );
+    pair!(new_ctor, a_c_attached_dynamic_emitter_ctor);
+    pair!(new_v04, a_c_attached_dynamic_emitter_v04);
+    pair!(new_create, a_c_attached_dynamic_emitter_create);
 
     // --- cAttachedDynamicEmitter_ctor (0x2f1768). ----------------------------------------------
     // Branches: the base constructor returns normally (four field stores and whole-incoming
@@ -494,7 +459,7 @@ mod tests {
 
     #[test]
     fn c_attached_dynamic_emitter_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 48, &|c, seed| {
+        fakes::boundary(new_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CTOR);
             fill(c, &mut r, THIS, 0x220 / 4);
             put32(c, CTRL_UNWIND, if seed % 4 == 0 { 0 } else { u32::MAX });
@@ -512,7 +477,7 @@ mod tests {
 
     #[test]
     fn c_attached_dynamic_emitter_v04_boundary() {
-        fakes::boundary(old_v04, new_v04, 48, &|c, seed| {
+        fakes::boundary(new_v04, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V04);
             fill(c, &mut r, THIS, 0x220 / 4);
             let flags = match seed % 7 {
@@ -544,7 +509,7 @@ mod tests {
 
     #[test]
     fn c_attached_dynamic_emitter_create_boundary() {
-        fakes::boundary(old_create, new_create, 176, &|c, seed| {
+        fakes::boundary(new_create, 176, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CREATE);
             c.hooks.miss = miss_fake;
             let used = seed % 11;

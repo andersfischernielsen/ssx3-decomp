@@ -641,7 +641,7 @@ mod tests {
                 #[allow(clippy::redundant_closure_call)] // the closure scopes `?` in the body
         fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$generated);
+                        return fall_back($c, prev_cell($name));
                     }
                     let $at = record($c, $target, &[$($argument),*]);
                     let result: u64 = $body;
@@ -959,11 +959,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oracle:ident, $adapter:ident, $returns_value:literal) => {
-            fn $old(c: &mut Cpu) {
-                ssx3_ee::s01::$oracle(c);
-                observe(c, $returns_value);
-            }
+        ($new:ident, $adapter:ident, $returns_value:literal) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c, $returns_value);
@@ -971,139 +967,25 @@ mod tests {
         };
     }
 
-    pair!(
-        old_instance,
-        new_instance,
-        f_0014dc80__generated,
-        get_instance_adapter,
-        true
-    );
-    pair!(
-        old_unlocked,
-        new_unlocked,
-        f_00158728__generated,
-        get_unlocked_songs_adapter,
-        true
-    );
-    pair!(
-        old_enabled,
-        new_enabled,
-        f_00158750__generated,
-        get_enabled_songs_adapter,
-        true
-    );
-    pair!(
-        old_audio,
-        new_audio,
-        f_001587f8__generated,
-        set_audio_setting_adapter,
-        false
-    );
-    pair!(
-        old_count_enabled,
-        new_count_enabled,
-        f_001587b8__generated,
-        count_enabled_songs_adapter,
-        true
-    );
-    pair!(
-        old_set_unlocked,
-        new_set_unlocked,
-        f_00158820__generated,
-        set_unlocked_songs_adapter,
-        false
-    );
-    pair!(
-        old_set_enabled,
-        new_set_enabled,
-        f_00158848__generated,
-        set_enabled_songs_adapter,
-        false
-    );
-    pair!(
-        old_shutdown,
-        new_shutdown,
-        f_0014dd98__generated,
-        shutdown_adapter,
-        false
-    );
-    pair!(
-        old_character,
-        new_character,
-        f_00147488__generated,
-        get_character_adapter,
-        true
-    );
-    pair!(
-        old_display,
-        new_display,
-        f_0014eec8__generated,
-        get_display_name_adapter,
-        true
-    );
-    pair!(
-        old_reset,
-        new_reset,
-        f_00145b20__generated,
-        reset_slots_adapter,
-        false
-    );
-    pair!(
-        old_ctor,
-        new_ctor,
-        f_00145930__generated,
-        player_ctor_adapter,
-        true
-    );
-    pair!(
-        old_defaults,
-        new_defaults,
-        f_00145a98__generated,
-        save_slot_defaults_adapter,
-        false
-    );
-    pair!(
-        old_track,
-        new_track,
-        f_00144bc0__generated,
-        get_track_info_adapter,
-        true
-    );
-    pair!(
-        old_submit,
-        new_submit,
-        f_001459b8__generated,
-        player_v01_adapter,
-        false
-    );
-    pair!(
-        old_set_name,
-        new_set_name,
-        f_00147138__generated,
-        set_name_adapter,
-        false
-    );
-    pair!(
-        old_name,
-        new_name,
-        f_00147170__generated,
-        get_name_adapter,
-        true
-    );
-    pair!(
-        old_alt,
-        new_alt,
-        f_001474a8__generated,
-        set_alt_character_adapter,
-        false
-    );
-    pair!(
-        old_count_riders,
-        new_count_riders,
-        f_001577a0__generated,
-        count_unlocked_riders_adapter,
-        true
-    );
+    pair!(new_instance, get_instance_adapter, true);
+    pair!(new_unlocked, get_unlocked_songs_adapter, true);
+    pair!(new_enabled, get_enabled_songs_adapter, true);
+    pair!(new_audio, set_audio_setting_adapter, false);
+    pair!(new_count_enabled, count_enabled_songs_adapter, true);
+    pair!(new_set_unlocked, set_unlocked_songs_adapter, false);
+    pair!(new_set_enabled, set_enabled_songs_adapter, false);
+    pair!(new_shutdown, shutdown_adapter, false);
+    pair!(new_character, get_character_adapter, true);
+    pair!(new_display, get_display_name_adapter, true);
+    pair!(new_reset, reset_slots_adapter, false);
+    pair!(new_ctor, player_ctor_adapter, true);
+    pair!(new_defaults, save_slot_defaults_adapter, false);
+    pair!(new_track, get_track_info_adapter, true);
+    pair!(new_submit, player_v01_adapter, false);
+    pair!(new_set_name, set_name_adapter, false);
+    pair!(new_name, get_name_adapter, true);
+    pair!(new_alt, set_alt_character_adapter, false);
+    pair!(new_count_riders, count_unlocked_riders_adapter, true);
 
     fn reward_fixture(c: &mut Cpu, seed: u32) {
         let profile = [0, 1, 2, u32::MAX][seed as usize % 4];
@@ -1150,7 +1032,7 @@ mod tests {
     fn be_library_get_instance_boundary() {
         // Cached and first initialization; mutation of the first phase and
         // singleton during callbacks; every initialization call can unwind.
-        fakes::boundary(old_instance, new_instance, 54, &|c, seed| {
+        fakes::boundary(new_instance, 54, &|c, seed| {
             setup(c, seed, 0x0014_dc80);
             c.bus.write32(
                 global(c, BE_INSTANCE_GP),
@@ -1162,7 +1044,6 @@ mod tests {
     #[test]
     fn be_reward_int_get_unlocked_songs_boundary() {
         fakes::boundary_mapped(
-            old_unlocked,
             new_unlocked,
             24,
             &|c, seed| {
@@ -1177,7 +1058,6 @@ mod tests {
     #[test]
     fn be_reward_int_get_enabled_songs_boundary() {
         fakes::boundary_mapped(
-            old_enabled,
             new_enabled,
             24,
             &|c, seed| {
@@ -1193,7 +1073,6 @@ mod tests {
     fn be_reward_int_set_audio_setting_boundary() {
         // A word store preserves neighboring bytes and drops only upper bits.
         fakes::boundary_mapped(
-            old_audio,
             new_audio,
             24,
             &|c, seed| {
@@ -1208,7 +1087,7 @@ mod tests {
     #[test]
     fn be_reward_int_count_enabled_songs_boundary() {
         // Zero/sign/high-word masks and whole-register answers; call unwind.
-        fakes::boundary(old_count_enabled, new_count_enabled, 24, &|c, seed| {
+        fakes::boundary(new_count_enabled, 24, &|c, seed| {
             setup(c, seed, 0x0015_87b8);
             reward_fixture(c, seed);
         });
@@ -1217,7 +1096,6 @@ mod tests {
     #[test]
     fn be_reward_int_set_unlocked_songs_boundary() {
         fakes::boundary_mapped(
-            old_set_unlocked,
             new_set_unlocked,
             24,
             &|c, seed| {
@@ -1232,7 +1110,6 @@ mod tests {
     #[test]
     fn be_reward_int_set_enabled_songs_boundary() {
         fakes::boundary_mapped(
-            old_set_enabled,
             new_set_enabled,
             24,
             &|c, seed| {
@@ -1248,7 +1125,7 @@ mod tests {
     fn be_library_shutdown_boundary() {
         // Null/non-null library; signed this deltas; each destructor replaces
         // the next phase; final singleton reload; each call may unwind.
-        fakes::boundary(old_shutdown, new_shutdown, 48, &|c, seed| {
+        fakes::boundary(new_shutdown, 48, &|c, seed| {
             setup(c, seed, 0x0014_dd98);
             c.bus.write32(
                 global(c, BE_LIBRARY_GP),
@@ -1261,7 +1138,6 @@ mod tests {
     fn be_new_player_int_get_character_by_slot_boundary() {
         // All slots and byte sign-extension, including 0x80 and 0xff.
         fakes::boundary_mapped(
-            old_character,
             new_character,
             24,
             &|c, seed| {
@@ -1279,7 +1155,6 @@ mod tests {
     fn be_get_char_display_name_boundary() {
         // Both interval edges, signed/wrapped IDs and noncanonical high words.
         fakes::boundary_mapped(
-            old_display,
             new_display,
             32,
             &|c, seed| {
@@ -1297,7 +1172,6 @@ mod tests {
         // All 0xa8 bytes and unchanged adjacent canaries. The unaligned branch
         // is unreachable: both compiled-in table addresses are 8-byte aligned.
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             12,
             &|c, seed| {
@@ -1315,7 +1189,7 @@ mod tests {
     fn be_new_player_int_ctor_boundary() {
         // Wide this/result, stores before reset, callback changes preserved
         // before RestoreDefaults, and unwind at either call.
-        fakes::boundary(old_ctor, new_ctor, 18, &|c, seed| {
+        fakes::boundary(new_ctor, 18, &|c, seed| {
             setup(c, seed, 0x0014_5930);
             if seed & 1 != 0 {
                 c.g[A0][0] = wide(PLAYER_SLOTS, seed);
@@ -1335,7 +1209,7 @@ mod tests {
     fn be_new_player_int_save_slot_defaults_boundary() {
         // Six names, both DualShock bit values, preservation of every other
         // flag, next-record mutations by strncpy, and unwind at each slot.
-        fakes::boundary(old_defaults, new_defaults, 36, &|c, seed| {
+        fakes::boundary(new_defaults, 36, &|c, seed| {
             setup(c, seed, SAVE_SLOT_DEFAULTS);
             c.bus.write32(
                 UNWIND_AT,
@@ -1355,7 +1229,6 @@ mod tests {
     #[test]
     fn be_new_race_int_get_track_info_boundary() {
         fakes::boundary_mapped(
-            old_track,
             new_track,
             16,
             &|c, seed| {
@@ -1374,7 +1247,7 @@ mod tests {
     fn be_new_player_int_v01_boundary() {
         // Full-table submit versus name/flag submit, negative enabled values,
         // all 0xa8 bytes and propagation of the delegated call's unwind.
-        fakes::boundary(old_submit, new_submit, 24, &|c, seed| {
+        fakes::boundary(new_submit, 24, &|c, seed| {
             setup(c, seed, 0x0014_59b8);
             c.bus.write32(
                 MODE + INTERFACE_ENABLED,
@@ -1389,7 +1262,7 @@ mod tests {
     fn be_new_player_int_set_name_by_slot_boundary() {
         // External, self-aliasing and partially overlapping sources, embedded
         // NUL and full-width source pointer forwarding; call unwind.
-        fakes::boundary(old_set_name, new_set_name, 24, &|c, seed| {
+        fakes::boundary(new_set_name, 24, &|c, seed| {
             setup(c, seed, 0x0014_7138);
             let destination = player_slot(seed % PLAYER_COUNT);
             let source = match seed % 4 {
@@ -1410,7 +1283,7 @@ mod tests {
         // replacement by strlen, hash mutation of the cached vtable/delta,
         // complete 0xd0-byte ABI production/consumption, preserved/clobbered
         // incoming a2, and all unwind sites.
-        fakes::boundary(old_name, new_name, 54, &|c, seed| {
+        fakes::boundary(new_name, 54, &|c, seed| {
             setup(c, seed, 0x0014_7170);
             let name = player_slot(seed % PLAYER_COUNT);
             c.bus.write8(name, if seed % 3 == 0 { 0 } else { b'Q' });
@@ -1430,7 +1303,6 @@ mod tests {
     fn be_new_player_int_set_alt_character_by_slot_boundary() {
         // Only the low byte is written; neighboring character/flags survive.
         fakes::boundary_mapped(
-            old_alt,
             new_alt,
             24,
             &|c, seed| {
@@ -1446,7 +1318,7 @@ mod tests {
     #[test]
     fn be_reward_int_count_unlocked_rider_items_boundary() {
         // Twenty-bit range, including the final partial byte; wide answers.
-        fakes::boundary(old_count_riders, new_count_riders, 24, &|c, seed| {
+        fakes::boundary(new_count_riders, 24, &|c, seed| {
             setup(c, seed, 0x0015_77a0);
             reward_fixture(c, seed);
         });

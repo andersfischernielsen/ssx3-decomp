@@ -153,7 +153,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_6ce0, a_strncpy, "strncpy")
 mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, RA, SP};
 
     const RESULT: u32 = DATA + 0x6c_1000;
@@ -247,7 +246,6 @@ mod tests {
             (SRC, DST, 0xffff_ffff_0000_0010, 16),
         ];
         fakes::boundary_mapped(
-            |c| run(c, ssx3_ee::s15::f_00416ce0__generated),
             |c| run(c, a_strncpy),
             2 * CASES.len() as u32,
             &|c, seed| {

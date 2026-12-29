@@ -520,7 +520,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -623,11 +622,7 @@ mod tests {
 
     fn fake_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_state_data),
-                ssx3_ee::s13::f_0039ff50__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_state_data));
         }
         let value = c.bus.read64(CFG_STATE);
         answer(c, value);
@@ -635,11 +630,7 @@ mod tests {
 
     fn fake_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_event_thread),
-                ssx3_ee::s13::f_0039ff78__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_event_thread));
         }
         let slot = (c.g[A1][0] as u32) & 3;
         let value = c.bus.read64(CFG_EVENTS + 8 * slot);
@@ -648,33 +639,21 @@ mod tests {
 
     fn fake_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_start_thread),
-                ssx3_ee::s13::f_0039c870__generated,
-            );
+            return fall_back(c, prev_cell(fake_start_thread));
         }
         answer(c, 0);
     }
 
     fn fake_replace_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_replace_thread),
-                ssx3_ee::s13::f_0039c820__generated,
-            );
+            return fall_back(c, prev_cell(fake_replace_thread));
         }
         answer(c, 0);
     }
 
     fn fake_get_at(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_at),
-                ssx3_ee::s13::f_00397870__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_at));
         }
         let idx = c.g[A1][0] as u32;
         let len = c.bus.read32(CFG_ITEMS_LEN);
@@ -688,11 +667,7 @@ mod tests {
 
     fn fake_set_current_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_current_item),
-                ssx3_ee::s13::f_0039ad38__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_current_item));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
         answer(c, 0);
@@ -700,11 +675,7 @@ mod tests {
 
     fn fake_object_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_object_load),
-                ssx3_ee::s13::f_0039fe00__generated,
-            );
+            return fall_back(c, prev_cell(fake_object_load));
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
         answer(c, 0);
@@ -712,11 +683,7 @@ mod tests {
 
     fn fake_get_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_user_data),
-                ssx3_ee::s13::f_003a0318__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_user_data));
         }
         let flag = (c.g[A1][0] as u32) & 1;
         let value = c.bus.read64(CFG_USER_DATA + 8 * flag);
@@ -818,10 +785,6 @@ mod tests {
     const SCM_CUR_SCREEN: u32 = F + 0x12d00;
     const SCM_ITEM_SCREEN: u32 = F + 0x12e00;
 
-    fn old_ui_menu_set_current_item(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039ad38__generated(c);
-    }
-
     fn new_ui_menu_set_current_item(c: &mut Cpu) {
         a_ui_menu_set_current_item(c);
     }
@@ -829,7 +792,6 @@ mod tests {
     #[test]
     fn ui_menu_set_current_item_boundary() {
         fakes::boundary_mapped(
-            old_ui_menu_set_current_item,
             new_ui_menu_set_current_item,
             96,
             &|c, seed| {
@@ -928,17 +890,13 @@ mod tests {
     // Branches: single forwarded call; none. Whole 64-bit a0..a3 lanes including high-only and
     // zero values are journaled by the callee.
 
-    fn old_ui_pair_load(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bab0__generated(c);
-    }
-
     fn new_ui_pair_load(c: &mut Cpu) {
         a_ui_pair_load(c);
     }
 
     #[test]
     fn ui_pair_load_boundary() {
-        fakes::boundary(old_ui_pair_load, new_ui_pair_load, 40, &|c, seed| {
+        fakes::boundary(new_ui_pair_load, 40, &|c, seed| {
             let mut r = prepare(c, seed, 0x0039_bab0);
             let vals = [
                 0u64,
@@ -973,12 +931,6 @@ mod tests {
     const HI_CHILD: u32 = F + 0x13200;
     const HI_CHILD_VT: u32 = F + 0x13400;
 
-    fn old_ui_pair_handle_input(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039bed8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ui_pair_handle_input(c: &mut Cpu) {
         a_ui_pair_handle_input(c);
         let v = c.g[V0][0];
@@ -988,7 +940,6 @@ mod tests {
     #[test]
     fn ui_pair_handle_input_boundary() {
         fakes::boundary_mapped(
-            old_ui_pair_handle_input,
             new_ui_pair_handle_input,
             128,
             &|c, seed| {
@@ -1304,12 +1255,6 @@ mod tests {
     const SEL_OWNER_VT: u32 = F + 0x12600;
     const SEL_ITEM: u32 = F + 0x12800;
 
-    fn old_ui_menu_select_index(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039ae98__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ui_menu_select_index(c: &mut Cpu) {
         a_ui_menu_select_index(c);
         let v = c.g[V0][0];
@@ -1319,7 +1264,6 @@ mod tests {
     #[test]
     fn ui_menu_select_index_boundary() {
         fakes::boundary_mapped(
-            old_ui_menu_select_index,
             new_ui_menu_select_index,
             64,
             &|c, seed| {
@@ -1389,12 +1333,6 @@ mod tests {
     const FL_OWNER_VT: u32 = F + 0x12800;
     const FL_ITEMS: u32 = F + 0x13000;
 
-    fn old_ui_menu_find_last_selectable(c: &mut Cpu) {
-        ssx3_ee::s13::f_0039b878__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ui_menu_find_last_selectable(c: &mut Cpu) {
         a_ui_menu_find_last_selectable(c);
         let v = c.g[V0][0];
@@ -1404,7 +1342,6 @@ mod tests {
     #[test]
     fn ui_menu_find_last_selectable_boundary() {
         fakes::boundary_mapped(
-            old_ui_menu_find_last_selectable,
             new_ui_menu_find_last_selectable,
             72,
             &|c, seed| {

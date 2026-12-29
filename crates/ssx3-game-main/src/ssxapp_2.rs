@@ -1002,7 +1002,6 @@ mod tests {
             LOGICAL_STRIDE, PATCH_LOGICAL, PATCH_SECTION, SECTION_ACTIVE, SECTION_STATE,
         },
     };
-    use crate::ssx3_ee;
     use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_game_base::world::World;
@@ -1071,7 +1070,7 @@ mod tests {
         ($name:ident, $target:expr, $shard:ident, $slot:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1089,11 +1088,7 @@ mod tests {
 
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_instance),
-                ssx3_ee::s09::f_002d1bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_instance));
         }
         let gp = c.g[GP][0] as u32;
         c.g[V0][0] = c.lw(gp.wrapping_add(GP_WORLD_INSTANCE));
@@ -1201,11 +1196,6 @@ mod tests {
     // cover node pointers with high garbage (whole non-null check, low-word access) and
     // self/frustum high garbage. Not reached: event back edges (native charges no cycles).
 
-    fn old_classify_effect(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a270__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_classify_effect(c: &mut Cpu) {
         a_nash_classify_effect(c);
         scene::record(c, RESULT);
@@ -1214,7 +1204,6 @@ mod tests {
     #[test]
     fn nash_classify_effect_boundary() {
         fakes::boundary_mapped(
-            old_classify_effect,
             new_classify_effect,
             480,
             &|c, seed| {
@@ -1270,30 +1259,21 @@ mod tests {
     // Branches: manager pointer zero (no call, pointer zeroed) and non-zero (dtor called with
     // a1 = 3, pointer zeroed). Seeds vary the manager address and incoming registers.
 
-    fn old_world_trigger_destroy(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b4b48__generated(c);
-    }
-
     fn new_world_trigger_destroy(c: &mut Cpu) {
         a_world_trigger_manager_destroy_instance(c);
     }
 
     #[test]
     fn world_trigger_manager_destroy_instance_boundary() {
-        fakes::boundary(
-            old_world_trigger_destroy,
-            new_world_trigger_destroy,
-            64,
-            &|c, seed| {
-                let _r = prepare(c, seed, ENTRY_WORLD_TRIGGER_DESTROY);
-                let mgr = if seed % 2 == 0 {
-                    0
-                } else {
-                    F + 0x28000 + (seed % 8) * 0x10
-                };
-                put32(c, GAME_GP.wrapping_add(GP_WORLD_TRIGGER_MANAGER), mgr);
-            },
-        );
+        fakes::boundary(new_world_trigger_destroy, 64, &|c, seed| {
+            let _r = prepare(c, seed, ENTRY_WORLD_TRIGGER_DESTROY);
+            let mgr = if seed % 2 == 0 {
+                0
+            } else {
+                F + 0x28000 + (seed % 8) * 0x10
+            };
+            put32(c, GAME_GP.wrapping_add(GP_WORLD_TRIGGER_MANAGER), mgr);
+        });
     }
 
     // --- Vu0_UploadMatrixPair. ----------------------------------------------------------------
@@ -1321,12 +1301,6 @@ mod tests {
         }
     }
 
-    fn old_upload_matrix_pair(c: &mut Cpu) {
-        ssx3_ee::s05::f_00229f30__generated(c);
-        put64(c, RESULT, c.g[V0][0]);
-        record_matrices(c);
-    }
-
     fn new_upload_matrix_pair(c: &mut Cpu) {
         a_vu0_upload_matrix_pair(c);
         put64(c, RESULT, c.g[V0][0]);
@@ -1336,7 +1310,6 @@ mod tests {
     #[test]
     fn vu0_upload_matrix_pair_boundary() {
         fakes::boundary_mapped(
-            old_upload_matrix_pair,
             new_upload_matrix_pair,
             40,
             &|c, seed| {
@@ -1372,11 +1345,6 @@ mod tests {
     // != 3, active; clipped word 0 (no sphere test), non-zero with a hidden and a visible sphere
     // (appended); count wrap/append order. Not reached: event back edges.
 
-    fn old_collect_patches(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a698__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_collect_patches(c: &mut Cpu) {
         a_nash_collect_patches(c);
         scene::record(c, RESULT);
@@ -1385,7 +1353,6 @@ mod tests {
     #[test]
     fn nash_collect_patches_boundary() {
         fakes::boundary_mapped(
-            old_collect_patches,
             new_collect_patches,
             96,
             &|c, seed| {
@@ -1465,17 +1432,13 @@ mod tests {
     // sprite virtual call arguments (pos, size, uv0, uv1, colour vectors on the typed stack).
     // Not reached: event back edges.
 
-    fn old_render_sprites(c: &mut Cpu) {
-        ssx3_ee::s05::f_00229ba8__generated(c);
-    }
-
     fn new_render_sprites(c: &mut Cpu) {
         a_crowd_man_2d_render_sprites(c);
     }
 
     #[test]
     fn crowd_man_2d_render_sprites_boundary() {
-        fakes::boundary(old_render_sprites, new_render_sprites, 80, &|c, seed| {
+        fakes::boundary(new_render_sprites, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_RENDER_SPRITES);
             fill(c, &mut r, SELF + CROWD_SPRITES, 0x600 / 4);
             let visible = |i: u32| -> u64 {
@@ -1541,11 +1504,6 @@ mod tests {
     // calls Nash_ClassifyEffect with item arg; type 8 appends to +0x7bc0/+0x7bc4; other kinds
     // skipped; flush when +0x7ab8 non-zero and no flush when zero. Not reached: event back edges.
 
-    fn old_classify_effects(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a4a8__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_classify_effects(c: &mut Cpu) {
         a_nash_classify_effects(c);
         scene::record(c, RESULT);
@@ -1554,7 +1512,6 @@ mod tests {
     #[test]
     fn nash_classify_effects_boundary() {
         fakes::boundary_mapped(
-            old_classify_effects,
             new_classify_effects,
             480,
             &|c, seed| {
@@ -1632,11 +1589,6 @@ mod tests {
     // an occluder, appended when not; kind 8 light always appended; other kinds
     // skipped; counts/array appends. Not reached: event back edges.
 
-    fn old_collect_effects(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a770__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_collect_effects(c: &mut Cpu) {
         a_nash_collect_effects(c);
         scene::record(c, RESULT);
@@ -1645,7 +1597,6 @@ mod tests {
     #[test]
     fn nash_collect_effects_boundary() {
         fakes::boundary_mapped(
-            old_collect_effects,
             new_collect_effects,
             96,
             &|c, seed| {
@@ -1708,11 +1659,6 @@ mod tests {
     // multiple lists; flush when +0x50a4 non-zero and no flush when zero. Not reached: event back
     // edges.
 
-    fn old_classify_instances(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a368__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_classify_instances(c: &mut Cpu) {
         a_nash_classify_instances(c);
         scene::record(c, RESULT);
@@ -1721,7 +1667,6 @@ mod tests {
     #[test]
     fn nash_classify_instances_boundary() {
         fakes::boundary_mapped(
-            old_classify_instances,
             new_classify_instances,
             480,
             &|c, seed| {
@@ -1803,11 +1748,6 @@ mod tests {
     // multiple lists; flush when +0x78b0 non-zero and no flush when zero. Not reached: event back
     // edges.
 
-    fn old_classify_patches(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022a408__generated(c);
-        scene::record(c, RESULT);
-    }
-
     fn new_classify_patches(c: &mut Cpu) {
         a_nash_classify_patches(c);
         scene::record(c, RESULT);
@@ -1816,7 +1756,6 @@ mod tests {
     #[test]
     fn nash_classify_patches_boundary() {
         fakes::boundary_mapped(
-            old_classify_patches,
             new_classify_patches,
             480,
             &|c, seed| {
@@ -1923,17 +1862,13 @@ mod tests {
     // cleared); no match (all 64 slots scanned, no call); whole 64-bit handle compare with high
     // garbage mismatch and sign-extended slot words with the high bit set.
 
-    fn old_remove(c: &mut Cpu) {
-        ssx3_ee::s05::f_002297d8__generated(c);
-    }
-
     fn new_remove(c: &mut Cpu) {
         a_crowd_man2d_remove(c);
     }
 
     #[test]
     fn crowd_man2d_remove_boundary() {
-        fakes::boundary(old_remove, new_remove, 80, &|c, seed| {
+        fakes::boundary(new_remove, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_REMOVE);
             fill(c, &mut r, SELF, 0x140 / 4);
             for i in 0..CROWD_SLOT_COUNT {
@@ -1996,19 +1931,13 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    /// The generated side gets the live manager released first, as the typed side does.
-    fn old_save_state(c: &mut Cpu) {
-        c.release_object(SELF);
-        ssx3_ee::s05::f_00229e20__generated(c);
-    }
-
     fn new_save_state(c: &mut Cpu) {
         a_crowd_man2d_save_state(c);
     }
 
     #[test]
     fn crowd_man2d_save_state_boundary() {
-        fakes::boundary(old_save_state, new_save_state, 64, &|c, seed| {
+        fakes::boundary(new_save_state, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_SAVE_STATE);
             fill(c, &mut r, SELF, 0x300 / 4);
             fill(c, &mut r, STREAM, 0x40 / 4);
@@ -2052,116 +1981,107 @@ mod tests {
     // signed 64-bit: positive high, negative high, low word in range) and in range; bone out of
     // range/in range; short bone index positive and negative (signed lh shift); final word store.
 
-    fn old_bind_instance_frame(c: &mut Cpu) {
-        ssx3_ee::s05::f_00229820__generated(c);
-    }
-
     fn new_bind_instance_frame(c: &mut Cpu) {
         a_crowd_man2d_bind_instance_frame(c);
     }
 
     #[test]
     fn crowd_man2d_bind_instance_frame_boundary() {
-        fakes::boundary(
-            old_bind_instance_frame,
-            new_bind_instance_frame,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_BIND_INSTANCE_FRAME);
-                let world = F + 0x28000;
-                let manager = F + 0x28100;
-                let tables = F + 0x28200;
-                let table = F + 0x28300;
-                let entries = F + 0x28400;
-                let model = F + 0x29000;
-                let skel = F + 0x2a000;
-                let parts = F + 0x2a200;
-                let part = F + 0x2a400;
-                let bones = F + 0x2a600;
-                let bone = F + 0x2a800;
-                let pose = F + 0x2aa00;
-                fill(c, &mut r, pose, 0x80 / 4);
-                put32(c, GAME_GP.wrapping_add(GP_WORLD_INSTANCE), world);
-                put32(c, world, manager);
-                hold_live::<World>(c, world);
-                put32(c, manager + MANAGER_TABLES, tables);
-                put32(c, tables, 0);
-                put32(c, tables + 4, 0);
-                put32(c, tables + 8, 0);
-                put32(c, tables + 0x0c, 0);
-                put32(c, table + TABLE_ENTRIES, entries);
-                put32(c, entries, 0);
-                put32(c, entries + 4, 0);
-                put32(c, entries + 8, 0);
-                put32(c, entries + 0x0c, 0);
-                put32(c, model + MODEL_SKEL, skel);
-                put32(c, model + MODEL_POSE, pose);
-                put32(c, skel + SKEL_COUNT, 4);
-                put32(c, skel + SKEL_PARTS, parts);
-                for i in 0..4u32 {
-                    let p = part + i * 0x40;
-                    put32(c, parts + i * 0x10 + PART_REF_PART, p);
-                    put32(c, p + PART_COUNT, 4);
-                    put32(c, p + PART_BONES, bones + i * 0x20);
-                    for b in 0..4u32 {
-                        let bobj = bone + i * 0x80 + b * 0x10;
-                        put32(c, bones + i * 0x20 + b * 4, bobj);
-                        let index: i16 = match (seed + i + b) % 7 {
-                            0 => -1,
-                            1 => 0,
-                            2 => 1,
-                            3 => 2,
-                            4 => 7,
-                            5 => 12,
-                            _ => 0,
-                        };
-                        put16(c, bobj, index as u16);
-                    }
-                }
-                let mode = seed % 6;
-                let lo_idx = (seed % 4) as u32;
-                let hi_idx = ((seed / 4) % 3) as u32;
-                let handle = (hi_idx << 8) | lo_idx;
-                if mode >= 2 {
-                    put32(c, tables + lo_idx * 4, table);
-                    let p = model >> 2;
-                    let word = if mode == 5 {
-                        // packed model 0 (only low flag byte set)
-                        r.next_u32() & 0xff
-                    } else {
-                        (p << 8) | (r.next_u32() & 0xff)
+        fakes::boundary(new_bind_instance_frame, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_BIND_INSTANCE_FRAME);
+            let world = F + 0x28000;
+            let manager = F + 0x28100;
+            let tables = F + 0x28200;
+            let table = F + 0x28300;
+            let entries = F + 0x28400;
+            let model = F + 0x29000;
+            let skel = F + 0x2a000;
+            let parts = F + 0x2a200;
+            let part = F + 0x2a400;
+            let bones = F + 0x2a600;
+            let bone = F + 0x2a800;
+            let pose = F + 0x2aa00;
+            fill(c, &mut r, pose, 0x80 / 4);
+            put32(c, GAME_GP.wrapping_add(GP_WORLD_INSTANCE), world);
+            put32(c, world, manager);
+            hold_live::<World>(c, world);
+            put32(c, manager + MANAGER_TABLES, tables);
+            put32(c, tables, 0);
+            put32(c, tables + 4, 0);
+            put32(c, tables + 8, 0);
+            put32(c, tables + 0x0c, 0);
+            put32(c, table + TABLE_ENTRIES, entries);
+            put32(c, entries, 0);
+            put32(c, entries + 4, 0);
+            put32(c, entries + 8, 0);
+            put32(c, entries + 0x0c, 0);
+            put32(c, model + MODEL_SKEL, skel);
+            put32(c, model + MODEL_POSE, pose);
+            put32(c, skel + SKEL_COUNT, 4);
+            put32(c, skel + SKEL_PARTS, parts);
+            for i in 0..4u32 {
+                let p = part + i * 0x40;
+                put32(c, parts + i * 0x10 + PART_REF_PART, p);
+                put32(c, p + PART_COUNT, 4);
+                put32(c, p + PART_BONES, bones + i * 0x20);
+                for b in 0..4u32 {
+                    let bobj = bone + i * 0x80 + b * 0x10;
+                    put32(c, bones + i * 0x20 + b * 4, bobj);
+                    let index: i16 = match (seed + i + b) % 7 {
+                        0 => -1,
+                        1 => 0,
+                        2 => 1,
+                        3 => 2,
+                        4 => 7,
+                        5 => 12,
+                        _ => 0,
                     };
-                    put32(c, entries + hi_idx * 4, word);
-                } else if mode == 1 {
-                    put32(c, tables + lo_idx * 4, table);
-                    put32(c, entries + hi_idx * 4, r.next_u32() & 0xff);
+                    put16(c, bobj, index as u16);
                 }
-                let part_arg = match seed % 5 {
-                    0 => 0x0000_0001_0000_0000u64 | lo_idx as u64,
-                    1 => 0xffff_ffff_0000_0000u64 | lo_idx as u64,
-                    2 => 4 + (seed % 3) as u64,
-                    _ => lo_idx as u64,
-                };
-                let bone_arg = match (seed / 5) % 4 {
-                    0 => 0x0000_0001_0000_0000u64 | hi_idx as u64,
-                    1 => 0xffff_ffff_0000_0000u64 | hi_idx as u64,
-                    2 => 4 + (seed % 3) as u64,
-                    _ => hi_idx as u64,
-                };
-                c.g[A0][0] = if seed % 3 == 0 {
-                    0x1234_5678_9abc_def0u64
+            }
+            let mode = seed % 6;
+            let lo_idx = (seed % 4) as u32;
+            let hi_idx = ((seed / 4) % 3) as u32;
+            let handle = (hi_idx << 8) | lo_idx;
+            if mode >= 2 {
+                put32(c, tables + lo_idx * 4, table);
+                let p = model >> 2;
+                let word = if mode == 5 {
+                    // packed model 0 (only low flag byte set)
+                    r.next_u32() & 0xff
                 } else {
-                    r.next_u32() as u64
+                    (p << 8) | (r.next_u32() & 0xff)
                 };
-                c.g[A1][0] = if seed % 4 == 0 {
-                    0xdead_beef_0000_0000 | handle as u64
-                } else {
-                    handle as u64
-                };
-                c.g[A2][0] = part_arg;
-                c.g[A3][0] = bone_arg;
-            },
-        );
+                put32(c, entries + hi_idx * 4, word);
+            } else if mode == 1 {
+                put32(c, tables + lo_idx * 4, table);
+                put32(c, entries + hi_idx * 4, r.next_u32() & 0xff);
+            }
+            let part_arg = match seed % 5 {
+                0 => 0x0000_0001_0000_0000u64 | lo_idx as u64,
+                1 => 0xffff_ffff_0000_0000u64 | lo_idx as u64,
+                2 => 4 + (seed % 3) as u64,
+                _ => lo_idx as u64,
+            };
+            let bone_arg = match (seed / 5) % 4 {
+                0 => 0x0000_0001_0000_0000u64 | hi_idx as u64,
+                1 => 0xffff_ffff_0000_0000u64 | hi_idx as u64,
+                2 => 4 + (seed % 3) as u64,
+                _ => hi_idx as u64,
+            };
+            c.g[A0][0] = if seed % 3 == 0 {
+                0x1234_5678_9abc_def0u64
+            } else {
+                r.next_u32() as u64
+            };
+            c.g[A1][0] = if seed % 4 == 0 {
+                0xdead_beef_0000_0000 | handle as u64
+            } else {
+                handle as u64
+            };
+            c.g[A2][0] = part_arg;
+            c.g[A3][0] = bone_arg;
+        });
     }
 }
 
@@ -2182,7 +2102,6 @@ mod gather_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 
     /// This module's gate word and magic.
@@ -2205,9 +2124,9 @@ mod gather_tests {
         c.bus.write32(a, v);
     }
 
-    fn gated(c: &mut Cpu, me: fn(&mut Cpu), generated: fn(&mut Cpu), target: u32) -> bool {
+    fn gated(c: &mut Cpu, me: impl Fn(&mut Cpu) + Copy + 'static, target: u32) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(me), generated);
+            fall_back(c, prev_cell(me));
             return false;
         }
         let ra = c.g[RA][0] as u32;
@@ -2222,12 +2141,7 @@ mod gather_tests {
 
     fn fake_ensure(c: &mut Cpu) {
         let manager = c.g[A0][0] as u32;
-        if gated(
-            c,
-            fake_ensure,
-            ssx3_ee::s13::f_003956b0__generated,
-            ENSURE_VIEW_MATRICES,
-        ) {
+        if gated(c, fake_ensure, ENSURE_VIEW_MATRICES) {
             // The refresh: the matrix is read after it.
             let at = manager.wrapping_add(0x58a0 + 4);
             let v = c.bus.read32(at);
@@ -2236,42 +2150,27 @@ mod gather_tests {
     }
 
     fn fake_build_visible(c: &mut Cpu) {
-        if gated(
-            c,
-            fake_build_visible,
-            ssx3_ee::s06::f_002425c0__generated,
-            OCCLUSION_MAN_BUILD_VISIBLE,
-        ) {
+        if gated(c, fake_build_visible, OCCLUSION_MAN_BUILD_VISIBLE) {
             c.with_view::<OcclusionMan, _>(OCC, |man| man.mask = man.mask.wrapping_add(1));
         }
     }
 
     fn fake_upload(c: &mut Cpu) {
         let view = c.g[A0][0] as u32;
-        if gated(
-            c,
-            fake_upload,
-            ssx3_ee::s05::f_00229f30__generated,
-            VU0_UPLOAD_MATRIX_PAIR,
-        ) {
+        if gated(c, fake_upload, VU0_UPLOAD_MATRIX_PAIR) {
             bump(c, view.wrapping_sub(NASH_VIEW_MATRIX) + NASH_HOOK_ARG);
         }
     }
 
     fn fake_empty_hook(c: &mut Cpu) {
-        gated(
-            c,
-            fake_empty_hook,
-            ssx3_ee::s05::f_00229f80__generated,
-            NASH_EMPTY_HOOK,
-        );
+        gated(c, fake_empty_hook, NASH_EMPTY_HOOK);
     }
 
     macro_rules! list_fake {
         ($name:ident, $target:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 let this = c.g[A0][0] as u32;
-                if gated(c, $name, ssx3_ee::s05::$gen, $target) {
+                if gated(c, $name, $target) {
                     bump(c, this.wrapping_add(NASH_VISIBLE_COUNT));
                     bump(c, this.wrapping_add(NASH_PARTIAL_COUNT));
                 }
@@ -2365,12 +2264,6 @@ mod gather_tests {
         fakes::kernel_map(c, r)
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022add8__generated(c);
-        let v0 = c.g[V0][0];
-        c.bus.write64(RESULT, v0);
-    }
-
     fn typed(c: &mut Cpu) {
         a_nash_gather_visible(c);
         let v0 = c.g[V0][0];
@@ -2433,6 +2326,6 @@ mod gather_tests {
 
     #[test]
     fn nash_gather_visible_boundary() {
-        fakes::boundary_mapped(old, typed, 64, &setup, map, &[]);
+        fakes::boundary_mapped(typed, 64, &setup, map, &[]);
     }
 }

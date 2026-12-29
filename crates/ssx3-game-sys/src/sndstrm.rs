@@ -2493,13 +2493,9 @@ mod status_value_tests {
         n
     }
 
-    fn nothing_behind(_: &mut Cpu) {
-        panic!("a status-value fake runs only behind its gate");
-    }
-
     fn external<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(external::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(external::<A>));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -2779,10 +2775,6 @@ mod status_value_tests {
 
     #[test]
     fn stream_status_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let code = get_status(c, ID, OUT).unwrap();
-            check_stream(c, code);
-        }
         fn owned(c: &mut Cpu) {
             let status = get_status_value(c, ID).unwrap();
             for (i, word) in [status.state, status.request_handle, status.buffered_ms]
@@ -2795,7 +2787,7 @@ mod status_value_tests {
         }
         // Missing/empty stream, zero rate, buffered frames, no data rate, file bytes below/above
         // the cap, and nonzero frames whose milliseconds truncate to zero.
-        fakes::boundary(pointer, owned, 8, &|c, case| {
+        fakes::boundary(owned, 8, &|c, case| {
             fakes::may_not_return();
             setup(c, case, STREAM_VALUES)
         });
@@ -2803,11 +2795,6 @@ mod status_value_tests {
 
     #[test]
     fn request_status_value_matches_pointer() {
-        fn pointer(c: &mut Cpu) {
-            let handle = arg(c, 0);
-            let code = get_request_status(c, handle, OUT).unwrap();
-            check_request(c, code);
-        }
         fn owned(c: &mut Cpu) {
             let handle = arg(c, 0);
             let status = get_request_status_value(c, handle).unwrap();
@@ -2825,7 +2812,7 @@ mod status_value_tests {
             check_request(c, status.code);
         }
         // Negative handle, missing stream/request, inactive request, and current/queued rates.
-        fakes::boundary(pointer, owned, 6, &|c, case| {
+        fakes::boundary(owned, 6, &|c, case| {
             fakes::may_not_return();
             setup(c, case, REQUEST_VALUES)
         });
@@ -2837,11 +2824,6 @@ mod status_value_tests {
 
     #[test]
     fn stream_status_pointer_keeps_output_alias_timing() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s13::f_003b7b48__generated(c);
-            let code = c.g[V0][0] as u32;
-            check_stream(c, code);
-        }
         fn pointer(c: &mut Cpu) {
             adapt_get_status(c);
             let code = c.g[V0][0] as u32;
@@ -2850,7 +2832,6 @@ mod status_value_tests {
         // Output aliases file/voice/packet or the allocated-list fields. The buffered callback
         // changes out[1] and the sample rate; the byte callback changes the divisor.
         fakes::boundary_mapped(
-            old,
             pointer,
             3,
             &|c, case| setup(c, case, STREAM_ALIASES),
@@ -2861,11 +2842,6 @@ mod status_value_tests {
 
     #[test]
     fn request_status_pointer_keeps_output_alias_timing() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s13::f_003b7c40__generated(c);
-            let code = c.g[V0][0] as u32;
-            check_request(c, code);
-        }
         fn pointer(c: &mut Cpu) {
             adapt_get_request_status(c);
             let code = c.g[V0][0] as u32;
@@ -2874,7 +2850,6 @@ mod status_value_tests {
         // Output aliases the sample rate or request counters. Arithmetic callbacks change
         // request counters and earlier output words before the producer's next read/store.
         fakes::boundary_mapped(
-            old,
             pointer,
             3,
             &|c, case| setup(c, case, REQUEST_ALIASES),
@@ -2967,13 +2942,9 @@ mod tests {
         }
     }
 
-    fn nothing_behind(_: &mut Cpu) {
-        panic!("a gated fake runs with nothing behind it");
-    }
-
     fn gated<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated::<A>));
         }
         fake_call(c, A)
     }
@@ -3037,19 +3008,13 @@ mod tests {
         ($test:ident, $old:path, $typed:ident, $seeds:expr, $ret:expr, $setup:expr) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $ret {
-                        keep_result(c);
-                    }
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     if $ret {
                         keep_result(c);
                     }
                 }
-                fakes::boundary_mapped(old, typed, $seeds, &$setup, map, &[]);
+                fakes::boundary_mapped(typed, $seeds, &$setup, map, &[]);
             }
         };
     }
@@ -3826,7 +3791,7 @@ mod tests {
 
     fn gated2<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated2::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated2::<A>));
         }
         fake_call2(c, A)
     }
@@ -4448,7 +4413,7 @@ mod tests {
 
     fn gated3<const A: u32>(c: &mut Cpu) {
         if c.bus.read32(GATE3) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(gated3::<A>), nothing_behind);
+            return fakes::fall_back(c, fakes::prev_cell(gated3::<A>));
         }
         fake_call3(c, A)
     }

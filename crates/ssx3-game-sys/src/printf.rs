@@ -607,9 +607,7 @@ mod tests {
 
     fn record_result(c: &Cpu, seed: u32, result: u64) -> bool {
         use difftest::vectors;
-        if !vectors::replay() {
-            return false;
-        }
+
         let mut digest = vectors::Digest::default();
         digest.ram(c, &skips());
         digest.u64(result);
@@ -1503,35 +1501,9 @@ mod tests {
                 let mut case = Case::new(fmt, slots_of(args)).locale(name, mb);
                 case.extra.push((guest_str, b"guest string".to_vec()));
                 let seed = k as u32;
-                if difftest::vectors::replay() {
-                    // The typed side alone (no oracle): its bytes and the RAM it leaves (the
-                    // `%n` targets) per call, against the recorded outcomes. The old chain's
-                    // ports read the switch tables only the oracle's image overlay has.
-                    for guest_format in [false, true] {
-                        let mut b = world(&case, seed);
-                        let out = if guest_format {
-                            sprintf_guest_format(&mut b, FORMAT, args)
-                        } else {
-                            sprintf_bytes(&mut b, fmt, args)
-                        };
-                        let mut digest = difftest::vectors::Digest::default();
-                        digest.ram(&b, &skips());
-                        digest.u64(out.len() as u64);
-                        for &byte in &out {
-                            digest.u64(byte as u64);
-                        }
-                        difftest::vectors::check_outcome(seed, &digest);
-                    }
-                    continue;
-                }
-                let mut a = world(&case, seed);
-                run_old(&mut a, &case);
-                let old = until_nul(&mut a, DEST);
-                let mut counts_old = Vec::new();
-                for off in 0..COUNTS_LEN {
-                    counts_old.push(a.bus.read8(COUNTS + off));
-                }
-
+                // The typed side alone (no oracle): its bytes and the RAM it leaves (the
+                // `%n` targets) per call, against the recorded outcomes. The old chain's
+                // ports read the switch tables only the oracle's image overlay has.
                 for guest_format in [false, true] {
                     let mut b = world(&case, seed);
                     let out = if guest_format {
@@ -1539,19 +1511,13 @@ mod tests {
                     } else {
                         sprintf_bytes(&mut b, fmt, args)
                     };
-                    assert!(
-                        old == out,
-                        "case {k} (guest format {guest_format}): \"{}\" vs \"{}\"",
-                        esc(&old),
-                        esc(&out)
-                    );
-                    let counts_new: Vec<u8> = (0..COUNTS_LEN)
-                        .map(|off| b.bus.read8(COUNTS + off))
-                        .collect();
-                    assert!(
-                        counts_old == counts_new,
-                        "case {k}: %n targets {counts_old:x?} vs {counts_new:x?}"
-                    );
+                    let mut digest = difftest::vectors::Digest::default();
+                    digest.ram(&b, &skips());
+                    digest.u64(out.len() as u64);
+                    for &byte in &out {
+                        digest.u64(byte as u64);
+                    }
+                    difftest::vectors::check_outcome(seed, &digest);
                 }
             }
         }

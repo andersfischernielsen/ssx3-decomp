@@ -210,7 +210,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -294,7 +293,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -621,10 +620,6 @@ mod tests {
         c.bus.write32(OUTCOME, if c.pc == ra { 1 } else { c.pc });
     }
 
-    fn old_song_names(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197bc8__generated);
-    }
-
     fn new_song_names(c: &mut Cpu) {
         outcome(c, song_names_adapter);
     }
@@ -634,7 +629,7 @@ mod tests {
     // values, both this deltas, and an unwind at every call of a full list.
     #[test]
     fn update_song_names_boundary() {
-        fakes::boundary(old_song_names, new_song_names, 64, &|c, seed| {
+        fakes::boundary(new_song_names, 64, &|c, seed| {
             setup(c, seed, 0x0019_7bc8);
             let (first, count) = if seed >= 16 {
                 (0, 8)
@@ -659,10 +654,6 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed - 16);
             }
         });
-    }
-
-    fn old_now_playing(c: &mut Cpu) {
-        outcome(c, ee::s02::f_00197e70__generated);
     }
 
     fn new_now_playing(c: &mut Cpu) {
@@ -775,7 +766,7 @@ mod tests {
     // UIText Show and FELocale lookup implementations, checked against the ELF.
     #[test]
     fn update_now_playing_boundary() {
-        fakes::boundary(old_now_playing, new_now_playing, 96, &|c, seed| {
+        fakes::boundary(new_now_playing, 96, &|c, seed| {
             setup_now_playing(c, seed);
         });
     }

@@ -524,7 +524,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -998,16 +998,12 @@ mod tests {
             .write32(UNWIND_AT, if seed < 40 { u32::MAX } else { seed % 8 });
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1015,68 +1011,23 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_notify,
-        new_notify,
-        ssx3_ee::s02::f_00186950__generated,
-        on_widget_notify_a
-    );
-    return_pair!(
-        old_input,
-        new_input,
-        ssx3_ee::s02::f_00186978__generated,
-        handle_input_a
-    );
-    return_pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s04::f_001de4e8__generated,
-        event_select_ctor_a
-    );
-    return_pair!(
-        old_created,
-        new_created,
-        ssx3_ee::s02::f_00186708__generated,
-        on_widget_created_a
-    );
-    return_pair!(
-        old_transition,
-        new_transition,
-        ssx3_ee::s02::f_00186728__generated,
-        transition_in_a
-    );
-    return_pair!(
-        old_mem_ctor,
-        new_mem_ctor,
-        ssx3_ee::s02::f_00186a08__generated,
-        mem_card_ctor_a
-    );
-    return_pair!(
-        old_mem_notify,
-        new_mem_notify,
-        ssx3_ee::s02::f_00186b48__generated,
-        mem_card_on_widget_notify_a
-    );
+    return_pair!(new_notify, on_widget_notify_a);
+    return_pair!(new_input, handle_input_a);
+    return_pair!(new_ctor, event_select_ctor_a);
+    return_pair!(new_created, on_widget_created_a);
+    return_pair!(new_transition, transition_in_a);
+    return_pair!(new_mem_ctor, mem_card_ctor_a);
+    return_pair!(new_mem_notify, mem_card_on_widget_notify_a);
 
     // Lifecycle fixtures clobber volatile arguments between calls and exercise early unwinds.
     #[test]
     fn event_select_on_activate_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186748__generated,
-            on_activate_a,
-            0x0018_6748,
-            24,
-        );
+        boundary(on_activate_a, 0x0018_6748, 24);
     }
 
     #[test]
     fn event_select_shutdown_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186778__generated,
-            shutdown_a,
-            0x0018_6778,
-            24,
-        );
+        boundary(shutdown_a, 0x0018_6778, 24);
     }
 
     // Accept/back and other (including noncanonical high-word) actions; panel answers 0/1/
@@ -1084,111 +1035,80 @@ mod tests {
     // intro and a noncanonical 0xffff answer. Mutating callees force every live reload.
     #[test]
     fn event_select_on_widget_action_boundary() {
-        boundary(
-            ssx3_ee::s02::f_001867a8__generated,
-            on_widget_action_a,
-            0x0018_67a8,
-            80,
-        );
+        boundary(on_widget_action_a, 0x0018_67a8, 80);
     }
 
     // The notify answer is tested whole: zero, nonzero, and nonzero with a zero low word.
     #[test]
     fn event_select_on_widget_notify_boundary() {
-        boundary(old_notify, new_notify, 0x0018_6950, 24);
+        boundary(new_notify, 0x0018_6950, 24);
     }
 
     #[test]
     fn event_select_handle_input_boundary() {
-        boundary(old_input, new_input, 0x0018_6978, 24);
+        boundary(new_input, 0x0018_6978, 24);
     }
 
     // The input and full original state pointer survive the panel's volatile clobbers.
     #[test]
     fn event_select_post_input_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186998__generated,
-            post_input_a,
-            0x0018_6998,
-            24,
-        );
+        boundary(post_input_a, 0x0018_6998, 24);
     }
 
     #[test]
     fn event_select_update_boundary() {
-        boundary(
-            ssx3_ee::s02::f_001869d8__generated,
-            update_a,
-            0x0018_69d8,
-            24,
-        );
+        boundary(update_a, 0x0018_69d8, 24);
     }
 
     // Both destructor fixtures journal the vtable (and current-state word) at the base call.
     #[test]
     fn mem_card_dtor_boundary() {
-        boundary(
-            ssx3_ee::s02::f_00186b18__generated,
-            mem_card_dtor_a,
-            0x0018_6b18,
-            24,
-        );
+        boundary(mem_card_dtor_a, 0x0018_6b18, 24);
     }
 
     #[test]
     fn event_select_dtor_boundary() {
-        boundary(
-            ssx3_ee::s04::f_001de528__generated,
-            event_select_dtor_a,
-            0x001d_e528,
-            24,
-        );
+        boundary(event_select_dtor_a, 0x001d_e528, 24);
     }
 
     #[test]
     fn event_select_ctor_boundary() {
-        boundary(old_ctor, new_ctor, 0x001d_e4e8, 24);
+        boundary(new_ctor, 0x001d_e4e8, 24);
     }
 
     #[test]
     fn event_select_on_widget_created_boundary() {
-        boundary(old_created, new_created, 0x0018_6708, 24);
+        boundary(new_created, 0x0018_6708, 24);
     }
 
     // All four null/non-null resource combinations, wide non-null low-zero answers, cached
     // engines across hashing, a changed main screen, and unwinds at each load/start/init call.
     #[test]
     fn event_select_init_boundary() {
-        boundary(ssx3_ee::s02::f_00186658__generated, init_a, 0x0018_6658, 40);
+        boundary(init_a, 0x0018_6658, 40);
     }
 
     #[test]
     fn event_select_transition_in_boundary() {
-        boundary(old_transition, new_transition, 0x0018_6728, 24);
+        boundary(new_transition, 0x0018_6728, 24);
     }
 
     // The base can change the app global; the manager answer and constructor result are wide.
     // All state defaults, nine callbacks, and five manager flags remain visible in guest RAM.
     #[test]
     fn mem_card_ctor_boundary() {
-        boundary(old_mem_ctor, new_mem_ctor, 0x0018_6a08, 24);
+        boundary(new_mem_ctor, 0x0018_6a08, 24);
     }
 
     #[test]
     fn mem_card_on_widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_mem_notify,
             new_mem_notify,
             12,
             &|c, seed| setup(c, seed, 0x0018_6b48),
             fakes::kernel_map,
             &[],
         );
-    }
-
-    fn old_v13(c: &mut Cpu) {
-        ssx3_ee::s04::f_001de550__generated(c);
-        c.bus.write32(RESULT, c.pc);
     }
 
     fn new_v13(c: &mut Cpu) {
@@ -1199,7 +1119,6 @@ mod tests {
     #[test]
     fn event_select_v13_boundary() {
         fakes::boundary_mapped(
-            old_v13,
             new_v13,
             12,
             &|c, seed| {

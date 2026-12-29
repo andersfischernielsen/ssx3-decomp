@@ -486,15 +486,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -520,7 +513,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     answer($c, v);
@@ -591,13 +584,12 @@ mod tests {
         put32(c, LIST, next);
     }
 
-    store_v0!(ctor_old, ssx3_ee::s01::f_0015cba0__generated);
     store_v0!(ctor_typed, a_cam_controller_ctor);
 
     /// Allocation, list constructor, fields; any camera word; the object starts random.
     #[test]
     fn cam_controller_ctor_boundary() {
-        run(ctor_old, ctor_typed, 0x0015_cba0, SEEDS, &|c, r, _| {
+        run(ctor_typed, 0x0015_cba0, SEEDS, &|c, r, _| {
             crate::difftest::fill(c, r, THIS, 8);
             let cam = r.next_u32();
             args(c, &[THIS, cam]);
@@ -607,43 +599,30 @@ mod tests {
     /// A list or none; flags 0..3 (the free only when bit 0 is set).
     #[test]
     fn cam_controller_dtor_boundary() {
-        run(
-            ssx3_ee::s01::f_0015cc10__generated,
-            a_cam_controller_dtor,
-            0x0015_cc10,
-            SEEDS,
-            &|c, r, seed| {
-                crate::difftest::fill(c, r, THIS, 8);
-                put32(
-                    c,
-                    THIS + CC_ALGORITHMS,
-                    if seed % 3 == 0 { 0 } else { LIST },
-                );
-                args(c, &[THIS, seed % 4]);
-            },
-        );
+        run(a_cam_controller_dtor, 0x0015_cc10, SEEDS, &|c, r, seed| {
+            crate::difftest::fill(c, r, THIS, 8);
+            put32(
+                c,
+                THIS + CC_ALGORITHMS,
+                if seed % 3 == 0 { 0 } else { LIST },
+            );
+            args(c, &[THIS, seed % 4]);
+        });
     }
 
     /// An empty list, one to three algorithms (the reset fake with an adjusted `this`).
     #[test]
     fn cam_controller_reset_boundary() {
-        run(
-            ssx3_ee::s01::f_0015ccf0__generated,
-            a_cam_controller_reset,
-            0x0015_ccf0,
-            SEEDS,
-            &|c, r, seed| {
-                controller(c, r, seed % 4, &[VT_RESET]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_cam_controller_reset, 0x0015_ccf0, SEEDS, &|c, r, seed| {
+            controller(c, r, seed % 4, &[VT_RESET]);
+            args(c, &[THIS]);
+        });
     }
 
     /// The same walk with the rider-aware method and a rider argument.
     #[test]
     fn cam_controller_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_0015cc70__generated,
             a_cam_controller_reset_for_rider,
             0x0015_cc70,
             SEEDS,
@@ -655,12 +634,11 @@ mod tests {
         );
     }
 
-    store_v0!(clear_old, ssx3_ee::s01::f_0015cd60__generated);
     store_v0!(clear_typed, a_cam_controller_clear_algorithms);
 
     #[test]
     fn cam_controller_clear_algorithms_boundary() {
-        run(clear_old, clear_typed, 0x0015_cd60, 60, &|c, r, _| {
+        run(clear_typed, 0x0015_cd60, 60, &|c, r, _| {
             let list = pick(r, &[0, LIST]);
             put32(c, THIS + CC_ALGORITHMS, list);
             args(c, &[THIS]);
@@ -670,7 +648,6 @@ mod tests {
     #[test]
     fn cam_controller_set_algorithm_boundary() {
         run(
-            ssx3_ee::s01::f_0015cf28__generated,
             a_cam_controller_set_algorithm,
             0x0015_cf28,
             SEEDS,
@@ -682,13 +659,12 @@ mod tests {
         );
     }
 
-    store_v0!(mctor_old, ssx3_ee::s01::f_0015cd80__generated);
     store_v0!(mctor_typed, a_manual_cam_controller_ctor);
 
     /// Two allocations (distinct blocks by call index), two algorithm constructors, select.
     #[test]
     fn manual_cam_controller_ctor_boundary() {
-        run(mctor_old, mctor_typed, 0x0015_cd80, SEEDS, &|c, r, _| {
+        run(mctor_typed, 0x0015_cd80, SEEDS, &|c, r, _| {
             crate::difftest::fill(c, r, THIS, 8);
             let cam = r.next_u32();
             args(c, &[THIS, cam]);
@@ -699,7 +675,6 @@ mod tests {
     #[test]
     fn manual_cam_controller_dtor_boundary() {
         run(
-            ssx3_ee::s01::f_0015ce10__generated,
             a_manual_cam_controller_dtor,
             0x0015_ce10,
             SEEDS,
@@ -724,7 +699,6 @@ mod tests {
     #[test]
     fn manual_cam_controller_reset_for_rider_boundary() {
         run(
-            ssx3_ee::s01::f_0015ce98__generated,
             a_manual_cam_controller_reset_for_rider,
             0x0015_ce98,
             SEEDS,
@@ -740,7 +714,6 @@ mod tests {
     #[test]
     fn manual_cam_controller_reset_boundary() {
         run(
-            ssx3_ee::s01::f_0015cee8__generated,
             a_manual_cam_controller_reset,
             0x0015_cee8,
             SEEDS,
@@ -756,7 +729,6 @@ mod tests {
     #[test]
     fn chase_cam_controller_set_algorithm_immediate_boundary() {
         run(
-            ssx3_ee::s01::f_0015d050__generated,
             a_chase_cam_controller_set_algorithm_immediate,
             0x0015_d050,
             60,

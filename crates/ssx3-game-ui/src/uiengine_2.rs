@@ -398,7 +398,7 @@ mod tests {
         ($name:ident, $generated:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fold(c, $generated)
             }
@@ -445,10 +445,6 @@ mod tests {
         }
     }
 
-    fn old_ui_icon_render(c: &mut Cpu) {
-        ssx3_ee::s13::f_00398a78__generated(c);
-    }
-
     fn new_ui_icon_render(c: &mut Cpu) {
         a_ui_icon_render(c);
     }
@@ -463,7 +459,6 @@ mod tests {
     fn ui_icon_render_boundary() {
         arm();
         fakes::boundary_mapped(
-            old_ui_icon_render,
             new_ui_icon_render,
             256,
             &|c, seed| {

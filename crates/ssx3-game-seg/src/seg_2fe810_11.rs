@@ -876,7 +876,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::vectors::{self, Digest};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -930,11 +929,7 @@ mod tests {
 
     fn fake_callback_nodata(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_callback_nodata),
-                ssx3_ee::s15::f_00402c80__generated,
-            );
+            return fall_back(c, prev_cell(fake_callback_nodata));
         }
         // Clearing the IPU (RST) makes the polling loop finish after this callback.
         c.bus.write32(0x1000_2010, 0x4000_0000);
@@ -945,11 +940,7 @@ mod tests {
 
     fn fake_ipu_wait_cmd(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ipu_wait_cmd),
-                ssx3_ee::s15::f_00406ec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_ipu_wait_cmd));
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         let ans = c.bus.read32(MAILBOX);
@@ -959,11 +950,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s15::f_004034a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         c.bus.write32(ARGS_LOG + 4, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 8, (c.g[A1][0] >> 32) as u32);
@@ -973,11 +960,7 @@ mod tests {
 
     fn fake_decode_slices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_decode_slices),
-                ssx3_ee::s15::f_004060c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_decode_slices));
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         let ans = c.bus.read32(MAILBOX + 4);
@@ -987,11 +970,7 @@ mod tests {
 
     fn fake_output_frame(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_output_frame),
-                ssx3_ee::s15::f_004086c0__generated,
-            );
+            return fall_back(c, prev_cell(fake_output_frame));
         }
         for (k, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -1003,11 +982,7 @@ mod tests {
 
     fn fake_output_field_pair(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_output_field_pair),
-                ssx3_ee::s15::f_004087d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_output_field_pair));
         }
         for (k, r) in [A0, A1, A2, A3].into_iter().enumerate() {
             c.bus
@@ -1019,11 +994,7 @@ mod tests {
 
     fn fake_set_output_done(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_output_done),
-                ssx3_ee::s15::f_00408508__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_output_done));
         }
         c.bus.write32(ARGS_LOG + 0x24, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(1);
@@ -1032,11 +1003,7 @@ mod tests {
 
     fn fake_compute_pts(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_compute_pts),
-                ssx3_ee::s15::f_00408530__generated,
-            );
+            return fall_back(c, prev_cell(fake_compute_pts));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1066,11 +1033,7 @@ mod tests {
 
     fn fake_check_output_buffer(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_check_output_buffer),
-                ssx3_ee::s15::f_004081d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_check_output_buffer));
         }
         c.bus.write32(ARGS_LOG + 0x10, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x14, (c.g[A1][0] >> 32) as u32);
@@ -1081,11 +1044,7 @@ mod tests {
 
     fn fake_convert_picture_csc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_convert_picture_csc),
-                ssx3_ee::s15::f_00409088__generated,
-            );
+            return fall_back(c, prev_cell(fake_convert_picture_csc));
         }
         c.bus.write32(ARGS_LOG + 0x18, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x1c, (c.g[A1][0] >> 32) as u32);
@@ -1095,11 +1054,7 @@ mod tests {
 
     fn fake_copy_output_raw(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_copy_output_raw),
-                ssx3_ee::s15::f_00408278__generated,
-            );
+            return fall_back(c, prev_cell(fake_copy_output_raw));
         }
         c.bus.write32(ARGS_LOG + 0x18, (c.g[A0][0] >> 32) as u32);
         c.bus.write32(ARGS_LOG + 0x1c, (c.g[A1][0] >> 32) as u32);
@@ -1109,11 +1064,7 @@ mod tests {
 
     fn fake_next_start_code(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_start_code),
-                ssx3_ee::s15::f_00407438__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_start_code));
         }
         c.bus.write32(ARGS_LOG, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(0);
@@ -1122,11 +1073,7 @@ mod tests {
 
     fn fake_show_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_show_bits),
-                ssx3_ee::s15::f_004070f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_show_bits));
         }
         c.bus.write32(ARGS_LOG + 4, (c.g[A0][0] >> 32) as u32);
         let n = c.bus.read32(COUNTERS);
@@ -1142,11 +1089,7 @@ mod tests {
 
     fn fake_flush_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_flush_bits),
-                ssx3_ee::s15::f_004071f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_flush_bits));
         }
         c.bus.write32(ARGS_LOG + 8, (c.g[A0][0] >> 32) as u32);
         c.g[V0][0] = sx(0);
@@ -1155,11 +1098,7 @@ mod tests {
 
     fn fake_get_bits(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_bits),
-                ssx3_ee::s15::f_004072e8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_bits));
         }
         c.bus.write32(ARGS_LOG + 0x28, (c.g[A0][0] >> 32) as u32);
         let n = c.bus.read32(COUNTERS + 4);
@@ -1182,7 +1121,7 @@ mod tests {
         ($name:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = sx(0);
                 c.pc = c.g[RA][0] as u32;
@@ -1197,11 +1136,7 @@ mod tests {
     /// callback's `l1`/`l2` answers into it.
     fn fake_dispatch_callback(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dispatch_callback),
-                ssx3_ee::s15::f_00402c30__generated,
-            );
+            return fall_back(c, prev_cell(fake_dispatch_callback));
         }
         let ev = c.g[A1][0] as u32;
         let op = c.bus.read32(ev);
@@ -1292,12 +1227,7 @@ mod tests {
     // --- Pair wrappers. ------------------------------------------------------------------------
 
     macro_rules! pair_value {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1306,54 +1236,17 @@ mod tests {
         };
     }
 
+    pair_value!(new_get_bits, a_libmpeg_get_bits);
+    pair_value!(new_get_header, a_libmpeg_get_header);
     pair_value!(
-        old_get_bits,
-        new_get_bits,
-        ssx3_ee::s15::f_004072e8__generated,
-        a_libmpeg_get_bits
-    );
-    pair_value!(
-        old_get_header,
-        new_get_header,
-        ssx3_ee::s15::f_00407520__generated,
-        a_libmpeg_get_header
-    );
-    pair_value!(
-        old_extension_and_user_data,
         new_extension_and_user_data,
-        ssx3_ee::s15::f_004076f8__generated,
         a_libmpeg_extension_and_user_data
     );
-    pair_value!(
-        old_decode_picture_slices,
-        new_decode_picture_slices,
-        ssx3_ee::s15::f_00407dc0__generated,
-        a_libmpeg_decode_picture_slices
-    );
-    pair_value!(
-        old_output_picture,
-        new_output_picture,
-        ssx3_ee::s15::f_00407e90__generated,
-        a_libmpeg_output_picture
-    );
-    pair_value!(
-        old_set_output_done,
-        new_set_output_done,
-        ssx3_ee::s15::f_00408508__generated,
-        a_libmpeg_set_output_done
-    );
-    pair_value!(
-        old_output_frame,
-        new_output_frame,
-        ssx3_ee::s15::f_004086c0__generated,
-        a_libmpeg_output_frame
-    );
-    pair_value!(
-        old_output_field_pair,
-        new_output_field_pair,
-        ssx3_ee::s15::f_004087d0__generated,
-        a_libmpeg_output_field_pair
-    );
+    pair_value!(new_decode_picture_slices, a_libmpeg_decode_picture_slices);
+    pair_value!(new_output_picture, a_libmpeg_output_picture);
+    pair_value!(new_set_output_done, a_libmpeg_set_output_done);
+    pair_value!(new_output_frame, a_libmpeg_output_frame);
+    pair_value!(new_output_field_pair, a_libmpeg_output_field_pair);
 
     fn snapshot_dma3(c: &mut Cpu) {
         let v = c.g[V0][0];
@@ -1368,11 +1261,6 @@ mod tests {
         c.bus.write32(RESULT + 20, v3);
         let v4 = c.bus.read32(IPU_CMD);
         c.bus.write32(RESULT + 24, v4);
-    }
-
-    fn old_ipu_from_dma(c: &mut Cpu) {
-        ssx3_ee::s15::f_00408ca8__generated(c);
-        snapshot_dma3(c);
     }
 
     fn new_ipu_from_dma(c: &mut Cpu) {
@@ -1393,11 +1281,6 @@ mod tests {
         c.bus.write32(RESULT + 20, v3);
     }
 
-    fn old_ipu_to_dma(c: &mut Cpu) {
-        ssx3_ee::s15::f_00408fb0__generated(c);
-        snapshot_dma4(c);
-    }
-
     fn new_ipu_to_dma(c: &mut Cpu) {
         a_libmpeg_ipu_to_dma(c);
         snapshot_dma4(c);
@@ -1412,7 +1295,7 @@ mod tests {
     #[test]
     fn libmpeg_get_bits_boundary() {
         const ENTRY: u32 = 0x0040_72e8;
-        fakes::boundary(old_get_bits, new_get_bits, 48, &|c, seed| {
+        fakes::boundary(new_get_bits, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
             let n_low = 1 + (seed % 32) as u32;
@@ -1466,40 +1349,35 @@ mod tests {
     #[test]
     fn libmpeg_extension_and_user_data_boundary() {
         const ENTRY: u32 = 0x0040_76f8;
-        fakes::boundary(
-            old_extension_and_user_data,
-            new_extension_and_user_data,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                for k in 0..11u32 {
-                    c.bus
-                        .write32(0x0049_7fe0 + 4 * k, fakes::FAKE + 0x80 + 0x20 * k);
-                }
-                let len = 2 + (seed % 4) as usize;
-                for k in 0..len {
-                    let code = match ((seed as usize / 4) + k) % 3 {
-                        0 => 0x1b5,
-                        1 => 0x1b2,
-                        _ => 0x1b5,
-                    };
-                    c.bus.write32(SHOW_SEQ + 4 * k as u32, code);
-                }
-                let tail = [0x1b7u32, 0x101, 0x77, 0][(seed as usize) % 4];
-                c.bus.write32(SHOW_SEQ + 4 * len as u32, tail);
-                c.bus.write32(SHOW_SEQ + 0x40, tail);
-                for k in 0..len {
-                    let id = match (seed as usize + k * 5) % 13 {
-                        v if v <= 10 => v as u32,
-                        11 => 11u32,
-                        _ => 15u32,
-                    };
-                    c.bus.write32(BITS_SEQ + 4 * k as u32, id);
-                }
-                c.bus.write32(BITS_SEQ + 0x40, 0);
-            },
-        );
+        fakes::boundary(new_extension_and_user_data, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            for k in 0..11u32 {
+                c.bus
+                    .write32(0x0049_7fe0 + 4 * k, fakes::FAKE + 0x80 + 0x20 * k);
+            }
+            let len = 2 + (seed % 4) as usize;
+            for k in 0..len {
+                let code = match ((seed as usize / 4) + k) % 3 {
+                    0 => 0x1b5,
+                    1 => 0x1b2,
+                    _ => 0x1b5,
+                };
+                c.bus.write32(SHOW_SEQ + 4 * k as u32, code);
+            }
+            let tail = [0x1b7u32, 0x101, 0x77, 0][(seed as usize) % 4];
+            c.bus.write32(SHOW_SEQ + 4 * len as u32, tail);
+            c.bus.write32(SHOW_SEQ + 0x40, tail);
+            for k in 0..len {
+                let id = match (seed as usize + k * 5) % 13 {
+                    v if v <= 10 => v as u32,
+                    11 => 11u32,
+                    _ => 15u32,
+                };
+                c.bus.write32(BITS_SEQ + 4 * k as u32, id);
+            }
+            c.bus.write32(BITS_SEQ + 0x40, 0);
+        });
     }
 
     // --- 4. libmpeg_DecodePictureSlices. -------------------------------------------------------
@@ -1510,40 +1388,35 @@ mod tests {
     #[test]
     fn libmpeg_decode_picture_slices_boundary() {
         const ENTRY: u32 = 0x0040_7dc0;
-        fakes::boundary(
-            old_decode_picture_slices,
-            new_decode_picture_slices,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, DEC, 0x900 / 4);
-                let states = [1u32, 2, 3, 3, 0, 4, 0xffff_ffff];
-                let state = states[(seed as usize) % states.len()];
-                c.bus.write32(DEC + MPEG_PICTURE_STRUCTURE, state);
-                let pending = if state == 3 && (seed / 7) % 2 == 1 {
-                    1 + r.next_u32() % 5
-                } else {
-                    0
-                };
-                c.bus.write32(DEC + MPEG_PENDING_ERROR, pending);
-                let recs = [REC_BASE, REC_BASE + 0x100, REC_BASE + 0x200];
-                for (k, off) in [
-                    MPEG_FRAME_RECORD,
-                    MPEG_TOP_FIELD_RECORD,
-                    MPEG_BOTTOM_FIELD_RECORD,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let rec = recs[k];
-                    fill(c, &mut r, rec, 0x70 / 4);
-                    c.bus.write32(DEC + *off, rec);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                let ans = [0u32, 1, 2, 0xffff_ffff][(seed as usize) % 4];
-                c.bus.write32(MAILBOX + 4, ans);
-            },
-        );
+        fakes::boundary(new_decode_picture_slices, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, DEC, 0x900 / 4);
+            let states = [1u32, 2, 3, 3, 0, 4, 0xffff_ffff];
+            let state = states[(seed as usize) % states.len()];
+            c.bus.write32(DEC + MPEG_PICTURE_STRUCTURE, state);
+            let pending = if state == 3 && (seed / 7) % 2 == 1 {
+                1 + r.next_u32() % 5
+            } else {
+                0
+            };
+            c.bus.write32(DEC + MPEG_PENDING_ERROR, pending);
+            let recs = [REC_BASE, REC_BASE + 0x100, REC_BASE + 0x200];
+            for (k, off) in [
+                MPEG_FRAME_RECORD,
+                MPEG_TOP_FIELD_RECORD,
+                MPEG_BOTTOM_FIELD_RECORD,
+            ]
+            .iter()
+            .enumerate()
+            {
+                let rec = recs[k];
+                fill(c, &mut r, rec, 0x70 / 4);
+                c.bus.write32(DEC + *off, rec);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            let ans = [0u32, 1, 2, 0xffff_ffff][(seed as usize) % 4];
+            c.bus.write32(MAILBOX + 4, ans);
+        });
     }
 
     // --- 5. libmpeg_OutputPicture. -------------------------------------------------------------
@@ -1555,7 +1428,7 @@ mod tests {
     #[test]
     fn libmpeg_output_picture_boundary() {
         const ENTRY: u32 = 0x0040_7e90;
-        fakes::boundary(old_output_picture, new_output_picture, 48, &|c, seed| {
+        fakes::boundary(new_output_picture, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, DEC, 0x900 / 4);
             fill(c, &mut r, REC_BASE, 0x800 / 4);
@@ -1604,7 +1477,6 @@ mod tests {
     fn libmpeg_set_output_done_boundary() {
         const ENTRY: u32 = 0x0040_8508;
         fakes::boundary_mapped(
-            old_set_output_done,
             new_set_output_done,
             32,
             &|c, seed| {
@@ -1629,7 +1501,7 @@ mod tests {
     #[test]
     fn libmpeg_output_frame_boundary() {
         const ENTRY: u32 = 0x0040_86c0;
-        fakes::boundary(old_output_frame, new_output_frame, 64, &|c, seed| {
+        fakes::boundary(new_output_frame, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, DEC, 0x900 / 4);
             for k in 0..16u32 {
@@ -1675,65 +1547,60 @@ mod tests {
     #[test]
     fn libmpeg_output_field_pair_boundary() {
         const ENTRY: u32 = 0x0040_87d0;
-        fakes::boundary(
-            old_output_field_pair,
-            new_output_field_pair,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, DEC, 0x900 / 4);
-                let h0 = HANDLE0_BASE + 0x10 * (seed % 8);
-                let h1 = HANDLE1_BASE + 0x10 * ((seed / 8) % 8);
-                fill(c, &mut r, h0, 0x40 / 4);
-                fill(c, &mut r, h1, 0x40 / 4);
-                c.bus.write32(DEC + MPEG_HANDLE, h0);
-                c.bus.write32(ALT_HANDLE_PTR, h1);
-                let rec1 = REC_BASE + 0x100 * ((seed % 3) as u32);
-                let rec2 = REC_BASE + 0x100 * ((seed % 3) as u32 + 3);
-                fill(c, &mut r, rec1, 0x70 / 4);
-                fill(c, &mut r, rec2, 0x70 / 4);
-                let structure = [2u32, 3, 1, 0][((seed / 3) % 4) as usize];
-                c.bus.write32(DEC + MPEG_PICTURE_STRUCTURE, structure);
-                let check = if seed % 2 == 0 { 0u32 } else { 1u32 };
-                c.bus.write32(CHECK_ANSWER, check);
-                let ready1 = if (seed / 2) % 2 == 0 {
-                    1u32
-                } else {
-                    1 + r.next_u32() % 3
-                };
-                let ready2 = if (seed / 4) % 2 == 0 {
-                    1u32
-                } else {
-                    match (seed / 8) % 3 {
-                        0 => 0u32,
-                        1 => 2u32,
-                        _ => 0x8000_0000 | (r.next_u32() & 0xff),
-                    }
-                };
-                c.bus.write32(rec1 + RECORD_STATE, ready1);
-                c.bus.write32(rec2 + RECORD_STATE, ready2);
-                let f10 = match seed % 4 {
-                    0 => 0x4000_0001u32,
-                    1 => 0xffff_ffff,
-                    2 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                c.bus.write32(rec1 + RECORD_F10, f10);
-                let csc = if (seed / 8) % 2 == 0 {
-                    0u32
-                } else {
-                    1 + r.next_u32() % 5
-                };
-                c.bus.write32(DEC + MPEG_CSC_FLAG, csc);
-                let flags0 = full64(&mut r);
-                c.bus.write64(h1 + HANDLE_FLAGS0, flags0);
-                let flags1 = full64(&mut r);
-                c.bus.write64(h1 + HANDLE_FLAGS1, flags1);
-                c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 3) | rec1 as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 5) | rec2 as u64;
-            },
-        );
+        fakes::boundary(new_output_field_pair, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, DEC, 0x900 / 4);
+            let h0 = HANDLE0_BASE + 0x10 * (seed % 8);
+            let h1 = HANDLE1_BASE + 0x10 * ((seed / 8) % 8);
+            fill(c, &mut r, h0, 0x40 / 4);
+            fill(c, &mut r, h1, 0x40 / 4);
+            c.bus.write32(DEC + MPEG_HANDLE, h0);
+            c.bus.write32(ALT_HANDLE_PTR, h1);
+            let rec1 = REC_BASE + 0x100 * ((seed % 3) as u32);
+            let rec2 = REC_BASE + 0x100 * ((seed % 3) as u32 + 3);
+            fill(c, &mut r, rec1, 0x70 / 4);
+            fill(c, &mut r, rec2, 0x70 / 4);
+            let structure = [2u32, 3, 1, 0][((seed / 3) % 4) as usize];
+            c.bus.write32(DEC + MPEG_PICTURE_STRUCTURE, structure);
+            let check = if seed % 2 == 0 { 0u32 } else { 1u32 };
+            c.bus.write32(CHECK_ANSWER, check);
+            let ready1 = if (seed / 2) % 2 == 0 {
+                1u32
+            } else {
+                1 + r.next_u32() % 3
+            };
+            let ready2 = if (seed / 4) % 2 == 0 {
+                1u32
+            } else {
+                match (seed / 8) % 3 {
+                    0 => 0u32,
+                    1 => 2u32,
+                    _ => 0x8000_0000 | (r.next_u32() & 0xff),
+                }
+            };
+            c.bus.write32(rec1 + RECORD_STATE, ready1);
+            c.bus.write32(rec2 + RECORD_STATE, ready2);
+            let f10 = match seed % 4 {
+                0 => 0x4000_0001u32,
+                1 => 0xffff_ffff,
+                2 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            c.bus.write32(rec1 + RECORD_F10, f10);
+            let csc = if (seed / 8) % 2 == 0 {
+                0u32
+            } else {
+                1 + r.next_u32() % 5
+            };
+            c.bus.write32(DEC + MPEG_CSC_FLAG, csc);
+            let flags0 = full64(&mut r);
+            c.bus.write64(h1 + HANDLE_FLAGS0, flags0);
+            let flags1 = full64(&mut r);
+            c.bus.write64(h1 + HANDLE_FLAGS1, flags1);
+            c.g[A0][0] = high_bits(&mut r, seed) | DEC as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 3) | rec1 as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 5) | rec2 as u64;
+        });
     }
 
     // --- 2. libmpeg_GetHeader. -----------------------------------------------------------------
@@ -1747,7 +1614,6 @@ mod tests {
     fn libmpeg_get_header_boundary() {
         const ENTRY: u32 = 0x0040_7520;
         fakes::boundary_mapped(
-            old_get_header,
             new_get_header,
             64,
             &|c, seed| {
@@ -1803,7 +1669,6 @@ mod tests {
     fn libmpeg_ipu_from_dma_boundary() {
         const ENTRY: u32 = 0x0040_8ca8;
         fakes::boundary_mapped(
-            old_ipu_from_dma,
             new_ipu_from_dma,
             64,
             &|c, seed| {
@@ -1854,9 +1719,8 @@ mod tests {
         );
     }
 
-    /// The native handler (`CscXfer` in the machine's state) against the old body on the same
-    /// transfer words: the channel 3 and IPU registers, `D_STAT`, `v0` and the state, over the
-    /// scenarios of the pointer form (busy by QWC or by CHCR START, a chunk, the last chunk, past
+    /// The native handler (`CscXfer` in the machine's state) on the transfer words: the channel 3
+    /// and IPU registers, `D_STAT`, `v0` and the state are the outcome, over the scenarios of the pointer form (busy by QWC or by CHCR START, a chunk, the last chunk, past
     /// it, negative counts) and addresses with the high bits set.
     #[test]
     fn ipu_from_dma_handler_matches_the_generated_body() {
@@ -1892,22 +1756,6 @@ mod tests {
 
             const REGS: [u32; 5] = [DMAC3_MADR, DMAC3_QWC, DMAC3_CHCR, DMAC_D_STAT, IPU_CMD];
 
-            // The old body runs only with the oracle.
-            let old = (!vectors::replay()).then(|| {
-                let mut old = crate::difftest::fresh();
-                setup(&mut *old);
-                for (k, w) in [cnt, stop, size, addr, n].into_iter().enumerate() {
-                    old.bus.write32(XFER + 4 * k as u32, w);
-                }
-                old.g[A0][0] = 3;
-                old.g[A1][0] = XFER as u64;
-                old.pc = 0x0040_8ca8;
-                ssx3_ee::s15::f_00408ca8__generated(&mut old);
-                let words: Vec<u32> = (0..5).map(|k| old.bus.read32(XFER + 4 * k)).collect();
-                let regs = REGS.map(|reg| old.bus.read32(reg));
-                (old.g[V0][0] as u32, words, regs)
-            });
-
             let mut new = crate::difftest::fresh();
             setup(&mut *new);
             *new.state::<CscXfer>() = CscXfer {
@@ -1922,13 +1770,6 @@ mod tests {
             let state = [st.cnt, st.stop, st.size, st.addr, st.n];
             let regs = REGS.map(|reg| new.bus.read32(reg));
 
-            if let Some((old_v, words, old_regs)) = old {
-                assert_eq!(old_v, v, "seed {seed}: result");
-                assert_eq!(words, state, "seed {seed}: state");
-                for (i, reg) in REGS.into_iter().enumerate() {
-                    assert_eq!(old_regs[i], regs[i], "seed {seed}: register {reg:#x}");
-                }
-            }
             let mut d = Digest::default();
             for w in [v].into_iter().chain(state).chain(regs) {
                 d.u64(w as u64);
@@ -1946,7 +1787,6 @@ mod tests {
     fn libmpeg_ipu_to_dma_boundary() {
         const ENTRY: u32 = 0x0040_8fb0;
         fakes::boundary_mapped(
-            old_ipu_to_dma,
             new_ipu_to_dma,
             64,
             &|c, seed| {

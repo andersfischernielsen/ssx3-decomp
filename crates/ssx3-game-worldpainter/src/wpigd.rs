@@ -505,7 +505,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -582,12 +581,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -600,17 +594,11 @@ mod tests {
     // Branches: none (straight line); the object pointer carries ignored high halves and the
     // literal, neighbour words and `-1` sentinels are checked in RAM.
 
-    pair_u64!(
-        old_music_trigger_ctor,
-        new_music_trigger_ctor,
-        ssx3_ee::s08::f_002bc6f8__generated,
-        a_twpigd_music_trigger_ctor
-    );
+    pair_u64!(new_music_trigger_ctor, a_twpigd_music_trigger_ctor);
 
     #[test]
     fn twpigd_music_trigger_ctor_boundary() {
         fakes::boundary_mapped(
-            old_music_trigger_ctor,
             new_music_trigger_ctor,
             32,
             &|c, seed| {
@@ -633,17 +621,11 @@ mod tests {
     // --- tWPIGD_Mix_ctor. ----------------------------------------------------------------------
     // Branches: none (straight line); high halves of the object pointer are ignored.
 
-    pair_u64!(
-        old_mix_ctor,
-        new_mix_ctor,
-        ssx3_ee::s08::f_002bc728__generated,
-        a_twpigd_mix_ctor
-    );
+    pair_u64!(new_mix_ctor, a_twpigd_mix_ctor);
 
     #[test]
     fn twpigd_mix_ctor_boundary() {
         fakes::boundary_mapped(
-            old_mix_ctor,
             new_mix_ctor,
             32,
             &|c, seed| {
@@ -666,17 +648,11 @@ mod tests {
     // --- tWPIGD_Ambience_ctor. -----------------------------------------------------------------
     // Branches: none (straight line).
 
-    pair_u64!(
-        old_ambience_ctor,
-        new_ambience_ctor,
-        ssx3_ee::s08::f_002bc750__generated,
-        a_twpigd_ambience_ctor
-    );
+    pair_u64!(new_ambience_ctor, a_twpigd_ambience_ctor);
 
     #[test]
     fn twpigd_ambience_ctor_boundary() {
         fakes::boundary_mapped(
-            old_ambience_ctor,
             new_ambience_ctor,
             32,
             &|c, seed| {
@@ -699,17 +675,11 @@ mod tests {
     // --- tWPIGD_Speech_ctor. -------------------------------------------------------------------
     // Branches: none (straight line).
 
-    pair_u64!(
-        old_speech_ctor,
-        new_speech_ctor,
-        ssx3_ee::s08::f_002bc778__generated,
-        a_twpigd_speech_ctor
-    );
+    pair_u64!(new_speech_ctor, a_twpigd_speech_ctor);
 
     #[test]
     fn twpigd_speech_ctor_boundary() {
         fakes::boundary_mapped(
-            old_speech_ctor,
             new_speech_ctor,
             32,
             &|c, seed| {
@@ -732,17 +702,11 @@ mod tests {
     // --- tWPIGD_Camera_ctor. -------------------------------------------------------------------
     // Branches: none (straight line); the two distinct literals at `+8`/`+0xc` and `+0`.
 
-    pair_u64!(
-        old_camera_ctor,
-        new_camera_ctor,
-        ssx3_ee::s08::f_002bc7a0__generated,
-        a_twpigd_camera_ctor
-    );
+    pair_u64!(new_camera_ctor, a_twpigd_camera_ctor);
 
     #[test]
     fn twpigd_camera_ctor_boundary() {
         fakes::boundary_mapped(
-            old_camera_ctor,
             new_camera_ctor,
             32,
             &|c, seed| {
@@ -766,17 +730,11 @@ mod tests {
     // --- tWPIGD_Fog_ctor. ----------------------------------------------------------------------
     // Branches: none (straight line); six distinct literals and the zero pair.
 
-    pair_u64!(
-        old_fog_ctor,
-        new_fog_ctor,
-        ssx3_ee::s08::f_002bc7c8__generated,
-        a_twpigd_fog_ctor
-    );
+    pair_u64!(new_fog_ctor, a_twpigd_fog_ctor);
 
     #[test]
     fn twpigd_fog_ctor_boundary() {
         fakes::boundary_mapped(
-            old_fog_ctor,
             new_fog_ctor,
             32,
             &|c, seed| {
@@ -803,17 +761,11 @@ mod tests {
     // --- tWPIGD_LightGlow_ctor. ----------------------------------------------------------------
     // Branches: none (straight line); literal, ten `1.0`s and four zeros.
 
-    pair_u64!(
-        old_light_glow_ctor,
-        new_light_glow_ctor,
-        ssx3_ee::s08::f_002bc830__generated,
-        a_twpigd_light_glow_ctor
-    );
+    pair_u64!(new_light_glow_ctor, a_twpigd_light_glow_ctor);
 
     #[test]
     fn twpigd_light_glow_ctor_boundary() {
         fakes::boundary_mapped(
-            old_light_glow_ctor,
             new_light_glow_ctor,
             32,
             &|c, seed| {
@@ -836,17 +788,11 @@ mod tests {
     // --- tWPIGD_ScreenTint_ctor. ---------------------------------------------------------------
     // Branches: none (straight line); literal, six `1.0`s and six zeros.
 
-    pair_u64!(
-        old_screen_tint_ctor,
-        new_screen_tint_ctor,
-        ssx3_ee::s08::f_002bc890__generated,
-        a_twpigd_screen_tint_ctor
-    );
+    pair_u64!(new_screen_tint_ctor, a_twpigd_screen_tint_ctor);
 
     #[test]
     fn twpigd_screen_tint_ctor_boundary() {
         fakes::boundary_mapped(
-            old_screen_tint_ctor,
             new_screen_tint_ctor,
             32,
             &|c, seed| {
@@ -869,17 +815,11 @@ mod tests {
     // --- tWPIGD_SkyBox_ctor. -------------------------------------------------------------------
     // Branches: none (straight line).
 
-    pair_u64!(
-        old_sky_box_ctor,
-        new_sky_box_ctor,
-        ssx3_ee::s08::f_002bc8e8__generated,
-        a_twpigd_sky_box_ctor
-    );
+    pair_u64!(new_sky_box_ctor, a_twpigd_sky_box_ctor);
 
     #[test]
     fn twpigd_sky_box_ctor_boundary() {
         fakes::boundary_mapped(
-            old_sky_box_ctor,
             new_sky_box_ctor,
             32,
             &|c, seed| {
@@ -902,17 +842,11 @@ mod tests {
     // --- tWPIGD_Sun_ctor. ----------------------------------------------------------------------
     // Branches: none (straight line); literal, zero blocks and one blocks.
 
-    pair_u64!(
-        old_sun_ctor,
-        new_sun_ctor,
-        ssx3_ee::s08::f_002bc910__generated,
-        a_twpigd_sun_ctor
-    );
+    pair_u64!(new_sun_ctor, a_twpigd_sun_ctor);
 
     #[test]
     fn twpigd_sun_ctor_boundary() {
         fakes::boundary_mapped(
-            old_sun_ctor,
             new_sun_ctor,
             32,
             &|c, seed| {
@@ -935,17 +869,11 @@ mod tests {
     // --- tWPIGD_Surface_ctor. ------------------------------------------------------------------
     // Branches: none (straight line).
 
-    pair_u64!(
-        old_surface_ctor,
-        new_surface_ctor,
-        ssx3_ee::s08::f_002bc980__generated,
-        a_twpigd_surface_ctor
-    );
+    pair_u64!(new_surface_ctor, a_twpigd_surface_ctor);
 
     #[test]
     fn twpigd_surface_ctor_boundary() {
         fakes::boundary_mapped(
-            old_surface_ctor,
             new_surface_ctor,
             32,
             &|c, seed| {
@@ -968,17 +896,11 @@ mod tests {
     // --- tWPIGD_Weather_ctor. ------------------------------------------------------------------
     // Branches: none (straight line); the full nineteen-pair block with both literals.
 
-    pair_u64!(
-        old_weather_ctor,
-        new_weather_ctor,
-        ssx3_ee::s08::f_002bcaf8__generated,
-        a_twpigd_weather_ctor
-    );
+    pair_u64!(new_weather_ctor, a_twpigd_weather_ctor);
 
     #[test]
     fn twpigd_weather_ctor_boundary() {
         fakes::boundary_mapped(
-            old_weather_ctor,
             new_weather_ctor,
             32,
             &|c, seed| {
@@ -1002,17 +924,11 @@ mod tests {
     // --- tWPIGD_Danger_ctor. -------------------------------------------------------------------
     // Branches: none (straight line).
 
-    pair_u64!(
-        old_danger_ctor,
-        new_danger_ctor,
-        ssx3_ee::s08::f_002bcbd0__generated,
-        a_twpigd_danger_ctor
-    );
+    pair_u64!(new_danger_ctor, a_twpigd_danger_ctor);
 
     #[test]
     fn twpigd_danger_ctor_boundary() {
         fakes::boundary_mapped(
-            old_danger_ctor,
             new_danger_ctor,
             32,
             &|c, seed| {
@@ -1037,17 +953,11 @@ mod tests {
     // field pointers `self+8+8k` and whole incoming `self`, owner/self high halves, and the
     // vtable re-read on each iteration.
 
-    pair_u64!(
-        old_weather_save_state,
-        new_weather_save_state,
-        ssx3_ee::s08::f_002bfeb0__generated,
-        a_weather_save_state
-    );
+    pair_u64!(new_weather_save_state, a_weather_save_state);
 
     #[test]
     fn weather_save_state_boundary() {
         fakes::boundary_mapped(
-            old_weather_save_state,
             new_weather_save_state,
             64,
             &|c, seed| {
@@ -1080,17 +990,11 @@ mod tests {
     // and random `t`; self/target high halves; target separate, equal to self and overlapping
     // self (`self` and `self+0x40`) to check the read/store order under aliases.
 
-    pair_u64!(
-        old_weather_blend,
-        new_weather_blend,
-        ssx3_ee::s08::f_002bd698__generated,
-        a_twpigd_weather_blend
-    );
+    pair_u64!(new_weather_blend, a_twpigd_weather_blend);
 
     #[test]
     fn twpigd_weather_blend_boundary() {
         fakes::boundary_mapped(
-            old_weather_blend,
             new_weather_blend,
             96,
             &|c, seed| {

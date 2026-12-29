@@ -923,7 +923,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -983,7 +982,7 @@ mod tests {
         ($name:ident, $addr:expr, $slot:path, $gen:path;) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let serial = bump_serial(c);
                 fakes::fake_call(c, $addr);
@@ -994,11 +993,7 @@ mod tests {
 
     fn fake_build_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_build_packet),
-                ssx3_ee::s12::f_0038c788__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_packet));
         }
         let serial = bump_serial(c);
         c.bus.write64(BUILD_SLOTS + 8 * serial, c.g[A2][0]);
@@ -1007,11 +1002,7 @@ mod tests {
 
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sin_cos));
         }
         let serial = bump_serial(c);
         let out_sin = c.g[A0][0] as u32;
@@ -1225,15 +1216,9 @@ mod tests {
     /// Unreachable in this fixture: none of the converted body's branches are left out.
     #[test]
     fn ps2_bezier_man_v18_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_0038b370__generated,
-            a_ps2_bezier_man_v18,
-            300,
-            &v18_setup,
-        );
+        fakes::boundary(a_ps2_bezier_man_v18, 300, &v18_setup);
         // And with each call in turn not coming back.
         fakes::boundary_mapped_unwinding(
-            ssx3_ee::s12::f_0038b370__generated,
             a_ps2_bezier_man_v18,
             1200,
             60,

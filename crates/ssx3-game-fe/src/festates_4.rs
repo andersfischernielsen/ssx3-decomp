@@ -3610,7 +3610,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
 
     // This module's private data range, gate word and magic (assignments.json, writer 4).
@@ -3692,7 +3691,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -4321,22 +4320,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -4928,7 +4916,6 @@ mod tests {
     #[test]
     fn options_controller_refresh_list_boxes_boundary() {
         fakes::boundary_mapped(
-            ee::s02::f_0018cdc0__generated,
             options_controller_refresh_list_boxes_a,
             96,
             &|c, seed| {
@@ -5371,7 +5358,7 @@ mod hud_draw_tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back($c, fakes::prev_cell($name), ee::$shard::$gen);
+                        return fakes::fall_back($c, fakes::prev_cell($name));
                     }
                     $body
                 }
@@ -5784,15 +5771,8 @@ mod hud_draw_tests {
         }
     }
 
-    fn run(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32) {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            map,
-            &[],
-        );
+    fn run(entry: u32, typed: fn(&mut Cpu), seeds: u32) {
+        fakes::boundary_mapped(typed, seeds, &|c, seed| setup(c, seed, entry), map, &[]);
     }
 
     /// `HUD_DrawTextElem`: the element's or a given colour, scale times a given factor, offset
@@ -5803,12 +5783,7 @@ mod hud_draw_tests {
     /// at the start instead of at the old body's points (nothing writes them in between).
     #[test]
     fn hud_draw_text_elem_boundary() {
-        run(
-            TEXT_ELEM,
-            ee::s04::f_001f1b30__generated,
-            hud_draw::hud_draw_text_elem_a,
-            160,
-        );
+        run(TEXT_ELEM, hud_draw::hud_draw_text_elem_a, 160);
     }
 
     /// `HUD_DrawTimeElem`: the element's or a given colour, the scale factor and the offset null
@@ -5817,12 +5792,7 @@ mod hud_draw_tests {
     /// dropped); the typed side calls the core.
     #[test]
     fn hud_draw_time_elem_boundary() {
-        run(
-            TIME_ELEM,
-            ee::s04::f_001f16c0__generated,
-            hud_draw::hud_draw_time_elem_a,
-            160,
-        );
+        run(TIME_ELEM, hud_draw::hud_draw_time_elem_a, 160);
     }
 
     /// `HUD_DrawTime`: three or four groups (the fraction flag), no sign, `+` and `-`, groups with
@@ -5830,12 +5800,7 @@ mod hud_draw_tests {
     /// bytes, noncanonical flags and groups.
     #[test]
     fn hud_draw_time_boundary() {
-        run(
-            TIME,
-            ee::s04::f_001f1840__generated,
-            hud_draw::hud_draw_time_a,
-            160,
-        );
+        run(TIME, hud_draw::hud_draw_time_a, 160);
     }
 
     /// `HUD_DrawPipMeter`: no pips (zero and negative), one to five pips, the position null (the
@@ -5843,12 +5808,7 @@ mod hud_draw_tests {
     /// and negative. Not reproduced: more than five pips halt (the old body read stack garbage).
     #[test]
     fn hud_draw_pip_meter_boundary() {
-        run(
-            PIP,
-            ee::s05::f_0021f338__generated,
-            hud_draw::hud_draw_pip_meter_a,
-            160,
-        );
+        run(PIP, hud_draw::hud_draw_pip_meter_a, 160);
     }
 
     /// `HUD_DrawFadingText`: fade below and at 1 (the slide from the bottom, from the side),
@@ -5859,12 +5819,7 @@ mod hud_draw_tests {
     /// never-written `+0xc` word (zero in both fixtures).
     #[test]
     fn hud_draw_fading_text_boundary() {
-        run(
-            FADING,
-            ee::s05::f_002204a0__generated,
-            hud_draw::hud_draw_fading_text_a,
-            160,
-        );
+        run(FADING, hud_draw::hud_draw_fading_text_a, 160);
     }
 
     /// `HUD_DrawOptionIconText`: progress below, at and above 0.5 and outside 0..1, the script
@@ -5872,11 +5827,6 @@ mod hud_draw_tests {
     /// not). Not reproduced: the old body's 0x288-byte copy of the options block.
     #[test]
     fn hud_draw_option_icon_text_boundary() {
-        run(
-            OPTION,
-            ee::s05::f_00220ad0__generated,
-            hud_draw::hud_draw_option_icon_text_a,
-            160,
-        );
+        run(OPTION, hud_draw::hud_draw_option_icon_text_a, 160);
     }
 }

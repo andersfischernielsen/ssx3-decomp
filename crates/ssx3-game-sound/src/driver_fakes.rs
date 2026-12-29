@@ -1,14 +1,14 @@
 //! Test harness for the functions that ask another one to fill a record on their stack.
 //!
-//! The generated body runs against the real record writers (the producers below); the typed one
-//! holds their answers as Rust values. So the calls to a producer itself exist on one side only
-//! and are not compared, while every call a producer makes is. What the producers and the
-//! functions under test call beyond that is faked on both sides: a fake journals its whole
-//! argument registers, may change memory, clobbers the scratch registers and answers.
+//! The game's functions called the record writers (the producers below); the typed one holds
+//! their answers as Rust values. So the calls to a producer itself are not journaled, while every
+//! call a producer makes is. What the producers and the functions under test call beyond that is
+//! faked: a fake journals its whole argument registers, may change memory, clobbers the scratch
+//! registers and answers.
 //!
 //! [`check`] runs a [`Row`] four ways: as it is, with last calls that leave `v0` alone and an event
-//! due at every loop head, with the installed producers in place of the generated ones, and with
-//! every call unwinding in turn.
+//! due at every loop head, with the fixtures' answers for the installed producers
+//! ([`Script::installed`]), and with every call unwinding in turn.
 
 use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
 use crate::difftest::{DATA, Rng, vectors};
@@ -78,6 +78,7 @@ pub(crate) struct Script {
     unwind_at: Option<u32>,
     /// Callees that leave `v0` as they find it.
     keep_v0: BTreeSet<u32>,
+    /// The fixture answers as the installed producers do (e.g. 32-bit pointers).
     installed: bool,
     /// Words where the game may leave an address of its stack, see [`Script::stack_addresses`].
     stack_addresses: Vec<u32>,
@@ -177,29 +178,14 @@ pub(crate) fn saw(case: u64) {
     CASES.with(|s| s.borrow_mut().insert(case));
 }
 
-/// What a function returns.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Returns {
-    /// Its own answer in `v0`.
-    Word,
-    /// What the last call left in `v0`, on some path.
-    LastCall,
-    Float,
-    /// A float in `f0`, and a word in `v0`.
-    FloatAndWord,
-    Nothing,
-}
-
 type Fixture = fn(&mut Cpu, &mut Rng, &mut Script, u32);
 
 /// A function under test.
 #[derive(Clone, Copy)]
 pub(crate) struct Row {
     pub entry: u32,
-    pub old: fn(&mut Cpu),
     /// The table that holds the typed adapter.
     pub table: &'static [(u32, GuestFn, &'static str)],
-    pub returns: Returns,
     pub seeds: u32,
     /// Seeds whose calls all unwind in turn.
     pub unwind_seeds: u32,
@@ -228,8 +214,6 @@ struct Outcome {
 thread_local! {
     static SCRIPT: RefCell<Option<Script>> = const { RefCell::new(None) };
     static ROW: Cell<Option<Row>> = const { Cell::new(None) };
-    static OLD: RefCell<Option<Outcome>> = const { RefCell::new(None) };
-    static EXITS: RefCell<BTreeSet<(Vec<u32>, u64)>> = const { RefCell::new(BTreeSet::new()) };
     static CASES: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static FOLDED: Cell<&'static [u32]> = const { Cell::new(&[]) };
 }
@@ -368,8 +352,8 @@ fn virtual_call(c: &mut Cpu, target: u32) {
     answer(c, target, lanes.expect("the lanes of a virtual target"), 0);
 }
 
-/// A producer on the side that calls it by address: the generated body, or the typed one if there
-/// is one and the script asks for it.
+/// A producer that a body calls by address: the installed typed one, as in the game, or the
+/// generated body if there is none.
 /// `frame` is how much further down than the value form's its calls run.
 fn produce(
     c: &mut Cpu,
@@ -380,19 +364,16 @@ fn produce(
     table: &[(u32, GuestFn, &str)],
 ) {
     if table.is_empty() && !parser_frames() {
-        return fall_back(c, prev, generated);
+        return fall_back(c, prev);
     }
     if !active() {
-        return fall_back(c, prev, generated);
+        return fall_back(c, prev);
     }
     assert_eq!(c.pc, target, "a call into {target:#x}");
     let ra = c.g[RA][0] as u32;
     let installed = table.iter().find(|(at, ..)| *at == target);
-    // A replay has no generated body: a typed side that calls a producer by address gets the
-    // installed one, as in the game (the old side, which needs the generated one, runs live only).
-    let use_installed = with_script(|s| s.installed) || vectors::replay();
     let (body, frame) = match installed {
-        Some((_, typed, _)) if use_installed => (*typed, 0),
+        Some((_, typed, _)) => (*typed, 0),
         _ => (generated, frame),
     };
     with_script(|s| s.hidden += frame);
@@ -411,19 +392,19 @@ fn parser_frames() -> bool {
 
 macro_rules! callees {
     (
-        fakes { $($fake:ident $shard:ident $generated:ident $slot:ident $target:literal $lanes:literal $floats:literal;)* }
-        stand_ins { $($stand_in:ident $sshard:ident $sgenerated:ident $sslot:ident $starget:literal $body:ident;)* }
+        fakes { $($fake:ident $shard:ident $slot:ident $target:literal $lanes:literal $floats:literal;)* }
+        stand_ins { $($stand_in:ident $sshard:ident $sslot:ident $starget:literal $body:ident;)* }
         producers { $($producer:ident $pshard:ident $pgenerated:ident $pslot:ident $ptarget:literal $frame:literal $table:expr;)* }
     ) => {
         $(fn $fake(c: &mut Cpu) {
             if !active() || is_folded($target) {
-                return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                return fall_back(c, prev_cell($fake));
             }
             answer(c, $target, $lanes, $floats);
         })*
         $(fn $stand_in(c: &mut Cpu) {
             if !active() {
-                return fall_back(c, prev_cell($stand_in), ssx3_ee::$sshard::$sgenerated);
+                return fall_back(c, prev_cell($stand_in));
             }
             $body(c);
         })*
@@ -456,158 +437,158 @@ macro_rules! callees {
 // much lower its generated body leaves `sp` than the value form when a call unwinds.
 callees! {
     fakes {
-        fake_lock s13 f_003b58a0__generated OVERRIDE_003B58A0 0x003b_58a0 0 0;
-        fake_unlock s13 f_003b58d8__generated OVERRIDE_003B58D8 0x003b_58d8 0 0;
-        fake_get_stream s13 f_003b6a38__generated OVERRIDE_003B6A38 0x003b_6a38 1 0;
-        fake_find_request s13 f_003b7a70__generated OVERRIDE_003B7A70 0x003b_7a70 1 0;
-        fake_umul s13 f_003c6380__generated OVERRIDE_003C6380 0x003c_6380 2 0;
-        fake_udiv s13 f_003c64a8__generated OVERRIDE_003C64A8 0x003c_64a8 2 0;
-        fake_buffered_bytes s13 f_003c6c98__generated OVERRIDE_003C6C98 0x003c_6c98 1 0;
-        fake_channel_bytes s14 f_003e14c8__generated OVERRIDE_003E14C8 0x003e_14c8 1 0;
-        fake_set_prebuffer s13 f_003b7d80__generated OVERRIDE_003B7D80 0x003b_7d80 2 0;
-        fake_queue s13 f_003b78d8__generated OVERRIDE_003B78D8 0x003b_78d8 4 0;
-        fake_bank_validate s13 f_003b64d8__generated OVERRIDE_003B64D8 0x003b_64d8 1 0;
-        fake_bank_get_patch s13 f_003c6540__generated OVERRIDE_003C6540 0x003c_6540 2 0;
-        fake_parse_header s13 f_003bb820__generated OVERRIDE_003BB820 0x003b_b820 2 0;
-        fake_time_remaining s13 f_003b8ad8__generated OVERRIDE_003B8AD8 0x003b_8ad8 1 0;
-        fake_get_volume s13 f_003b86c0__generated OVERRIDE_003B86C0 0x003b_86c0 1 0;
-        fake_stream_volume s13 f_003b7f18__generated OVERRIDE_003B7F18 0x003b_7f18 1 0;
-        fake_bank_add s13 f_003b6098__generated OVERRIDE_003B6098 0x003b_6098 2 0;
-        fake_bank_remove s13 f_003b6300__generated OVERRIDE_003B6300 0x003b_6300 1 0;
-        fake_bank_get_size s13 f_003b6528__generated OVERRIDE_003B6528 0x003b_6528 1 0;
-        fake_bank_move s13 f_003b6548__generated OVERRIDE_003B6548 0x003b_6548 2 0;
-        fake_bank_unload s07 f_0028b528__generated OVERRIDE_0028B528 0x0028_b528 1 0;
-        fake_bank_unload_linked s07 f_0028b2d0__generated OVERRIDE_0028B2D0 0x0028_b2d0 1 0;
-        fake_finish_current s07 f_00289df0__generated OVERRIDE_00289DF0 0x0028_9df0 2 0;
-        fake_start_next s07 f_0028a298__generated OVERRIDE_0028A298 0x0028_a298 1 0;
-        fake_call_with_priority s14 f_003dddf0__generated OVERRIDE_003DDDF0 0x003d_ddf0 3 0;
-        fake_load_into s14 f_003e1bb8__generated OVERRIDE_003E1BB8 0x003e_1bb8 3 0;
-        fake_is_done s14 f_003df980__generated OVERRIDE_003DF980 0x003d_f980 1 0;
-        fake_mutex_lock s14 f_003e5700__generated OVERRIDE_003E5700 0x003e_5700 1 0;
-        fake_mutex_unlock s14 f_003e5760__generated OVERRIDE_003E5760 0x003e_5760 1 0;
-        fake_from_handle s14 f_003def70__generated OVERRIDE_003DEF70 0x003d_ef70 1 0;
-        fake_wait_request s14 f_003dd1d8__generated OVERRIDE_003DD1D8 0x003d_d1d8 1 0;
-        fake_free_request s14 f_003defc0__generated OVERRIDE_003DEFC0 0x003d_efc0 1 0;
-        fake_mem_copy s14 f_003e6574__generated OVERRIDE_003E6574 0x003e_6574 3 0;
-        fake_mem_alloc s06 f_00252fa0__generated OVERRIDE_00252FA0 0x0025_2fa0 3 0;
-        fake_mem_free s06 f_002523a8__generated OVERRIDE_002523A8 0x0025_23a8 1 0;
-        fake_strcpy s15 f_004166f4__generated OVERRIDE_004166F4 0x0041_66f4 2 0;
-        fake_get_app s07 f_0028b1c0__generated OVERRIDE_0028B1C0 0x0028_b1c0 0 0;
-        fake_get_game_module s07 f_0028b1c8__generated OVERRIDE_0028B1C8 0x0028_b1c8 0 0;
-        fake_math_atan s10 f_0031c228__generated OVERRIDE_0031C228 0x0031_c228 0 1;
-        fake_update_range s08 f_002ac7f0__generated OVERRIDE_002AC7F0 0x002a_c7f0 2 1;
-        fake_calc_doppler s08 f_002abca0__generated OVERRIDE_002ABCA0 0x002a_bca0 0 2;
-        fake_set_pan s08 f_002abd90__generated OVERRIDE_002ABD90 0x002a_bd90 3 0;
-        fake_set_pitch s08 f_002abe78__generated OVERRIDE_002ABE78 0x002a_be78 2 0;
-        fake_get_falloff s08 f_002abc80__generated OVERRIDE_002ABC80 0x002a_bc80 2 2;
-        fake_set_volume s08 f_002abf60__generated OVERRIDE_002ABF60 0x002a_bf60 2 0;
-        fake_instance_done s08 f_002aba40__generated OVERRIDE_002ABA40 0x002a_ba40 1 0;
-        fake_memset s15 f_00416210__generated OVERRIDE_00416210 0x0041_6210 3 0;
-        fake_strrchr s15 f_0041acc0__generated OVERRIDE_0041ACC0 0x0041_acc0 2 0;
-        fake_mem_man_alloc s10 f_00317d70__generated OVERRIDE_00317D70 0x0031_7d70 4 0;
-        fake_path_exists s10 f_00317f38__generated OVERRIDE_00317F38 0x0031_7f38 1 0;
-        fake_load_file_ex s14 f_003e18c8__generated OVERRIDE_003E18C8 0x003e_18c8 2 0;
-        fake_speech_bank_ctor s08 f_002af8e0__generated OVERRIDE_002AF8E0 0x002a_f8e0 1 0;
-        fake_spch_add_bank s14 f_003d69f0__generated OVERRIDE_003D69F0 0x003d_69f0 1 0;
-        fake_path_find_track s14 f_003d5290__generated OVERRIDE_003D5290 0x003d_5290 1 0;
-        fake_path_track_get_status s14 f_003d0cc8__generated OVERRIDE_003D0CC8 0x003d_0cc8 1 0;
-        fake_path_debug_printf s14 f_003d1658__generated OVERRIDE_003D1658 0x003d_1658 2 0;
-        fake_path_queue_append s14 f_003d0b18__generated OVERRIDE_003D0B18 0x003d_0b18 2 0;
-        fake_path_copy_event s14 f_003d2068__generated OVERRIDE_003D2068 0x003d_2068 1 0;
-        fake_path_add_event s14 f_003d1f80__generated OVERRIDE_003D1F80 0x003d_1f80 2 0;
-        fake_path_skip_actions s14 f_003d0c20__generated OVERRIDE_003D0C20 0x003d_0c20 2 0;
-        fake_path_skip_block s14 f_003d0b78__generated OVERRIDE_003D0B78 0x003d_0b78 3 0;
-        fake_path_set_mark s14 f_003d21c0__generated OVERRIDE_003D21C0 0x003d_21c0 2 0;
-        fake_path_clear_marks s14 f_003d2218__generated OVERRIDE_003D2218 0x003d_2218 0 0;
-        fake_path_select_branch s14 f_003d37a0__generated OVERRIDE_003D37A0 0x003d_37a0 2 0;
-        fake_path_remap_node s14 f_003d3c90__generated OVERRIDE_003D3C90 0x003d_3c90 2 0;
-        fake_path_queue_node s14 f_003d3900__generated OVERRIDE_003D3900 0x003d_3900 3 0;
-        fake_path_post_events s14 f_003d4050__generated OVERRIDE_003D4050 0x003d_4050 1 0;
-        fake_path_submit_queue s14 f_003d41a8__generated OVERRIDE_003D41A8 0x003d_41a8 1 0;
-        fake_path_set_volume s14 f_003d62c8__generated OVERRIDE_003D62C8 0x003d_62c8 2 0;
-        fake_path_fade_volume s14 f_003d6378__generated OVERRIDE_003D6378 0x003d_6378 3 0;
-        fake_path_fade_send s14 f_003d63f8__generated OVERRIDE_003D63F8 0x003d_63f8 3 0;
-        fake_path_fade_3 s14 f_003d6448__generated OVERRIDE_003D6448 0x003d_6448 3 0;
-        fake_plat_refresh s08 f_002aec28__generated OVERRIDE_002AEC28 0x002a_ec28 1 0;
-        fake_plat_stop s08 f_002af838__generated OVERRIDE_002AF838 0x002a_f838 1 0;
-        fake_plat_pause s08 f_002af7a0__generated OVERRIDE_002AF7A0 0x002a_f7a0 2 0;
-        fake_plat_set_send s08 f_002af4e0__generated OVERRIDE_002AF4E0 0x002a_f4e0 3 0;
-        fake_plat_set_dry s08 f_002af580__generated OVERRIDE_002AF580 0x002a_f580 2 0;
-        fake_plat_get_send s08 f_002af4b0__generated OVERRIDE_002AF4B0 0x002a_f4b0 1 0;
-        fake_plat_get_dry s08 f_002af480__generated OVERRIDE_002AF480 0x002a_f480 1 0;
-        fake_int_to_double s15 f_00412550__generated OVERRIDE_00412550 0x0041_2550 1 0;
-        fake_double_mul s15 f_00411fd8__generated OVERRIDE_00411FD8 0x0041_1fd8 2 0;
-        fake_double_to_int s15 f_00412608__generated OVERRIDE_00412608 0x0041_2608 1 0;
-        fake_path_select_map s14 f_003d5450__generated OVERRIDE_003D5450 0x003d_5450 1 0;
-        fake_path_find_map s14 f_003d4bb0__generated OVERRIDE_003D4BB0 0x003d_4bb0 1 0;
-        fake_plat_refresh_status s08 f_002aefa8__generated OVERRIDE_002AEFA8 0x002a_efa8 1 0;
-        fake_plat_request_position s08 f_002aeaa8__generated OVERRIDE_002AEAA8 0x002a_eaa8 2 0;
-        fake_plat_queue s08 f_002ae7a8__generated OVERRIDE_002AE7A8 0x002a_e7a8 8 0;
-        fake_plat_get_volume s08 f_002af428__generated OVERRIDE_002AF428 0x002a_f428 1 0;
-        fake_song_stream_handle s08 f_002b2488__generated OVERRIDE_002B2488 0x002b_2488 1 0;
-        fake_song_phrase_ms s08 f_002b26b8__generated OVERRIDE_002B26B8 0x002b_26b8 1 0;
-        fake_play_trick s08 f_002a73a8__generated OVERRIDE_002A73A8 0x002a_73a8 3 0;
-        fake_bank_load s07 f_0028bd10__generated OVERRIDE_0028BD10 0x0028_bd10 4 0;
-        fake_channel_gain s07 f_00287968__generated OVERRIDE_00287968 0x0028_7968 3 0;
-        fake_rider_listener s07 f_00288a20__generated OVERRIDE_00288A20 0x0028_8a20 2 0;
-        fake_play_pushed s07 f_002906b8__generated OVERRIDE_002906B8 0x0029_06b8 1 0;
-        fake_find_rider s07 f_00285d98__generated OVERRIDE_00285D98 0x0028_5d98 2 0;
-        fake_stop_handle s08 f_002ad5f0__generated OVERRIDE_002AD5F0 0x002a_d5f0 3 1;
-        fake_pick_loop s08 f_002b24c0__generated OVERRIDE_002B24C0 0x002b_24c0 1 0;
-        fake_load_song_data s08 f_002b4a20__generated OVERRIDE_002B4A20 0x002b_4a20 3 0;
-        fake_song_update s08 f_002b21e0__generated OVERRIDE_002B21E0 0x002b_21e0 2 0;
-        fake_operator_new s10 f_00317e30__generated OVERRIDE_00317E30 0x0031_7e30 4 0;
-        fake_path_player_size s14 f_003d3058__generated OVERRIDE_003D3058 0x003d_3058 2 0;
-        fake_speech_has_id s08 f_002afa58__generated OVERRIDE_002AFA58 0x002a_fa58 2 0;
-        fake_speech_context s08 f_002b1520__generated OVERRIDE_002B1520 0x002b_1520 3 0;
-        fake_speech_language s08 f_002b03b8__generated OVERRIDE_002B03B8 0x002b_03b8 1 0;
-        fake_stream_remaining s08 f_002aae78__generated OVERRIDE_002AAE78 0x002a_ae78 2 0;
-        fake_stream_requests s08 f_002aae08__generated OVERRIDE_002AAE08 0x002a_ae08 2 0;
-        fake_stream_playing s08 f_002ab028__generated OVERRIDE_002AB028 0x002a_b028 2 0;
-        fake_stream_scale s08 f_002ab0d0__generated OVERRIDE_002AB0D0 0x002a_b0d0 3 0;
-        fake_add_timer s08 f_002adca0__generated OVERRIDE_002ADCA0 0x002a_dca0 8 0;
-        fake_is_replay s07 f_00288ae0__generated OVERRIDE_00288AE0 0x0028_8ae0 0 0;
-        fake_get_race s07 f_0028b1d8__generated OVERRIDE_0028B1D8 0x0028_b1d8 0 0;
-        fake_avalanche_volume s08 f_0029e438__generated OVERRIDE_0029E438 0x0029_e438 2 0;
-        fake_radius_vanish s08 f_002a9988__generated OVERRIDE_002A9988 0x002a_9988 1 2;
-        fake_load_bank_file s07 f_0028bc58__generated OVERRIDE_0028BC58 0x0028_bc58 4 0;
-        fake_set_bank_memory s07 f_0028bda8__generated OVERRIDE_0028BDA8 0x0028_bda8 5 0;
-        fake_alloc_async s07 f_0028a1e8__generated OVERRIDE_0028A1E8 0x0028_a1e8 3 0;
-        fake_setup_gains s07 f_00288d18__generated OVERRIDE_00288D18 0x0028_8d18 2 0;
-        fake_set_mode s07 f_00285be0__generated OVERRIDE_00285BE0 0x0028_5be0 2 0;
-        fake_set_fade_mode s07 f_00287f00__generated OVERRIDE_00287F00 0x0028_7f00 2 2;
-        fake_set_song_tag s08 f_002b49c0__generated OVERRIDE_002B49C0 0x002b_49c0 2 0;
-        fake_resume_audio s07 f_00289bb8__generated OVERRIDE_00289BB8 0x0028_9bb8 1 0;
-        fake_library_instance s01 f_0014dc80__generated OVERRIDE_0014DC80 0x0014_dc80 0 0;
-        fake_library_interface s01 f_0014dd58__generated OVERRIDE_0014DD58 0x0014_dd58 2 0;
-        fake_load_grunts s08 f_0029f3f8__generated OVERRIDE_0029F3F8 0x0029_f3f8 2 0;
-        fake_clear_playlist s08 f_002b3eb0__generated OVERRIDE_002B3EB0 0x002b_3eb0 1 0;
-        fake_enable_song s08 f_002b3ee8__generated OVERRIDE_002B3EE8 0x002b_3ee8 2 0;
-        fake_playlist_hook s08 f_002b4060__generated OVERRIDE_002B4060 0x002b_4060 1 0;
-        fake_add_sample_file s08 f_002a4c28__generated OVERRIDE_002A4C28 0x002a_4c28 3 0;
-        fake_free_samples s08 f_002a4cf8__generated OVERRIDE_002A4CF8 0x002a_4cf8 1 0;
-        fake_init_crowd s08 f_002a4d68__generated OVERRIDE_002A4D68 0x002a_4d68 1 0;
-        fake_path_size s10 f_00317f98__generated OVERRIDE_00317F98 0x0031_7f98 1 0;
-        fake_load_file_into s14 f_003e1b68__generated OVERRIDE_003E1B68 0x003e_1b68 3 0;
-        fake_free s10 f_00317e98__generated OVERRIDE_00317E98 0x0031_7e98 1 0;
-        fake_atof s15 f_004187a0__generated OVERRIDE_004187A0 0x0041_87a0 1 0;
-        fake_strtol s15 f_0041e9e0__generated OVERRIDE_0041E9E0 0x0041_e9e0 3 0;
-        fake_default_config s13 f_003c0c90__generated OVERRIDE_003C0C90 0x003c_0c90 0 0;
-        fake_set_config s13 f_003b4fc0__generated OVERRIDE_003B4FC0 0x003b_4fc0 1 0;
-        fake_install_dts s13 f_003bc930__generated OVERRIDE_003BC930 0x003b_c930 0 0;
-        fake_load_file_at s14 f_003e1908__generated OVERRIDE_003E1908 0x003e_1908 2 0;
-        fake_archive_entry s14 f_003e2df0__generated OVERRIDE_003E2DF0 0x003e_2df0 2 0;
-        fake_archive_count s14 f_003e2ee0__generated OVERRIDE_003E2EE0 0x003e_2ee0 1 0;
-        fake_add_events s14 f_003d66c0__generated OVERRIDE_003D66C0 0x003d_66c0 2 0;
-        fake_add_speech_bank s08 f_002b0348__generated OVERRIDE_002B0348 0x002b_0348 4 0;
-        fake_set_stream_file s08 f_002aab98__generated OVERRIDE_002AAB98 0x002a_ab98 3 0;
-        fake_song_settings_ctor s08 f_002b1a98__generated OVERRIDE_002B1A98 0x002b_1a98 1 0;
-        fake_sound_ctor s08 f_002ade88__generated OVERRIDE_002ADE88 0x002a_de88 2 0;
-        fake_bank_man_ctor s07 f_0028b9b8__generated OVERRIDE_0028B9B8 0x0028_b9b8 4 0;
-        fake_stream_array_ctor s08 f_002aa490__generated OVERRIDE_002AA490 0x002a_a490 5 0;
+        fake_lock s13 OVERRIDE_003B58A0 0x003b_58a0 0 0;
+        fake_unlock s13 OVERRIDE_003B58D8 0x003b_58d8 0 0;
+        fake_get_stream s13 OVERRIDE_003B6A38 0x003b_6a38 1 0;
+        fake_find_request s13 OVERRIDE_003B7A70 0x003b_7a70 1 0;
+        fake_umul s13 OVERRIDE_003C6380 0x003c_6380 2 0;
+        fake_udiv s13 OVERRIDE_003C64A8 0x003c_64a8 2 0;
+        fake_buffered_bytes s13 OVERRIDE_003C6C98 0x003c_6c98 1 0;
+        fake_channel_bytes s14 OVERRIDE_003E14C8 0x003e_14c8 1 0;
+        fake_set_prebuffer s13 OVERRIDE_003B7D80 0x003b_7d80 2 0;
+        fake_queue s13 OVERRIDE_003B78D8 0x003b_78d8 4 0;
+        fake_bank_validate s13 OVERRIDE_003B64D8 0x003b_64d8 1 0;
+        fake_bank_get_patch s13 OVERRIDE_003C6540 0x003c_6540 2 0;
+        fake_parse_header s13 OVERRIDE_003BB820 0x003b_b820 2 0;
+        fake_time_remaining s13 OVERRIDE_003B8AD8 0x003b_8ad8 1 0;
+        fake_get_volume s13 OVERRIDE_003B86C0 0x003b_86c0 1 0;
+        fake_stream_volume s13 OVERRIDE_003B7F18 0x003b_7f18 1 0;
+        fake_bank_add s13 OVERRIDE_003B6098 0x003b_6098 2 0;
+        fake_bank_remove s13 OVERRIDE_003B6300 0x003b_6300 1 0;
+        fake_bank_get_size s13 OVERRIDE_003B6528 0x003b_6528 1 0;
+        fake_bank_move s13 OVERRIDE_003B6548 0x003b_6548 2 0;
+        fake_bank_unload s07 OVERRIDE_0028B528 0x0028_b528 1 0;
+        fake_bank_unload_linked s07 OVERRIDE_0028B2D0 0x0028_b2d0 1 0;
+        fake_finish_current s07 OVERRIDE_00289DF0 0x0028_9df0 2 0;
+        fake_start_next s07 OVERRIDE_0028A298 0x0028_a298 1 0;
+        fake_call_with_priority s14 OVERRIDE_003DDDF0 0x003d_ddf0 3 0;
+        fake_load_into s14 OVERRIDE_003E1BB8 0x003e_1bb8 3 0;
+        fake_is_done s14 OVERRIDE_003DF980 0x003d_f980 1 0;
+        fake_mutex_lock s14 OVERRIDE_003E5700 0x003e_5700 1 0;
+        fake_mutex_unlock s14 OVERRIDE_003E5760 0x003e_5760 1 0;
+        fake_from_handle s14 OVERRIDE_003DEF70 0x003d_ef70 1 0;
+        fake_wait_request s14 OVERRIDE_003DD1D8 0x003d_d1d8 1 0;
+        fake_free_request s14 OVERRIDE_003DEFC0 0x003d_efc0 1 0;
+        fake_mem_copy s14 OVERRIDE_003E6574 0x003e_6574 3 0;
+        fake_mem_alloc s06 OVERRIDE_00252FA0 0x0025_2fa0 3 0;
+        fake_mem_free s06 OVERRIDE_002523A8 0x0025_23a8 1 0;
+        fake_strcpy s15 OVERRIDE_004166F4 0x0041_66f4 2 0;
+        fake_get_app s07 OVERRIDE_0028B1C0 0x0028_b1c0 0 0;
+        fake_get_game_module s07 OVERRIDE_0028B1C8 0x0028_b1c8 0 0;
+        fake_math_atan s10 OVERRIDE_0031C228 0x0031_c228 0 1;
+        fake_update_range s08 OVERRIDE_002AC7F0 0x002a_c7f0 2 1;
+        fake_calc_doppler s08 OVERRIDE_002ABCA0 0x002a_bca0 0 2;
+        fake_set_pan s08 OVERRIDE_002ABD90 0x002a_bd90 3 0;
+        fake_set_pitch s08 OVERRIDE_002ABE78 0x002a_be78 2 0;
+        fake_get_falloff s08 OVERRIDE_002ABC80 0x002a_bc80 2 2;
+        fake_set_volume s08 OVERRIDE_002ABF60 0x002a_bf60 2 0;
+        fake_instance_done s08 OVERRIDE_002ABA40 0x002a_ba40 1 0;
+        fake_memset s15 OVERRIDE_00416210 0x0041_6210 3 0;
+        fake_strrchr s15 OVERRIDE_0041ACC0 0x0041_acc0 2 0;
+        fake_mem_man_alloc s10 OVERRIDE_00317D70 0x0031_7d70 4 0;
+        fake_path_exists s10 OVERRIDE_00317F38 0x0031_7f38 1 0;
+        fake_load_file_ex s14 OVERRIDE_003E18C8 0x003e_18c8 2 0;
+        fake_speech_bank_ctor s08 OVERRIDE_002AF8E0 0x002a_f8e0 1 0;
+        fake_spch_add_bank s14 OVERRIDE_003D69F0 0x003d_69f0 1 0;
+        fake_path_find_track s14 OVERRIDE_003D5290 0x003d_5290 1 0;
+        fake_path_track_get_status s14 OVERRIDE_003D0CC8 0x003d_0cc8 1 0;
+        fake_path_debug_printf s14 OVERRIDE_003D1658 0x003d_1658 2 0;
+        fake_path_queue_append s14 OVERRIDE_003D0B18 0x003d_0b18 2 0;
+        fake_path_copy_event s14 OVERRIDE_003D2068 0x003d_2068 1 0;
+        fake_path_add_event s14 OVERRIDE_003D1F80 0x003d_1f80 2 0;
+        fake_path_skip_actions s14 OVERRIDE_003D0C20 0x003d_0c20 2 0;
+        fake_path_skip_block s14 OVERRIDE_003D0B78 0x003d_0b78 3 0;
+        fake_path_set_mark s14 OVERRIDE_003D21C0 0x003d_21c0 2 0;
+        fake_path_clear_marks s14 OVERRIDE_003D2218 0x003d_2218 0 0;
+        fake_path_select_branch s14 OVERRIDE_003D37A0 0x003d_37a0 2 0;
+        fake_path_remap_node s14 OVERRIDE_003D3C90 0x003d_3c90 2 0;
+        fake_path_queue_node s14 OVERRIDE_003D3900 0x003d_3900 3 0;
+        fake_path_post_events s14 OVERRIDE_003D4050 0x003d_4050 1 0;
+        fake_path_submit_queue s14 OVERRIDE_003D41A8 0x003d_41a8 1 0;
+        fake_path_set_volume s14 OVERRIDE_003D62C8 0x003d_62c8 2 0;
+        fake_path_fade_volume s14 OVERRIDE_003D6378 0x003d_6378 3 0;
+        fake_path_fade_send s14 OVERRIDE_003D63F8 0x003d_63f8 3 0;
+        fake_path_fade_3 s14 OVERRIDE_003D6448 0x003d_6448 3 0;
+        fake_plat_refresh s08 OVERRIDE_002AEC28 0x002a_ec28 1 0;
+        fake_plat_stop s08 OVERRIDE_002AF838 0x002a_f838 1 0;
+        fake_plat_pause s08 OVERRIDE_002AF7A0 0x002a_f7a0 2 0;
+        fake_plat_set_send s08 OVERRIDE_002AF4E0 0x002a_f4e0 3 0;
+        fake_plat_set_dry s08 OVERRIDE_002AF580 0x002a_f580 2 0;
+        fake_plat_get_send s08 OVERRIDE_002AF4B0 0x002a_f4b0 1 0;
+        fake_plat_get_dry s08 OVERRIDE_002AF480 0x002a_f480 1 0;
+        fake_int_to_double s15 OVERRIDE_00412550 0x0041_2550 1 0;
+        fake_double_mul s15 OVERRIDE_00411FD8 0x0041_1fd8 2 0;
+        fake_double_to_int s15 OVERRIDE_00412608 0x0041_2608 1 0;
+        fake_path_select_map s14 OVERRIDE_003D5450 0x003d_5450 1 0;
+        fake_path_find_map s14 OVERRIDE_003D4BB0 0x003d_4bb0 1 0;
+        fake_plat_refresh_status s08 OVERRIDE_002AEFA8 0x002a_efa8 1 0;
+        fake_plat_request_position s08 OVERRIDE_002AEAA8 0x002a_eaa8 2 0;
+        fake_plat_queue s08 OVERRIDE_002AE7A8 0x002a_e7a8 8 0;
+        fake_plat_get_volume s08 OVERRIDE_002AF428 0x002a_f428 1 0;
+        fake_song_stream_handle s08 OVERRIDE_002B2488 0x002b_2488 1 0;
+        fake_song_phrase_ms s08 OVERRIDE_002B26B8 0x002b_26b8 1 0;
+        fake_play_trick s08 OVERRIDE_002A73A8 0x002a_73a8 3 0;
+        fake_bank_load s07 OVERRIDE_0028BD10 0x0028_bd10 4 0;
+        fake_channel_gain s07 OVERRIDE_00287968 0x0028_7968 3 0;
+        fake_rider_listener s07 OVERRIDE_00288A20 0x0028_8a20 2 0;
+        fake_play_pushed s07 OVERRIDE_002906B8 0x0029_06b8 1 0;
+        fake_find_rider s07 OVERRIDE_00285D98 0x0028_5d98 2 0;
+        fake_stop_handle s08 OVERRIDE_002AD5F0 0x002a_d5f0 3 1;
+        fake_pick_loop s08 OVERRIDE_002B24C0 0x002b_24c0 1 0;
+        fake_load_song_data s08 OVERRIDE_002B4A20 0x002b_4a20 3 0;
+        fake_song_update s08 OVERRIDE_002B21E0 0x002b_21e0 2 0;
+        fake_operator_new s10 OVERRIDE_00317E30 0x0031_7e30 4 0;
+        fake_path_player_size s14 OVERRIDE_003D3058 0x003d_3058 2 0;
+        fake_speech_has_id s08 OVERRIDE_002AFA58 0x002a_fa58 2 0;
+        fake_speech_context s08 OVERRIDE_002B1520 0x002b_1520 3 0;
+        fake_speech_language s08 OVERRIDE_002B03B8 0x002b_03b8 1 0;
+        fake_stream_remaining s08 OVERRIDE_002AAE78 0x002a_ae78 2 0;
+        fake_stream_requests s08 OVERRIDE_002AAE08 0x002a_ae08 2 0;
+        fake_stream_playing s08 OVERRIDE_002AB028 0x002a_b028 2 0;
+        fake_stream_scale s08 OVERRIDE_002AB0D0 0x002a_b0d0 3 0;
+        fake_add_timer s08 OVERRIDE_002ADCA0 0x002a_dca0 8 0;
+        fake_is_replay s07 OVERRIDE_00288AE0 0x0028_8ae0 0 0;
+        fake_get_race s07 OVERRIDE_0028B1D8 0x0028_b1d8 0 0;
+        fake_avalanche_volume s08 OVERRIDE_0029E438 0x0029_e438 2 0;
+        fake_radius_vanish s08 OVERRIDE_002A9988 0x002a_9988 1 2;
+        fake_load_bank_file s07 OVERRIDE_0028BC58 0x0028_bc58 4 0;
+        fake_set_bank_memory s07 OVERRIDE_0028BDA8 0x0028_bda8 5 0;
+        fake_alloc_async s07 OVERRIDE_0028A1E8 0x0028_a1e8 3 0;
+        fake_setup_gains s07 OVERRIDE_00288D18 0x0028_8d18 2 0;
+        fake_set_mode s07 OVERRIDE_00285BE0 0x0028_5be0 2 0;
+        fake_set_fade_mode s07 OVERRIDE_00287F00 0x0028_7f00 2 2;
+        fake_set_song_tag s08 OVERRIDE_002B49C0 0x002b_49c0 2 0;
+        fake_resume_audio s07 OVERRIDE_00289BB8 0x0028_9bb8 1 0;
+        fake_library_instance s01 OVERRIDE_0014DC80 0x0014_dc80 0 0;
+        fake_library_interface s01 OVERRIDE_0014DD58 0x0014_dd58 2 0;
+        fake_load_grunts s08 OVERRIDE_0029F3F8 0x0029_f3f8 2 0;
+        fake_clear_playlist s08 OVERRIDE_002B3EB0 0x002b_3eb0 1 0;
+        fake_enable_song s08 OVERRIDE_002B3EE8 0x002b_3ee8 2 0;
+        fake_playlist_hook s08 OVERRIDE_002B4060 0x002b_4060 1 0;
+        fake_add_sample_file s08 OVERRIDE_002A4C28 0x002a_4c28 3 0;
+        fake_free_samples s08 OVERRIDE_002A4CF8 0x002a_4cf8 1 0;
+        fake_init_crowd s08 OVERRIDE_002A4D68 0x002a_4d68 1 0;
+        fake_path_size s10 OVERRIDE_00317F98 0x0031_7f98 1 0;
+        fake_load_file_into s14 OVERRIDE_003E1B68 0x003e_1b68 3 0;
+        fake_free s10 OVERRIDE_00317E98 0x0031_7e98 1 0;
+        fake_atof s15 OVERRIDE_004187A0 0x0041_87a0 1 0;
+        fake_strtol s15 OVERRIDE_0041E9E0 0x0041_e9e0 3 0;
+        fake_default_config s13 OVERRIDE_003C0C90 0x003c_0c90 0 0;
+        fake_set_config s13 OVERRIDE_003B4FC0 0x003b_4fc0 1 0;
+        fake_install_dts s13 OVERRIDE_003BC930 0x003b_c930 0 0;
+        fake_load_file_at s14 OVERRIDE_003E1908 0x003e_1908 2 0;
+        fake_archive_entry s14 OVERRIDE_003E2DF0 0x003e_2df0 2 0;
+        fake_archive_count s14 OVERRIDE_003E2EE0 0x003e_2ee0 1 0;
+        fake_add_events s14 OVERRIDE_003D66C0 0x003d_66c0 2 0;
+        fake_add_speech_bank s08 OVERRIDE_002B0348 0x002b_0348 4 0;
+        fake_set_stream_file s08 OVERRIDE_002AAB98 0x002a_ab98 3 0;
+        fake_song_settings_ctor s08 OVERRIDE_002B1A98 0x002b_1a98 1 0;
+        fake_sound_ctor s08 OVERRIDE_002ADE88 0x002a_de88 2 0;
+        fake_bank_man_ctor s07 OVERRIDE_0028B9B8 0x0028_b9b8 4 0;
+        fake_stream_array_ctor s08 OVERRIDE_002AA490 0x002a_a490 5 0;
     }
     stand_ins {
-        fake_sprintf s15 f_00417828__generated OVERRIDE_00417828 0x0041_7828 a_sprintf;
+        fake_sprintf s15 OVERRIDE_00417828 0x0041_7828 a_sprintf;
     }
     producers {
         stream_status s13 f_003b7b48__generated OVERRIDE_003B7B48 0x003b_7b48 0x50 ssx3_game_sys::sndstrm::TYPED;
@@ -652,7 +633,6 @@ fn a_sprintf(c: &mut Cpu) {
 
 const GET_STREAM: u32 = 0x003b_6a38;
 const FIND_REQUEST: u32 = 0x003b_7a70;
-const UMUL: u32 = 0x003c_6380;
 const UDIV: u32 = 0x003c_64a8;
 const BUFFERED_BYTES: u32 = 0x003c_6c98;
 const CHANNEL_BYTES: u32 = 0x003e_14c8;
@@ -660,37 +640,14 @@ const BANK_VALIDATE: u32 = 0x003b_64d8;
 const BANK_GET_PATCH: u32 = 0x003c_6540;
 const PARSE_HEADER: u32 = 0x003b_b820;
 const TIME_REMAINING: u32 = 0x003b_8ad8;
-const MUTEX_LOCK: u32 = 0x003e_5700;
-const MUTEX_UNLOCK: u32 = 0x003e_5760;
 const FROM_HANDLE: u32 = 0x003d_ef70;
 const WAIT_REQUEST: u32 = 0x003d_d1d8;
-const FREE_REQUEST: u32 = 0x003d_efc0;
 pub(crate) const GET_APP: u32 = 0x0028_b1c0;
 pub(crate) const GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const GET_RACE: u32 = 0x0028_b1d8;
 const IS_REPLAY: u32 = 0x0028_8ae0;
 const SET_PAN: u32 = 0x002a_bd90;
 pub(crate) const MATH_ATAN: u32 = 0x0031_c228;
-/// The calls inside the producers (but for the driver's lock), which [`Row::exits`] leaves out.
-const INNER: [u32; 17] = [
-    GET_STREAM,
-    FIND_REQUEST,
-    UMUL,
-    UDIV,
-    BUFFERED_BYTES,
-    CHANNEL_BYTES,
-    BANK_VALIDATE,
-    BANK_GET_PATCH,
-    PARSE_HEADER,
-    MUTEX_LOCK,
-    MUTEX_UNLOCK,
-    FROM_HANDLE,
-    WAIT_REQUEST,
-    FREE_REQUEST,
-    GET_APP,
-    GET_GAME_MODULE,
-    MATH_ATAN,
-];
 
 /// A producer is a value on the typed side: its call is not compared, the calls it makes are. A
 /// stand-in makes none.
@@ -786,53 +743,14 @@ fn drop_stack_addresses(c: &mut Cpu, script: &Script) {
     }
 }
 
-fn old_side(c: &mut Cpu) {
-    let (outcome, script) = run(c, row().old);
-    drop_stack_addresses(c, &script);
-    let outer = |k: &Call| (!INNER.contains(&k.target)).then_some(k.target);
-    let calls = outcome.calls.iter().filter_map(outer).collect();
-    EXITS.with(|e| e.borrow_mut().insert((calls, outcome.v0)));
-    OLD.with(|o| *o.borrow_mut() = Some(outcome));
-}
-
 fn typed_side(c: &mut Cpu) {
     let row = row();
-    let (typed, script) = run(c, typed_entry(row.table, row.entry));
-    // The recorded outcome covers what this compares beyond the harness (the replay has no old
-    // side to compare with).
+    let (typed, _) = run(c, typed_entry(row.table, row.entry));
+    // The recorded outcome covers what this compares beyond the harness.
     let o = &typed;
     crate::difftest::vectors::note_debug(&(
         &o.calls, &o.events, &o.records, o.pc, o.sp, o.ra, o.kept_v0, o.f0, o.v0,
     ));
-    if crate::difftest::vectors::replay() {
-        return;
-    }
-    let old = OLD.with(|o| o.take()).expect("the old side ran first");
-    let at = format!("seed {}", (script.salt ^ u64::from(row.entry)) >> 8);
-    assert_same_calls(&old.calls, &typed.calls, &at);
-    assert_eq!(old.events, typed.events, "{at}: events");
-    assert_eq!(old.records, typed.records, "{at}: lent memory");
-    assert_eq!(old.pc, typed.pc, "{at}: pc");
-    assert_eq!(old.sp, typed.sp, "{at}: sp");
-    assert_eq!(old.ra, typed.ra, "{at}: ra");
-    assert_eq!(old.kept_v0, typed.kept_v0, "{at}: v0 before the last call");
-    if matches!(row.returns, Returns::Float | Returns::FloatAndWord) {
-        assert_eq!(old.f0, typed.f0, "{at}: f0");
-    }
-    if !matches!(row.returns, Returns::Float | Returns::Nothing) {
-        assert_eq!(
-            old.v0, typed.v0,
-            "{at}: v0 {:#x} vs {:#x}",
-            old.v0, typed.v0
-        );
-    }
-}
-
-fn assert_same_calls(old: &[Call], typed: &[Call], at: &str) {
-    if let Some(n) = (0..old.len().max(typed.len())).find(|&n| old.get(n) != typed.get(n)) {
-        let (old, typed) = (old.get(n), typed.get(n));
-        panic!("{at}: call {n} differs\nold:   {old:x?}\ntyped: {typed:x?}");
-    }
 }
 
 fn compare(mode: Mode) {
@@ -842,7 +760,6 @@ fn compare(mode: Mode) {
         &[DEEP_STACK]
     };
     fakes::boundary_mapped(
-        old_side,
         typed_side,
         row().seeds,
         &|c, seed| setup(c, seed, mode),
@@ -851,17 +768,15 @@ fn compare(mode: Mode) {
     );
 }
 
-/// On each seed, every call the run makes unwinds in turn. Both bodies must stop there: no later
-/// call, nothing stored after it, and the same calls, memory and `pc` on both sides (not `sp`:
-/// the old body leaves its frame open, the typed side has none or gives back what it lent). `v0`
-/// is compared when the `SND_Unlock` after a status query unwinds, where the game has the code in
-/// it, and when the last call does, for a function that hands on what that call left. See also
-/// [`Script::compare_kept_v0`].
+/// On each seed, every call the run makes unwinds in turn. The body must stop there: no later
+/// call, nothing stored after it, and `pc` the unwind address. `v0`, and on the last call `v0` as
+/// that call found it ([`Script::compare_kept_v0`]), go into the recorded outcome.
 fn unwinds(keep_v0: bool) {
     let row = row();
     let mut unwound = BTreeSet::new();
     for seed in 0..crate::difftest::seed_count(row.unwind_seeds) {
-        let end = |unwind_at: Option<u32>, body: GuestFn| {
+        let body = typed_entry(row.table, row.entry);
+        let end = |unwind_at: Option<u32>| {
             let mut c = crate::difftest::fresh();
             let mode = Mode {
                 keep_v0,
@@ -870,24 +785,16 @@ fn unwinds(keep_v0: bool) {
                 unwind_at,
             };
             setup(&mut c, seed, mode);
-            // As in `fakes::boundary_mapped`: the generated body sees the fixture's typed
-            // objects written back, never the stale blocks under them.
-            if std::ptr::fn_addr_eq(body, row.old) {
-                c.flush_objects();
-                c.forget_objects(0, u32::MAX);
-            }
             let (outcome, script) = run(&mut c, body);
             let memory = snapshot(&mut c);
-            (outcome, script, memory, c)
+            (outcome, script, memory)
         };
-        let replay = vectors::replay();
-        let body = typed_entry(row.table, row.entry);
-        let total = end(None, if replay { body } else { row.old }).0.calls.len() as u32;
+        let total = end(None).0.calls.len() as u32;
         for n in 0..total {
             let at = format!("seed {seed:#x}, call {n} of {total} unwinds");
-            let typed = end(Some(n), body);
-            // Not `sp`: the old body left its frame open where the call unwound, the typed side
-            // has none or has given back what it lent.
+            let typed = end(Some(n));
+            // Not `sp`: the typed side has no frame open where the call unwound, or has given
+            // back what it lent.
             let mut d = vectors::Digest::default();
             d.u64(typed.0.v0);
             if n + 1 == total
@@ -896,42 +803,11 @@ fn unwinds(keep_v0: bool) {
                 d.u64(v0);
             }
             vectors::check_outcome(seed * MAX_CALLS + n, &d);
-            if replay {
-                assert_eq!(typed.0.calls.len() as u32, n + 1, "{at}: typed went on");
-                assert_eq!(typed.0.pc, UNWOUND_PC | n << 4, "{at}: typed pc");
-                let (then, _) = typed.1.at_unwind.as_ref().expect("the unwinding call");
-                assert!(then == &typed.2, "{at}: typed stored after it");
-                unwound.extend(typed.0.calls.last().map(|call| call.target));
-                continue;
-            }
-            let mut old = end(Some(n), row.old);
-            for (side, (outcome, script, memory, _)) in [("old", &old), ("typed", &typed)] {
-                assert_eq!(outcome.calls.len() as u32, n + 1, "{at}: {side} went on");
-                assert_eq!(outcome.pc, UNWOUND_PC | n << 4, "{at}: {side} pc");
-                let (then, _) = script.at_unwind.as_ref().expect("the unwinding call");
-                assert!(then == memory, "{at}: {side} stored after it");
-            }
-            assert_same_calls(&old.0.calls, &typed.0.calls, &at);
-            drop_stack_addresses(&mut old.3, &old.1);
-            assert!(snapshot(&mut old.3) == typed.2, "{at}: memory differs");
-            let target = old.0.calls.last().map_or(0, |k| k.target);
-            // `SND_GetSoundInfo` unlocks too, further down the stack, with nothing of use in `v0`.
-            let in_producer = old
-                .1
-                .at_unwind
-                .as_ref()
-                .is_some_and(|(_, hidden)| *hidden != 0);
-            let after_query = target == UNLOCK && !in_producer;
-            if n + 1 == total {
-                assert_eq!(
-                    old.0.kept_v0, typed.0.kept_v0,
-                    "{at}: v0 before {target:#x}"
-                );
-            }
-            if after_query || n + 1 == total && row.returns == Returns::LastCall {
-                assert_eq!(old.0.v0, typed.0.v0, "{at}: v0 at {target:#x}");
-            }
-            unwound.insert(target);
+            assert_eq!(typed.0.calls.len() as u32, n + 1, "{at}: typed went on");
+            assert_eq!(typed.0.pc, UNWOUND_PC | n << 4, "{at}: typed pc");
+            let (then, _) = typed.1.at_unwind.as_ref().expect("the unwinding call");
+            assert!(then == &typed.2, "{at}: typed stored after it");
+            unwound.extend(typed.0.calls.last().map(|call| call.target));
         }
     }
     let all_seeds = crate::difftest::seed_count(row.unwind_seeds) == row.unwind_seeds;
@@ -944,20 +820,7 @@ fn unwinds(keep_v0: bool) {
 /// Runs `row` in every way the module documentation lists.
 pub(crate) fn check(row: Row) {
     ROW.with(|r| r.set(Some(row)));
-    EXITS.with(|e| e.borrow_mut().clear());
     compare(Mode::default());
-    let seen = EXITS.with(|e| e.take());
-    // Fewer seeds than the row wants (`SSX3_DIFF_SEEDS`) need not reach every exit, and a replay
-    // has no old side to see them (they were checked when the outcomes were recorded).
-    let all_seeds =
-        crate::difftest::seed_count(row.seeds) == row.seeds && !crate::difftest::vectors::replay();
-    for (calls, v0) in row.exits.iter().filter(|_| all_seeds) {
-        assert!(
-            seen.iter()
-                .any(|(s, v)| s == calls && v0.is_none_or(|want| want == *v)),
-            "no seed took the exit with calls {calls:x?} and v0 {v0:x?}; seen: {seen:x?}"
-        );
-    }
     for (keep_v0, installed) in [(true, false), (false, true), (true, true)] {
         compare(Mode {
             keep_v0,

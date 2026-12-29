@@ -1204,7 +1204,6 @@ mod tests {
                         return fakes::fall_back(
                             c,
                             fakes::prev_cell($name),
-                            ssx3_ee::$segment::$old,
                         );
                     }
                     fake(c, $address);
@@ -1607,7 +1606,7 @@ mod tests {
         fakes::Map::As(record)
     }
 
-    fn boundary(old: GuestFn, typed: GuestFn, entry: u32, setup_extra: impl Fn(&mut Cpu, u32)) {
+    fn boundary(typed: GuestFn, entry: u32, setup_extra: impl Fn(&mut Cpu, u32)) {
         std::thread_local! {
             static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         }
@@ -1617,7 +1616,6 @@ mod tests {
         }
         CALLS.with(|count| count.set(0));
         fakes::boundary_mapped(
-            old,
             typed,
             64,
             &|c, seed| {
@@ -1635,7 +1633,7 @@ mod tests {
         ($test:ident, $entry:expr, $old:ident, $typed:ident) => {
             #[test]
             fn $test() {
-                boundary(ssx3_ee::s06::$old, $typed, $entry, |_, _| {});
+                boundary($typed, $entry, |_, _| {});
             }
         };
     }
@@ -1643,7 +1641,6 @@ mod tests {
     #[test]
     fn boundary_ai_set_rider_order_mode() {
         fakes::boundary_mapped(
-            ssx3_ee::s00::f_00128a48__generated,
             ai_set_rider_order_mode_adapter,
             24,
             &|c, seed| {
@@ -1678,7 +1675,6 @@ mod tests {
     #[test]
     fn boundary_c_fe_load_screen_load_pictures() {
         boundary(
-            ssx3_ee::s06::f_00233640__generated,
             c_fe_load_screen_load_pictures_adapter,
             0x0023_3640,
             |c, seed| {
@@ -1712,16 +1708,11 @@ mod tests {
         ($test:ident, $entry:expr, $old:ident, $typed:ident) => {
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    ssx3_ee::s06::$old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $typed(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     typed,
                     12,
                     &|c, seed| {
@@ -1759,11 +1750,7 @@ mod tests {
 
         fn clear_color_producer(c: &mut Cpu) {
             if c.bus.read32(GATE) != MAGIC || c.bus.read32(ENTRY) != 0x0023_38c8 {
-                return fakes::fall_back(
-                    c,
-                    fakes::prev_cell(clear_color_producer),
-                    ssx3_ee::s12::f_00389098__generated,
-                );
+                return fakes::fall_back(c, fakes::prev_cell(clear_color_producer));
             }
             let graphics = abi::arg(c, 0);
             let color = abi::arg(c, 1);
@@ -1793,7 +1780,6 @@ mod tests {
             fakes::prev_cell(clear_color_producer),
         );
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_002338c8__generated,
             c_fe_load_screen_enter_adapter,
             64,
             &|c, seed| {
@@ -1806,9 +1792,6 @@ mod tests {
             &[],
         );
         // Only the old side calls through the slot.
-        if !difftest::vectors::replay() {
-            PRODUCED.with(|count| assert!(count.get() > 0, "clear-color producer was not reached"));
-        }
     }
 
     call_boundary!(
@@ -1833,16 +1816,11 @@ mod tests {
     /// view manager (stale guest bytes).
     #[test]
     fn boundary_game_state_finish_exit() {
-        boundary(
-            ssx3_ee::s06::f_00234008__generated,
-            game_state_finish_exit_adapter,
-            0x0023_4008,
-            |c, seed| {
-                if mix(seed) & 1 == 1 {
-                    difftest::adopt_stale::<GameViewMan>(c, RIDERS);
-                }
-            },
-        );
+        boundary(game_state_finish_exit_adapter, 0x0023_4008, |c, seed| {
+            if mix(seed) & 1 == 1 {
+                difftest::adopt_stale::<GameViewMan>(c, RIDERS);
+            }
+        });
     }
     call_boundary!(
         boundary_game_state_finish_load_state,
@@ -1879,7 +1857,6 @@ mod tests {
     #[test]
     fn boundary_game_state_pre_race_load_check_intro_script() {
         boundary(
-            ssx3_ee::s06::f_00234910__generated,
             game_state_pre_race_load_check_intro_script_adapter,
             0x0023_4910,
             |c, seed| {
@@ -1923,7 +1900,6 @@ mod tests {
     #[test]
     fn boundary_game_module_request_overlay_state_global() {
         boundary(
-            ssx3_ee::s06::f_00233ad0__generated,
             game_module_request_overlay_state_global_adapter,
             0x0023_3ad0,
             |c, seed| {
@@ -1934,40 +1910,28 @@ mod tests {
 
     #[test]
     fn boundary_game_state_goto_next() {
-        boundary(
-            ssx3_ee::s06::f_00233aa0__generated,
-            game_state_goto_next_adapter,
-            0x0023_3aa0,
-            |c, seed| {
-                c.sw(
-                    THIS,
-                    [0, 7, 0x8000_0000, u64::from(THIS)][seed as usize % 4],
-                );
-            },
-        );
+        boundary(game_state_goto_next_adapter, 0x0023_3aa0, |c, seed| {
+            c.sw(
+                THIS,
+                [0, 7, 0x8000_0000, u64::from(THIS)][seed as usize % 4],
+            );
+        });
     }
 
     #[test]
     fn boundary_c_fe_load_screen_render() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s06::f_002339f8__generated(c);
-            if c.pc == difftest::RA {
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
-        }
         fn typed(c: &mut Cpu) {
             c_fe_load_screen_render_adapter(c);
             if c.pc == difftest::RA {
                 c.bus.write64(RESULT, c.g[V0][0]);
             }
         }
-        boundary(old, typed, 0x0023_39f8, |_, _| {});
+        boundary(typed, 0x0023_39f8, |_, _| {});
     }
 
     #[test]
     fn boundary_ssx_audio_system_stop_loading_screen_loop() {
         boundary(
-            ssx3_ee::s07::f_0028fa98__generated,
             ssx_audio_system_stop_loading_screen_loop_adapter,
             0x0028_fa98,
             |c, seed| {
@@ -2049,7 +2013,6 @@ mod tests {
             }
         }
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00233cd8__generated,
             game_state_finish_update_adapter,
             192,
             &|c, seed| {
@@ -2084,7 +2047,6 @@ mod tests {
     #[test]
     fn boundary_game_state_pre_race_load_enter() {
         boundary(
-            ssx3_ee::s06::f_002341d0__generated,
             game_state_pre_race_load_enter_adapter,
             0x0023_41d0,
             |c, seed| {
@@ -2106,7 +2068,6 @@ mod tests {
         const METHODS: u32 = OPTIONAL + 0x800;
         const CACHE: u32 = OPTIONAL + 0x100;
         boundary(
-            ssx3_ee::s06::f_00234750__generated,
             game_state_pre_race_load_exit_adapter,
             0x0023_4750,
             |c, seed| {
@@ -2127,7 +2088,6 @@ mod tests {
     #[test]
     fn boundary_game_state_quit_exit() {
         fakes::boundary_mapped(
-            ssx3_ee::s06::f_00233b88__generated,
             game_state_quit_exit_adapter,
             8,
             &|c, seed| setup(c, seed, 0x0023_3b88),

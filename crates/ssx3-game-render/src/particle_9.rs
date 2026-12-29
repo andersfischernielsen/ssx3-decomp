@@ -912,7 +912,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::Irradiance;
 
@@ -996,11 +995,7 @@ mod tests {
     /// sin/cos words through its two output pointers, derived from the angle bits.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_sin_cos),
-                ssx3_ee::s10::f_0031be50__generated,
-            );
+            return fall_back(c, prev_cell(fake_sin_cos));
         }
         let out_sin = c.g[A0][0] as u32;
         let out_cos = c.g[A1][0] as u32;
@@ -1033,7 +1028,7 @@ mod tests {
     /// `tanf(float angle)` (0x40d588): answers a deterministic float in `f0`.
     fn fake_tanf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_tanf), ssx3_ee::s15::f_0040d588__generated);
+            return fall_back(c, prev_cell(fake_tanf));
         }
         const TANS: [u32; 6] = [
             0x3f80_0000,
@@ -1052,11 +1047,7 @@ mod tests {
     /// `PS2GraphicsMan_SetScissorClamped(self, x, y, w, h)` (0x376938): no outputs used.
     fn fake_set_scissor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_scissor),
-                ssx3_ee::s12::f_00376938__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_scissor));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -1064,11 +1055,7 @@ mod tests {
     /// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x37d968): no outputs read back here.
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view));
         }
         c.pc = c.g[RA][0] as u32;
     }
@@ -1082,11 +1069,7 @@ mod tests {
     /// `cPS2GraphicsMan_GetScreenWidth(self)` (0x395330): real vtable slot 10 implementation.
     fn fake_screen_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_width),
-                ssx3_ee::s13::f_00395330__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_width));
         }
         let v = next_ret(c, P_W_N, P_W_RETS);
         c.g[V0][0] = sx(v);
@@ -1096,11 +1079,7 @@ mod tests {
     /// `cPS2GraphicsMan_GetScreenHeight(self)` (0x395350): real vtable slot 11 implementation.
     fn fake_screen_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_screen_height),
-                ssx3_ee::s13::f_00395350__generated,
-            );
+            return fall_back(c, prev_cell(fake_screen_height));
         }
         let v = next_ret(c, P_H_N, P_H_RETS);
         c.g[V0][0] = sx(v);
@@ -1231,13 +1210,10 @@ mod tests {
     #[test]
     fn ps2_graphics_man_set_perspective_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00376c58__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_set_perspective(c);
         }
-        fakes::boundary(old_entry, new_entry, 180, &|c, seed| {
+        fakes::boundary(new_entry, 180, &|c, seed| {
             setup_perspective(c, seed);
         });
     }
@@ -1319,14 +1295,10 @@ mod tests {
     // - event checks are not reached (60 Hz fixtures charge no cycles).
     #[test]
     fn ps2_graphics_man_blend_bone_matrices_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00386bd0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_blend_bone_matrices(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             120,
             &|c, seed| setup_blend(c, seed),
@@ -1379,15 +1351,10 @@ mod tests {
     // constants. The channel loop has no event back-edge any more.
     #[test]
     fn irradiance_add_directional_scaled_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            c.release_object(IR_SH);
-            ssx3_ee::s12::f_00389308__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_irradiance_add_directional_scaled(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             64,
             &|c, seed| setup_irradiance(c, seed),
@@ -1488,15 +1455,11 @@ mod tests {
     #[test]
     fn ps2_graphics_man_clip_code_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037dbe8__generated(c);
-            c.bus.write64(C_RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_clip_code(c);
             c.bus.write64(C_RESULT, c.g[V0][0]);
         }
-        fakes::boundary(old_entry, new_entry, 96, &|c, seed| {
+        fakes::boundary(new_entry, 96, &|c, seed| {
             setup_clip(c, seed);
         });
     }

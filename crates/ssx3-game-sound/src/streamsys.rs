@@ -1296,9 +1296,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{
-        self, LOCK, REQUEST_SHAPES, Returns, Row, STREAM_SHAPES, Script, UNLOCK,
-    };
+    use crate::driver_fakes::{self, LOCK, REQUEST_SHAPES, Row, STREAM_SHAPES, Script, UNLOCK};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 
     /// The gate word of the fakes and its magic (assignments.json: streamsys).
@@ -1359,7 +1357,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, $target:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 fakes::fake_call(c, $target);
             }
@@ -1415,11 +1413,7 @@ mod tests {
 
     fn fake_alloc_named(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_named),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_named));
         }
         let p = c.bus.read32(ALLOC_NEXT);
         c.bus.write32(ALLOC_NEXT, p.wrapping_add(0x40));
@@ -1428,11 +1422,7 @@ mod tests {
 
     fn fake_path_exists(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_path_exists),
-                ssx3_ee::s10::f_00317f38__generated,
-            );
+            return fall_back(c, prev_cell(fake_path_exists));
         }
         let v = c.bus.read32(PATH_CTRL);
         answer(c, v);
@@ -1440,11 +1430,7 @@ mod tests {
 
     fn fake_get_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_state),
-                ssx3_ee::s08::f_002aa428__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_state));
         }
         let v = c.bus.read32(GET_STATE_RC_W);
         answer(c, v);
@@ -1452,11 +1438,7 @@ mod tests {
 
     fn fake_get_time_remaining(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_time_remaining),
-                ssx3_ee::s08::f_002aa108__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_time_remaining));
         }
         let bits = c.bus.read32(GET_TIME_BITS_W);
         answer_float(c, bits);
@@ -1464,11 +1446,7 @@ mod tests {
 
     fn fake_is_playing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_playing),
-                ssx3_ee::s08::f_002aa1b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_playing));
         }
         let v = c.bus.read32(IS_PLAYING_RC_W);
         answer(c, v);
@@ -1476,11 +1454,7 @@ mod tests {
 
     fn fake_audio_rate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_audio_rate),
-                ssx3_ee::s07::f_0028b240__generated,
-            );
+            return fall_back(c, prev_cell(fake_audio_rate));
         }
         let v = c.bus.read32(AUDIO_RATE_W);
         answer(c, v);
@@ -1488,11 +1462,7 @@ mod tests {
 
     fn fake_create_manager(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create_manager),
-                ssx3_ee::s08::f_002a8fa0__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_manager));
         }
         let v = c.bus.read32(MANAGER_PTR_W);
         answer(c, v);
@@ -1500,11 +1470,7 @@ mod tests {
 
     fn fake_snd_status_rc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_snd_status_rc),
-                ssx3_ee::s13::f_003b7b48__generated,
-            );
+            return fall_back(c, prev_cell(fake_snd_status_rc));
         }
         let v = c.bus.read32(SND_STATUS_RC_W);
         answer(c, v);
@@ -1512,11 +1478,7 @@ mod tests {
 
     fn fake_update_volume(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_volume),
-                ssx3_ee::s08::f_002a9f80__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_volume));
         }
         let calls = c.bus.read32(UA_CALLS_W);
         c.bus.write32(UA_CALLS_W, calls.wrapping_add(1));
@@ -1612,15 +1574,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (generated twins need `pc`), the fakes
     /// armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1638,53 +1593,44 @@ mod tests {
 
     // --- FEModule_Load. ----------------------------------------------------------------------
 
-    fn old_femodule_load(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s03::f_001a1ec0__generated);
-    }
     fn new_femodule_load(c: &mut Cpu) {
         store_v0(c, a_femodule_load);
     }
 
     #[test]
     fn femodule_load_boundary() {
-        run(
-            old_femodule_load,
-            new_femodule_load,
-            0x001a_1ec0,
-            30,
-            &|c, r, _| {
-                fill(c, r, MODULE, 0x40);
-                fill(c, r, UI, 0x40);
-                fill(c, r, SOURCE, 0x20);
-                fill(c, r, ENGINE, 0x40);
-                fill(c, r, PROGRESS, 0x10);
-                fill(c, r, LOCALE, 0x10e0 / 4);
-                fill(c, r, LOCALE_METHODS_TABLE, 0x168 / 4);
-                fill(c, r, ALLOC_AREA, 0x100);
-                c.bus.write32(MODULE + FE_UI_OBJECT, UI);
-                c.bus.write32(ENGINE + ENGINE_F7C, UI);
-                c.bus.write32(ENGINE + ENGINE_F88, r.next_u32());
-                c.bus.write32(ENGINE + ENGINE_F8C, r.next_u32());
-                c.bus.write32(UI + UI_SOURCE, SOURCE);
-                c.bus
-                    .write16(SOURCE + UI_SOURCE_SLOT, (r.next_u32() % 8 * 4) as u16);
-                c.bus
-                    .write32(SOURCE + UI_SOURCE_SLOT + 4, fakes::FAKE + 0x20);
-                c.bus.write32(GAME_GP + GP_PROGRESS, PROGRESS);
-                c.bus.write32(GAME_GP - GP_ENGINE_BASE, ENGINE);
-                c.bus.write32(GAME_GP - GP_LOCALE_BASE, LOCALE);
-                c.bus.write32(LOCALE + LOCALE_METHODS, LOCALE_METHODS_TABLE);
-                c.bus.write16(
-                    LOCALE_METHODS_TABLE + LOCALE_METHOD_SLOT,
-                    (r.next_u32() % 8 * 4) as u16,
-                );
-                c.bus.write32(
-                    LOCALE_METHODS_TABLE + LOCALE_METHOD_SLOT + 4,
-                    fakes::FAKE + 0x10,
-                );
-                c.g[A0][0] = sx(MODULE);
-            },
-        );
+        run(new_femodule_load, 0x001a_1ec0, 30, &|c, r, _| {
+            fill(c, r, MODULE, 0x40);
+            fill(c, r, UI, 0x40);
+            fill(c, r, SOURCE, 0x20);
+            fill(c, r, ENGINE, 0x40);
+            fill(c, r, PROGRESS, 0x10);
+            fill(c, r, LOCALE, 0x10e0 / 4);
+            fill(c, r, LOCALE_METHODS_TABLE, 0x168 / 4);
+            fill(c, r, ALLOC_AREA, 0x100);
+            c.bus.write32(MODULE + FE_UI_OBJECT, UI);
+            c.bus.write32(ENGINE + ENGINE_F7C, UI);
+            c.bus.write32(ENGINE + ENGINE_F88, r.next_u32());
+            c.bus.write32(ENGINE + ENGINE_F8C, r.next_u32());
+            c.bus.write32(UI + UI_SOURCE, SOURCE);
+            c.bus
+                .write16(SOURCE + UI_SOURCE_SLOT, (r.next_u32() % 8 * 4) as u16);
+            c.bus
+                .write32(SOURCE + UI_SOURCE_SLOT + 4, fakes::FAKE + 0x20);
+            c.bus.write32(GAME_GP + GP_PROGRESS, PROGRESS);
+            c.bus.write32(GAME_GP - GP_ENGINE_BASE, ENGINE);
+            c.bus.write32(GAME_GP - GP_LOCALE_BASE, LOCALE);
+            c.bus.write32(LOCALE + LOCALE_METHODS, LOCALE_METHODS_TABLE);
+            c.bus.write16(
+                LOCALE_METHODS_TABLE + LOCALE_METHOD_SLOT,
+                (r.next_u32() % 8 * 4) as u16,
+            );
+            c.bus.write32(
+                LOCALE_METHODS_TABLE + LOCALE_METHOD_SLOT + 4,
+                fakes::FAKE + 0x10,
+            );
+            c.g[A0][0] = sx(MODULE);
+        });
     }
 
     // --- StreamBuffer_dtor. ------------------------------------------------------------------
@@ -1693,36 +1639,30 @@ mod tests {
     /// flags bit 0 clear/set (whole 64-bit flags).
     #[test]
     fn stream_buffer_dtor_boundary() {
-        run(
-            ssx3_ee::s08::f_002a9df0__generated,
-            a_stream_buffer_dtor,
-            0x002a_9df0,
-            64,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40);
-                c.bus.write32(
-                    OBJ + SB_BUFFER,
-                    if seed & 1 != 0 { r.next_u32() | 1 } else { 0 },
-                );
-                c.bus.write32(
-                    OBJ + SB_SKIP_FREE,
-                    if seed & 2 != 0 { r.next_u32() | 1 } else { 0 },
-                );
-                c.bus.write32(
-                    OBJ + SB_HEADER,
-                    if seed & 4 != 0 { r.next_u32() | 1 } else { 0 },
-                );
-                c.bus.write32(OBJ + SB_HANDLE, r.next_u32());
-                let mut flags = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                if seed & 8 != 0 {
-                    flags |= 1;
-                } else {
-                    flags &= !1;
-                }
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = flags;
-            },
-        );
+        run(a_stream_buffer_dtor, 0x002a_9df0, 64, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40);
+            c.bus.write32(
+                OBJ + SB_BUFFER,
+                if seed & 1 != 0 { r.next_u32() | 1 } else { 0 },
+            );
+            c.bus.write32(
+                OBJ + SB_SKIP_FREE,
+                if seed & 2 != 0 { r.next_u32() | 1 } else { 0 },
+            );
+            c.bus.write32(
+                OBJ + SB_HEADER,
+                if seed & 4 != 0 { r.next_u32() | 1 } else { 0 },
+            );
+            c.bus.write32(OBJ + SB_HANDLE, r.next_u32());
+            let mut flags = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            if seed & 8 != 0 {
+                flags |= 1;
+            } else {
+                flags &= !1;
+            }
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- StreamBuffer_SetFile. ---------------------------------------------------------------
@@ -1731,20 +1671,14 @@ mod tests {
     /// and the `+0x74` store).
     #[test]
     fn stream_buffer_set_file_boundary() {
-        run(
-            ssx3_ee::s08::f_002a9e78__generated,
-            a_stream_buffer_set_file,
-            0x002a_9e78,
-            60,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40);
-                fill(c, r, NAME, 0x10);
-                c.bus.write32(OBJ + SB_HEAP, r.next_u32());
-                c.bus.write32(PATH_CTRL, if seed % 2 == 0 { 0 } else { 1 });
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = sx(NAME);
-            },
-        );
+        run(a_stream_buffer_set_file, 0x002a_9e78, 60, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40);
+            fill(c, r, NAME, 0x10);
+            c.bus.write32(OBJ + SB_HEAP, r.next_u32());
+            c.bus.write32(PATH_CTRL, if seed % 2 == 0 { 0 } else { 1 });
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = sx(NAME);
+        });
     }
 
     // --- StreamBuffer_SetBaseVolume. ---------------------------------------------------------
@@ -1752,7 +1686,6 @@ mod tests {
     #[test]
     fn stream_buffer_set_base_volume_boundary() {
         run(
-            ssx3_ee::s08::f_002a9f30__generated,
             a_stream_buffer_set_base_volume,
             0x002a_9f30,
             40,
@@ -1771,9 +1704,7 @@ mod tests {
     fn stream_buffer_get_state_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a428,
-            old: ssx3_ee::s08::f_002aa428__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 120,
             unwind_seeds: 24,
             fixture: |c, r, s, seed| {
@@ -1787,9 +1718,6 @@ mod tests {
 
     // --- StreamArray_CreateStream. -----------------------------------------------------------
 
-    fn old_stream_array_create_stream(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002aa7f0__generated);
-    }
     fn new_stream_array_create_stream(c: &mut Cpu) {
         store_v0(c, a_stream_array_create_stream);
     }
@@ -1797,7 +1725,6 @@ mod tests {
     #[test]
     fn stream_array_create_stream_boundary() {
         run(
-            old_stream_array_create_stream,
             new_stream_array_create_stream,
             0x002a_a7f0,
             50,
@@ -1826,7 +1753,6 @@ mod tests {
     #[test]
     fn stream_array_set_stream_file_boundary() {
         run(
-            ssx3_ee::s08::f_002aab98__generated,
             a_stream_array_set_stream_file,
             0x002a_ab98,
             60,
@@ -1850,7 +1776,6 @@ mod tests {
     #[test]
     fn stream_array_destroy_stream_boundary() {
         run(
-            ssx3_ee::s08::f_002aabd0__generated,
             a_stream_array_destroy_stream,
             0x002a_abd0,
             60,
@@ -1873,7 +1798,6 @@ mod tests {
     #[test]
     fn stream_array_set_volume_scale_ptr_boundary() {
         run(
-            ssx3_ee::s08::f_002ab0d0__generated,
             a_stream_array_set_volume_scale_ptr,
             0x002a_b0d0,
             60,
@@ -1894,9 +1818,6 @@ mod tests {
 
     // --- StreamArray_GetStreamHandle. --------------------------------------------------------
 
-    fn old_stream_array_get_stream_handle(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ab128__generated);
-    }
     fn new_stream_array_get_stream_handle(c: &mut Cpu) {
         store_v0(c, a_stream_array_get_stream_handle);
     }
@@ -1904,7 +1825,6 @@ mod tests {
     #[test]
     fn stream_array_get_stream_handle_boundary() {
         run(
-            old_stream_array_get_stream_handle,
             new_stream_array_get_stream_handle,
             0x002a_b128,
             60,
@@ -1932,9 +1852,6 @@ mod tests {
 
     // --- StreamArray_GetStream. --------------------------------------------------------------
 
-    fn old_stream_array_get_stream(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ab188__generated);
-    }
     fn new_stream_array_get_stream(c: &mut Cpu) {
         store_v0(c, a_stream_array_get_stream);
     }
@@ -1942,7 +1859,6 @@ mod tests {
     #[test]
     fn stream_array_get_stream_boundary() {
         run(
-            old_stream_array_get_stream,
             new_stream_array_get_stream,
             0x002a_b188,
             60,
@@ -1962,9 +1878,6 @@ mod tests {
 
     // --- BankMonitorInstance_ctor. -----------------------------------------------------------
 
-    fn old_bank_monitor_instance_ctor(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ab9e0__generated);
-    }
     fn new_bank_monitor_instance_ctor(c: &mut Cpu) {
         store_v0(c, a_bank_monitor_instance_ctor);
     }
@@ -1972,7 +1885,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_ctor_boundary() {
         run(
-            old_bank_monitor_instance_ctor,
             new_bank_monitor_instance_ctor,
             0x002a_b9e0,
             40,
@@ -1988,7 +1900,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_dtor_boundary() {
         run(
-            ssx3_ee::s08::f_002aba18__generated,
             a_bank_monitor_instance_dtor,
             0x002a_ba18,
             60,
@@ -2008,9 +1919,6 @@ mod tests {
 
     // --- BankMonitor_CalcDopplerPitch. -------------------------------------------------------
 
-    fn old_bank_monitor_calc_doppler_pitch(c: &mut Cpu) {
-        store_f0(c, ssx3_ee::s08::f_002abca0__generated);
-    }
     fn new_bank_monitor_calc_doppler_pitch(c: &mut Cpu) {
         store_f0(c, a_bank_monitor_calc_doppler_pitch);
     }
@@ -2020,7 +1928,6 @@ mod tests {
     #[test]
     fn bank_monitor_calc_doppler_pitch_boundary() {
         run(
-            old_bank_monitor_calc_doppler_pitch,
             new_bank_monitor_calc_doppler_pitch,
             0x002a_bca0,
             200,
@@ -2061,7 +1968,6 @@ mod tests {
     #[test]
     fn sound_request_set_bank_sample_boundary() {
         run(
-            ssx3_ee::s08::f_002abce8__generated,
             a_sound_request_set_bank_sample,
             0x002a_bce8,
             40,
@@ -2076,72 +1982,54 @@ mod tests {
 
     // --- SoundManagerRef_ctor. ---------------------------------------------------------------
 
-    fn old_sound_manager_ref_ctor(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ade88__generated);
-    }
     fn new_sound_manager_ref_ctor(c: &mut Cpu) {
         store_v0(c, a_sound_manager_ref_ctor);
     }
 
     #[test]
     fn sound_manager_ref_ctor_boundary() {
-        run(
-            old_sound_manager_ref_ctor,
-            new_sound_manager_ref_ctor,
-            0x002a_de88,
-            50,
-            &|c, r, _| {
-                fill(c, r, OBJ, 0x20);
-                fill(c, r, MANAGER, 0x40);
-                fill(c, r, METHODS, 0x20);
-                c.bus.write32(MANAGER + REF_MANAGER, METHODS);
-                c.bus.write32(MANAGER_PTR_W, MANAGER);
-                c.bus.write16(METHODS + 8, (r.next_u32() % 8 * 4) as u16);
-                c.bus.write32(METHODS + 0xc, fakes::FAKE + 0x30);
-                c.bus.write32(GAME_GP + GP_SOUND_MANAGER_REF, r.next_u32());
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | OBJ as u64;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        run(new_sound_manager_ref_ctor, 0x002a_de88, 50, &|c, r, _| {
+            fill(c, r, OBJ, 0x20);
+            fill(c, r, MANAGER, 0x40);
+            fill(c, r, METHODS, 0x20);
+            c.bus.write32(MANAGER + REF_MANAGER, METHODS);
+            c.bus.write32(MANAGER_PTR_W, MANAGER);
+            c.bus.write16(METHODS + 8, (r.next_u32() % 8 * 4) as u16);
+            c.bus.write32(METHODS + 0xc, fakes::FAKE + 0x30);
+            c.bus.write32(GAME_GP + GP_SOUND_MANAGER_REF, r.next_u32());
+            c.g[GP][0] = GAME_GP as u64;
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | OBJ as u64;
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- SoundManagerRef_dtor. ---------------------------------------------------------------
 
     #[test]
     fn sound_manager_ref_dtor_boundary() {
-        run(
-            ssx3_ee::s08::f_002adee8__generated,
-            a_sound_manager_ref_dtor,
-            0x002a_dee8,
-            60,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x20);
-                fill(c, r, MANAGER, 0x40);
-                fill(c, r, METHODS, 0x20);
-                c.bus.write32(OBJ + REF_MANAGER, MANAGER);
-                c.bus.write32(MANAGER + REF_MANAGER, METHODS);
-                c.bus.write16(METHODS + 0x18, (r.next_u32() % 8 * 4) as u16);
-                c.bus.write32(METHODS + 0x1c, fakes::FAKE + 0x40);
-                c.bus.write32(GAME_GP + GP_SOUND_MANAGER_REF, r.next_u32());
-                let mut flags = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                if seed % 2 == 0 {
-                    flags &= !1;
-                } else {
-                    flags |= 1;
-                }
-                c.g[GP][0] = GAME_GP as u64;
-                c.g[A0][0] = sx(OBJ);
-                c.g[A1][0] = flags;
-            },
-        );
+        run(a_sound_manager_ref_dtor, 0x002a_dee8, 60, &|c, r, seed| {
+            fill(c, r, OBJ, 0x20);
+            fill(c, r, MANAGER, 0x40);
+            fill(c, r, METHODS, 0x20);
+            c.bus.write32(OBJ + REF_MANAGER, MANAGER);
+            c.bus.write32(MANAGER + REF_MANAGER, METHODS);
+            c.bus.write16(METHODS + 0x18, (r.next_u32() % 8 * 4) as u16);
+            c.bus.write32(METHODS + 0x1c, fakes::FAKE + 0x40);
+            c.bus.write32(GAME_GP + GP_SOUND_MANAGER_REF, r.next_u32());
+            let mut flags = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            if seed % 2 == 0 {
+                flags &= !1;
+            } else {
+                flags |= 1;
+            }
+            c.g[GP][0] = GAME_GP as u64;
+            c.g[A0][0] = sx(OBJ);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- BankMonitorInstance_UpdateRange. ----------------------------------------------------
 
-    fn old_bank_monitor_instance_update_range(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ac7f0__generated);
-    }
     fn new_bank_monitor_instance_update_range(c: &mut Cpu) {
         store_v0(c, a_bank_monitor_instance_update_range);
     }
@@ -2151,7 +2039,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_update_range_boundary() {
         run(
-            old_bank_monitor_instance_update_range,
             new_bank_monitor_instance_update_range,
             0x002a_c7f0,
             150,
@@ -2194,7 +2081,6 @@ mod tests {
     #[test]
     fn stream_buffer_update_volume_boundary() {
         run(
-            ssx3_ee::s08::f_002a9f80__generated,
             a_stream_buffer_update_volume,
             0x002a_9f80,
             150,
@@ -2252,9 +2138,6 @@ mod tests {
 
     // --- StreamBuffer_GetStatus. -------------------------------------------------------------
 
-    fn old_stream_buffer_get_status(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002aa020__generated);
-    }
     fn new_stream_buffer_get_status(c: &mut Cpu) {
         store_v0(c, a_stream_buffer_get_status);
     }
@@ -2262,7 +2145,6 @@ mod tests {
     #[test]
     fn stream_buffer_get_status_boundary() {
         run(
-            old_stream_buffer_get_status,
             new_stream_buffer_get_status,
             0x002a_a020,
             60,
@@ -2289,64 +2171,58 @@ mod tests {
     /// the count or the table pointer after the first update (the old loop re-reads both).
     #[test]
     fn stream_array_update_all_boundary() {
-        run(
-            ssx3_ee::s08::f_002aac28__generated,
-            a_stream_array_update_all,
-            0x002a_ac28,
-            90,
-            &|c, r, seed| {
-                fill(c, r, ARRAY, 0x20);
-                fill(c, r, TABLE, 0x40);
-                fill(c, r, TABLE2, 0x40);
-                fill(c, r, STREAM0, 0x40);
-                fill(c, r, STREAM1, 0x40);
-                fill(c, r, STREAM2, 0x40);
-                fill(c, r, STREAM3, 0x40);
-                c.bus.write32(ARRAY + SA_BUFFERS, TABLE);
-                let count = match seed % 6 {
-                    0 => 0,
-                    1 => -1i32 as u32,
-                    2 => 1,
-                    3 => 3,
-                    4 => 5,
-                    _ => 0x8000_0000,
+        run(a_stream_array_update_all, 0x002a_ac28, 90, &|c, r, seed| {
+            fill(c, r, ARRAY, 0x20);
+            fill(c, r, TABLE, 0x40);
+            fill(c, r, TABLE2, 0x40);
+            fill(c, r, STREAM0, 0x40);
+            fill(c, r, STREAM1, 0x40);
+            fill(c, r, STREAM2, 0x40);
+            fill(c, r, STREAM3, 0x40);
+            c.bus.write32(ARRAY + SA_BUFFERS, TABLE);
+            let count = match seed % 6 {
+                0 => 0,
+                1 => -1i32 as u32,
+                2 => 1,
+                3 => 3,
+                4 => 5,
+                _ => 0x8000_0000,
+            };
+            c.bus.write32(ARRAY + SA_COUNT, count);
+            for i in 0..8u32 {
+                let stream = match i {
+                    0 => STREAM0,
+                    1 => 0,
+                    2 => STREAM1,
+                    3 => STREAM2,
+                    4 => 0,
+                    5 => STREAM3,
+                    _ => STREAM0,
                 };
-                c.bus.write32(ARRAY + SA_COUNT, count);
-                for i in 0..8u32 {
-                    let stream = match i {
-                        0 => STREAM0,
-                        1 => 0,
-                        2 => STREAM1,
-                        3 => STREAM2,
-                        4 => 0,
-                        5 => STREAM3,
-                        _ => STREAM0,
-                    };
-                    c.bus.write32(
-                        TABLE + 4 * i,
-                        if seed % 3 == 0 && i == 0 { 0 } else { stream },
-                    );
-                    c.bus
-                        .write32(TABLE2 + 4 * i, if i % 2 == 0 { 0 } else { STREAM0 });
-                }
-                let mode = seed % 3;
                 c.bus.write32(
-                    UA_MODE_W,
-                    if mode == 0 {
-                        0
-                    } else if mode == 1 {
-                        1
-                    } else {
-                        2
-                    },
+                    TABLE + 4 * i,
+                    if seed % 3 == 0 && i == 0 { 0 } else { stream },
                 );
-                c.bus.write32(UA_BASE2_W, TABLE2);
                 c.bus
-                    .write32(UA_COUNT2_W, if seed % 2 == 0 { 0 } else { 4 });
-                c.bus.write32(UA_CALLS_W, 0);
-                c.g[A0][0] = sx(ARRAY);
-            },
-        );
+                    .write32(TABLE2 + 4 * i, if i % 2 == 0 { 0 } else { STREAM0 });
+            }
+            let mode = seed % 3;
+            c.bus.write32(
+                UA_MODE_W,
+                if mode == 0 {
+                    0
+                } else if mode == 1 {
+                    1
+                } else {
+                    2
+                },
+            );
+            c.bus.write32(UA_BASE2_W, TABLE2);
+            c.bus
+                .write32(UA_COUNT2_W, if seed % 2 == 0 { 0 } else { 4 });
+            c.bus.write32(UA_CALLS_W, 0);
+            c.g[A0][0] = sx(ARRAY);
+        });
     }
 
     // --- StreamBuffer_GetRequestStatus. ---------------------------------------------------------
@@ -2370,9 +2246,7 @@ mod tests {
     fn stream_buffer_get_request_status_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a068,
-            old: ssx3_ee::s08::f_002aa068__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 288,
             unwind_seeds: 36,
             fixture: request_status_fixture,
@@ -2392,9 +2266,7 @@ mod tests {
     fn stream_buffer_get_request_status_with_stream_record_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a068,
-            old: ssx3_ee::s08::f_002aa068__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 288,
             unwind_seeds: 36,
             fixture: |c, r, s, seed| {
@@ -2432,15 +2304,6 @@ mod tests {
             }
             c.pc = crate::difftest::RA;
         }
-        fn pointer(c: &mut Cpu) {
-            fn both(c: &mut Cpu, this: u32) -> R<[u32; 2]> {
-                let stream = stream_buffer_get_status(c, this, STREAM_OUT)?;
-                let request = stream_buffer_get_request_status(c, this, REQUEST_OUT.into(), 0)?;
-                Ok([stream, request as u32])
-            }
-            let codes = both(c, driver_fakes::OBJECT);
-            done(c, codes);
-        }
         fn owned(c: &mut Cpu) {
             fn both(c: &mut Cpu, this: u32) -> R<[u32; 2]> {
                 let s = stream_buffer_get_status_value(c, this)?;
@@ -2460,9 +2323,7 @@ mod tests {
         }
         driver_fakes::check(Row {
             entry: STREAM_BUFFER_GET_STATUS,
-            old: pointer,
             table: &[(STREAM_BUFFER_GET_STATUS, owned, "the value forms")],
-            returns: Returns::Nothing,
             seeds: 144,
             // The pointer forms clear their records before they ask, so an unwound call leaves
             // different memory.
@@ -2479,9 +2340,6 @@ mod tests {
 
     // --- StreamArray_GetState. ---------------------------------------------------------------
 
-    fn old_stream_array_get_state(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002aae08__generated);
-    }
     fn new_stream_array_get_state(c: &mut Cpu) {
         store_v0(c, a_stream_array_get_state);
     }
@@ -2489,7 +2347,6 @@ mod tests {
     #[test]
     fn stream_array_get_state_boundary() {
         run(
-            old_stream_array_get_state,
             new_stream_array_get_state,
             0x002a_ae08,
             70,
@@ -2526,9 +2383,7 @@ mod tests {
     fn stream_buffer_get_time_remaining_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a108,
-            old: ssx3_ee::s08::f_002aa108__generated,
             table: TYPED,
-            returns: Returns::Float,
             seeds: 288,
             unwind_seeds: 36,
             fixture: request_status_fixture,
@@ -2545,9 +2400,7 @@ mod tests {
     fn stream_buffer_is_playing_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_a1b8,
-            old: ssx3_ee::s08::f_002aa1b8__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 144,
             unwind_seeds: 36,
             fixture: request_status_fixture,
@@ -2559,9 +2412,6 @@ mod tests {
 
     // --- StreamArray_GetTimeRemaining. -------------------------------------------------------
 
-    fn old_stream_array_get_time_remaining(c: &mut Cpu) {
-        store_f0(c, ssx3_ee::s08::f_002aae78__generated);
-    }
     fn new_stream_array_get_time_remaining(c: &mut Cpu) {
         store_f0(c, a_stream_array_get_time_remaining);
     }
@@ -2571,7 +2421,6 @@ mod tests {
     #[test]
     fn stream_array_get_time_remaining_boundary() {
         run(
-            old_stream_array_get_time_remaining,
             new_stream_array_get_time_remaining,
             0x002a_ae78,
             100,
@@ -2611,9 +2460,6 @@ mod tests {
 
     // --- StreamArray_IsPlaying. --------------------------------------------------------------
 
-    fn old_stream_array_is_playing(c: &mut Cpu) {
-        store_v0(c, ssx3_ee::s08::f_002ab028__generated);
-    }
     fn new_stream_array_is_playing(c: &mut Cpu) {
         store_v0(c, a_stream_array_is_playing);
     }
@@ -2621,7 +2467,6 @@ mod tests {
     #[test]
     fn stream_array_is_playing_boundary() {
         run(
-            old_stream_array_is_playing,
             new_stream_array_is_playing,
             0x002a_b028,
             70,
@@ -2652,7 +2497,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_reset_boundary() {
         run(
-            ssx3_ee::s08::f_002abb38__generated,
             a_bank_monitor_instance_reset,
             0x002a_bb38,
             50,
@@ -2670,7 +2514,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_fade_out_boundary() {
         run(
-            ssx3_ee::s08::f_002ac180__generated,
             a_bank_monitor_instance_fade_out,
             0x002a_c180,
             80,
@@ -2705,7 +2548,6 @@ mod tests {
     #[test]
     fn bank_monitor_instance_update_distance_boundary() {
         run(
-            ssx3_ee::s08::f_002abd48__generated,
             a_bank_monitor_instance_update_distance,
             0x002a_bd48,
             80,

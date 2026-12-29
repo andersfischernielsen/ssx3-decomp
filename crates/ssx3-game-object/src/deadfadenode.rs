@@ -758,7 +758,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -841,7 +840,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -953,12 +952,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -968,13 +962,12 @@ mod tests {
     }
 
     fn run_case(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             fix(c, &mut r, seed);
         });
@@ -984,16 +977,11 @@ mod tests {
     // Straight-line: base instance-node constructor with whole self/bucket/stream lanes, then the
     // three field stores (vtable 0x491980, +0x1c = -1, +0x38 = 0) and whole-self return.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s11::f_00350b98__generated,
-        a_dead_fade_ctor
-    );
+    pair!(new_ctor, a_dead_fade_ctor);
 
     #[test]
     fn dead_fade_ctor_boundary() {
-        run_case(old_ctor, new_ctor, 0x0035_0b98, 24, &|c, r, seed| {
+        run_case(new_ctor, 0x0035_0b98, 24, &|c, r, seed| {
             fill(c, r, SELF, 0x100 / 4);
             let hi = if seed % 3 == 0 {
                 0x0000_0001_0000_0000u64
@@ -1011,16 +999,11 @@ mod tests {
     // Branches: AnimMats zero (no free) and nonzero (normal pointer and sign-extended 0x80000000
     // passed whole to EA_MemFree), then WorldObj_dtor with whole self/flags; returns its v0.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s11::f_00350be0__generated,
-        a_dead_fade_dtor
-    );
+    pair!(new_dtor, a_dead_fade_dtor);
 
     #[test]
     fn dead_fade_dtor_boundary() {
-        run_case(old_dtor, new_dtor, 0x0035_0be0, 36, &|c, r, seed| {
+        run_case(new_dtor, 0x0035_0be0, 36, &|c, r, seed| {
             fill(c, r, SELF, 0x100 / 4);
             let mats = match seed % 3 {
                 0 => 0u32,
@@ -1043,16 +1026,11 @@ mod tests {
     // positive exponent-255 (spawn World_CreateDeadNode(inst, &self->data), v0 from callee); PS2
     // add/sub rounding on depth and fade with edge operands.
 
-    pair!(
-        old_update,
-        new_update,
-        ssx3_ee::s11::f_00350c38__generated,
-        a_dead_fade_update
-    );
+    pair!(new_update, a_dead_fade_update);
 
     #[test]
     fn dead_fade_update_boundary() {
-        run_case(old_update, new_update, 0x0035_0c38, 80, &|c, r, seed| {
+        run_case(new_update, 0x0035_0c38, 80, &|c, r, seed| {
             for off in [FADE, FADE_RATE, DIST, DIST_RATE] {
                 put32(c, SELF + off, r.edge_f32());
             }
@@ -1092,16 +1070,11 @@ mod tests {
     // Straight-line: World_CreateDeadNode(inst, &self->data), with sign-extended loaded inst and
     // low-word data pointer; void body leaves callee v0.
 
-    pair!(
-        old_kill,
-        new_kill,
-        ssx3_ee::s11::f_00350c90__generated,
-        a_dead_fade_kill
-    );
+    pair!(new_kill, a_dead_fade_kill);
 
     #[test]
     fn dead_fade_kill_boundary() {
-        run_case(old_kill, new_kill, 0x0035_0c90, 16, &|c, r, seed| {
+        run_case(new_kill, 0x0035_0c90, 16, &|c, r, seed| {
             fill(c, r, SELF, 0x40 / 4);
             let world = match seed % 3 {
                 0 => INST,
@@ -1150,7 +1123,6 @@ mod tests {
     #[test]
     fn dead_fade_render_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_00350cb8__generated,
             a_dead_fade_render,
             160,
             &|c, seed| {
@@ -1198,202 +1170,136 @@ mod tests {
     // Straight-line: WorldObj_ctor(self, 1, 0x10, node) whole lanes, vtable 0x491800, then clear
     // bits 5/6 and clear bit 1 / set bit 2 of the instance flags; whole-self return.
 
-    pair!(
-        old_hide_ctor,
-        new_hide_ctor,
-        ssx3_ee::s11::f_00350e90__generated,
-        a_hide_ctor
-    );
+    pair!(new_hide_ctor, a_hide_ctor);
 
     #[test]
     fn hide_ctor_boundary() {
-        run_case(
-            old_hide_ctor,
-            new_hide_ctor,
-            0x0035_0e90,
-            24,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x100 / 4);
-                fill(c, r, INST, 0x100 / 4);
-                put32(c, SELF + INSTANCE, INST);
-                let flags = match seed % 4 {
-                    0 => 0x0000_0062,
-                    1 => 0,
-                    2 => r.next_u32() | 0x62,
-                    _ => r.next_u32(),
-                };
-                put32(c, INST + FLAGS, flags);
-                let hi = if seed % 3 == 0 {
-                    0x2222_0000_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_hide_ctor, 0x0035_0e90, 24, &|c, r, seed| {
+            fill(c, r, SELF, 0x100 / 4);
+            fill(c, r, INST, 0x100 / 4);
+            put32(c, SELF + INSTANCE, INST);
+            let flags = match seed % 4 {
+                0 => 0x0000_0062,
+                1 => 0,
+                2 => r.next_u32() | 0x62,
+                _ => r.next_u32(),
+            };
+            put32(c, INST + FLAGS, flags);
+            let hi = if seed % 3 == 0 {
+                0x2222_0000_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- Hide_ctor_2. ---------------------------------------------------------------------------
     // Straight-line: instance-node constructor with whole self/bucket/stream lanes, then vtable
     // 0x491800; whole-self return.
 
-    pair!(
-        old_hide_ctor_2,
-        new_hide_ctor_2,
-        ssx3_ee::s11::f_00350f08__generated,
-        a_hide_ctor_2
-    );
+    pair!(new_hide_ctor_2, a_hide_ctor_2);
 
     #[test]
     fn hide_ctor_2_boundary() {
-        run_case(
-            old_hide_ctor_2,
-            new_hide_ctor_2,
-            0x0035_0f08,
-            24,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x100 / 4);
-                let hi = if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_hide_ctor_2, 0x0035_0f08, 24, &|c, r, seed| {
+            fill(c, r, SELF, 0x100 / 4);
+            let hi = if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- RestoreNode_ctor_2. --------------------------------------------------------------------
     // Straight-line: instance-node constructor with whole self/bucket/stream lanes, then vtable
     // 0x491680; whole-self return.
 
-    pair!(
-        old_restore_ctor_2,
-        new_restore_ctor_2,
-        ssx3_ee::s11::f_00350fd8__generated,
-        a_restore_node_ctor_2
-    );
+    pair!(new_restore_ctor_2, a_restore_node_ctor_2);
 
     #[test]
     fn restore_node_ctor_2_boundary() {
-        run_case(
-            old_restore_ctor_2,
-            new_restore_ctor_2,
-            0x0035_0fd8,
-            24,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x100 / 4);
-                let hi = if seed % 3 == 0 {
-                    0x0000_0001_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_restore_ctor_2, 0x0035_0fd8, 24, &|c, r, seed| {
+            fill(c, r, SELF, 0x100 / 4);
+            let hi = if seed % 3 == 0 {
+                0x0000_0001_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- Hide_Save. -----------------------------------------------------------------------------
     // Straight-line: WorldObj_Save(self, stream) with both whole lanes; returns callee v0.
 
-    pair!(
-        old_hide_save,
-        new_hide_save,
-        ssx3_ee::s11::f_00350f40__generated,
-        a_hide_save
-    );
+    pair!(new_hide_save, a_hide_save);
 
     #[test]
     fn hide_save_boundary() {
-        run_case(
-            old_hide_save,
-            new_hide_save,
-            0x0035_0f40,
-            16,
-            &|c, r, _seed| {
-                c.g[A0][0] = full64(r);
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_hide_save, 0x0035_0f40, 16, &|c, r, _seed| {
+            c.g[A0][0] = full64(r);
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- RestoreNode_Save. ----------------------------------------------------------------------
     // Straight-line: WorldObj_Save(self, stream) with both whole lanes; returns callee v0.
 
-    pair!(
-        old_restore_save,
-        new_restore_save,
-        ssx3_ee::s11::f_00351010__generated,
-        a_restore_node_save
-    );
+    pair!(new_restore_save, a_restore_node_save);
 
     #[test]
     fn restore_node_save_boundary() {
-        run_case(
-            old_restore_save,
-            new_restore_save,
-            0x0035_1010,
-            16,
-            &|c, r, _seed| {
-                c.g[A0][0] = full64(r);
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_restore_save, 0x0035_1010, 16, &|c, r, _seed| {
+            c.g[A0][0] = full64(r);
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- RestoreNode_ctor. ----------------------------------------------------------------------
     // Straight-line: WorldObj_ctor(self, 1, 0x13, node) whole lanes, vtable 0x491680, then clear
     // bits 5/6 and clear bit 1 / set bit 2 of the instance flags; whole-self return.
 
-    pair!(
-        old_restore_ctor,
-        new_restore_ctor,
-        ssx3_ee::s11::f_00350f60__generated,
-        a_restore_node_ctor
-    );
+    pair!(new_restore_ctor, a_restore_node_ctor);
 
     #[test]
     fn restore_node_ctor_boundary() {
-        run_case(
-            old_restore_ctor,
-            new_restore_ctor,
-            0x0035_0f60,
-            24,
-            &|c, r, seed| {
-                fill(c, r, SELF, 0x100 / 4);
-                fill(c, r, INST, 0x100 / 4);
-                put32(c, SELF + INSTANCE, INST);
-                let flags = match seed % 4 {
-                    0 => 0x0000_0062,
-                    1 => 0,
-                    2 => r.next_u32() | 0x62,
-                    _ => r.next_u32(),
-                };
-                put32(c, INST + FLAGS, flags);
-                let hi = if seed % 3 == 0 {
-                    0x2222_0000_0000_0000u64
-                } else {
-                    0
-                };
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_restore_ctor, 0x0035_0f60, 24, &|c, r, seed| {
+            fill(c, r, SELF, 0x100 / 4);
+            fill(c, r, INST, 0x100 / 4);
+            put32(c, SELF + INSTANCE, INST);
+            let flags = match seed % 4 {
+                0 => 0x0000_0062,
+                1 => 0,
+                2 => r.next_u32() | 0x62,
+                _ => r.next_u32(),
+            };
+            put32(c, INST + FLAGS, flags);
+            let hi = if seed % 3 == 0 {
+                0x2222_0000_0000_0000u64
+            } else {
+                0
+            };
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 
     // --- DeadFade_ctor_2. -----------------------------------------------------------------------
@@ -1404,12 +1310,7 @@ mod tests {
     // block copy with 4-byte-aligned desc, whole pointers/args, VU0 blend arithmetic with random
     // and edge float matrices.
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s11::f_00350750__generated,
-        a_dead_fade_ctor_2
-    );
+    pair!(new_ctor_2, a_dead_fade_ctor_2);
 
     fn ctor2_setup(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, SELF, 0x100 / 4);
@@ -1557,7 +1458,7 @@ mod tests {
 
     #[test]
     fn dead_fade_ctor_2_boundary() {
-        run_case(old_ctor_2, new_ctor_2, 0x0035_0750, 240, &|c, r, seed| {
+        run_case(new_ctor_2, 0x0035_0750, 240, &|c, r, seed| {
             ctor2_setup(c, r, seed)
         });
     }
@@ -1565,26 +1466,15 @@ mod tests {
     // --- DeadFade_Save. -------------------------------------------------------------------------
     // Straight-line: WorldObj_Save(self, stream) with both whole lanes; returns callee v0.
 
-    pair!(
-        old_dead_fade_save,
-        new_dead_fade_save,
-        ssx3_ee::s11::f_00350e70__generated,
-        a_dead_fade_save
-    );
+    pair!(new_dead_fade_save, a_dead_fade_save);
 
     #[test]
     fn dead_fade_save_boundary() {
-        run_case(
-            old_dead_fade_save,
-            new_dead_fade_save,
-            0x0035_0e70,
-            16,
-            &|c, r, _seed| {
-                c.g[A0][0] = full64(r);
-                c.g[A1][0] = full64(r);
-                c.g[A2][0] = full64(r);
-                c.g[A3][0] = full64(r);
-            },
-        );
+        run_case(new_dead_fade_save, 0x0035_0e70, 16, &|c, r, _seed| {
+            c.g[A0][0] = full64(r);
+            c.g[A1][0] = full64(r);
+            c.g[A2][0] = full64(r);
+            c.g[A3][0] = full64(r);
+        });
     }
 }

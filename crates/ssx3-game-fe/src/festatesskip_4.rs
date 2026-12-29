@@ -804,7 +804,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     const DATA: u32 = 0x018c_0000;
@@ -906,7 +905,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -1112,10 +1111,6 @@ mod tests {
 
     #[test]
     fn char_equip_update_help_text_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s03::f_0019a798__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             char_equip_update_help_text_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1224,7 +1219,7 @@ mod tests {
             c.bus.write16(PROFILE + 0x290 + 4, 4);
             c.bus.write16(PROFILE + 0x294, 0);
         };
-        fakes::boundary_mapped(old, new, 64, &setup, keep, &[]);
+        fakes::boundary_mapped(new, 64, &setup, keep, &[]);
     }
 
     fn keep(_c: &mut Cpu, _call: &[u64; 7]) -> fakes::Map {
@@ -1241,10 +1236,6 @@ mod tests {
 
     #[test]
     fn char_equip_scroll_item_list_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s03::f_0019ad18__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             char_equip_scroll_item_list_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1291,7 +1282,7 @@ mod tests {
                     .write32(THIS + ce::CHECK_WIDGETS + 4 * k, widget(k + 6));
             }
         };
-        fakes::boundary_mapped(old, new, 104, &setup, keep, &[]);
+        fakes::boundary_mapped(new, 104, &setup, keep, &[]);
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1304,10 +1295,6 @@ mod tests {
 
     #[test]
     fn char_equip_on_widget_created_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s03::f_00199458__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             char_equip_on_widget_created_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1370,7 +1357,7 @@ mod tests {
             c.bus.write32(THIS + ce::NAME_WIDGETS, widget(1));
             c.bus.write32(THIS + ce::CHECK_WIDGETS, widget(2));
         };
-        fakes::boundary_mapped(old, new, 160, &setup, keep, &[]);
+        fakes::boundary_mapped(new, 160, &setup, keep, &[]);
     }
 
     fn loop_hash(c: &mut Cpu, i: u32) -> u64 {
@@ -1393,10 +1380,6 @@ mod tests {
 
     #[test]
     fn ov_screen_save_records_on_widget_action_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s05::f_001ff3b0__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             ov_screen_save_records_on_widget_action_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
@@ -1600,6 +1583,6 @@ mod tests {
             c.bus.write32(ANS1, ans1);
             c.bus.write32(ANS2, ans2);
         };
-        fakes::boundary_mapped(old, new, 160, &setup, keep, &[]);
+        fakes::boundary_mapped(new, 160, &setup, keep, &[]);
     }
 }

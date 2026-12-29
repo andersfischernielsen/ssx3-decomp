@@ -474,7 +474,6 @@ mod tests {
         self, DATA, GAME_GP,
         fakes::{self, fall_back, hook, prev_cell},
     };
-    use crate::ssx3_ee::s10;
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
     const GATE: u32 = DATA + 0x4d00;
@@ -564,11 +563,11 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), s10::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     // Inverse reaches Det2 indirectly via the 4x4 helpers.
                     if $target == DET2 && c.bus.read32(ENTRY) != 0x31b098 {
-                        return fall_back(c, prev_cell($name), s10::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = before_call(c, $target);
                     let seed = c.bus.read32(SEED);
@@ -583,7 +582,7 @@ mod tests {
                         return;
                     }
                     // The callee's port (the slot `arm` found), so that a replay runs it too.
-                    fall_back(c, prev_cell($name), s10::$gen);
+                    fall_back(c, prev_cell($name));
                     if keep {
                         c.g[V0] = saved;
                     } else if $target == DETERMINANT || ($target == DET2 && n == 2) {
@@ -663,10 +662,6 @@ mod tests {
     fn math_det2x2_boundary() {
         fakes::boundary_mapped(
             |c| {
-                s10::f_0031b088__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_det2(c);
                 journal(c);
             },
@@ -686,10 +681,6 @@ mod tests {
     #[test]
     fn math_det3x3_boundary() {
         fakes::boundary(
-            |c| {
-                s10::f_0031b098__generated(c);
-                journal(c);
-            },
             |c| {
                 a_det3(c);
                 journal(c);
@@ -732,10 +723,6 @@ mod tests {
     fn mat4_inverse_boundary() {
         fakes::boundary(
             |c| {
-                s10::f_0031b6c8__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_inverse(c);
                 journal(c);
             },
@@ -761,21 +748,7 @@ mod tests {
     /// and writing the matrix at `MATRIX`.
     #[test]
     fn mat4_inverse_value_boundary() {
-        const SCRATCH_BELOW_SP: u32 = 0x800;
         fakes::boundary_mapped(
-            |c| {
-                let buf = (c.g[SP][0] as u32).wrapping_sub(SCRATCH_BELOW_SP);
-                for i in 0..16 {
-                    let v = c.bus.read32(MATRIX + 4 * i);
-                    c.bus.write32(buf + 4 * i, v);
-                }
-                c.g[A0][0] = buf as u64;
-                s10::f_0031b6c8__generated(c);
-                for i in 0..16 {
-                    let v = c.bus.read32(buf + 4 * i);
-                    c.bus.write32(MATRIX + 4 * i, v);
-                }
-            },
             |c| {
                 let rows: [Quad; 4] = std::array::from_fn(|r| read_quad(c, MATRIX + 16 * r as u32));
                 if let Ok(out) = mat4_inverse_value(c, rows) {
@@ -805,10 +778,6 @@ mod tests {
     #[test]
     fn mat4_to_pos_quat_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                s10::f_0031b748__generated(c);
-                journal(c);
-            },
             |c| {
                 a_to_pos_quat(c);
                 journal(c);
@@ -845,10 +814,6 @@ mod tests {
     fn quat_from_matrix_boundary() {
         fakes::boundary_mapped(
             |c| {
-                s10::f_0031b7a8__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_from_matrix(c);
                 journal(c);
             },
@@ -879,10 +844,6 @@ mod tests {
     #[test]
     fn quat_from_two_vectors_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                s10::f_0031bb30__generated(c);
-                journal(c);
-            },
             |c| {
                 a_from_two_vectors(c);
                 journal(c);

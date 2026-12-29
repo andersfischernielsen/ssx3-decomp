@@ -688,7 +688,6 @@ mod tests {
     const FONT_LAST: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -759,11 +758,7 @@ mod tests {
 
     fn fake_update_view(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view));
         }
         let n = c.bus.read32(CTRL_UPDATE_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_UPDATE_CALLS, n);
@@ -779,11 +774,7 @@ mod tests {
 
     fn fake_begin_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin_block),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin_block));
         }
         let n = c.bus.read32(CTRL_BEGIN_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_BEGIN_CALLS, n);
@@ -801,11 +792,7 @@ mod tests {
 
     fn fake_end_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_end_block),
-                ssx3_ee::s12::f_0038f668__generated,
-            );
+            return fall_back(c, prev_cell(fake_end_block));
         }
         let n = c.bus.read32(CTRL_END_CALLS).wrapping_add(1);
         c.bus.write32(CTRL_END_CALLS, n);
@@ -856,135 +843,130 @@ mod tests {
     // on selected seeds. Event back-edge delivery is not reached in these 60 Hz fixtures.
     #[test]
     fn ps2_graphics_man_draw_glyphs_w_boundary() {
-        fakes::boundary(
-            ssx3_ee::s12::f_00379028__generated,
-            a_ps2_graphics_man_draw_glyphs_w,
-            320,
-            &|c, seed| {
-                let mut r = prepare(c, seed);
+        fakes::boundary(a_ps2_graphics_man_draw_glyphs_w, 320, &|c, seed| {
+            let mut r = prepare(c, seed);
 
-                fill(c, &mut r, SELF, 0x7600 / 4);
-                put32(c, SELF + GM_TEX_READY, if seed % 5 == 0 { 0 } else { 1 });
-                let depth = [0u32, 1, 2, 0][(seed % 4) as usize];
-                put32(c, SELF + GM_VIEW_DEPTH, depth);
-                let mode = if seed % 2 == 0 {
-                    0
+            fill(c, &mut r, SELF, 0x7600 / 4);
+            put32(c, SELF + GM_TEX_READY, if seed % 5 == 0 { 0 } else { 1 });
+            let depth = [0u32, 1, 2, 0][(seed % 4) as usize];
+            put32(c, SELF + GM_VIEW_DEPTH, depth);
+            let mode = if seed % 2 == 0 {
+                0
+            } else {
+                1 + r.next_u32() % 3
+            };
+            put32(c, SELF + GM_VIEWS + depth * VIEW_STRIDE + VIEW_MODE, mode);
+            for k in 0..16u32 {
+                put32(c, SELF + GM_F6AF0 + 4 * k, fl(&mut r, -2.0, 2.0));
+                put32(c, SELF + GM_SCREEN_WORLD + 4 * k, fl(&mut r, -2.0, 2.0));
+            }
+            put32(c, SELF + GM_F6AF0, fl(&mut r, 0.2, 2.0));
+            put32(c, SELF + GM_F6B04, fl(&mut r, 0.2, 2.0));
+            put32(c, SELF + GM_F6B18, fl(&mut r, 0.3, 1.5));
+            put32(c, SELF + GM_F6B20, fl(&mut r, -100.0, 100.0));
+            put32(c, SELF + GM_F6B24, fl(&mut r, -100.0, 100.0));
+            put32(c, SELF + GM_F6B28, fl(&mut r, -50.0, 50.0));
+            put32(c, SELF + GM_BUF_ADDR, F + 0x20000 + (seed % 0x100) * 16);
+            put32(c, SELF + GM_DEFER_MAN, RING);
+            let rs = RS + if seed % 2 == 0 { 0 } else { 4 };
+            put32(c, SELF + GM_CUR_STATE, rs);
+
+            let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0x7fff_ffff];
+            put32(c, RING + RING_COUNT, counts[(seed % 8) as usize]);
+            put32(c, RING + RING_MATRIX_INDEX, r.next_u32());
+            put32(c, RING + RING_SCISSOR_INDEX, r.next_u32());
+            fill(c, &mut r, RING + RING_ENTRIES, 0x300 / 4);
+            fill(c, &mut r, RS, 0x40 / 4);
+
+            put32(c, FONT + FONT_COUNT, 16);
+            put32(c, FONT + FONT_TABLE, TABLE);
+            put32(c, FONT + FONT_DEF, if seed % 3 == 0 { 0 } else { FALLBACK });
+            put32(c, FONT + FONT_FIRST, 0x20);
+            put32(c, FONT + FONT_LAST, 0x27);
+            for k in 0..16u32 {
+                let code = if k < 8 {
+                    0x20 + k
                 } else {
-                    1 + r.next_u32() % 3
+                    0x100 + 0x10 * (k - 8)
                 };
-                put32(c, SELF + GM_VIEWS + depth * VIEW_STRIDE + VIEW_MODE, mode);
-                for k in 0..16u32 {
-                    put32(c, SELF + GM_F6AF0 + 4 * k, fl(&mut r, -2.0, 2.0));
-                    put32(c, SELF + GM_SCREEN_WORLD + 4 * k, fl(&mut r, -2.0, 2.0));
-                }
-                put32(c, SELF + GM_F6AF0, fl(&mut r, 0.2, 2.0));
-                put32(c, SELF + GM_F6B04, fl(&mut r, 0.2, 2.0));
-                put32(c, SELF + GM_F6B18, fl(&mut r, 0.3, 1.5));
-                put32(c, SELF + GM_F6B20, fl(&mut r, -100.0, 100.0));
-                put32(c, SELF + GM_F6B24, fl(&mut r, -100.0, 100.0));
-                put32(c, SELF + GM_F6B28, fl(&mut r, -50.0, 50.0));
-                put32(c, SELF + GM_BUF_ADDR, F + 0x20000 + (seed % 0x100) * 16);
-                put32(c, SELF + GM_DEFER_MAN, RING);
-                let rs = RS + if seed % 2 == 0 { 0 } else { 4 };
-                put32(c, SELF + GM_CUR_STATE, rs);
+                let at = TABLE + 12 * k;
+                c.bus.write16(at, code as u16);
+                glyph_fields(c, &mut r, at);
+            }
+            c.bus.write16(FALLBACK, 0x3f);
+            glyph_fields(c, &mut r, FALLBACK);
 
-                let counts = [0u32, 1, 2, 3, 2600, 2601, 0x8000_0000, 0x7fff_ffff];
-                put32(c, RING + RING_COUNT, counts[(seed % 8) as usize]);
-                put32(c, RING + RING_MATRIX_INDEX, r.next_u32());
-                put32(c, RING + RING_SCISSOR_INDEX, r.next_u32());
-                fill(c, &mut r, RING + RING_ENTRIES, 0x300 / 4);
-                fill(c, &mut r, RS, 0x40 / 4);
+            let n = if seed % 7 == 0 { 0 } else { 1 + (seed / 7) % 8 };
+            for k in 0..n {
+                let ch = match (seed + k) % 8 {
+                    0 => 0x10,
+                    1 => 0x20 + (r.next_u32() % 8),
+                    2 => 0x110,
+                    3 => 0x130,
+                    4 => 0x108,
+                    5 => 0x1ff,
+                    6 => 0x27,
+                    _ => 0x170,
+                };
+                c.bus.write16(TEXT + 2 * k, ch as u16);
+            }
+            c.bus.write16(TEXT + 2 * n, 0);
 
-                put32(c, FONT + FONT_COUNT, 16);
-                put32(c, FONT + FONT_TABLE, TABLE);
-                put32(c, FONT + FONT_DEF, if seed % 3 == 0 { 0 } else { FALLBACK });
-                put32(c, FONT + FONT_FIRST, 0x20);
-                put32(c, FONT + FONT_LAST, 0x27);
-                for k in 0..16u32 {
-                    let code = if k < 8 {
-                        0x20 + k
-                    } else {
-                        0x100 + 0x10 * (k - 8)
-                    };
-                    let at = TABLE + 12 * k;
-                    c.bus.write16(at, code as u16);
-                    glyph_fields(c, &mut r, at);
-                }
-                c.bus.write16(FALLBACK, 0x3f);
-                glyph_fields(c, &mut r, FALLBACK);
-
-                let n = if seed % 7 == 0 { 0 } else { 1 + (seed / 7) % 8 };
-                for k in 0..n {
-                    let ch = match (seed + k) % 8 {
-                        0 => 0x10,
-                        1 => 0x20 + (r.next_u32() % 8),
-                        2 => 0x110,
-                        3 => 0x130,
-                        4 => 0x108,
-                        5 => 0x1ff,
-                        6 => 0x27,
-                        _ => 0x170,
-                    };
-                    c.bus.write16(TEXT + 2 * k, ch as u16);
-                }
-                c.bus.write16(TEXT + 2 * n, 0);
-
-                for k in 0..4u32 {
-                    let bits = if seed % 5 == 0 {
-                        fl(&mut r, -0.5, 1.5)
-                    } else {
-                        fl(&mut r, 0.0, 1.0)
-                    };
-                    put32(c, COLOR + 4 * k, bits);
-                }
-
-                fill(c, &mut r, PKT, 0x1000 / 4);
-                put32(c, CTRL_P, PKT + (seed % 4) * 0x200);
-                put32(c, CTRL_NEXT, F + 0x20000 + (seed % 0x100) * 8);
-                put32(
-                    c,
-                    CTRL_UNWIND_UPDATE,
-                    if seed % 11 == 0 { 1 } else { u32::MAX },
-                );
-                put32(
-                    c,
-                    CTRL_UNWIND_BEGIN,
-                    if seed % 13 == 1 { 1 } else { u32::MAX },
-                );
-                put32(
-                    c,
-                    CTRL_UNWIND_END,
-                    if seed % 17 == 2 { 1 } else { u32::MAX },
-                );
-
-                c.g[A0][0] = high_arg(&mut r, seed, SELF);
-                c.g[A1][0] = high_arg(&mut r, seed / 2, FONT);
-                c.g[A2][0] = high_arg(&mut r, seed / 3, TEXT);
-                c.g[A3][0] = high_arg(&mut r, seed / 4, COLOR);
-                c.f[12] = if seed % 3 == 0 {
-                    fl(&mut r, -300.0, 640.0)
+            for k in 0..4u32 {
+                let bits = if seed % 5 == 0 {
+                    fl(&mut r, -0.5, 1.5)
                 } else {
-                    fl(&mut r, 0.0, 640.0)
+                    fl(&mut r, 0.0, 1.0)
                 };
-                c.f[13] = if seed % 5 == 0 {
-                    fl(&mut r, -200.0, 448.0)
-                } else {
-                    fl(&mut r, 0.0, 448.0)
-                };
-                c.f[14] = if seed % 7 == 0 {
-                    fl(&mut r, -2.0, 2.0)
-                } else {
-                    fl(&mut r, 0.3, 2.0)
-                };
-                c.f[15] = fl(&mut r, 0.3, 2.0);
-                c.f[16] = fl(&mut r, 0.001, 0.01);
-                c.f[17] = fl(&mut r, 0.001, 0.01);
-                c.f[18] = if seed % 4 == 0 {
-                    fl(&mut r, -100.0, 100.0)
-                } else {
-                    fl(&mut r, 0.0, 100.0)
-                };
-            },
-        );
+                put32(c, COLOR + 4 * k, bits);
+            }
+
+            fill(c, &mut r, PKT, 0x1000 / 4);
+            put32(c, CTRL_P, PKT + (seed % 4) * 0x200);
+            put32(c, CTRL_NEXT, F + 0x20000 + (seed % 0x100) * 8);
+            put32(
+                c,
+                CTRL_UNWIND_UPDATE,
+                if seed % 11 == 0 { 1 } else { u32::MAX },
+            );
+            put32(
+                c,
+                CTRL_UNWIND_BEGIN,
+                if seed % 13 == 1 { 1 } else { u32::MAX },
+            );
+            put32(
+                c,
+                CTRL_UNWIND_END,
+                if seed % 17 == 2 { 1 } else { u32::MAX },
+            );
+
+            c.g[A0][0] = high_arg(&mut r, seed, SELF);
+            c.g[A1][0] = high_arg(&mut r, seed / 2, FONT);
+            c.g[A2][0] = high_arg(&mut r, seed / 3, TEXT);
+            c.g[A3][0] = high_arg(&mut r, seed / 4, COLOR);
+            c.f[12] = if seed % 3 == 0 {
+                fl(&mut r, -300.0, 640.0)
+            } else {
+                fl(&mut r, 0.0, 640.0)
+            };
+            c.f[13] = if seed % 5 == 0 {
+                fl(&mut r, -200.0, 448.0)
+            } else {
+                fl(&mut r, 0.0, 448.0)
+            };
+            c.f[14] = if seed % 7 == 0 {
+                fl(&mut r, -2.0, 2.0)
+            } else {
+                fl(&mut r, 0.3, 2.0)
+            };
+            c.f[15] = fl(&mut r, 0.3, 2.0);
+            c.f[16] = fl(&mut r, 0.001, 0.01);
+            c.f[17] = fl(&mut r, 0.001, 0.01);
+            c.f[18] = if seed % 4 == 0 {
+                fl(&mut r, -100.0, 100.0)
+            } else {
+                fl(&mut r, 0.0, 100.0)
+            };
+        });
     }
 }

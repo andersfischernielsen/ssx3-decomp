@@ -1124,7 +1124,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let f: fn(&mut Cpu) -> u64 = $ans;
                     let v = f(c);
@@ -1207,9 +1207,8 @@ mod tests {
 
     /// A scrambled machine at `entry`, the image loaded (the `.lit4` pool and the zero quad),
     /// the fakes armed, the stack window zeroed, the call counter reset, then `fix`.
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1268,7 +1267,6 @@ mod tests {
 
     // --- RiderSphereTree_ctor_copy, _Assign, _Translate. -------------------------------------
 
-    wrapped64!(old_ctor_copy, ssx3_ee::s10::f_00329938__generated);
     wrapped64!(typed_ctor_copy, a_rider_sphere_tree_ctor_copy);
 
     // Branches: `Assign` called with the two whole registers (a random upper half stays in
@@ -1276,7 +1274,7 @@ mod tests {
     // the fake's log (a0, a1 whole).
     #[test]
     fn rider_sphere_tree_ctor_copy_boundary() {
-        run(old_ctor_copy, typed_ctor_copy, 0x0032_9938, &|c, r| {
+        run(typed_ctor_copy, 0x0032_9938, &|c, r| {
             fill(c, r, TREE_A, 0x40);
             fill(c, r, TREE_B, 0x40);
             let (this, src) = (junk(r, TREE_A), junk(r, TREE_B));
@@ -1284,7 +1282,6 @@ mod tests {
         });
     }
 
-    wrapped64!(old_assign, ssx3_ee::s10::f_00329a28__generated);
     wrapped64!(typed_assign, a_rider_sphere_tree_assign);
 
     // Branches: the six field copies; the child bytes (count << 5, wrapped to 32 bits and
@@ -1293,7 +1290,7 @@ mod tests {
     // and `src` with a random upper half (`this` is the result, whole).
     #[test]
     fn rider_sphere_tree_assign_boundary() {
-        run(old_assign, typed_assign, 0x0032_9a28, &|c, r| {
+        run(typed_assign, 0x0032_9a28, &|c, r| {
             fill(c, r, TREE_A, 0x40);
             fill(c, r, TREE_B, 0x40);
             let counts = [
@@ -1320,7 +1317,7 @@ mod tests {
     // bytes can be a stored field).
     #[test]
     fn rider_sphere_tree_assign_alias_boundary() {
-        run(old_assign, typed_assign, 0x0032_9a28, &|c, r| {
+        run(typed_assign, 0x0032_9a28, &|c, r| {
             fill(c, r, TREE_A, 0x100);
             let src = TREE_A + 0x100;
             let count = pick(r, &[0, 1, 2, 3, 5]);
@@ -1349,45 +1346,39 @@ mod tests {
         // (centre only), one to six; the quad added is a separate one, the tree's centre, the
         // quad after the tree's count (its count lane), or a child's centre (re-read for every
         // child, so the sum depends on the order of the stores); random and edge floats.
-        run(
-            ssx3_ee::s10::f_00329b40__generated,
-            a_rider_sphere_tree_translate,
-            0x0032_9b40,
-            &|c, r| {
-                let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, -0.25, 3.0];
-                fill(c, r, TREE_A, 0x80);
-                let counts = [0xffff_ffff, 0, 1, 1, 2, 3, 4, 6, 0x8000_0000];
-                let count = pick(r, &counts);
-                put32(c, TREE_A + TR_COUNT, count);
-                let centre = vec_of(r, &vals);
-                put_vec(c, TREE_A + TR_CENTER, centre);
-                for i in 0..6 {
-                    let child = vec_of(r, &vals);
-                    put_vec(c, TREE_A + TR_CHILDREN + (i << CHILD_SHIFT), child);
-                }
-                let delta = vec_of(r, &vals);
-                put_vec(c, VEC, delta);
-                let at = pick(
-                    r,
-                    &[
-                        VEC,
-                        VEC,
-                        VEC,
-                        TREE_A + TR_CENTER,
-                        TREE_A + TR_RADIUS,
-                        TREE_A + TR_CHILDREN,
-                        TREE_A + TR_CHILDREN + (1 << CHILD_SHIFT),
-                        TREE_A + TR_CHILDREN + (2 << CHILD_SHIFT),
-                    ],
-                );
-                args(c, &[TREE_A, at]);
-            },
-        );
+        run(a_rider_sphere_tree_translate, 0x0032_9b40, &|c, r| {
+            let vals = [1.0f32, -1.0, 0.5, 0.0, 2.0, -0.25, 3.0];
+            fill(c, r, TREE_A, 0x80);
+            let counts = [0xffff_ffff, 0, 1, 1, 2, 3, 4, 6, 0x8000_0000];
+            let count = pick(r, &counts);
+            put32(c, TREE_A + TR_COUNT, count);
+            let centre = vec_of(r, &vals);
+            put_vec(c, TREE_A + TR_CENTER, centre);
+            for i in 0..6 {
+                let child = vec_of(r, &vals);
+                put_vec(c, TREE_A + TR_CHILDREN + (i << CHILD_SHIFT), child);
+            }
+            let delta = vec_of(r, &vals);
+            put_vec(c, VEC, delta);
+            let at = pick(
+                r,
+                &[
+                    VEC,
+                    VEC,
+                    VEC,
+                    TREE_A + TR_CENTER,
+                    TREE_A + TR_RADIUS,
+                    TREE_A + TR_CHILDREN,
+                    TREE_A + TR_CHILDREN + (1 << CHILD_SHIFT),
+                    TREE_A + TR_CHILDREN + (2 << CHILD_SHIFT),
+                ],
+            );
+            args(c, &[TREE_A, at]);
+        });
     }
 
     // --- CollHull. -----------------------------------------------------------------------------
 
-    wrapped64!(old_overlaps, ssx3_ee::s11::f_0032f760__generated);
     wrapped64!(typed_overlaps, a_coll_hull_overlaps_aabb);
 
     // Branches: each axis passing, failing on the low bound (the box's maximum below the
@@ -1396,7 +1387,7 @@ mod tests {
     // and then; the box's w lane and the centre's w lane are unused.
     #[test]
     fn coll_hull_overlaps_aabb_boundary() {
-        run(old_overlaps, typed_overlaps, 0x0032_f760, &|c, r| {
+        run(typed_overlaps, 0x0032_f760, &|c, r| {
             fill(c, r, HULL, 0x40);
             put32(c, HULL + HULL_TREE, TREE_A);
             let centres = [0.0f32, 1.0, -1.0, 2.0, 0.5, -3.5];
@@ -1436,26 +1427,20 @@ mod tests {
     // (handed to `Scale` whole); `f12` random (it reaches `Scale`); the transformed flag.
     #[test]
     fn coll_hull_transform_boundary() {
-        run(
-            ssx3_ee::s11::f_0032f840__generated,
-            a_coll_hull_transform,
-            0x0032_f840,
-            &|c, r| {
-                fill(c, r, HULL, 0x80);
-                let random = r.next_u32();
-                let tree = pick(
-                    r,
-                    &[random, 0x8000_0000, 0, HULL + HULL_INLINE_TREE, TREE_A],
-                );
-                put32(c, HULL + HULL_TREE, tree);
-                c.f[12] = fpick(r, &[1.0, 0.5, 2.0, -1.0, 0.0]);
-                let (this, matrix) = (junk(r, HULL), junk(r, MATRIX));
-                args64(c, &[this, matrix]);
-            },
-        );
+        run(a_coll_hull_transform, 0x0032_f840, &|c, r| {
+            fill(c, r, HULL, 0x80);
+            let random = r.next_u32();
+            let tree = pick(
+                r,
+                &[random, 0x8000_0000, 0, HULL + HULL_INLINE_TREE, TREE_A],
+            );
+            put32(c, HULL + HULL_TREE, tree);
+            c.f[12] = fpick(r, &[1.0, 0.5, 2.0, -1.0, 0.0]);
+            let (this, matrix) = (junk(r, HULL), junk(r, MATRIX));
+            args64(c, &[this, matrix]);
+        });
     }
 
-    wrapped64!(old_collide_triangle, ssx3_ee::s11::f_0032f8f0__generated);
     wrapped64!(typed_collide_triangle, a_coll_hull_collide_triangle);
 
     /// The fixture of the triangle test: the hull's tree, the scripted answers and vectors, the
@@ -1490,17 +1475,11 @@ mod tests {
     // `t0` and `t1` reach the callee, with `t2` = the buffer, `t3` = the length pointer.
     #[test]
     fn coll_hull_collide_triangle_boundary() {
-        run(
-            old_collide_triangle,
-            typed_collide_triangle,
-            0x0032_f8f0,
-            &|c, r| {
-                triangle_fixture(c, r, OUT_DIR, OUT_LEN);
-            },
-        );
+        run(typed_collide_triangle, 0x0032_f8f0, &|c, r| {
+            triangle_fixture(c, r, OUT_DIR, OUT_LEN);
+        });
     }
 
-    wrapped64!(old_collide_aabb, ssx3_ee::s11::f_0032fac0__generated);
     wrapped64!(typed_collide_aabb, a_coll_hull_collide_aabb);
 
     // Branches: the box test answering zero (nothing written), or nonzero (including
@@ -1509,21 +1488,16 @@ mod tests {
     // `hit + 0x40` (a zero normal: the division by zero); whole `min`, `max` and `hit` handed on.
     #[test]
     fn coll_hull_collide_aabb_boundary() {
-        run(
-            old_collide_aabb,
-            typed_collide_aabb,
-            0x0032_fac0,
-            &|c, r| {
-                fill(c, r, HULL, 0x40);
-                put32(c, HULL + HULL_TREE, TREE_A);
-                fill(c, r, HIT, 0x40);
-                script(c, r);
-                quads(c, r);
-                let hit = HIT + pick(r, &[0, 0x10, 0x20]);
-                let (this, min, max, at) = (junk(r, HULL), word64(r), word64(r), junk(r, hit));
-                args64(c, &[this, min, max, at]);
-            },
-        );
+        run(typed_collide_aabb, 0x0032_fac0, &|c, r| {
+            fill(c, r, HULL, 0x40);
+            put32(c, HULL + HULL_TREE, TREE_A);
+            fill(c, r, HIT, 0x40);
+            script(c, r);
+            quads(c, r);
+            let hit = HIT + pick(r, &[0, 0x10, 0x20]);
+            let (this, min, max, at) = (junk(r, HULL), word64(r), word64(r), junk(r, hit));
+            args64(c, &[this, min, max, at]);
+        });
     }
 
     // --- World_InitSphereTreeCache. ----------------------------------------------------------
@@ -1537,51 +1511,46 @@ mod tests {
     // Counts and depths whose old loops run for billions of iterations are not used.
     #[test]
     fn world_init_sphere_tree_cache_boundary() {
-        run(
-            ssx3_ee::s11::f_0032dc10__generated,
-            a_world_init_sphere_tree_cache,
-            0x0032_dc10,
-            &|c, r| {
-                for off in (SC_BUFFERS..=BIG_DEPTH).step_by(4) {
-                    let v = r.next_u32();
-                    put32(c, GP_BASE + off, v);
-                }
-                let counts = [0, 1, 2, 3, !0, 0xffff_ffff_0000_0002, i64::MIN as u64];
-                let n_small = pick64(r, &counts);
-                let n_big = pick64(r, &counts);
-                let small = pick64(
-                    r,
-                    &[
-                        0,
-                        1,
-                        2,
-                        3,
-                        4,
-                        10,
-                        11,
-                        12,
-                        !0,
-                        0xffff_ffff_0000_0002,
-                        0x1_0000_0003,
-                    ],
-                );
-                let big = pick64(
-                    r,
-                    &[
-                        0,
-                        3,
-                        12,
-                        0xffff_ffff,
-                        0x1_0000_0003,
-                        0xffff_ffff_0000_0003,
-                        0x8000_0000,
-                        0x1_8000_0000,
-                        !0,
-                    ],
-                );
-                args64(c, &[n_small, small, n_big, big]);
-            },
-        );
+        run(a_world_init_sphere_tree_cache, 0x0032_dc10, &|c, r| {
+            for off in (SC_BUFFERS..=BIG_DEPTH).step_by(4) {
+                let v = r.next_u32();
+                put32(c, GP_BASE + off, v);
+            }
+            let counts = [0, 1, 2, 3, !0, 0xffff_ffff_0000_0002, i64::MIN as u64];
+            let n_small = pick64(r, &counts);
+            let n_big = pick64(r, &counts);
+            let small = pick64(
+                r,
+                &[
+                    0,
+                    1,
+                    2,
+                    3,
+                    4,
+                    10,
+                    11,
+                    12,
+                    !0,
+                    0xffff_ffff_0000_0002,
+                    0x1_0000_0003,
+                ],
+            );
+            let big = pick64(
+                r,
+                &[
+                    0,
+                    3,
+                    12,
+                    0xffff_ffff,
+                    0x1_0000_0003,
+                    0xffff_ffff_0000_0003,
+                    0x8000_0000,
+                    0x1_8000_0000,
+                    !0,
+                ],
+            );
+            args64(c, &[n_small, small, n_big, big]);
+        });
     }
 
     // --- RLE_Encode, RLE_Decode. -------------------------------------------------------------
@@ -1603,7 +1572,6 @@ mod tests {
         v
     }
 
-    wrapped64!(old_encode, ssx3_ee::s10::f_0032b468__generated);
     wrapped64!(typed_encode, a_rle_encode);
 
     /// The minimum run lengths: the default, small, large, and as upper-half registers (the
@@ -1631,7 +1599,7 @@ mod tests {
     // control byte is written to it whole); the length with an upper half.
     #[test]
     fn rle_encode_boundary() {
-        run(old_encode, typed_encode, 0x0032_b468, &|c, r| {
+        run(typed_encode, 0x0032_b468, &|c, r| {
             fill(c, r, SRC, 0x100);
             fill(c, r, DST, 0x100);
             let len = match r.next_u32() % 8 {
@@ -1657,7 +1625,7 @@ mod tests {
     // ahead of it by one, two or five), so the stores change the input the old body re-reads.
     #[test]
     fn rle_encode_alias_boundary() {
-        run(old_encode, typed_encode, 0x0032_b468, &|c, r| {
+        run(typed_encode, 0x0032_b468, &|c, r| {
             fill(c, r, SRC - 0x10, 0x100);
             let len = 1 + r.next_u32() % 100;
             let bytes = rle_bytes(r, len as usize);
@@ -1691,7 +1659,6 @@ mod tests {
         v
     }
 
-    wrapped64!(old_decode, ssx3_ee::s10::f_0032b620__generated);
     wrapped64!(typed_decode, a_rle_decode);
 
     // Branches: a null source (zero, nothing written); an empty stream; stretches and runs of
@@ -1700,7 +1667,7 @@ mod tests {
     // address 0: the null test is on the whole register).
     #[test]
     fn rle_decode_boundary() {
-        run(old_decode, typed_decode, 0x0032_b620, &|c, r| {
+        run(typed_decode, 0x0032_b620, &|c, r| {
             fill(c, r, DST, 0x200);
             let stream = rle_stream(r, false);
             put_bytes(c, SRC, &stream);
@@ -1719,7 +1686,7 @@ mod tests {
     // byte, or 1, 2, 3 or 7 bytes behind it (the stores change what is read next).
     #[test]
     fn rle_decode_alias_boundary() {
-        run(old_decode, typed_decode, 0x0032_b620, &|c, r| {
+        run(typed_decode, 0x0032_b620, &|c, r| {
             fill(c, r, SRC - 0x10, 0x200);
             let stream = rle_stream(r, true);
             put_bytes(c, SRC, &stream);
@@ -1730,7 +1697,6 @@ mod tests {
 
     // --- Collide_MeshLeafTriangles. ----------------------------------------------------------
 
-    wrapped64!(old_leaf, ssx3_ee::s10::f_0032c0f8__generated);
     wrapped64!(typed_leaf, a_collide_mesh_leaf_triangles);
 
     /// The collider, its vtable (a distinct callee and delta per slot, the delta's upper
@@ -1804,7 +1770,7 @@ mod tests {
     // normals from the callee's buffer) written for the hits in order.
     #[test]
     fn collide_mesh_leaf_triangles_boundary() {
-        run(old_leaf, typed_leaf, 0x0032_c0f8, &|c, r| {
+        run(typed_leaf, 0x0032_c0f8, &|c, r| {
             leaf_fixture(c, r, &[0, 1, 3, 10, 11, 12, 25, 30], &[OUT]);
         });
     }
@@ -1815,7 +1781,7 @@ mod tests {
     // paths.
     #[test]
     fn collide_mesh_leaf_triangles_alias_boundary() {
-        run(old_leaf, typed_leaf, 0x0032_c0f8, &|c, r| {
+        run(typed_leaf, 0x0032_c0f8, &|c, r| {
             let outs = [
                 MESH - 0x44,
                 ZERO_VEC,

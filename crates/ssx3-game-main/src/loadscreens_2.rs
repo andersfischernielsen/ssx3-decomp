@@ -652,7 +652,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -729,7 +728,7 @@ mod tests {
         ($name:ident, $modu:ident, $gen:ident, $addr:expr, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$modu::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1160,17 +1159,13 @@ mod tests {
         c.g[A0][0] = sx(SELF);
     }
 
-    fn old_draw(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017ae00__generated(c);
-    }
-
     fn new_draw(c: &mut Cpu) {
         a_debug_menu_draw_background(c);
     }
 
     #[test]
     fn debug_menu_draw_background_boundary() {
-        fakes::boundary(old_draw, new_draw, 48, &|c, seed| setup_draw(c, seed));
+        fakes::boundary(new_draw, 48, &|c, seed| setup_draw(c, seed));
     }
 
     // --- DebugMenu_LoadBackgrounds (0x0017acc8). ----------------------------------------------
@@ -1227,12 +1222,6 @@ mod tests {
         c.g[A0][0] = sx(SELF);
     }
 
-    fn old_load(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017acc8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_load(c: &mut Cpu) {
         a_debug_menu_load_backgrounds(c);
         let v = c.g[V0][0];
@@ -1241,7 +1230,7 @@ mod tests {
 
     #[test]
     fn debug_menu_load_backgrounds_boundary() {
-        fakes::boundary(old_load, new_load, 180, &|c, seed| setup_load(c, seed));
+        fakes::boundary(new_load, 180, &|c, seed| setup_load(c, seed));
     }
 
     // --- DebugMenu_ctor (0x0017b1b0). ----------------------------------------------------------
@@ -1325,12 +1314,6 @@ mod tests {
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
     }
 
-    fn old_ctor(c: &mut Cpu) {
-        ssx3_ee::s02::f_0017b1b0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_ctor(c: &mut Cpu) {
         a_debug_menu_ctor(c);
         let v = c.g[V0][0];
@@ -1339,6 +1322,6 @@ mod tests {
 
     #[test]
     fn debug_menu_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 288, &|c, seed| setup_ctor(c, seed));
+        fakes::boundary(new_ctor, 288, &|c, seed| setup_ctor(c, seed));
     }
 }

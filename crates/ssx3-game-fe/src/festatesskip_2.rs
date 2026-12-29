@@ -2559,7 +2559,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     if c.bus.read32(NATIVE) == MAGIC {
                         match $address {
@@ -3223,9 +3223,8 @@ mod tests {
 
     /// The old measure writes its rectangle through a null pointer for the wrapped text (the
     /// typed owner keeps it in a value): the low words are not compared.
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32) {
+    fn run(entry: u32, typed: GuestFn, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -3238,15 +3237,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    store_result(c);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     store_result(c);
                 }
-                run($entry, old, typed, $seeds);
+                run($entry, typed, $seeds);
             }
         };
     }
@@ -3342,16 +3337,11 @@ mod tests {
     /// for real (its own entry dropped), so the alignment helpers it calls are compared.
     #[test]
     fn hud_draw_rider_indicator_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s05::f_0021e1b0__generated(c);
-            store_result(c);
-        }
         fn typed(c: &mut Cpu) {
             hud_draw_rider_indicator_a(c);
             store_result(c);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             256,
             &|c, seed| setup(c, seed, 0x0021_e1b0),

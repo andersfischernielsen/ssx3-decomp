@@ -326,15 +326,10 @@ mod tests {
         };
     }
 
-    store_v0!(unload_old, ssx3_ee::s02::f_0016c9b0__generated);
     store_v0!(unload_typed, a_camera_trigger_man_unload);
-    store_v0!(empty_old, ssx3_ee::s02::f_0016cf18__generated);
     store_v0!(empty_typed, a_camera_trigger_man_empty_global_call);
-    store_v0!(ctor_old, ssx3_ee::s02::f_0016d210__generated);
     store_v0!(ctor_typed, a_camera_trigger_stack_ctor);
-    store_v0!(push_old, ssx3_ee::s02::f_0016d238__generated);
     store_v0!(push_typed, a_camera_trigger_man_push_trigger_stack);
-    store_v0!(pop_old, ssx3_ee::s02::f_0016d260__generated);
     store_v0!(pop_typed, a_camera_trigger_man_pop_trigger_stack);
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -359,7 +354,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -416,15 +411,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry`, the fakes gated on, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -447,33 +435,27 @@ mod tests {
     #[test]
     fn camera_trigger_man_unload_boundary() {
         const MAN: u32 = FIX + 0x1000;
-        run(
-            unload_old,
-            unload_typed,
-            0x0016_c9b0,
-            SEEDS,
-            &|c, r, seed| {
-                fill(c, r, MAN, 0x20);
-                let high = if seed % 3 == 0 {
-                    (r.next_u32() as u64) << 32
-                } else {
-                    0
-                };
-                put_raw(c, A0, high | MAN as u64);
-                put32(
-                    c,
-                    CTRL_UNWIND,
-                    match seed % 8 {
-                        0 => ACTIVE_TRIGGER_LIST_CLEAR,
-                        1 => TRIGGER_STACK_CLEAR,
-                        2 => REMOVE_ALL_TRIGGERS,
-                        3 => CLEAR_DATA,
-                        4 => RESET_CHASE_CONTROLLER_SWITCHES,
-                        _ => 0,
-                    },
-                );
-            },
-        );
+        run(unload_typed, 0x0016_c9b0, SEEDS, &|c, r, seed| {
+            fill(c, r, MAN, 0x20);
+            let high = if seed % 3 == 0 {
+                (r.next_u32() as u64) << 32
+            } else {
+                0
+            };
+            put_raw(c, A0, high | MAN as u64);
+            put32(
+                c,
+                CTRL_UNWIND,
+                match seed % 8 {
+                    0 => ACTIVE_TRIGGER_LIST_CLEAR,
+                    1 => TRIGGER_STACK_CLEAR,
+                    2 => REMOVE_ALL_TRIGGERS,
+                    3 => CLEAR_DATA,
+                    4 => RESET_CHASE_CONTROLLER_SWITCHES,
+                    _ => 0,
+                },
+            );
+        });
     }
 
     // --- CameraTriggerMan_EmptyGlobalCall. ----------------------------------------------------
@@ -484,7 +466,7 @@ mod tests {
     #[test]
     fn camera_trigger_man_empty_global_call_boundary() {
         const SELF: u32 = FIX + 0x3000;
-        run(empty_old, empty_typed, 0x0016_cf18, SEEDS, &|c, r, seed| {
+        run(empty_typed, 0x0016_cf18, SEEDS, &|c, r, seed| {
             let high = if seed % 3 == 0 {
                 0
             } else {
@@ -504,7 +486,7 @@ mod tests {
     #[test]
     fn camera_trigger_stack_ctor_boundary() {
         const STACK_OBJ: u32 = FIX + 0x2000;
-        run(ctor_old, ctor_typed, 0x0016_d210, SEEDS, &|c, r, seed| {
+        run(ctor_typed, 0x0016_d210, SEEDS, &|c, r, seed| {
             fill(c, r, STACK_OBJ, 8);
             let high = if seed % 4 == 0 {
                 0
@@ -533,7 +515,7 @@ mod tests {
     #[test]
     fn camera_trigger_man_push_trigger_stack_boundary() {
         const STACK: u32 = FIX + 0x2000;
-        run(push_old, push_typed, 0x0016_d238, SEEDS, &|c, r, seed| {
+        run(push_typed, 0x0016_d238, SEEDS, &|c, r, seed| {
             fill(c, r, STACK.wrapping_sub(0x40), 0x80);
             let counts = [
                 0u32,
@@ -570,7 +552,7 @@ mod tests {
         const STACK: u32 = FIX + 0x2000;
         const CHANGED: u32 = FIX + 0x100;
         const OUT: u32 = FIX + 0x200;
-        run(pop_old, pop_typed, 0x0016_d260, SEEDS, &|c, r, seed| {
+        run(pop_typed, 0x0016_d260, SEEDS, &|c, r, seed| {
             fill(c, r, STACK, 0x20);
             fill(c, r, CHANGED, 8);
             fill(c, r, OUT, 8);

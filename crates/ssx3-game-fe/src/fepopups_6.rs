@@ -3144,7 +3144,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -3854,22 +3854,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -3924,7 +3913,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(VARIANT_GATE) != VARIANT_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     variant_fake(c, $target);
                 }
@@ -4039,15 +4028,11 @@ mod tests {
     /// 0x73..0x8a.
     #[test]
     fn view_popup_set_variant_subject_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001e5638__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             view_popup_set_variant_subject_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
-        fakes::boundary_mapped(old, new, 216, &variant_setup, keep, &[]);
+        fakes::boundary_mapped(new, 216, &variant_setup, keep, &[]);
     }
 
     // ShowNext: its own gate word and fakes. Every callee is faked and journalled except
@@ -4099,7 +4084,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     next_fake(c, $target);
                 }
@@ -4166,11 +4151,7 @@ mod tests {
     /// The old body's `GetFirstUnread` call: the real generated twin (see the comment above).
     fn next_first_unread(c: &mut Cpu) {
         if c.bus.read32(NEXT_GATE) != NEXT_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(next_first_unread),
-                ee::s04::f_001e3460__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(next_first_unread));
         }
         ee::s04::f_001e3460__generated(c);
     }
@@ -4269,15 +4250,11 @@ mod tests {
     /// never-written stack word there).
     #[test]
     fn view_popup_show_next_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001e58e0__generated(c);
-            c.bus.write64(NEXT_RESULT, 0);
-        }
         fn new(c: &mut Cpu) {
             view_popup_show_next_a(c);
             c.bus.write64(NEXT_RESULT, 0);
         }
-        fakes::boundary_mapped(old, new, 400, &next_setup, next_map, &[]);
+        fakes::boundary_mapped(new, 400, &next_setup, next_map, &[]);
     }
 
     // Branch coverage per candidate: the fixture picks the widget names, cursors, message kinds,
@@ -4902,7 +4879,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(TI_GATE) != TI_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     ti_fake(c, $target);
                 }
@@ -5233,15 +5210,11 @@ mod tests {
     /// button row past the fifth (no such iteration) and an offline row past the fifth.
     #[test]
     fn final_standings_transition_in_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s04::f_001e6718__generated(c);
-            c.bus.write64(TI_RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             final_standings_transition_in_a(c);
             c.bus.write64(TI_RESULT, c.g[V0][0]);
         }
-        fakes::boundary_mapped(old, new, 504, &ti_setup, keep, &[]);
+        fakes::boundary_mapped(new, 504, &ti_setup, keep, &[]);
     }
 
     /// The race count follows the typed game module and AI: their blocks still hold the old

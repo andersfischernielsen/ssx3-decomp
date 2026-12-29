@@ -392,7 +392,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's own gate word and magic.
@@ -419,7 +418,7 @@ mod tests {
         ($name:ident, $gen:path, $addr:expr, $tcount:expr, $slots:expr, $ret:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let n = c.bus.read32(COUNT);
                 c.bus.write32(COUNT, n.wrapping_add(1));
@@ -683,12 +682,6 @@ mod tests {
         c.g[A3][0] = high_bits(&mut r, seed / 5) | HANDLE as u64;
     }
 
-    fn old_render_bloom(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036c790__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_render_bloom(c: &mut Cpu) {
         a_ps2gfx_render_bloom(c);
         let v = c.g[V0][0];
@@ -706,7 +699,6 @@ mod tests {
     #[test]
     fn ps2gfx_render_bloom_boundary() {
         fakes::boundary_mapped(
-            old_render_bloom,
             new_render_bloom,
             256,
             &|c, seed| setup(c, seed),

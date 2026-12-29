@@ -3401,7 +3401,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake_body(c, $target);
                 }
@@ -4008,7 +4008,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC || c.bus.read32(FOLD_FLAG) == 0 {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fold_real(c, $old);
                 }
@@ -4060,11 +4060,7 @@ mod tests {
 
     fn fake_hash(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_hash),
-                ee::s10::f_00317670__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_hash));
         }
         if stacky(c.g[A0][0]) {
             // The hash of the old body's private `sprintf` text: the real leaf runs; the typed
@@ -4089,11 +4085,7 @@ mod tests {
     /// `sprintf` for the `%d`, `%02d` and `%c` templates of the old bodies.
     fn fake_sprintf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_sprintf),
-                ee::s15::f_00417828__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
         }
         let buffer = c.g[A0][0] as u32;
         let format = read_text(c, c.g[A1][0] as u32);
@@ -4611,12 +4603,6 @@ mod tests {
         ($name:ident, $old:path, $typed:ident, $entry:expr, $seeds:expr, $result:expr, $setup:expr, $map:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    if $result {
-                        c.bus.write64(RESULT, c.g[V0][0]);
-                    }
-                }
                 fn new(c: &mut Cpu) {
                     $typed(c);
                     if $result {
@@ -4624,7 +4610,6 @@ mod tests {
                     }
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -5056,16 +5041,11 @@ mod tests {
     // The row added to the stored top index (32-bit wrap with wide rows).
     #[test]
     fn get_list_index_boundary() {
-        fn old(c: &mut Cpu) {
-            ee::s03::f_001a4740__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new(c: &mut Cpu) {
             net_messenger_get_list_index_a(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old,
             new,
             24,
             &|c, seed| {
@@ -6160,7 +6140,6 @@ mod tests {
     #[test]
     fn show_player_stats_boundary() {
         fakes::boundary_mapped(
-            ee::s03::f_001afa60__generated,
             net_fe_show_player_stats_a,
             128,
             &|c, seed| {
@@ -6241,7 +6220,6 @@ mod tests {
     #[test]
     fn show_buddy_presence_boundary() {
         fakes::boundary_mapped(
-            ee::s03::f_001a7390__generated,
             net_messenger_show_buddy_presence_a,
             416,
             &|c, seed| {

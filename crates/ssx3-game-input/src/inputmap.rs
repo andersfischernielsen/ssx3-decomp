@@ -1006,18 +1006,11 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fake
     /// callees armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        run_mapped(old, typed, entry, seeds, fakes::kernel_map, fix)
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        run_mapped(typed, entry, seeds, fakes::kernel_map, fix)
     }
 
     fn run_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1025,7 +1018,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1055,7 +1047,7 @@ mod tests {
         ($name:ident, $gen:path, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), $gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u32 = $body;
                 answer($c, v);
@@ -1075,7 +1067,7 @@ mod tests {
     /// typed object), for a count the fixtures can hold; nothing for a wild one.
     fn fake_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_copy), ssx3_ee::s14::f_003e6574__generated);
+            return fall_back(c, prev_cell(fake_copy));
         }
         let (dst, src, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         if n <= 0x2000 {
@@ -1087,11 +1079,7 @@ mod tests {
     /// `EA_MemSet(dst, byte, n)`: sets the bytes (the typed pad clears its new buttons itself).
     fn fake_ea_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_set),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_set));
         }
         let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
         for i in 0..n.min(0x1000) {
@@ -1103,11 +1091,7 @@ mod tests {
     /// old body's call is dropped from its log).
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
         for i in 0..n.min(0x1000) {
@@ -1123,11 +1107,7 @@ mod tests {
     /// (neither it nor its `tolower` calls are in the log).
     fn fake_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcmp),
-                ssx3_ee::s15::f_0041ab78__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcmp));
         }
         fakes::fold(c, ssx3_ee::s15::f_0041ab78__generated);
     }
@@ -1139,7 +1119,7 @@ mod tests {
     /// `this`, as the real constructor does.
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s10::f_00321428__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         let (p, file, length) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
         store32(c, p, file);
@@ -1154,11 +1134,7 @@ mod tests {
     /// `readToken`: the current token becomes the next of the script.
     fn fake_next_token(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_next_token),
-                ssx3_ee::s10::f_00321af0__generated,
-            );
+            return fall_back(c, prev_cell(fake_next_token));
         }
         let parser = c.g[A0][0] as u32;
         let k = c.bus.read32(TOK_IDX);
@@ -1172,11 +1148,7 @@ mod tests {
     /// `EAFile_LoadFileGetSizeEx`: stores the size, answers the buffer.
     fn fake_file_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_size),
-                ssx3_ee::s14::f_003e1a10__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_size));
         }
         let out = c.g[A1][0] as u32;
         let size = c.bus.read32(ANS_FILE_SIZE);
@@ -1191,11 +1163,7 @@ mod tests {
     /// would push the freed children with raw writes under the live object.
     fn fake_free_node(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_free_node),
-                ssx3_ee::s10::f_00321638__generated,
-            );
+            return fall_back(c, prev_cell(fake_free_node));
         }
         a_free_node(c);
     }
@@ -1208,10 +1176,11 @@ mod tests {
                 (
                     ssx3_game_base::ports::named(stringify!($p)),
                     $f as fn(&mut Cpu),
+                    prev_cell($f),
                 )
             };
         }
-        let slots: [(u32, fn(&mut Cpu)); 17] = [
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 17] = [
             slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
             slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
             slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),
@@ -1230,8 +1199,8 @@ mod tests {
             slot!(ssx3_ee::s14::OVERRIDE_003E1A10, fake_file_size),
             slot!(ssx3_ee::s10::OVERRIDE_00321638, fake_free_node),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -1251,70 +1220,58 @@ mod tests {
     /// body clears.
     #[test]
     fn init_boundary() {
-        run(
-            ssx3_ee::s10::f_00320ca0__generated,
-            a_init,
-            0x0032_0ca0,
-            40,
-            &|c, r, seed| {
-                for off in [IM_OFFSETS, IM_PARSER, IM_CAP, IM_USED, IM_CODE] {
-                    let v = r.next_u32();
-                    put32(c, SELF + off, v);
-                }
-                let count = 1 + seed % 8;
-                args(c, &[SELF, count]);
-                // Half the seeds: the new table is a block, adopted after its fill.
-                if (seed / 8) % 2 == 1 {
-                    c.note_block(NEWMEM, 4 * count);
-                }
-            },
-        );
+        run(a_init, 0x0032_0ca0, 40, &|c, r, seed| {
+            for off in [IM_OFFSETS, IM_PARSER, IM_CAP, IM_USED, IM_CODE] {
+                let v = r.next_u32();
+                put32(c, SELF + off, v);
+            }
+            let count = 1 + seed % 8;
+            args(c, &[SELF, count]);
+            // Half the seeds: the new table is a block, adopted after its fill.
+            if (seed / 8) % 2 == 1 {
+                c.note_block(NEWMEM, 4 * count);
+            }
+        });
     }
 
     /// No parser / a parser to delete; a code buffer to free / none; used 0..4 words.
     #[test]
     fn finalize_opcodes_boundary() {
-        run(
-            ssx3_ee::s10::f_00320f10__generated,
-            a_finalize_opcodes,
-            0x0032_0f10,
-            SEEDS,
-            &|c, r, seed| {
-                put32(
-                    c,
-                    SELF + IM_PARSER,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x800 },
-                );
-                put32(c, SELF + IM_USED, seed % 5);
-                put32(
-                    c,
-                    SELF + IM_CODE,
-                    if (seed / 2) % 3 == 0 {
-                        0
-                    } else {
-                        DATA + 0x2000
-                    },
-                );
-                let v = r.next_u32();
-                put32(c, SELF + IM_CAP, v);
+        run(a_finalize_opcodes, 0x0032_0f10, SEEDS, &|c, r, seed| {
+            put32(
+                c,
+                SELF + IM_PARSER,
+                if seed % 2 == 0 { 0 } else { DATA + 0x800 },
+            );
+            put32(c, SELF + IM_USED, seed % 5);
+            put32(
+                c,
+                SELF + IM_CODE,
+                if (seed / 2) % 3 == 0 {
+                    0
+                } else {
+                    DATA + 0x2000
+                },
+            );
+            let v = r.next_u32();
+            put32(c, SELF + IM_CAP, v);
+            for i in 0..4 {
+                let w = r.next_u32();
+                put32(c, DATA + 0x2000 + 4 * i, w);
+            }
+            args(c, &[SELF]);
+            // Half the seeds: both code buffers are blocks, the old one adopted (the copy
+            // reads it through a window), the new one adopted after the copy.
+            if (seed / 6) % 2 == 1 {
+                c.note_block(NEWMEM, 4 * (seed % 5));
+                c.note_block(DATA + 0x2000, 0x10);
+                adopt_opcodes(c, DATA + 0x2000);
+                // Code the compiler wrote through the typed array: newer than the guest bytes.
                 for i in 0..4 {
-                    let w = r.next_u32();
-                    put32(c, DATA + 0x2000 + 4 * i, w);
+                    set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
                 }
-                args(c, &[SELF]);
-                // Half the seeds: both code buffers are blocks, the old one adopted (the copy
-                // reads it through a window), the new one adopted after the copy.
-                if (seed / 6) % 2 == 1 {
-                    c.note_block(NEWMEM, 4 * (seed % 5));
-                    c.note_block(DATA + 0x2000, 0x10);
-                    adopt_opcodes(c, DATA + 0x2000);
-                    // Code the compiler wrote through the typed array: newer than the guest bytes.
-                    for i in 0..4 {
-                        set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// The VM addresses the old `Eval*` reach (`InputVM_Init`, `_Execute`, `_ReadOperand`,
@@ -1439,9 +1396,8 @@ mod tests {
 
     #[test]
     fn eval_float_boundary() {
-        store_f!(o, ssx3_ee::s10::f_00320fa8__generated);
         store_f!(t, a_eval_float);
-        run_mapped(o, t, 0x0032_0fa8, SEEDS, vm_map, &|c, r, seed| {
+        run_mapped(t, 0x0032_0fa8, SEEDS, vm_map, &|c, r, seed| {
             eval_fixture(c, r, seed, false, None)
         });
     }
@@ -1449,9 +1405,8 @@ mod tests {
     /// Random statements and the edge values of [`BOOL_VALUES`].
     #[test]
     fn eval_bool_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321108__generated);
         store_v0!(t, a_eval_bool);
-        run_mapped(o, t, 0x0032_1108, SEEDS, vm_map, &|c, r, seed| {
+        run_mapped(t, 0x0032_1108, SEEDS, vm_map, &|c, r, seed| {
             eval_fixture(c, r, seed, false, bool_value(seed))
         });
     }
@@ -1467,18 +1422,16 @@ mod tests {
 
     #[test]
     fn eval_float_args_boundary() {
-        store_f!(o, ssx3_ee::s10::f_00321010__generated);
         store_f!(t, a_eval_float_args);
-        run_mapped(o, t, 0x0032_1010, SEEDS, vm_map, &|c, r, seed| {
+        run_mapped(t, 0x0032_1010, SEEDS, vm_map, &|c, r, seed| {
             config_fixture(c, r, seed, None)
         });
     }
 
     #[test]
     fn eval_bool_args_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321188__generated);
         store_v0!(t, a_eval_bool_args);
-        run_mapped(o, t, 0x0032_1188, SEEDS, vm_map, &|c, r, seed| {
+        run_mapped(t, 0x0032_1188, SEEDS, vm_map, &|c, r, seed| {
             config_fixture(c, r, seed, bool_value(seed))
         });
     }
@@ -1496,35 +1449,28 @@ mod tests {
                 fakes::kernel_map(c, a)
             }
         }
-        run_mapped(
-            ssx3_ee::s10::f_00321298__generated,
-            a_pad_update,
-            0x0032_1298,
-            400,
-            map,
-            &|c, r, seed| {
-                let count = seed % 3;
-                let n = (seed / 3) % 5;
-                let vals = DATA + 0x400;
-                put32(c, SELF + PAD_COUNT, count);
-                for i in 0..4 {
-                    let b = SELF + PAD_BUTTONS + BUTTON_SIZE * i;
-                    let v = r.edge_f32();
-                    put32(c, b + B_VALUE, v);
-                    put32(c, b + B_PRESSED, r.next_u32() % 2);
-                    put32(c, b + B_RELEASED, r.next_u32() % 2);
-                    put32(c, b + B_HELD, r.next_u32() % 2);
-                    put32(c, b + B_REPEAT, r.next_u32() % 2);
-                    put32(c, b + B_TIMER, r.next_u32() % 0x20);
-                    put32(c, b + B_SETTLE, r.next_u32() % 5);
-                }
-                for i in 0..4 {
-                    let v = r.edge_f32();
-                    put32(c, vals + 4 * i, v);
-                }
-                args(c, &[SELF, n, vals]);
-            },
-        );
+        run_mapped(a_pad_update, 0x0032_1298, 400, map, &|c, r, seed| {
+            let count = seed % 3;
+            let n = (seed / 3) % 5;
+            let vals = DATA + 0x400;
+            put32(c, SELF + PAD_COUNT, count);
+            for i in 0..4 {
+                let b = SELF + PAD_BUTTONS + BUTTON_SIZE * i;
+                let v = r.edge_f32();
+                put32(c, b + B_VALUE, v);
+                put32(c, b + B_PRESSED, r.next_u32() % 2);
+                put32(c, b + B_RELEASED, r.next_u32() % 2);
+                put32(c, b + B_HELD, r.next_u32() % 2);
+                put32(c, b + B_REPEAT, r.next_u32() % 2);
+                put32(c, b + B_TIMER, r.next_u32() % 0x20);
+                put32(c, b + B_SETTLE, r.next_u32() % 5);
+            }
+            for i in 0..4 {
+                let v = r.edge_f32();
+                put32(c, vals + 4 * i, v);
+            }
+            args(c, &[SELF, n, vals]);
+        });
     }
 
     /// An empty free list (a null node) and a list of one or more (stale words in the node the
@@ -1539,9 +1485,8 @@ mod tests {
                 fakes::kernel_map(c, a)
             }
         }
-        store_v0!(o, ssx3_ee::s10::f_003215f8__generated);
         store_v0!(t, a_alloc_node);
-        run_mapped(o, t, 0x0032_15f8, 60, map, &|c, r, seed| {
+        run_mapped(t, 0x0032_15f8, 60, map, &|c, r, seed| {
             let node = node_addr(PARSER, 5);
             if seed % 3 == 0 {
                 put32(c, PARSER + PR_FREE_NODES, 0);
@@ -1570,29 +1515,23 @@ mod tests {
     /// different formatted lengths; half the seeds the parser is typed.
     #[test]
     fn parser_error_boundary() {
-        run(
-            ssx3_ee::s10::f_00321500__generated,
-            a_parser_error,
-            0x0032_1500,
-            60,
-            &|c, r, seed| {
-                let fmt = DATA + 0x800;
-                put32(c, PARSER + PR_LINE, r.next_u32());
-                put32(c, PARSER + PR_ERROR, seed % 2);
-                args(c, &[PARSER, fmt]);
-                for reg in [A2, A3, T0, T1, T2, T3] {
-                    c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-                }
-                // A `%s` argument in the token text (the formatter reads it through a window).
-                if seed % 3 == 0 {
-                    c.g[A2][0] = sx(PARSER + PR_TOKEN_TEXT);
-                }
-                for i in 0..7 {
-                    c.f[12 + i] = r.edge_f32();
-                }
-                parser_block(c, (seed / 6) % 2 == 1);
-            },
-        );
+        run(a_parser_error, 0x0032_1500, 60, &|c, r, seed| {
+            let fmt = DATA + 0x800;
+            put32(c, PARSER + PR_LINE, r.next_u32());
+            put32(c, PARSER + PR_ERROR, seed % 2);
+            args(c, &[PARSER, fmt]);
+            for reg in [A2, A3, T0, T1, T2, T3] {
+                c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+            }
+            // A `%s` argument in the token text (the formatter reads it through a window).
+            if seed % 3 == 0 {
+                c.g[A2][0] = sx(PARSER + PR_TOKEN_TEXT);
+            }
+            for i in 0..7 {
+                c.f[12 + i] = r.edge_f32();
+            }
+            parser_block(c, (seed / 6) % 2 == 1);
+        });
     }
 
     /// Names: a number, two digits, a trailing underscore or letter, no digits, a longer name,
@@ -1602,7 +1541,6 @@ mod tests {
     /// typed side compares natively) over the `_ctype_` table of the image.
     #[test]
     fn lookup_button_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_003216e8__generated);
         store_v0!(t, a_lookup_button);
         let names: [&[u8]; 17] = [
             b"button0\0",
@@ -1623,7 +1561,7 @@ mod tests {
             b"BUTTON5\0",
             b"bUtToN12x\0",
         ];
-        run(o, t, 0x0032_16e8, 4 * 17, &|c, _r, seed| {
+        run(t, 0x0032_16e8, 4 * 17, &|c, _r, seed| {
             elf_image(c);
             let prefix: &[u8] = if seed % 2 == 0 {
                 b"button\0"
@@ -1652,51 +1590,45 @@ mod tests {
     /// exactly 0xff words left; ids 0..7.
     #[test]
     fn compile_entry_boundary() {
-        run(
-            ssx3_ee::s10::f_00320e18__generated,
-            a_compile_entry,
-            0x0032_0e18,
-            300,
-            &|c, r, seed| {
-                put32(c, SELF + IM_OFFSETS, DATA + 0x1800);
-                put32(c, SELF + IM_PARSER, DATA + 0x1900);
-                let used = r.next_u32() % 0x300;
-                let cap = match seed % 4 {
-                    0 => used + 0x100 + r.next_u32() % 0x200,
-                    1 => used + r.next_u32() % 0x100,
-                    2 => used.wrapping_sub(r.next_u32() % 8),
-                    _ => used + 0xff,
-                };
-                put32(c, SELF + IM_CAP, cap);
-                put32(c, SELF + IM_USED, used);
-                put32(
-                    c,
-                    SELF + IM_CODE,
-                    if seed % 5 == 0 { 0 } else { DATA + 0x2000 },
-                );
+        run(a_compile_entry, 0x0032_0e18, 300, &|c, r, seed| {
+            put32(c, SELF + IM_OFFSETS, DATA + 0x1800);
+            put32(c, SELF + IM_PARSER, DATA + 0x1900);
+            let used = r.next_u32() % 0x300;
+            let cap = match seed % 4 {
+                0 => used + 0x100 + r.next_u32() % 0x200,
+                1 => used + r.next_u32() % 0x100,
+                2 => used.wrapping_sub(r.next_u32() % 8),
+                _ => used + 0xff,
+            };
+            put32(c, SELF + IM_CAP, cap);
+            put32(c, SELF + IM_USED, used);
+            put32(
+                c,
+                SELF + IM_CODE,
+                if seed % 5 == 0 { 0 } else { DATA + 0x2000 },
+            );
+            for i in 0..8 {
+                let v = r.next_u32();
+                put32(c, DATA + 0x1800 + 4 * i, v);
+                let w = r.next_u32();
+                put32(c, DATA + 0x2000 + 4 * i, w);
+            }
+            args(c, &[SELF, seed % 8, DATA + 0x700]);
+            // Half the seeds: the offsets table and the code buffers are blocks, the table
+            // and the old buffer adopted (the copy reads it through a window), the new
+            // buffer adopted by the typed side after the copy (or at once without one).
+            if (seed / 4) % 2 == 1 {
+                c.note_block(DATA + 0x1800, 0x20);
+                c.note_block(DATA + 0x2000, 0x400);
+                c.note_block(NEWMEM, cap.wrapping_add(0x400).wrapping_shl(2));
+                adopt_map_offsets(c, DATA + 0x1800);
+                adopt_opcodes(c, DATA + 0x2000);
+                // Code the compiler wrote through the typed array: newer than the guest bytes.
                 for i in 0..8 {
-                    let v = r.next_u32();
-                    put32(c, DATA + 0x1800 + 4 * i, v);
-                    let w = r.next_u32();
-                    put32(c, DATA + 0x2000 + 4 * i, w);
+                    set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
                 }
-                args(c, &[SELF, seed % 8, DATA + 0x700]);
-                // Half the seeds: the offsets table and the code buffers are blocks, the table
-                // and the old buffer adopted (the copy reads it through a window), the new
-                // buffer adopted by the typed side after the copy (or at once without one).
-                if (seed / 4) % 2 == 1 {
-                    c.note_block(DATA + 0x1800, 0x20);
-                    c.note_block(DATA + 0x2000, 0x400);
-                    c.note_block(NEWMEM, cap.wrapping_add(0x400).wrapping_shl(2));
-                    adopt_map_offsets(c, DATA + 0x1800);
-                    adopt_opcodes(c, DATA + 0x2000);
-                    // Code the compiler wrote through the typed array: newer than the guest bytes.
-                    for i in 0..8 {
-                        set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
-                    }
-                }
-            },
-        );
+            }
+        });
     }
 
     /// The free-id stack, the 0x800-node list and the cleared fields (stale words in them, and
@@ -1704,9 +1636,8 @@ mod tests {
     /// parser is compared. Half the seeds the parser is typed.
     #[test]
     fn parser_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s10::f_00321428__generated);
         store_v0!(t, a_parser_ctor);
-        run(o, t, 0x0032_1428, 12, &|c, r, seed| {
+        run(t, 0x0032_1428, 12, &|c, r, seed| {
             for off in [
                 PR_NUM_IDENTIFIERS,
                 PR_LINE,
@@ -1733,71 +1664,53 @@ mod tests {
 
     #[test]
     fn create_parser_boundary() {
-        run(
-            ssx3_ee::s10::f_00320db0__generated,
-            a_create_parser,
-            0x0032_0db0,
-            40,
-            &|c, r, _| {
-                let v = r.next_u32();
-                put32(c, SELF + IM_PARSER, v);
-                // The allocator notes the block it hands out (the fake allocator answers
-                // `ALLOCMEM`): the typed side adopts the parser there before the constructor.
-                c.note_block(ALLOCMEM, PARSER_SIZE);
-                args(c, &[SELF, DATA + 0x2000, r.next_u32() % 0x4000]);
-            },
-        );
+        run(a_create_parser, 0x0032_0db0, 40, &|c, r, _| {
+            let v = r.next_u32();
+            put32(c, SELF + IM_PARSER, v);
+            // The allocator notes the block it hands out (the fake allocator answers
+            // `ALLOCMEM`): the typed side adopts the parser there before the constructor.
+            c.note_block(ALLOCMEM, PARSER_SIZE);
+            args(c, &[SELF, DATA + 0x2000, r.next_u32() % 0x4000]);
+        });
     }
 
     /// Both buffers set, one set, none.
     #[test]
     fn free_boundary() {
-        run(
-            ssx3_ee::s10::f_00320d08__generated,
-            a_free,
-            0x0032_0d08,
-            96,
-            &|c, _r, seed| {
-                put32(
-                    c,
-                    SELF + IM_OFFSETS,
-                    if seed % 3 == 0 { 0 } else { DATA + 0x400 },
-                );
-                put32(
-                    c,
-                    SELF + IM_CODE,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x800 },
-                );
-                args(c, &[SELF]);
-                // Half the seeds: both are adopted arrays.
-                if (seed / 6) % 2 == 1 {
-                    c.note_block(DATA + 0x400, 0x20);
-                    c.note_block(DATA + 0x800, 0x40);
-                    adopt_map_offsets(c, DATA + 0x400);
-                    adopt_opcodes(c, DATA + 0x800);
-                }
-            },
-        );
+        run(a_free, 0x0032_0d08, 96, &|c, _r, seed| {
+            put32(
+                c,
+                SELF + IM_OFFSETS,
+                if seed % 3 == 0 { 0 } else { DATA + 0x400 },
+            );
+            put32(
+                c,
+                SELF + IM_CODE,
+                if seed % 2 == 0 { 0 } else { DATA + 0x800 },
+            );
+            args(c, &[SELF]);
+            // Half the seeds: both are adopted arrays.
+            if (seed / 6) % 2 == 1 {
+                c.note_block(DATA + 0x400, 0x20);
+                c.note_block(DATA + 0x800, 0x40);
+                adopt_map_offsets(c, DATA + 0x400);
+                adopt_opcodes(c, DATA + 0x800);
+            }
+        });
     }
 
     /// A loaded buffer (freed) and none (not freed), several sizes.
     #[test]
     fn parse_file_boundary() {
-        run(
-            ssx3_ee::s10::f_00320d50__generated,
-            a_parse_file,
-            0x0032_0d50,
-            96,
-            &|c, _r, seed| {
-                put32(c, ANS_FILE_SIZE, DATA + 0x2000 + 16 * seed);
-                put32(
-                    c,
-                    ANS_FILE_V0,
-                    if seed % 3 == 0 { 0 } else { DATA + 0x3000 },
-                );
-                args(c, &[SELF, DATA + 0x1000]);
-            },
-        );
+        run(a_parse_file, 0x0032_0d50, 96, &|c, _r, seed| {
+            put32(c, ANS_FILE_SIZE, DATA + 0x2000 + 16 * seed);
+            put32(
+                c,
+                ANS_FILE_V0,
+                if seed % 3 == 0 { 0 } else { DATA + 0x3000 },
+            );
+            args(c, &[SELF, DATA + 0x1000]);
+        });
     }
 
     /// Already at a semicolon, at the end of the file, a token script of random types ending in
@@ -1805,23 +1718,17 @@ mod tests {
     /// token into it).
     #[test]
     fn skip_statement_boundary() {
-        run(
-            ssx3_ee::s10::f_00321590__generated,
-            a_skip_statement,
-            0x0032_1590,
-            96,
-            &|c, r, seed| {
-                let first = [TOKEN_SEMICOLON, TOKEN_EOF, 3, 7][(seed % 4) as usize];
-                put32(c, PARSER + PR_TOKEN, first);
-                put32(c, TOK_IDX, 0);
-                for i in 0..7u32 {
-                    put32(c, TOKS + 4 * i, r.next_u32() % 4);
-                }
-                put32(c, TOKS + 4 * 7, TOKEN_SEMICOLON);
-                args(c, &[PARSER]);
-                parser_block(c, (seed / 4) % 2 == 1);
-            },
-        );
+        run(a_skip_statement, 0x0032_1590, 96, &|c, r, seed| {
+            let first = [TOKEN_SEMICOLON, TOKEN_EOF, 3, 7][(seed % 4) as usize];
+            put32(c, PARSER + PR_TOKEN, first);
+            put32(c, TOK_IDX, 0);
+            for i in 0..7u32 {
+                put32(c, TOKS + 4 * i, r.next_u32() % 4);
+            }
+            put32(c, TOKS + 4 * 7, TOKEN_SEMICOLON);
+            args(c, &[PARSER]);
+            parser_block(c, (seed / 4) % 2 == 1);
+        });
     }
 
     /// A tree of nodes of every type (the jump table of the image is loaded), children later in
@@ -1830,42 +1737,36 @@ mod tests {
     /// the seeds the parser is typed.
     #[test]
     fn free_node_boundary() {
-        run(
-            ssx3_ee::s10::f_00321638__generated,
-            a_free_node,
-            0x0032_1638,
-            300,
-            &|c, r, seed| {
-                elf_image(c);
-                let node = |i: u32| node_addr(PARSER, i);
-                put32(
-                    c,
-                    PARSER + PR_FREE_NODES,
-                    if seed % 4 == 0 { 0 } else { node(9) },
-                );
-                // A tree, not a DAG: every node has one parent (a freed node's first
-                // child word becomes the free-list link, so a shared node would send the
-                // old body round a cycle). Children come from the next unused nodes.
-                let mut next = 1u32;
-                for i in 0..8u32 {
-                    let ty = match r.next_u32() % 8 {
-                        0 => 0x22 + r.next_u32() % 4,
-                        _ => r.next_u32() % 0x22,
+        run(a_free_node, 0x0032_1638, 300, &|c, r, seed| {
+            elf_image(c);
+            let node = |i: u32| node_addr(PARSER, i);
+            put32(
+                c,
+                PARSER + PR_FREE_NODES,
+                if seed % 4 == 0 { 0 } else { node(9) },
+            );
+            // A tree, not a DAG: every node has one parent (a freed node's first
+            // child word becomes the free-list link, so a shared node would send the
+            // old body round a cycle). Children come from the next unused nodes.
+            let mut next = 1u32;
+            for i in 0..8u32 {
+                let ty = match r.next_u32() % 8 {
+                    0 => 0x22 + r.next_u32() % 4,
+                    _ => r.next_u32() % 0x22,
+                };
+                put32(c, node(i) + NODE_TYPE, ty);
+                for k in 0..3 {
+                    let child = if next < 8 && r.next_u32() % 3 != 0 {
+                        next += 1;
+                        node(next - 1)
+                    } else {
+                        0
                     };
-                    put32(c, node(i) + NODE_TYPE, ty);
-                    for k in 0..3 {
-                        let child = if next < 8 && r.next_u32() % 3 != 0 {
-                            next += 1;
-                            node(next - 1)
-                        } else {
-                            0
-                        };
-                        put32(c, node(i) + NODE_CHILD + 4 * k, child);
-                    }
+                    put32(c, node(i) + NODE_CHILD + 4 * k, child);
                 }
-                args(c, &[PARSER, if seed % 11 == 10 { 0 } else { node(0) }]);
-                parser_block(c, (seed / 12) % 2 == 1);
-            },
-        );
+            }
+            args(c, &[PARSER, if seed % 11 == 10 { 0 } else { node(0) }]);
+            parser_block(c, (seed / 12) % 2 == 1);
+        });
     }
 }

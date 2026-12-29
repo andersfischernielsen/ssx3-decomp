@@ -645,7 +645,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::view_man::{CAMERAS, GameViewMan, NUM_VIEW};
@@ -726,7 +725,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -748,11 +747,7 @@ mod tests {
     /// `operator new`: answer the next camera block in the fixture and advance its counter.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0031_7d70, ra);
@@ -766,11 +761,7 @@ mod tests {
     /// `GameCamera_ctor`: return its `this` in `v0`.
     fn fake_camera_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_camera_ctor),
-                ssx3_ee::s01::f_0015dc70__generated,
-            );
+            return fall_back(c, prev_cell(fake_camera_ctor));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0015_dc70, ra);
@@ -783,11 +774,7 @@ mod tests {
     /// the boundary oracle's call log) into the fixture.
     fn fake_camera_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_camera_init),
-                ssx3_ee::s01::f_0015de60__generated,
-            );
+            return fall_back(c, prev_cell(fake_camera_init));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0015_de60, ra);
@@ -806,11 +793,7 @@ mod tests {
     /// second display so the caller must reload it before the height call.
     fn fake_get_width(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_width),
-                ssx3_ee::s13::f_00395330__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_width));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_5330, ra);
@@ -827,11 +810,7 @@ mod tests {
     /// `GetScreenHeight`: answer the fixture word.
     fn fake_get_height(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_height),
-                ssx3_ee::s13::f_00395350__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_height));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, 0x0039_5350, ra);
@@ -892,17 +871,13 @@ mod tests {
     // incoming `this`), and loop back edge. The event back edge and unwind returns are not
     // reached (events never due; `fake_det` always returns).
 
-    fn old_dtor(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e730__generated(c);
-    }
-
     fn new_dtor(c: &mut Cpu) {
         a_game_view_man_dtor(c);
     }
 
     #[test]
     fn game_view_man_dtor_boundary() {
-        fakes::boundary(old_dtor, new_dtor, 48, &|c, seed| {
+        fakes::boundary(new_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0022_e730);
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
@@ -938,17 +913,13 @@ mod tests {
     // Branches: view count 0 (loop skipped) vs 1..2 (controller chain +0xa0 -> +0x14 vtable,
     // slot +0x20 with signed delta), loop back edge. Event and unwind branches are not reached.
 
-    fn old_reset_cameras(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e7c8__generated(c);
-    }
-
     fn new_reset_cameras(c: &mut Cpu) {
         a_game_view_man_reset_cameras(c);
     }
 
     #[test]
     fn game_view_man_reset_cameras_boundary() {
-        fakes::boundary(old_reset_cameras, new_reset_cameras, 48, &|c, seed| {
+        fakes::boundary(new_reset_cameras, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0022_e7c8);
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
@@ -976,17 +947,13 @@ mod tests {
     // Branches: view count 0 (loop skipped) vs 1..3 (one call per view, whole view pointer in
     // a0), loop back edge. Event and unwind branches are not reached.
 
-    fn old_prefetch_views(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e8b8__generated(c);
-    }
-
     fn new_prefetch_views(c: &mut Cpu) {
         a_game_view_man_prefetch_views(c);
     }
 
     #[test]
     fn game_view_man_prefetch_views_boundary() {
-        fakes::boundary(old_prefetch_views, new_prefetch_views, 48, &|c, seed| {
+        fakes::boundary(new_prefetch_views, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0022_e8b8);
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
@@ -1012,123 +979,114 @@ mod tests {
     // clear via cam1->index*0x50 vs two-view clears of both fixed offsets. Events are never
     // due in the fixture.
 
-    fn old_update_split_screen(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e550__generated(c);
-    }
-
     fn new_update_split_screen(c: &mut Cpu) {
         a_game_view_man_update_split_screen(c);
     }
 
     #[test]
     fn game_view_man_update_split_screen_boundary() {
-        fakes::boundary(
-            old_update_split_screen,
-            new_update_split_screen,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0022_e550);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                put32(c, gp_at(c, GP_APP), APP);
-                put32(c, APP + APP_GAME, GAME);
-                let modes = [
-                    0u32,
-                    1,
-                    2,
-                    3,
-                    4,
-                    5,
-                    6,
-                    7,
-                    8,
-                    9,
-                    10,
-                    20,
-                    0xffff_ffff,
-                    0x7fff_ffff,
-                    0x8000_0000,
-                ];
-                let mode = modes[(seed / 7) as usize % modes.len()];
-                put32(c, GAME + GAME_STATE, mode);
-                put32(
-                    c,
-                    SELF + GF_STATE,
-                    if seed % 9 == 0 {
-                        mode
-                    } else {
-                        mode.wrapping_add(1)
-                    },
-                );
-                let replay_words = [0u32, 1, 5, 9, 10, 20, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
-                put32(c, GAME + GAME_REPLAY, REPLAY);
-                put32(
-                    c,
-                    REPLAY,
-                    replay_words[(seed / 3) as usize % replay_words.len()],
-                );
-                if seed % 2 == 0 {
-                    ssx3_game_base::replay::adopt_replay(c, REPLAY);
-                }
-                let counts = [0u32, 2, 1];
-                put32(
-                    c,
-                    SELF + NUM_PLAYERS,
-                    counts[(seed / 5) as usize % counts.len()],
-                );
-                put32(c, SELF + CAMERAS, CAM_BASE);
-                put32(c, SELF + CAMERAS + 4, CAM_BASE + 0x100);
-                let width_words = [0x500u32, 0xffff_ffff, 0x8000_0001, 0x280, 0x8000_0000, 0];
-                let height_words = [0x2d0u32, 0xffff_ffff, 0x8000_0001, 1, 0x7fff_ffff];
-                put32(
-                    c,
-                    CTRL_WIDTH,
-                    width_words[(seed / 11) as usize % width_words.len()],
-                );
-                put32(
-                    c,
-                    CTRL_HEIGHT,
-                    height_words[(seed / 13) as usize % height_words.len()],
-                );
-                display_pair(c, DISPLAY, DVT, &mut r);
-                display_pair(c, SECOND_DISPLAY, SECOND_DVT, &mut r);
-                put32(
-                    c,
-                    CTRL_SWAP_DISPLAY,
-                    if seed % 5 == 0 { SECOND_DISPLAY } else { 0 },
-                );
-                put32(c, gp_at(c, GP_DISPLAY), DISPLAY);
-                put32(
-                    c,
-                    gp_at(c, GP_FAR_TWO_VIEWS),
-                    if seed % 4 == 0 {
-                        r.edge_f32()
-                    } else {
-                        20000.0f32.to_bits()
-                    },
-                );
-                put32(
-                    c,
-                    gp_at(c, GP_FAR_ONE_VIEW),
-                    if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        30000.0f32.to_bits()
-                    },
-                );
-                put32(c, CAM_BASE + CAM_VIEW_INDEX, r.next_u32() % 2);
-                put32(c, CAM_BASE + 0x100 + CAM_VIEW_INDEX, r.next_u32() % 2);
-                put32(c, CAM_BASE + CAM_FAR_CLIP, r.next_u32());
-                put32(c, CAM_BASE + 0x100 + CAM_FAR_CLIP, r.next_u32());
-                put32(c, GAME + GAME_WORLD, SLOTS);
-                put32(c, SLOTS, TABLE);
-                hold_live::<World>(c, SLOTS);
-                fill(c, &mut r, TABLE + 0x200, 0x80);
-                c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
-                if (seed / 17) % 2 == 1 {
-                    adopt_stale::<GameViewMan>(c, SELF);
-                }
-            },
-        );
+        fakes::boundary(new_update_split_screen, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0022_e550);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            put32(c, gp_at(c, GP_APP), APP);
+            put32(c, APP + APP_GAME, GAME);
+            let modes = [
+                0u32,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                20,
+                0xffff_ffff,
+                0x7fff_ffff,
+                0x8000_0000,
+            ];
+            let mode = modes[(seed / 7) as usize % modes.len()];
+            put32(c, GAME + GAME_STATE, mode);
+            put32(
+                c,
+                SELF + GF_STATE,
+                if seed % 9 == 0 {
+                    mode
+                } else {
+                    mode.wrapping_add(1)
+                },
+            );
+            let replay_words = [0u32, 1, 5, 9, 10, 20, 0xffff_ffff, 0x8000_0000, 0x7fff_ffff];
+            put32(c, GAME + GAME_REPLAY, REPLAY);
+            put32(
+                c,
+                REPLAY,
+                replay_words[(seed / 3) as usize % replay_words.len()],
+            );
+            if seed % 2 == 0 {
+                ssx3_game_base::replay::adopt_replay(c, REPLAY);
+            }
+            let counts = [0u32, 2, 1];
+            put32(
+                c,
+                SELF + NUM_PLAYERS,
+                counts[(seed / 5) as usize % counts.len()],
+            );
+            put32(c, SELF + CAMERAS, CAM_BASE);
+            put32(c, SELF + CAMERAS + 4, CAM_BASE + 0x100);
+            let width_words = [0x500u32, 0xffff_ffff, 0x8000_0001, 0x280, 0x8000_0000, 0];
+            let height_words = [0x2d0u32, 0xffff_ffff, 0x8000_0001, 1, 0x7fff_ffff];
+            put32(
+                c,
+                CTRL_WIDTH,
+                width_words[(seed / 11) as usize % width_words.len()],
+            );
+            put32(
+                c,
+                CTRL_HEIGHT,
+                height_words[(seed / 13) as usize % height_words.len()],
+            );
+            display_pair(c, DISPLAY, DVT, &mut r);
+            display_pair(c, SECOND_DISPLAY, SECOND_DVT, &mut r);
+            put32(
+                c,
+                CTRL_SWAP_DISPLAY,
+                if seed % 5 == 0 { SECOND_DISPLAY } else { 0 },
+            );
+            put32(c, gp_at(c, GP_DISPLAY), DISPLAY);
+            put32(
+                c,
+                gp_at(c, GP_FAR_TWO_VIEWS),
+                if seed % 4 == 0 {
+                    r.edge_f32()
+                } else {
+                    20000.0f32.to_bits()
+                },
+            );
+            put32(
+                c,
+                gp_at(c, GP_FAR_ONE_VIEW),
+                if seed % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    30000.0f32.to_bits()
+                },
+            );
+            put32(c, CAM_BASE + CAM_VIEW_INDEX, r.next_u32() % 2);
+            put32(c, CAM_BASE + 0x100 + CAM_VIEW_INDEX, r.next_u32() % 2);
+            put32(c, CAM_BASE + CAM_FAR_CLIP, r.next_u32());
+            put32(c, CAM_BASE + 0x100 + CAM_FAR_CLIP, r.next_u32());
+            put32(c, GAME + GAME_WORLD, SLOTS);
+            put32(c, SLOTS, TABLE);
+            hold_live::<World>(c, SLOTS);
+            fill(c, &mut r, TABLE + 0x200, 0x80);
+            c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+            if (seed / 17) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, SELF);
+            }
+        });
     }
 
     // --- GameViewMan_ctor. --------------------------------------------------------------------
@@ -1136,12 +1094,6 @@ mod tests {
     // 64-bit counts whose stored low word differs; per-slot alloc vs null store; camera virtual
     // init slot delta, f12/f13/f14 lanes (f14 recorded in the fixture); display reload and
     // width/height positive and negative conversion; whole-64-bit return. Events are never due.
-
-    fn old_view_ctor(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e3b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
 
     fn new_view_ctor(c: &mut Cpu) {
         a_game_view_man_ctor(c);
@@ -1151,7 +1103,7 @@ mod tests {
 
     #[test]
     fn game_view_man_ctor_boundary() {
-        fakes::boundary(old_view_ctor, new_view_ctor, 160, &|c, seed| {
+        fakes::boundary(new_view_ctor, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0022_e3b8);
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
@@ -1210,12 +1162,6 @@ mod tests {
     // transition/splash clear iterations, whole-64-bit return. The loop back edge event delivery
     // is not reached in the boundary fixture (no event is due).
 
-    fn old_module_ctor(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022e968__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_module_ctor(c: &mut Cpu) {
         a_game_module_ctor(c);
         let v = c.g[V0][0];
@@ -1224,7 +1170,7 @@ mod tests {
 
     #[test]
     fn game_module_ctor_boundary() {
-        fakes::boundary(old_module_ctor, new_module_ctor, 48, &|c, seed| {
+        fakes::boundary(new_module_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0022_e968);
             let self_low = GM;
             let this = ptr_hi(self_low, high_bits(&mut r, seed));

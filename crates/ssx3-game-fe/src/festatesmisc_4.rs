@@ -3131,7 +3131,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, LiveQuads, fakes, hold_live};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::ui::TextureElement;
@@ -3320,7 +3319,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -4240,41 +4239,41 @@ mod tests {
         if c.bus.read32(N47) != 0 {
             match target {
                 BX_CTOR_CSTR => {
-                    return fall_back(c, prev_cell(fake_003182d8), ee::s10::f_003182d8__generated);
+                    return fall_back(c, prev_cell(fake_003182d8));
                 }
                 BX_APPEND_CSTR => {
-                    return fall_back(c, prev_cell(fake_00318910), ee::s10::f_00318910__generated);
+                    return fall_back(c, prev_cell(fake_00318910));
                 }
                 BX_DTOR => {
-                    return fall_back(c, prev_cell(fake_00318260), ee::s10::f_00318260__generated);
+                    return fall_back(c, prev_cell(fake_00318260));
                 }
                 SESSION_INFO => {
-                    return fall_back(c, prev_cell(fake_00154678), ee::s01::f_00154678__generated);
+                    return fall_back(c, prev_cell(fake_00154678));
                 }
                 _ => {}
             }
         } else if target == EA_MEM_FREE {
-            return fall_back(c, prev_cell(fake_00317e98), ee::s10::f_00317e98__generated);
+            return fall_back(c, prev_cell(fake_00317e98));
         }
         if c.bus.read32(N37) != 0 {
             match target {
                 FORMAT_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c27c0), ee::s08::f_002c27c0__generated);
+                    return fall_back(c, prev_cell(fake_002c27c0));
                 }
                 FROM_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2540), ee::s08::f_002c2540__generated);
+                    return fall_back(c, prev_cell(fake_002c2540));
                 }
                 TO_ASCII_2 => {
-                    return fall_back(c, prev_cell(fake_002c2580), ee::s08::f_002c2580__generated);
+                    return fall_back(c, prev_cell(fake_002c2580));
                 }
                 SET_WIDE => {
-                    return fall_back(c, prev_cell(fake_003a0e90), ee::s13::f_003a0e90__generated);
+                    return fall_back(c, prev_cell(fake_003a0e90));
                 }
                 SET_STRING => {
-                    return fall_back(c, prev_cell(fake_003a0c50), ee::s13::f_003a0c50__generated);
+                    return fall_back(c, prev_cell(fake_003a0c50));
                 }
                 ASCII_LENGTH => {
-                    return fall_back(c, prev_cell(fake_00416810), ee::s15::f_00416810__generated);
+                    return fall_back(c, prev_cell(fake_00416810));
                 }
                 _ => {}
             }
@@ -4541,17 +4540,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -5191,17 +5185,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {
@@ -5410,17 +5399,12 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $tweak:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 let tweak: fn(&mut Cpu, u32, &mut difftest::Rng) = $tweak;
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| {

@@ -1060,7 +1060,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1183,29 +1183,14 @@ mod tests {
 
     // --- Wrappers that also record the old body's live `v0` for pointer-returning functions. ---
 
-    fn old_multi_spline_modifier_ctor(c: &mut Cpu) {
-        c.release_object(SELF + MULTI_CURSOR_AT);
-        ssx3_ee::s11::f_00359f88__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_multi_spline_modifier_ctor(c: &mut Cpu) {
         a_multi_spline_modifier_ctor(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }
 
-    fn old_alloc_arrays(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035a328__generated(c);
-    }
-
     fn new_alloc_arrays(c: &mut Cpu) {
         a_multi_spline_modifier_alloc_arrays(c);
-    }
-
-    fn old_clone_instances(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035a458__generated(c);
     }
 
     fn new_clone_instances(c: &mut Cpu) {
@@ -1224,76 +1209,71 @@ mod tests {
     #[test]
     fn multi_spline_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0035_9f88;
-        fakes::boundary(
-            old_multi_spline_modifier_ctor,
-            new_multi_spline_modifier_ctor,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, SELF, 0x100 / 4);
-                fill(c, &mut r, MODEL, 0x100 / 4);
-                let desc = if seed % 7 == 6 { SELF + 0x10 } else { DESC };
-                fill(c, &mut r, desc, 0x100 / 4);
-                if r.next_u32() % 2 == 0 {
-                    make_cursor_live(c, SELF + MULTI_CURSOR_AT);
-                }
+        fakes::boundary(new_multi_spline_modifier_ctor, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, SELF, 0x100 / 4);
+            fill(c, &mut r, MODEL, 0x100 / 4);
+            let desc = if seed % 7 == 6 { SELF + 0x10 } else { DESC };
+            fill(c, &mut r, desc, 0x100 / 4);
+            if r.next_u32() % 2 == 0 {
+                make_cursor_live(c, SELF + MULTI_CURSOR_AT);
+            }
 
-                let scale = match seed % 4 {
-                    0 => 0x3c8e_fa35, // 0.017453292f
-                    1 => 0,
-                    2 => 0xbf80_0000, // -1.0
-                    _ => r.edge_f32(),
-                };
-                put32(c, GAME_GP.wrapping_sub(GP_DESC_SCALE), scale);
-                put32(c, desc.wrapping_add(DESC_COUNT), r.next_u32());
-                put32(c, desc.wrapping_add(DESC_FIELD_08), r.next_u32());
-                put32(c, desc.wrapping_add(DESC_SPLINE_ID), r.next_u32());
-                put32(c, desc.wrapping_add(DESC_SCALE), r.edge_f32());
-                put32(
-                    c,
-                    desc.wrapping_add(DESC_DRAW_PATH),
-                    match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0x8000_0000,
-                        3 => r.next_u32() | 1,
-                        _ => r.next_u32(),
-                    },
-                );
-                for i in 0..4u32 {
-                    put32(c, desc.wrapping_add(DESC_QUAD + 4 * i), r.next_u32());
-                }
+            let scale = match seed % 4 {
+                0 => 0x3c8e_fa35, // 0.017453292f
+                1 => 0,
+                2 => 0xbf80_0000, // -1.0
+                _ => r.edge_f32(),
+            };
+            put32(c, GAME_GP.wrapping_sub(GP_DESC_SCALE), scale);
+            put32(c, desc.wrapping_add(DESC_COUNT), r.next_u32());
+            put32(c, desc.wrapping_add(DESC_FIELD_08), r.next_u32());
+            put32(c, desc.wrapping_add(DESC_SPLINE_ID), r.next_u32());
+            put32(c, desc.wrapping_add(DESC_SCALE), r.edge_f32());
+            put32(
+                c,
+                desc.wrapping_add(DESC_DRAW_PATH),
+                match seed % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0x8000_0000,
+                    3 => r.next_u32() | 1,
+                    _ => r.next_u32(),
+                },
+            );
+            for i in 0..4u32 {
+                put32(c, desc.wrapping_add(DESC_QUAD + 4 * i), r.next_u32());
+            }
 
-                let (speed, offset, init_len) = match seed % 8 {
-                    0 => (1.0f32.to_bits(), 0, 10.0f32.to_bits()),
-                    1 => ((-1.0f32).to_bits(), 0, 10.0f32.to_bits()),
-                    2 => (1.0f32.to_bits(), (-1.0f32).to_bits(), 10.0f32.to_bits()),
-                    3 => (1.0f32.to_bits(), 5.0f32.to_bits(), 2.0f32.to_bits()),
-                    4 => ((-1.0f32).to_bits(), 2.0f32.to_bits(), 10.0f32.to_bits()),
-                    5 => (0.0f32.to_bits(), 0, 0),
-                    6 => (0x8000_0000, 0, (-5.0f32).to_bits()),
-                    _ => (r.edge_f32(), r.edge_f32(), r.edge_f32()),
-                };
-                put32(c, desc.wrapping_add(DESC_SPEED), speed);
-                put32(c, desc.wrapping_add(DESC_OFFSET), offset);
-                put32(c, CFG + CFG_INIT_LEN, init_len);
+            let (speed, offset, init_len) = match seed % 8 {
+                0 => (1.0f32.to_bits(), 0, 10.0f32.to_bits()),
+                1 => ((-1.0f32).to_bits(), 0, 10.0f32.to_bits()),
+                2 => (1.0f32.to_bits(), (-1.0f32).to_bits(), 10.0f32.to_bits()),
+                3 => (1.0f32.to_bits(), 5.0f32.to_bits(), 2.0f32.to_bits()),
+                4 => ((-1.0f32).to_bits(), 2.0f32.to_bits(), 10.0f32.to_bits()),
+                5 => (0.0f32.to_bits(), 0, 0),
+                6 => (0x8000_0000, 0, (-5.0f32).to_bits()),
+                _ => (r.edge_f32(), r.edge_f32(), r.edge_f32()),
+            };
+            put32(c, desc.wrapping_add(DESC_SPEED), speed);
+            put32(c, desc.wrapping_add(DESC_OFFSET), offset);
+            put32(c, CFG + CFG_INIT_LEN, init_len);
 
-                put32(
-                    c,
-                    MODEL.wrapping_add(MODEL_FLAGS),
-                    if seed % 2 == 0 {
-                        r.next_u32() & !0x100
-                    } else {
-                        r.next_u32() | 0x100
-                    },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 3) | MODEL as u64;
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            put32(
+                c,
+                MODEL.wrapping_add(MODEL_FLAGS),
+                if seed % 2 == 0 {
+                    r.next_u32() & !0x100
+                } else {
+                    r.next_u32() | 0x100
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 3) | MODEL as u64;
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- MultiSplineModifier_AllocArrays. -----------------------------------------------------
@@ -1305,7 +1285,7 @@ mod tests {
     #[test]
     fn multi_spline_modifier_alloc_arrays_boundary() {
         const ENTRY: u32 = 0x0035_a328;
-        fakes::boundary(old_alloc_arrays, new_alloc_arrays, 64, &|c, seed| {
+        fakes::boundary(new_alloc_arrays, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let instance = F + 0x2000;
@@ -1403,7 +1383,7 @@ mod tests {
     #[test]
     fn multi_spline_modifier_clone_instances_boundary() {
         const ENTRY: u32 = 0x0035_a458;
-        fakes::boundary(old_clone_instances, new_clone_instances, 80, &|c, seed| {
+        fakes::boundary(new_clone_instances, 80, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let insts = F + 0x2000;
@@ -1463,12 +1443,6 @@ mod tests {
         fakes::kernel_map(c, r)
     }
 
-    fn old_rail_modifier_ctor(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035b708__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_rail_modifier_ctor(c: &mut Cpu) {
         a_rail_modifier_ctor(c);
         let v = c.g[V0][0];
@@ -1487,7 +1461,6 @@ mod tests {
     fn rail_modifier_ctor_boundary() {
         const ENTRY: u32 = 0x0035_b708;
         fakes::boundary_mapped(
-            old_rail_modifier_ctor,
             new_rail_modifier_ctor,
             192,
             &|c, seed| {
@@ -1522,10 +1495,6 @@ mod tests {
         );
     }
 
-    fn old_insert_node_instances(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035a5f8__generated(c);
-    }
-
     fn new_insert_node_instances(c: &mut Cpu) {
         a_multi_spline_modifier_insert_node_instances(c);
     }
@@ -1537,74 +1506,65 @@ mod tests {
     #[test]
     fn multi_spline_modifier_insert_node_instances_boundary() {
         const ENTRY: u32 = 0x0035_a5f8;
-        fakes::boundary(
-            old_insert_node_instances,
-            new_insert_node_instances,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                nash_fx::world(c, &mut r, seed);
-                fill(c, &mut r, R_SELF, 0x80 / 4);
-                fill(c, &mut r, R_NODES, (4 * ELEMENT_BYTES) / 4);
-                fill(c, &mut r, R_INSTS, 0x20 / 4);
-                let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
-                for i in 0..4u32 {
-                    let inst = R_INST + 0x100 * i;
-                    fill(c, &mut r, inst, 0x80 / 4);
-                    put32(c, R_INSTS + 4 * i, inst);
-                    for ax in 0..3u32 {
-                        let sign = if ((seed + i) >> ax) & 1 == 0 {
-                            1.0f32
-                        } else {
-                            -1.0
-                        };
-                        let v = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
-                        put32(c, inst + 0x40 + 4 * ax, v.to_bits());
-                    }
-                    put32(c, inst + 0x4c, 1.0f32.to_bits());
+        fakes::boundary(new_insert_node_instances, 128, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            nash_fx::world(c, &mut r, seed);
+            fill(c, &mut r, R_SELF, 0x80 / 4);
+            fill(c, &mut r, R_NODES, (4 * ELEMENT_BYTES) / 4);
+            fill(c, &mut r, R_INSTS, 0x20 / 4);
+            let span = [10.0f32, 3000.0, 40000.0][((seed / 12) % 3) as usize];
+            for i in 0..4u32 {
+                let inst = R_INST + 0x100 * i;
+                fill(c, &mut r, inst, 0x80 / 4);
+                put32(c, R_INSTS + 4 * i, inst);
+                for ax in 0..3u32 {
+                    let sign = if ((seed + i) >> ax) & 1 == 0 {
+                        1.0f32
+                    } else {
+                        -1.0
+                    };
+                    let v = sign * (span * 0.25 + f32::from_bits(r.f32(span * 0.25)).abs());
+                    put32(c, inst + 0x40 + 4 * ax, v.to_bits());
                 }
-                let radius = 0.5 + f32::from_bits(r.f32(span * 0.05)).abs();
-                put32(c, CFG + CFG_RADIUS, radius.to_bits());
-                let count = match seed % 8 {
-                    0 => -1i32,
-                    1 => 0,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 4,
-                    _ => 3,
-                };
-                put32(c, R_SELF + 4, count as u32);
-                put32(c, R_SELF + 0x40, R_MODEL);
-                put32(c, R_SELF + 0x3c, R_NODES);
-                put32(c, R_SELF + 0x44, R_INSTS);
-                fill(c, &mut r, R_MODEL, 0x20 / 4);
-                put32(c, R_MODEL + 0x0c, R_OBJ);
-                c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
-                nash_fx::move_nodes(c, &mut r, seed, R_SELF);
-                crate::difftest::adopt_stale::<MultiSplineModifier>(c, R_SELF);
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-                // The node boxes (as `AllocArrays` adopts them), in both node arrays the modifier
-                // can point at: typed on half the seeds.
-                if seed % 2 == 1 {
-                    for n in 0..4 {
-                        for nodes in [R_NODES, nash_fx::OTHER_NODES] {
-                            crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(
-                                c,
-                                nodes + n * ELEMENT_BYTES + NODE_BOX_AT,
-                            );
-                        }
+                put32(c, inst + 0x4c, 1.0f32.to_bits());
+            }
+            let radius = 0.5 + f32::from_bits(r.f32(span * 0.05)).abs();
+            put32(c, CFG + CFG_RADIUS, radius.to_bits());
+            let count = match seed % 8 {
+                0 => -1i32,
+                1 => 0,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 4,
+                _ => 3,
+            };
+            put32(c, R_SELF + 4, count as u32);
+            put32(c, R_SELF + 0x40, R_MODEL);
+            put32(c, R_SELF + 0x3c, R_NODES);
+            put32(c, R_SELF + 0x44, R_INSTS);
+            fill(c, &mut r, R_MODEL, 0x20 / 4);
+            put32(c, R_MODEL + 0x0c, R_OBJ);
+            c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+            nash_fx::move_nodes(c, &mut r, seed, R_SELF);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, R_SELF);
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+            // The node boxes (as `AllocArrays` adopts them), in both node arrays the modifier
+            // can point at: typed on half the seeds.
+            if seed % 2 == 1 {
+                for n in 0..4 {
+                    for nodes in [R_NODES, nash_fx::OTHER_NODES] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(
+                            c,
+                            nodes + n * ELEMENT_BYTES + NODE_BOX_AT,
+                        );
                     }
                 }
-            },
-        );
-    }
-
-    fn old_rail_modifier_v01(c: &mut Cpu) {
-        ssx3_ee::s11::f_0035bd70__generated(c);
+            }
+        });
     }
 
     fn new_rail_modifier_v01(c: &mut Cpu) {
@@ -1619,24 +1579,18 @@ mod tests {
     #[test]
     fn rail_modifier_v01_boundary() {
         const ENTRY: u32 = 0x0035_bd70;
-        fakes::boundary(
-            old_rail_modifier_v01,
-            new_rail_modifier_v01,
-            192,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                nash_fx::world(c, &mut r, seed);
-                let id = nash_fx::rail_track(c, &mut r, seed);
-                fill(c, &mut r, R_SELF, 0x80 / 4);
-                nash_fx::put_box(c, &mut r, seed / 5, R_SELF + 0x10, R_SELF + 0x20, true);
-                put32(c, R_SELF + 0x30, id);
-                put32(c, R_SELF + 0x44, nash_fx::ENTRY);
-                c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
-                c.g[A1][0] =
-                    [0u64, 1, 2, 3, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][(seed % 6) as usize];
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_rail_modifier_v01, 192, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            nash_fx::world(c, &mut r, seed);
+            let id = nash_fx::rail_track(c, &mut r, seed);
+            fill(c, &mut r, R_SELF, 0x80 / 4);
+            nash_fx::put_box(c, &mut r, seed / 5, R_SELF + 0x10, R_SELF + 0x20, true);
+            put32(c, R_SELF + 0x30, id);
+            put32(c, R_SELF + 0x44, nash_fx::ENTRY);
+            c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+            c.g[A1][0] = [0u64, 1, 2, 3, 0x1_0000_0000, 0xffff_ffff_ffff_ffff][(seed % 6) as usize];
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

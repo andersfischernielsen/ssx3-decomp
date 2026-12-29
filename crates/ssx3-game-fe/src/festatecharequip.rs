@@ -341,7 +341,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($c, $target, &[$($argument),*]);
                     let result: Option<u64> = $body;
@@ -488,18 +488,8 @@ mod tests {
         (upper as u64) << 32 | address as u64
     }
 
-    fn old_locale_ctor(c: &mut Cpu) {
-        ssx3_ee::s02::f_00195880__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_locale_ctor(c: &mut Cpu) {
         fe_locale_ctor_a(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
-    fn old_module_ctor(c: &mut Cpu) {
-        ssx3_ee::s02::f_001956f8__generated(c);
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
@@ -512,21 +502,16 @@ mod tests {
     // alignment-preserving object offsets and the complete copied orientation vector.
     #[test]
     fn camera_base_init_boundary() {
-        fakes::boundary(
-            ssx3_ee::s01::f_0015d700__generated,
-            camera_base_init_a,
-            32,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0015_d700);
-                c.g[A0][0] = wide_pointer(OBJECT + 0x100 * (seed % 4), seed);
-                for i in 0..3 {
-                    c.f[12 + i] = r.next_u32();
-                }
-                for i in 0..4 {
-                    c.bus.write32(CAMERA_IDENTITY + 4 * i, r.next_u32());
-                }
-            },
-        );
+        fakes::boundary(camera_base_init_a, 32, &|c, seed| {
+            let mut r = setup(c, seed, 0x0015_d700);
+            c.g[A0][0] = wide_pointer(OBJECT + 0x100 * (seed % 4), seed);
+            for i in 0..3 {
+                c.f[12 + i] = r.next_u32();
+            }
+            for i in 0..4 {
+                c.bus.write32(CAMERA_IDENTITY + 4 * i, r.next_u32());
+            }
+        });
     }
 
     // Every combination of optional UI/FX destruction and deleting/non-deleting flags;
@@ -534,40 +519,35 @@ mod tests {
     // preserve the FX field. Fakes clobber volatile arguments and journal whole consumed GPRs.
     #[test]
     fn femodule_base_dtor_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001957d0__generated,
-            femodule_base_dtor_a,
-            48,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0019_57d0);
-                c.g[A0][0] = wide_pointer(OBJECT, seed / 2);
-                c.g[A0 + 1][0] = ((r.next_u32() as u64) << 32) | (seed & 1) as u64 | 0x2468;
-                let globals = c.g[GP][0] as u32;
-                c.bus.write32(
-                    OBJECT + MODULE_UI_ENGINE,
-                    if seed & 2 == 0 { 0 } else { OBJECT + 0x1a00 },
-                );
-                c.bus
-                    .write32(MODULE_FX_WORD, if seed & 4 == 0 { 0 } else { FX_INITIAL });
-                c.bus.write32(
-                    globals.wrapping_sub(GRAPHICS_MAN_GP_OFFSET),
-                    GRAPHICS_INITIAL,
-                );
-                c.bus.write32(NEXT_GRAPHICS, GRAPHICS_REPLACEMENT);
-                c.bus.write32(CHANGE_FX_LOADER, seed % 3);
-                c.bus.write32(
-                    NEXT_FX_LOADER,
-                    if seed % 3 == 1 { 0 } else { FX_REPLACEMENT },
-                );
-            },
-        );
+        fakes::boundary(femodule_base_dtor_a, 48, &|c, seed| {
+            let mut r = setup(c, seed, 0x0019_57d0);
+            c.g[A0][0] = wide_pointer(OBJECT, seed / 2);
+            c.g[A0 + 1][0] = ((r.next_u32() as u64) << 32) | (seed & 1) as u64 | 0x2468;
+            let globals = c.g[GP][0] as u32;
+            c.bus.write32(
+                OBJECT + MODULE_UI_ENGINE,
+                if seed & 2 == 0 { 0 } else { OBJECT + 0x1a00 },
+            );
+            c.bus
+                .write32(MODULE_FX_WORD, if seed & 4 == 0 { 0 } else { FX_INITIAL });
+            c.bus.write32(
+                globals.wrapping_sub(GRAPHICS_MAN_GP_OFFSET),
+                GRAPHICS_INITIAL,
+            );
+            c.bus.write32(NEXT_GRAPHICS, GRAPHICS_REPLACEMENT);
+            c.bus.write32(CHANGE_FX_LOADER, seed % 3);
+            c.bus.write32(
+                NEXT_FX_LOADER,
+                if seed % 3 == 1 { 0 } else { FX_REPLACEMENT },
+            );
+        });
     }
 
     // Both constructor calls, flags/vtable snapshots at each boundary, preservation of the
     // packed flags' upper bits, the complete table clear and the whole incoming pointer return.
     #[test]
     fn fe_locale_ctor_boundary() {
-        fakes::boundary(old_locale_ctor, new_locale_ctor, 32, &|c, seed| {
+        fakes::boundary(new_locale_ctor, 32, &|c, seed| {
             setup(c, seed, 0x0019_5880);
             let locale = OBJECT + 0x100 * (seed % 4);
             c.g[A0][0] = wide_pointer(locale, seed / 4);
@@ -580,16 +560,11 @@ mod tests {
     // vtable-before-delete ordering, volatile clobbers and whole forwarded object pointers.
     #[test]
     fn fe_locale_v01_boundary() {
-        fakes::boundary(
-            ssx3_ee::s02::f_001958f0__generated,
-            fe_locale_v01_a,
-            32,
-            &|c, seed| {
-                let mut r = setup(c, seed, 0x0019_58f0);
-                c.g[A0][0] = wide_pointer(OBJECT + 0x100 * (seed % 4), seed / 2);
-                c.g[A0 + 1][0] = ((r.next_u32() as u64) << 32) | (0x80 | (seed % 4)) as u64;
-            },
-        );
+        fakes::boundary(fe_locale_v01_a, 32, &|c, seed| {
+            let mut r = setup(c, seed, 0x0019_58f0);
+            c.g[A0][0] = wide_pointer(OBJECT + 0x100 * (seed % 4), seed / 2);
+            c.g[A0 + 1][0] = ((r.next_u32() as u64) << 32) | (0x80 | (seed % 4)) as u64;
+        });
     }
 
     // Straight-line construction with every callee isolated. Wide allocation/constructor
@@ -598,7 +573,7 @@ mod tests {
     // stores occur before the next constructor or camera call.
     #[test]
     fn fe_module_base_ctor_boundary() {
-        fakes::boundary(old_module_ctor, new_module_ctor, 32, &|c, seed| {
+        fakes::boundary(new_module_ctor, 32, &|c, seed| {
             let mut r = setup(c, seed, 0x0019_56f8);
             c.g[A0][0] = wide_pointer(OBJECT, seed);
             let globals = c.g[GP][0] as u32;

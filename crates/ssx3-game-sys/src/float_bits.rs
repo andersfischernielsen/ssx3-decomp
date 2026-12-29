@@ -134,8 +134,8 @@ mod tests {
     ];
 
     /// Every function over every exponent and sign with each single fraction bit, the fractions
-    /// next to it, all ones and none, small whole numbers and halves, and random bits. In a
-    /// replay each function's answers are its recorded outcome.
+    /// next to it, all ones and none, small whole numbers and halves, and random bits. Each
+    /// function's answers are its recorded outcome.
     #[test]
     fn every_exponent_matches_the_original() {
         let mut inputs = vec![];
@@ -154,35 +154,22 @@ mod tests {
         for _ in 0..50_000 {
             inputs.extend([r.next_u32(), r.f32(1000.0)]);
         }
-        let mut machines = [fresh(), fresh()];
-        let replay = crate::difftest::vectors::replay();
-        for (n, (original, typed, answer)) in CASES.into_iter().enumerate() {
+        let mut c = fresh();
+        for (n, (_, typed, answer)) in CASES.into_iter().enumerate() {
             let mut digest = crate::difftest::vectors::Digest::default();
             for (i, &x) in inputs.iter().enumerate() {
                 let y = inputs[(i * 7 + 3) % inputs.len()];
-                let mut answer_of = |side: usize| {
-                    let c = &mut machines[side];
-                    c.f[0] = 0x1234_5678;
-                    c.g[V0][0] = 0x1234_5678_9abc_def0;
-                    c.f[12] = x;
-                    c.f[13] = y;
-                    [original, typed][side](c);
-                    match answer {
-                        Answer::Float => c.f[0] as u64,
-                        Answer::Word => c.g[V0][0],
-                    }
-                };
-                let b = answer_of(1);
-                if replay {
-                    digest.u64(b);
-                } else {
-                    let a = answer_of(0);
-                    assert_eq!(a, b, "case {n}: f({x:#010x}, {y:#010x})");
-                }
+                c.f[0] = 0x1234_5678;
+                c.g[V0][0] = 0x1234_5678_9abc_def0;
+                c.f[12] = x;
+                c.f[13] = y;
+                typed(&mut c);
+                digest.u64(match answer {
+                    Answer::Float => c.f[0] as u64,
+                    Answer::Word => c.g[V0][0],
+                });
             }
-            if replay {
-                crate::difftest::vectors::check_outcome(n as u32, &digest);
-            }
+            crate::difftest::vectors::check_outcome(n as u32, &digest);
         }
     }
 
@@ -206,7 +193,6 @@ mod tests {
     #[test]
     fn all_are_leaves() {
         fakes::boundary_mapped(
-            |c| keep_results(c, 0),
             |c| keep_results(c, 1),
             100,
             &|c, seed| {

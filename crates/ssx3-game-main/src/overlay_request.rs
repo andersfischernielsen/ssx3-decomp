@@ -41,10 +41,6 @@ mod tests {
     fn request_overlay_state_boundary() {
         fakes::boundary_mapped(
             |c| {
-                ssx3_ee::s06::f_00231278__generated(c);
-                journal(c)
-            },
-            |c| {
                 a_request_overlay_state(c);
                 journal(c)
             },

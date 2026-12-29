@@ -850,7 +850,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -960,7 +959,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1067,12 +1066,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1082,10 +1076,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1096,16 +1087,11 @@ mod tests {
     // Branches: no box (pointer zero, no call, pointer untouched) and box present (sign-extended
     // pointer passed to `operator delete`, field cleared).
 
-    pair_void!(
-        old_free_bound_box,
-        new_free_bound_box,
-        ssx3_ee::s11::f_0034ef08__generated,
-        a_floating_free_bound_box
-    );
+    pair_void!(new_free_bound_box, a_floating_free_bound_box);
 
     #[test]
     fn floating_free_bound_box_boundary() {
-        fakes::boundary(old_free_bound_box, new_free_bound_box, 32, &|c, seed| {
+        fakes::boundary(new_free_bound_box, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_ef08, 0);
             let this = DATA + 0x20000;
             fill(c, &mut r, this, 0x80 / 4);
@@ -1128,16 +1114,11 @@ mod tests {
     // the box pointer alias `self + 0x18` (the instance pointer is read before the box write and
     // again after it), and the `SpatialHash_Update` fake journals both scratch quadwords.
 
-    pair_void!(
-        old_v49,
-        new_v49,
-        ssx3_ee::s11::f_0034f048__generated,
-        a_floating_v49
-    );
+    pair_void!(new_v49, a_floating_v49);
 
     #[test]
     fn floating_v49_boundary() {
-        fakes::boundary(old_v49, new_v49, 96, &|c, seed| {
+        fakes::boundary(new_v49, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_f048, 0);
             let this = DATA + 0x20000;
             let inst = DATA + 0x21000;
@@ -1178,17 +1159,11 @@ mod tests {
     // post-update angles from {-2.0, 0.5, 2.0}; odd seeds use edge/random floats for the whole
     // spring step).
 
-    pair_u64!(
-        old_v15,
-        new_v15,
-        ssx3_ee::s11::f_0034f930__generated,
-        a_floating_v15
-    );
+    pair_u64!(new_v15, a_floating_v15);
 
     #[test]
     fn floating_v15_boundary() {
         fakes::boundary_mapped(
-            old_v15,
             new_v15,
             64,
             &|c, seed| {
@@ -1225,16 +1200,11 @@ mod tests {
     // `self + 0x2c` is journaled); `ModObj_Save` rewrites `self + 0x78` so the flag is read
     // after it (zero, negative, positive and random values).
 
-    pair_void!(
-        old_save,
-        new_save,
-        ssx3_ee::s11::f_0034fa88__generated,
-        a_floating_save
-    );
+    pair_void!(new_save, a_floating_save);
 
     #[test]
     fn floating_save_boundary() {
-        fakes::boundary(old_save, new_save, 64, &|c, seed| {
+        fakes::boundary(new_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_fa88, 0);
             let this = DATA + 0x20000;
             let stream = DATA + 0x22000;
@@ -1275,16 +1245,11 @@ mod tests {
     // sign-extended `box + 0x20` in `a2` to `WorldObj_GetBoundBox`; the low word is stored at
     // `self + 0x78`.
 
-    pair_void!(
-        old_alloc_bound_box,
-        new_alloc_bound_box,
-        ssx3_ee::s11::f_0034eeb8__generated,
-        a_floating_alloc_bound_box
-    );
+    pair_void!(new_alloc_bound_box, a_floating_alloc_bound_box);
 
     #[test]
     fn floating_alloc_bound_box_boundary() {
-        fakes::boundary(old_alloc_bound_box, new_alloc_bound_box, 32, &|c, seed| {
+        fakes::boundary(new_alloc_bound_box, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_eeb8, 0);
             let this = DATA + 0x20000;
             fill(c, &mut r, this, 0x100 / 4);
@@ -1308,12 +1273,7 @@ mod tests {
     // the typed body calls the pure core inline. Event delivery at the loop back-edge is not
     // reached in the 60 Hz fixtures.
 
-    pair_u64!(
-        old_build_matrices,
-        new_build_matrices,
-        ssx3_ee::s11::f_0034f120__generated,
-        a_floating_node_build_matrices
-    );
+    pair_u64!(new_build_matrices, a_floating_node_build_matrices);
 
     fn drop_sin_cos(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == SIN_COS_ADDR {
@@ -1326,7 +1286,6 @@ mod tests {
     #[test]
     fn floating_build_matrices_boundary() {
         fakes::boundary_mapped(
-            old_build_matrices,
             new_build_matrices,
             120,
             &|c, seed| {
@@ -1397,16 +1356,11 @@ mod tests {
     // the transform pointer carrying high bits, and every fifth seed pointing the force at
     // `self + 0x44` (the force is read again for the cross product after `f44` is stored).
 
-    pair_void!(
-        old_apply_force,
-        new_apply_force,
-        ssx3_ee::s11::f_0034f600__generated,
-        a_floating_node_apply_force
-    );
+    pair_void!(new_apply_force, a_floating_node_apply_force);
 
     #[test]
     fn floating_node_apply_force_boundary() {
-        fakes::boundary(old_apply_force, new_apply_force, 64, &|c, seed| {
+        fakes::boundary(new_apply_force, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_f600, 0);
             let node = DATA + 0x20000;
             let info = DATA + 0x21000;
@@ -1451,62 +1405,55 @@ mod tests {
     // reads and the two output vector writes).
 
     pair_void!(
-        old_update_intersect_info,
         new_update_intersect_info,
-        ssx3_ee::s11::f_0034f790__generated,
         a_floating_node_update_intersect_info
     );
 
     #[test]
     fn floating_node_update_intersect_info_boundary() {
-        fakes::boundary(
-            old_update_intersect_info,
-            new_update_intersect_info,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_f790, 0);
-                let node = DATA + 0x20000;
-                let info = DATA + 0x21000;
-                let mat = DATA + 0x22000;
-                let vt1 = DATA + 0x23000;
-                let vt2 = DATA + 0x23100;
-                fill_floats(c, &mut r, node, 0x100 / 4, seed % 3);
-                fill_floats(c, &mut r, info, 0x80 / 4, (seed / 3) % 3);
-                fill_floats(c, &mut r, mat, 0x40 / 4, (seed / 3) % 3);
-                fill_floats(c, &mut r, vt1, 0x100 / 4, seed % 3);
-                fill_floats(c, &mut r, vt2, 0x100 / 4, (seed / 4) % 3);
-                fill_floats(c, &mut r, AXIS_X, 4, (seed / 2) % 3);
-                fill_floats(c, &mut r, AXIS_Y, 4, (seed / 2) % 3);
-                put32(c, node + NODE_VTABLE, vt1);
-                c.bus
-                    .write16(vt1 + VT_GET_ROOT_TRANSFORM, delta_for(seed, &mut r) as u16);
-                put32(c, vt1 + VT_GET_ROOT_TRANSFORM + 4, GET_ROOT_TRANSFORM);
-                c.bus.write16(
-                    vt2 + VT_GET_ROOT_TRANSFORM,
-                    delta_for(seed / 3, &mut r) as u16,
-                );
-                put32(c, vt2 + VT_GET_ROOT_TRANSFORM + 4, GET_ROOT_TRANSFORM);
-                let m = match seed % 4 {
-                    0 => mat as u64,
-                    1 => 0x0000_0001_0000_0000u64 | mat as u64,
-                    2 => 0x8000_0000_0000_0000u64 | mat as u64,
-                    _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | mat as u64,
-                };
-                put64(c, CFG + CFG_GETMAT_RET, m);
-                put64(c, CFG + CFG_BASE_RET, full64(&mut r));
-                let info_ptr = if seed % 7 == 0 { node } else { info };
-                let (mut_addr, mut_val) = match seed % 5 {
-                    0 => (info_ptr, r.next_u32()),
-                    1 => (node + NODE_VTABLE, vt2),
-                    _ => (0, 0),
-                };
-                put32(c, CFG + CFG_MUT_ADDR, mut_addr);
-                put32(c, CFG + CFG_MUT_VAL, mut_val);
-                c.g[A0][0] = high_bits(&mut r, seed) | node as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | info_ptr as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_update_intersect_info, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_f790, 0);
+            let node = DATA + 0x20000;
+            let info = DATA + 0x21000;
+            let mat = DATA + 0x22000;
+            let vt1 = DATA + 0x23000;
+            let vt2 = DATA + 0x23100;
+            fill_floats(c, &mut r, node, 0x100 / 4, seed % 3);
+            fill_floats(c, &mut r, info, 0x80 / 4, (seed / 3) % 3);
+            fill_floats(c, &mut r, mat, 0x40 / 4, (seed / 3) % 3);
+            fill_floats(c, &mut r, vt1, 0x100 / 4, seed % 3);
+            fill_floats(c, &mut r, vt2, 0x100 / 4, (seed / 4) % 3);
+            fill_floats(c, &mut r, AXIS_X, 4, (seed / 2) % 3);
+            fill_floats(c, &mut r, AXIS_Y, 4, (seed / 2) % 3);
+            put32(c, node + NODE_VTABLE, vt1);
+            c.bus
+                .write16(vt1 + VT_GET_ROOT_TRANSFORM, delta_for(seed, &mut r) as u16);
+            put32(c, vt1 + VT_GET_ROOT_TRANSFORM + 4, GET_ROOT_TRANSFORM);
+            c.bus.write16(
+                vt2 + VT_GET_ROOT_TRANSFORM,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, vt2 + VT_GET_ROOT_TRANSFORM + 4, GET_ROOT_TRANSFORM);
+            let m = match seed % 4 {
+                0 => mat as u64,
+                1 => 0x0000_0001_0000_0000u64 | mat as u64,
+                2 => 0x8000_0000_0000_0000u64 | mat as u64,
+                _ => (full64(&mut r) & 0xffff_ffff_0000_0000) | mat as u64,
+            };
+            put64(c, CFG + CFG_GETMAT_RET, m);
+            put64(c, CFG + CFG_BASE_RET, full64(&mut r));
+            let info_ptr = if seed % 7 == 0 { node } else { info };
+            let (mut_addr, mut_val) = match seed % 5 {
+                0 => (info_ptr, r.next_u32()),
+                1 => (node + NODE_VTABLE, vt2),
+                _ => (0, 0),
+            };
+            put32(c, CFG + CFG_MUT_ADDR, mut_addr);
+            put32(c, CFG + CFG_MUT_VAL, mut_val);
+            c.g[A0][0] = high_bits(&mut r, seed) | node as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | info_ptr as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

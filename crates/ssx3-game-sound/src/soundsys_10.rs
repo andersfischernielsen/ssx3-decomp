@@ -512,7 +512,6 @@ mod tests {
     const RIDER_AUDIO_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -563,11 +562,7 @@ mod tests {
 
     fn fake_stop_handle(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_stop_handle),
-                ssx3_ee::s08::f_002ad5f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_stop_handle));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -575,11 +570,7 @@ mod tests {
 
     fn fake_kill_timers(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_kill_timers),
-                ssx3_ee::s08::f_002adde0__generated,
-            );
+            return fall_back(c, prev_cell(fake_kill_timers));
         }
         put32(c, CFG + CFG_LOG_KILL_A0, c.g[A0][0] as u32);
         c.bus.write64(CFG + CFG_LOG_KILL_A1, c.g[A1][0]);
@@ -589,11 +580,7 @@ mod tests {
 
     fn fake_is_replay_playing(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_replay_playing),
-                ssx3_ee::s07::f_00288ae0__generated,
-            );
+            return fall_back(c, prev_cell(fake_is_replay_playing));
         }
         c.g[V0][0] = c.bus.read64(CFG + CFG_REPLAY_V0);
         c.pc = c.g[RA][0] as u32;
@@ -601,11 +588,7 @@ mod tests {
 
     fn fake_get_channel_gain(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_channel_gain),
-                ssx3_ee::s07::f_00287968__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_channel_gain));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -618,11 +601,7 @@ mod tests {
 
     fn fake_play_pushed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_play_pushed),
-                ssx3_ee::s07::f_002906b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_play_pushed));
         }
         let a0 = c.g[A0][0] as u32;
         let a1 = c.g[A1][0] as u32;
@@ -636,11 +615,7 @@ mod tests {
 
     fn fake_memset(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memset),
-                ssx3_ee::s15::f_00416210__generated,
-            );
+            return fall_back(c, prev_cell(fake_memset));
         }
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
@@ -817,38 +792,27 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_track_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00295628__generated,
-            a_ssx_audio_system_track_sound,
-            243,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_5628, 0);
-                c.pc = 0x0029_5628;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                track_fixture(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_track_sound, 243, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_5628, 0);
+            c.pc = 0x0029_5628;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            track_fixture(c, &mut r, seed);
+        });
     }
 
     #[test]
     fn ssx_audio_system_start_boost_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00298d90__generated,
-            a_ssx_audio_system_start_boost_sound,
-            240,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_8d90, 0);
-                c.pc = 0x0029_8d90;
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                start_boost_fixture(c, &mut r, seed);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_start_boost_sound, 240, &|c, seed| {
+            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_8d90, 0);
+            c.pc = 0x0029_8d90;
+            c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+            start_boost_fixture(c, &mut r, seed);
+        });
     }
 
     #[test]
     fn ssx_audio_system_play_boost_empty_sound_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_00299368__generated,
             a_ssx_audio_system_play_boost_empty_sound,
             160,
             &|c, seed| {

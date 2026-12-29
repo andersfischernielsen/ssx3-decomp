@@ -3636,7 +3636,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -5013,7 +5013,6 @@ mod tests {
     #[test]
     fn challenge_popup_on_widget_created_boundary() {
         fakes::boundary_mapped(
-            ee::s03::f_001b0150__generated,
             challenge_popup_on_widget_created_a,
             228,
             &|c, seed| setup_real_text(c, seed, 0x001b_0150),
@@ -5028,7 +5027,6 @@ mod tests {
     #[test]
     fn challenge_popup_fill_text_boundary() {
         fakes::boundary_mapped(
-            ee::s03::f_001b0850__generated,
             challenge_popup_fill_text_a,
             192,
             &|c, seed| setup_real_text(c, seed, 0x001b_0850),
@@ -5041,49 +5039,33 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fakes::boundary($old, $new, $seeds, &|c, seed| setup(c, seed, $entry));
+                fakes::boundary($new, $seeds, &|c, seed| setup(c, seed, $entry));
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, result) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary(old, new, $seeds, &|c, seed| setup(c, seed, $entry));
+                fakes::boundary(new, $seeds, &|c, seed| setup(c, seed, $entry));
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, mapped) => {
             #[test]
             fn $name() {
-                fakes::boundary_mapped(
-                    $old,
-                    $new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &[],
-                );
+                fakes::boundary_mapped($new, $seeds, &|c, seed| setup(c, seed, $entry), map, &[]);
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, pure) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| setup(c, seed, $entry),
@@ -5235,16 +5217,11 @@ mod tests {
     );
     #[test]
     fn chat_room_update_boundary() {
-        fakes::boundary(
-            ee::s03::f_001b2320__generated,
-            chat_room_update_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001b_2320);
-                // The original counts ticks, so the two sides agree at 60.
-                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
-            },
-        );
+        fakes::boundary(chat_room_update_a, 48, &|c, seed| {
+            setup(c, seed, 0x001b_2320);
+            // The original counts ticks, so the two sides agree at 60.
+            c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+        });
     }
     boundary_test!(
         chat_room_v25_boundary,
@@ -5446,18 +5423,13 @@ mod tests {
 
     #[test]
     fn quick_play_popup_update_boundary() {
-        fakes::boundary(
-            ee::s03::f_001c1038__generated,
-            quick_play_popup_update_a,
-            48,
-            &|c, seed| {
-                setup(c, seed, 0x001c_1038);
-                // Every count with and without a search. The original counts ticks, so the two
-                // sides agree at 60.
-                c.bus.write32(THIS + quick::SEARCHING, seed / 4 % 2);
-                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
-            },
-        );
+        fakes::boundary(quick_play_popup_update_a, 48, &|c, seed| {
+            setup(c, seed, 0x001c_1038);
+            // Every count with and without a search. The original counts ticks, so the two
+            // sides agree at 60.
+            c.bus.write32(THIS + quick::SEARCHING, seed / 4 % 2);
+            c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+        });
     }
     boundary_test!(
         quick_play_popup_on_widget_created_boundary,
@@ -5482,16 +5454,11 @@ mod tests {
     );
     #[test]
     fn quick_play_popup_on_widget_action_boundary() {
-        fakes::boundary(
-            ee::s03::f_001c1560__generated,
-            quick_play_popup_on_widget_action_a,
-            96,
-            &|c, seed| {
-                setup(c, seed, 0x001c_1560);
-                // The original starts the counter in ticks, so the two sides agree at 60.
-                c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
-            },
-        );
+        fakes::boundary(quick_play_popup_on_widget_action_a, 96, &|c, seed| {
+            setup(c, seed, 0x001c_1560);
+            // The original starts the counter in ticks, so the two sides agree at 60.
+            c.bus.write32(TICK + ssx3_game_base::tick::APPMAN_RATE, 60);
+        });
     }
     boundary_test!(
         quick_play_popup_v21_boundary,
@@ -5729,7 +5696,7 @@ mod chat_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$m::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -5746,7 +5713,7 @@ mod chat_tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$m::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fakes::fold(c, ee::$m::$old);
                 }
@@ -6052,11 +6019,7 @@ mod chat_tests {
     /// that does nothing.
     fn hook_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(hook_new),
-                ee::s10::f_00317e30__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(hook_new));
         }
         let size = c.g[A0][0] as u32;
         assert!(size < 0x1000, "allocation of {size:#x}");
@@ -6068,11 +6031,7 @@ mod chat_tests {
 
     fn hook_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(hook_free),
-                ee::s10::f_00317e98__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(hook_free));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -6539,36 +6498,18 @@ mod chat_tests {
             #[doc = $doc]
             #[test]
             fn $name() {
-                fakes::boundary_mapped(
-                    $old,
-                    $new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &SKIP,
-                );
+                fakes::boundary_mapped($new, $seeds, &|c, seed| setup(c, seed, $entry), map, &SKIP);
             }
         };
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $doc:literal, result) => {
             #[doc = $doc]
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    map,
-                    &SKIP,
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), map, &SKIP);
             }
         };
     }

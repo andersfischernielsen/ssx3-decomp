@@ -673,7 +673,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{GameModeMan, MpRaceHandler};
@@ -790,7 +789,7 @@ mod tests {
         ($name:ident, $shard:ident, $generated:ident, |$c:ident, $n:ident| $body:block) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($name));
                 }
                 let $n = next_call(c);
                 let $c = c;
@@ -1067,12 +1066,7 @@ mod tests {
 
     #[test]
     fn gm_handler8_reset_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0023ac88__generated,
-            a_gm_handler8_reset,
-            16,
-            &gm8_fixture,
-        );
+        fakes::boundary(a_gm_handler8_reset, 16, &gm8_fixture);
     }
 
     // --- GMHandler5_Reset (0x23b6c0). ---------------------------------------------------------
@@ -1116,12 +1110,7 @@ mod tests {
 
     #[test]
     fn gm_handler5_reset_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0023b6c0__generated,
-            a_gm_handler5_reset,
-            16,
-            &gm5_reset_fixture,
-        );
+        fakes::boundary(a_gm_handler5_reset, 16, &gm5_reset_fixture);
     }
 
     // --- GMHandler5_OnRiderFinished (0x23b8c8). -----------------------------------------------
@@ -1363,12 +1352,7 @@ mod tests {
 
     #[test]
     fn gm_handler5_on_rider_finished_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0023b8c8__generated,
-            a_gm_handler5_on_rider_finished,
-            36,
-            &gm5_finish_fixture,
-        );
+        fakes::boundary(a_gm_handler5_on_rider_finished, 36, &gm5_finish_fixture);
     }
 
     /// A rider who is out has 6000 s at every rate; one who finishes keeps the finish tick, also
@@ -1634,11 +1618,6 @@ mod tests {
 
     #[test]
     fn gm_handler6_on_rider_finished_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0023bdb8__generated,
-            a_gm_handler6_on_rider_finished,
-            36,
-            &gm6_finish_fixture,
-        );
+        fakes::boundary(a_gm_handler6_on_rider_finished, 36, &gm6_finish_fixture);
     }
 }

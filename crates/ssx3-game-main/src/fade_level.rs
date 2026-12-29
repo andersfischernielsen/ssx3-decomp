@@ -53,7 +53,6 @@ fn a_update_fade(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, fakes, fresh};
-    use crate::ssx3_ee::s06;
     use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0, V1};
     use ssx3_game_base::tick;
 
@@ -75,7 +74,6 @@ mod tests {
     #[test]
     fn app_module_update_fade_boundary() {
         fakes::boundary_mapped(
-            |c| observe(c, s06::f_00231d18__generated),
             |c| observe(c, a_update_fade),
             128,
             &|c, seed| {

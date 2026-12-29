@@ -62,7 +62,6 @@ mod tests {
     #[test]
     fn wrap_angle_pi_boundary() {
         fakes::boundary_mapped(
-            |c| keep_return(c, ssx3_ee::s02::f_0016bce0__generated),
             |c| keep_return(c, a_wrap_angle_pi),
             800,
             &|c, seed| {

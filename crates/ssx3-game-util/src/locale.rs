@@ -938,30 +938,23 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the fake
     /// callees armed with a script of forced answers, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
-        fakes::boundary_mapped(old, typed, seeds, &setup, map, &[]);
+        fakes::boundary_mapped(typed, seeds, &setup, map, &[]);
     }
 
     /// [`run`], and `seeds` more machines on which one of the first `calls` calls does not come
     /// back, each in turn.
     fn run_stops(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         calls: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        run(old, typed, entry, seeds, fix);
+        run(typed, entry, seeds, fix);
         let setup = |c: &mut Cpu, seed: u32| prepare(c, seed, entry, fix);
-        fakes::boundary_mapped_unwinding(old, typed, seeds, calls, &setup, map, &[]);
+        fakes::boundary_mapped_unwinding(typed, seeds, calls, &setup, map, &[]);
     }
 
     /// A scrambled machine at `entry` with the fakes armed, then `fix`.
@@ -1066,7 +1059,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1171,133 +1164,84 @@ mod tests {
     /// slot 0); loaded and empty slots.
     #[test]
     fn unload_table_boundary() {
-        run(
-            ssx3_ee::s02::f_00195a50__generated,
-            a_unload_table,
-            0x0019_5a50,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                let i = pick(r, &[0, 1, 7, 19, 0x1_0003, 0xff, 0x80, 0x7f, 0x100]);
-                args(c, &[THIS, i]);
-            },
-        );
+        run(a_unload_table, 0x0019_5a50, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            let i = pick(r, &[0, 1, 7, 19, 0x1_0003, 0xff, 0x80, 0x7f, 0x100]);
+            args(c, &[THIS, i]);
+        });
     }
 
     /// Loaded and empty slots; all 20 deletions.
     #[test]
     fn unload_all_tables_boundary() {
-        run(
-            ssx3_ee::s02::f_00195948__generated,
-            a_unload_all_tables,
-            0x0019_5948,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_unload_all_tables, 0x0019_5948, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            args(c, &[THIS]);
+        });
     }
 
     /// Test flag set and clear (bit 0 of a signed byte, also with other bits set).
     #[test]
     fn unload_game_tables_boundary() {
-        run(
-            ssx3_ee::s02::f_00195e58__generated,
-            a_unload_game_tables,
-            0x0019_5e58,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_unload_game_tables, 0x0019_5e58, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            args(c, &[THIS]);
+        });
     }
 
     #[test]
     fn unload_fe_tables_boundary() {
-        run(
-            ssx3_ee::s02::f_00195d50__generated,
-            a_unload_fe_tables,
-            0x0019_5d50,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_unload_fe_tables, 0x0019_5d50, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            args(c, &[THIS]);
+        });
     }
 
     /// Languages 0 to 3, 4, -1, -128 and 127 (slot -1).
     #[test]
     fn load_common_table_boundary() {
-        run(
-            ssx3_ee::s02::f_00195b70__generated,
-            a_load_common_table,
-            0x0019_5b70,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_load_common_table, 0x0019_5b70, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
+            args(c, &[THIS]);
+        });
     }
 
     /// Slots 0 to 3, 4, 19, 20 and beyond (127), negative ones (nothing), the byte taken from a
     /// wider argument; empty slots (the file is built and loaded) and set ones.
     #[test]
     fn load_table_boundary() {
-        run_stops(
-            ssx3_ee::s02::f_001959a8__generated,
-            a_load_table,
-            0x0019_59a8,
-            SEEDS,
-            3,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                for i in 0..128 {
-                    let v = r.next_u32();
-                    put32(c, LOCALE_FILENAMES + 4 * i, v);
-                    let l = r.next_u32();
-                    put8(c, LOCALE_FILE_LANGUAGES + i, l);
-                }
-                let i = pick(
-                    r,
-                    &[0, 1, 2, 3, 4, 19, 20, 0x7f, 0x80, 0xff, 0x1_0001, 0x1_0080],
-                );
-                args(c, &[THIS, i]);
-            },
-        );
+        run_stops(a_load_table, 0x0019_59a8, SEEDS, 3, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            for i in 0..128 {
+                let v = r.next_u32();
+                put32(c, LOCALE_FILENAMES + 4 * i, v);
+                let l = r.next_u32();
+                put8(c, LOCALE_FILE_LANGUAGES + i, l);
+            }
+            let i = pick(
+                r,
+                &[0, 1, 2, 3, 4, 19, 20, 0x7f, 0x80, 0xff, 0x1_0001, 0x1_0080],
+            );
+            args(c, &[THIS, i]);
+        });
     }
 
     /// Languages 0 to 3, 4, -1, -128 and 127; the module byte set to 1.
     #[test]
     fn load_fe_tables_boundary() {
-        run(
-            ssx3_ee::s02::f_00195be0__generated,
-            a_load_fe_tables,
-            0x0019_5be0,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_load_fe_tables, 0x0019_5be0, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
+            args(c, &[THIS]);
+        });
     }
 
     /// The module byte set to 2; languages 0 to 3 and the others.
     #[test]
     fn load_game_tables_boundary() {
-        run(
-            ssx3_ee::s02::f_00195de0__generated,
-            a_load_game_tables,
-            0x0019_5de0,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_load_game_tables, 0x0019_5de0, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x7f]);
+            args(c, &[THIS]);
+        });
     }
 
     /// The new language equal to the current one (nothing), different with the test flag set
@@ -1305,26 +1249,19 @@ mod tests {
     /// 3, 4, -1, -128, and one taken from a wider argument.
     #[test]
     fn set_language_boundary() {
-        run(
-            ssx3_ee::s02::f_00195aa0__generated,
-            a_set_language,
-            0x0019_5aa0,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3, 0xff]);
-                let l = pick(r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x1_0001, 0x1_00ff]);
-                args(c, &[THIS, l]);
-            },
-        );
+        run(a_set_language, 0x0019_5aa0, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3, 0xff]);
+            let l = pick(r, &[0, 1, 2, 3, 4, 0xff, 0x80, 0x1_0001, 0x1_00ff]);
+            args(c, &[THIS, l]);
+        });
     }
 
     /// Display mode 0 and not; files of the current language, of other ones, empty slots; the
     /// lookup answering or not (the script forces 0 now and then); the fallback string.
     #[test]
     fn get_string_by_hash_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00195eb8__generated);
         store_v0!(t, a_get_string_by_hash);
-        run(o, t, 0x0019_5eb8, SEEDS, &|c, r, _| {
+        run(t, 0x0019_5eb8, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let key = r.next_u32();
             args(c, &[THIS, key]);
@@ -1334,9 +1271,8 @@ mod tests {
     /// Loaded and empty slots; the lookup answering or not (forced 0 now and then); nothing found.
     #[test]
     fn get_string_by_index_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00195f70__generated);
         store_v0!(t, a_get_string_by_index);
-        run(o, t, 0x0019_5f70, SEEDS, &|c, r, _| {
+        run(t, 0x0019_5f70, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let index = r.next_u32();
             args(c, &[THIS, index]);
@@ -1346,9 +1282,8 @@ mod tests {
     /// Any byte: the top three bits stay.
     #[test]
     fn init_flags_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dcc40__generated);
         store_v0!(t, a_init_flags);
-        run(o, t, 0x001d_cc40, SEEDS, &|c, r, _| {
+        run(t, 0x001d_cc40, SEEDS, &|c, r, _| {
             let v = r.next_u32();
             put32(c, THIS, v);
             args(c, &[THIS]);
@@ -1358,9 +1293,8 @@ mod tests {
     /// The delete flag clear and set (bit 0), with other bits.
     #[test]
     fn locale_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dcbd8__generated);
         store_v0!(t, a_locale_dtor);
-        run(o, t, 0x001d_cbd8, SEEDS, &|c, r, _| {
+        run(t, 0x001d_cbd8, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let flag = pick(r, &[0, 1, 2, 3, 0xffff_ffff, 0x1_0001]);
             args(c, &[THIS, flag]);
@@ -1370,9 +1304,8 @@ mod tests {
     /// Modes 0, 1, 2 (the flag is set only for 2), 3, 0x102 (low byte 2), -2, -128, -1 and 0x10000.
     #[test]
     fn set_display_mode_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dcc08__generated);
         store_v0!(t, a_set_display_mode);
-        run(o, t, 0x001d_cc08, SEEDS, &|c, r, _| {
+        run(t, 0x001d_cc08, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let mode = pick(r, &[0, 1, 2, 3, 0x102, 0xfe, 0x80, 0xffff_ffff, 0x1_0000]);
             args(c, &[THIS, mode]);
@@ -1381,9 +1314,8 @@ mod tests {
 
     #[test]
     fn fe_state_dtor_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dd750__generated);
         store_v0!(t, a_fe_state_dtor);
-        run(o, t, 0x001d_d750, SEEDS, &|c, r, _| {
+        run(t, 0x001d_d750, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let flag = pick(r, &[0, 1, 2, 0xffff_ffff]);
             args(c, &[THIS, flag]);
@@ -1394,19 +1326,13 @@ mod tests {
     /// (both from the script), any item byte (also negative).
     #[test]
     fn fe_state_on_activate_boundary() {
-        run(
-            ssx3_ee::s02::f_00186518__generated,
-            a_fe_state_on_activate,
-            0x0018_6518,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                let b = r.next_u32();
-                put8(c, THIS + FE_STATE_ITEM_BYTE, b);
-                let a1 = pick(r, &[0, 1, 5, 0xffff_fffe]);
-                args(c, &[THIS, a1]);
-            },
-        );
+        run(a_fe_state_on_activate, 0x0018_6518, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            let b = r.next_u32();
+            put8(c, THIS + FE_STATE_ITEM_BYTE, b);
+            let a1 = pick(r, &[0, 1, 5, 0xffff_fffe]);
+            args(c, &[THIS, a1]);
+        });
     }
 
     /// The engine with and without a custom object; users 0 to 3, -1, -128, 0x102; the store flag
@@ -1414,9 +1340,8 @@ mod tests {
     /// of songs forced to 0, 1 or negative.
     #[test]
     fn audio_options_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_00195ff0__generated);
         store_v0!(t, a_audio_options_ctor);
-        run(o, t, 0x0019_5ff0, SEEDS, &|c, r, _| {
+        run(t, 0x0019_5ff0, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             ui_world(c, r);
             let user = pick(r, &[0, 1, 2, 3, 0xff, 0x80, 0x1_0002]);
@@ -1429,41 +1354,28 @@ mod tests {
     /// (the music mode set); the screen created or not (forced 0).
     #[test]
     fn audio_options_init_boundary() {
-        run(
-            ssx3_ee::s02::f_00196148__generated,
-            a_audio_options_init,
-            0x0019_6148,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                ui_world(c, r);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_audio_options_init, 0x0019_6148, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            ui_world(c, r);
+            args(c, &[THIS]);
+        });
     }
 
     /// In game (the HUD state found or not, told event 4) and in the front end.
     #[test]
     fn audio_options_shutdown_boundary() {
-        run(
-            ssx3_ee::s02::f_00196228__generated,
-            a_audio_options_shutdown,
-            0x0019_6228,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                ui_world(c, r);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_audio_options_shutdown, 0x0019_6228, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            ui_world(c, r);
+            args(c, &[THIS]);
+        });
     }
 
     /// First transition or not (0, 1, 2); the playlist created or not; in the store or not.
     #[test]
     fn audio_options_transition_in_boundary() {
-        store_v0!(o, ssx3_ee::s02::f_001962a8__generated);
         store_v0!(t, a_audio_options_transition_in);
-        run(o, t, 0x0019_62a8, SEEDS, &|c, r, _| {
+        run(t, 0x0019_62a8, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             for (i, off) in [
                 AO_REQUEST_LINE,
@@ -1497,7 +1409,6 @@ mod tests {
     #[test]
     fn audio_options_on_gain_focus_boundary() {
         run(
-            ssx3_ee::s02::f_00196378__generated,
             a_audio_options_on_gain_focus,
             0x0019_6378,
             SEEDS,
@@ -1533,26 +1444,19 @@ mod tests {
     /// Any byte, also with higher bits set (only the low byte is stored).
     #[test]
     fn fe_locale_set_field1_boundary() {
-        run(
-            ssx3_ee::s04::f_001dcc38__generated,
-            a_fe_locale_set_field1,
-            0x001d_cc38,
-            SEEDS,
-            &|c, r, _| {
-                locale(c, r, &[0, 1, 2, 3]);
-                let rand = r.next_u32();
-                let v = pick(r, &[0, 1, 3, 0xff, 0x1_02, 0xffff_ff80, rand]);
-                args(c, &[THIS, v]);
-            },
-        );
+        run(a_fe_locale_set_field1, 0x001d_cc38, SEEDS, &|c, r, _| {
+            locale(c, r, &[0, 1, 2, 3]);
+            let rand = r.next_u32();
+            let v = pick(r, &[0, 1, 3, 0xff, 0x1_02, 0xffff_ff80, rand]);
+            args(c, &[THIS, v]);
+        });
     }
 
     /// A leaf returning 0 (`v0` stored, the argument registers scrambled).
     #[test]
     fn fe_locale_v04_cc58_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dcc58__generated);
         store_v0!(t, a_fe_locale_v04_cc58);
-        run(o, t, 0x001d_cc58, SEEDS, &|c, r, _| {
+        run(t, 0x001d_cc58, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let rand = r.next_u32();
             args(c, &[THIS, rand]);
@@ -1563,9 +1467,8 @@ mod tests {
     /// random.
     #[test]
     fn fe_state_ctor_2_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dd6a8__generated);
         store_v0!(t, a_fe_state_ctor_2);
-        run(o, t, 0x001d_d6a8, SEEDS, &|c, r, _| {
+        run(t, 0x001d_d6a8, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let (a1, a2, a3) = (r.next_u32(), r.next_u32(), r.next_u32());
             args(c, &[THIS, a1, a2, a3]);
@@ -1575,9 +1478,8 @@ mod tests {
     /// Variant 3: the entry `a1` goes on to the base constructor.
     #[test]
     fn fe_state_ctor_3_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dd6e0__generated);
         store_v0!(t, a_fe_state_ctor_3);
-        run(o, t, 0x001d_d6e0, SEEDS, &|c, r, _| {
+        run(t, 0x001d_d6e0, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let rand = r.next_u32();
             let a1 = pick(r, &[0, ENGINE, rand]);
@@ -1640,9 +1542,8 @@ mod tests {
     /// Variant 4: the second base constructor (0x39e318) with the entry `a1`.
     #[test]
     fn fe_state_ctor_4_boundary() {
-        store_v0!(o, ssx3_ee::s04::f_001dd718__generated);
         store_v0!(t, a_fe_state_ctor_4);
-        run(o, t, 0x001d_d718, SEEDS, &|c, r, _| {
+        run(t, 0x001d_d718, SEEDS, &|c, r, _| {
             locale(c, r, &[0, 1, 2, 3]);
             let rand = r.next_u32();
             let a1 = pick(r, &[0, ENGINE, rand]);

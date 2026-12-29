@@ -484,85 +484,35 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::config_fakes::{self, PARSER, PARSER_HEADS};
-    use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use crate::difftest::{self, DATA, Rng, seed_count, vectors};
-    use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script, pick, pointer, rand64};
-    use crate::ssx3_ee::s08::*;
+    use crate::driver_fakes::{self, OBJECT, OTHER, Row, Script, pick, pointer, rand64};
     use std::cell::RefCell;
 
-    const RECORD: u32 = DATA + 0x1000;
     const TEXT: u32 = DATA + 0x2000;
-    const NAME: u32 = DATA + 0x8000;
-    const OUT: u32 = DATA + 0x9000;
 
     thread_local! {
         static HEADS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// On the game's machine (this word holds `GAME_MAGIC`) the parser functions that make a
-    /// number, and `IniParser_Expect` before them, run as the game's code, whatever port the slot
-    /// holds: the ports of `IniParser_ReadInt` and `IniParser_ReadFloat` answer 0 where the game
-    /// answers the word its uninitialised local holds, which `Pair::call_number` reads as no
-    /// number. Everywhere else they run what the slot held.
-    const GAME_GATE: u32 = DATA + 0xf000;
-    const GAME_MAGIC: u32 = 0x1a1_9a7e;
-
-    macro_rules! game_bodies {
-        ($(($fake:ident, $generated:ident, $slot:ident)),* $(,)?) => {
-            $(
-                fn $fake(c: &mut Cpu) {
-                    if c.bus.read32(GAME_GATE) == GAME_MAGIC {
-                        return $generated(c);
-                    }
-                    fall_back(c, prev_cell($fake), $generated);
-                }
-            )*
-            fn arm_game_bodies(c: &mut Cpu) {
-                static ONCE: std::sync::Once = std::sync::Once::new();
-                ONCE.call_once(|| {
-                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));)*
-                });
-                c.bus.write32(GAME_GATE, GAME_MAGIC);
-            }
-        };
-    }
-
-    game_bodies!(
-        (game_read_int, f_002a7ea8__generated, OVERRIDE_002A7EA8),
-        (game_read_float, f_002a7e60__generated, OVERRIDE_002A7E60),
-        (game_expect, f_002a7ef0__generated, OVERRIDE_002A7EF0),
-    );
-
-    /// The game's parser and this one, side by side on the same text.
+    /// This parser on a text.
     struct Pair {
-        /// Whether the game's functions make the numbers.
-        numbers: bool,
-        game: Box<Cpu>,
         here: Box<Cpu>,
         parser: IniParser,
-        end: u32,
     }
 
     impl Pair {
-        fn new(numbers: bool) -> Self {
-            let machine = || {
-                let mut c = difftest::fresh();
-                config_fakes::game_data(&mut c);
-                c.g[GP][0] = difftest::GAME_GP.into();
-                c.next_event = 0;
-                c.hooks.event = |c| {
-                    if PARSER_HEADS.contains(&c.pc) {
-                        HEADS.with(|h| h.borrow_mut().push(c.pc));
-                    }
-                    false
-                };
-                c
+        fn new() -> Self {
+            let mut here = difftest::fresh();
+            config_fakes::game_data(&mut here);
+            here.g[GP][0] = difftest::GAME_GP.into();
+            here.next_event = 0;
+            here.hooks.event = |c| {
+                if PARSER_HEADS.contains(&c.pc) {
+                    HEADS.with(|h| h.borrow_mut().push(c.pc));
+                }
+                false
             };
-            let (mut game, here) = (machine(), machine());
-            arm_game_bodies(&mut game);
             Self {
-                numbers,
-                game,
                 here,
                 parser: IniParser {
                     size: 0,
@@ -571,99 +521,29 @@ mod tests {
                     token: vec![],
                     record: None,
                 },
-                end: 0,
             }
         }
 
-        /// Behind the text is another that ends the game's search for a quote or a bracket.
+        /// Behind the text is another that ends a search for a quote or a bracket.
         fn load(&mut self, text: &[u8]) {
-            for c in [&mut self.game, &mut self.here] {
-                for (at, &byte) in (TEXT..).zip(text.iter().chain(b"\0\"]\0")) {
-                    c.bus.write8(at, byte);
-                }
+            for (at, &byte) in (TEXT..).zip(text.iter().chain(b"\0\"]\0")) {
+                self.here.bus.write8(at, byte);
             }
             let size = text.len() as u32;
-            for (at, word) in [
-                (RECORD_SIZE, size),
-                (RECORD_BASE, TEXT),
-                (RECORD_CURSOR, TEXT),
-            ] {
-                self.game.bus.write32(RECORD + at, word);
-            }
-            self.end = TEXT + size;
-            self.game.bus.write8(RECORD + RECORD_TOKEN, 0);
             self.parser.token.clear();
             self.parser.size = size;
             self.parser.base = TEXT;
             self.parser.rewind(&mut self.here);
         }
-
-        /// Calls the game's function with the record and `args`.
-        fn call(&mut self, entry: u32, body: GuestFn, args: &[u32]) -> u64 {
-            let c = &mut self.game;
-            c.g[SP][0] = sx(difftest::SP);
-            c.g[RA][0] = sx(difftest::RA);
-            for (reg, &arg) in (A0..).zip([RECORD].iter().chain(args)) {
-                c.g[reg][0] = sx(arg);
-            }
-            c.pc = entry;
-            body(c);
-            assert_eq!(c.pc, difftest::RA);
-            c.g[V0][0]
-        }
-
-        /// The number that the game's function stores, if there is one. Without one it stores a
-        /// register of its caller, which another function has saved in the same place before.
-        fn call_number(&mut self, entry: u32, body: GuestFn) -> Option<u32> {
-            const UNSET: u32 = 0x7b5e_1e57;
-            for reg in S0..=S7 {
-                self.game.g[reg][0] = UNSET.into();
-            }
-            // The frames the call opens: whatever local is left uninitialised holds the mark.
-            for at in (difftest::SP - 0x400..difftest::SP).step_by(4) {
-                self.game.bus.write32(at, UNSET);
-            }
-            self.game.bus.write32(OUT, UNSET);
-            let found = self.call(entry, body, &[NAME, OUT]) != 0;
-            let value = self.game.bus.read32(OUT);
-            assert!(found || value == UNSET);
-            (value != UNSET).then_some(value)
-        }
-
-        fn name(&mut self, name: &[u8]) {
-            put_bytes(&mut self.game, NAME, name);
-        }
-
-        /// Both are at the same place with the same last word, after the same event checks. False
-        /// when the game has run past the end of the text, where this one stops.
-        fn same(&mut self, at: &str) -> bool {
-            let cursor = self.game.bus.read32(RECORD + RECORD_CURSOR);
-            if cursor > self.end {
-                assert!(self.parser.cursor <= self.end, "{at}: past the end");
-                return false;
-            }
-            assert_eq!(cursor, self.parser.cursor, "{at}: cursor");
-            true
-        }
-
-        fn same_token(&mut self, at: &str) {
-            let token = text_at(&mut self.game, RECORD + RECORD_TOKEN, TOKEN_SIZE);
-            assert_eq!(token, self.parser.token, "{at}: last word");
-        }
     }
 
     /// Runs `body` and returns its answer, the loop heads where it checked for events, and what it
-    /// asked the game's functions for a number. These answer something random here, unless
-    /// `numbers`.
-    fn watched<T>(numbers: bool, body: impl FnOnce() -> T) -> (T, Vec<u32>, String) {
+    /// asked the game's functions for a number. These answer something random here.
+    fn watched<T>(body: impl FnOnce() -> T) -> (T, Vec<u32>, String) {
         HEADS.with(|h| h.borrow_mut().clear());
-        let (answer, calls) = if numbers {
-            (body(), String::new())
-        } else {
-            let mut script = Script::default();
-            config_fakes::record_numbers(&mut script);
-            driver_fakes::with_fakes(PARSER, script, body)
-        };
+        let mut script = Script::default();
+        config_fakes::record_numbers(&mut script);
+        let (answer, calls) = driver_fakes::with_fakes(PARSER, script, body);
         (answer, HEADS.with(|h| h.take()), calls)
     }
 
@@ -679,51 +559,13 @@ mod tests {
         }
     }
 
-    /// Does the same with both, and folds what this one did into `d`. While `game` is true the
-    /// game runs beside it and both must agree; once the game has run past the end of the text,
-    /// `game` turns false and this one goes on alone. Without the oracle (replay, record) this
-    /// one always runs alone. False when the game has run past the end of the text now or
-    /// before.
-    fn step(
-        p: &mut Pair,
-        operation: u32,
-        name: &[u8],
-        at: &str,
-        game: &mut bool,
-        d: &mut vectors::Digest,
-    ) -> bool {
-        let compare = *game && !vectors::replay();
-        p.name(name);
+    /// Runs `operation` and folds what this parser did into `d`.
+    fn step(p: &mut Pair, operation: u32, name: &[u8], at: &str, d: &mut vectors::Digest) {
         let key = std::str::from_utf8(name).expect("a key");
         let mut token = false;
-        let numbers = p.numbers;
-        let old_side = || match operation {
-            0 => u64::from(p.call(0x002a_7b08, f_002a7b08__generated, &[]) != 0),
-            1 => p.call(0x002a_7bf8, f_002a7bf8__generated, &[NAME]),
-            2 => p.call(0x002a_7c68, f_002a7c68__generated, &[NAME]),
-            3 => p.call(0x002a_7a20, f_002a7a20__generated, &[]) & 0,
-            4 => p.call(0x002a_7f90, f_002a7f90__generated, &[]),
-            5 => p.call(0x002a_7da0, f_002a7da0__generated, &[]) & 0,
-            6 => p.call(0x002a_7ff8, f_002a7ff8__generated, &[NAME, OUT]),
-            7 => p
-                .call_number(0x002a_80d8, f_002a80d8__generated)
-                .map_or(1 << 32, u64::from),
-            8 => p
-                .call_number(0x002a_8070, f_002a8070__generated)
-                .map_or(1 << 32, u64::from),
-            _ => {
-                p.game.bus.write32(RECORD + RECORD_CURSOR, TEXT);
-                0
-            }
-        };
-        let (old, old_heads, old_calls) = if compare {
-            watched(numbers, old_side)
-        } else {
-            (0, vec![], String::new())
-        };
-        let Pair { here, parser, .. } = &mut *p;
+        let Pair { here, parser } = &mut *p;
         let mut text = None;
-        let (new, new_heads, new_calls) = watched(numbers, || match operation {
+        let (new, new_heads, new_calls) = watched(|| match operation {
             0 => {
                 token = parser.next_section(here);
                 token.into()
@@ -779,29 +621,6 @@ mod tests {
         if let Some(text) = &text {
             fold_bytes(d, text);
         }
-        if !compare {
-            return *game;
-        }
-        if !p.same(at) {
-            *game = false;
-            return false;
-        }
-        assert_eq!(old, new, "{at}: answer");
-        assert_eq!(old_heads, new_heads, "{at}: events");
-        assert_eq!(old_calls, new_calls, "{at}: numbers");
-        if token {
-            p.same_token(at);
-        }
-        if let Some(text) = text {
-            assert_eq!(text_at(&mut p.game, OUT, TOKEN_SIZE), text, "{at}: text");
-        }
-        true
-    }
-
-    /// [`step`] for a test that compares one operation at a time and keeps no outcomes.
-    fn step_once(p: &mut Pair, operation: u32, name: &[u8], at: &str) -> bool {
-        let mut d = vectors::Digest::default();
-        step(p, operation, name, at, &mut true, &mut d)
     }
 
     /// The seeds whose outcomes make one recorded outcome.
@@ -863,16 +682,14 @@ mod tests {
     #[test]
     fn reads_random_texts_as_the_game_does() {
         const SEEDS: u32 = 60_000;
-        let mut p = Pair::new(false);
-        let (mut seen, mut past_the_end) = ([0u32; OPERATIONS as usize], 0);
+        let mut p = Pair::new();
+        let mut seen = [0u32; OPERATIONS as usize];
         let mut d = vectors::Digest::default();
         let seeds = seed_count(SEEDS);
         for seed in 0..seeds {
             let mut r = Rng(0x1a1_7e57 ^ u64::from(seed) << 20);
             let text = random_text(&mut r);
             p.load(&text);
-            // This parser goes on alone once the game has run past the end of the text.
-            let mut game = true;
             for n in 0..12 {
                 // Mostly what a caller does: the section, then a word and what is behind it.
                 let usual = [0, 5, 6, 5, 7, 5, 8, 4, 5, 7, 5, 8][n];
@@ -885,12 +702,8 @@ mod tests {
                     pick(&mut r, &[&b"KEY"[..], b"NAME", b"name", b"N", b""])
                 };
                 let at = format!("seed {seed}, step {n}, {operation} in {text:x?}");
-                let was = game;
-                if step(&mut p, operation, name, &at, &mut game, &mut d) {
-                    seen[operation as usize] += 1;
-                } else if was {
-                    past_the_end += 1;
-                }
+                step(&mut p, operation, name, &at, &mut d);
+                seen[operation as usize] += 1;
             }
             if (seed + 1).is_multiple_of(SEEDS_PER_OUTCOME) || seed + 1 == seeds {
                 vectors::check_outcome(seed, &d);
@@ -899,8 +712,6 @@ mod tests {
         }
         if seeds == SEEDS {
             assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
-            // Without the game no step tells the end of the text.
-            assert!(past_the_end > 1000 || vectors::replay(), "{past_the_end}");
         }
     }
 
@@ -908,7 +719,7 @@ mod tests {
     #[test]
     fn reads_numbers_as_the_game_does() {
         const SEEDS: u32 = 60_000;
-        let mut p = Pair::new(false);
+        let mut p = Pair::new();
         let mut found = [[0; 2]; 2];
         let mut d = vectors::Digest::default();
         let seeds = seed_count(SEEDS);
@@ -927,10 +738,8 @@ mod tests {
             for (i, operation) in [7, 8].into_iter().enumerate() {
                 p.load(&text);
                 let at = format!("seed {seed}, {operation} in {text:x?}");
-                let mut game = true;
-                let within = step(&mut p, 5, b"", &at, &mut game, &mut d)
-                    && step(&mut p, operation, b"KEY", &at, &mut game, &mut d);
-                assert!(within, "{at}: past the end");
+                step(&mut p, 5, b"", &at, &mut d);
+                step(&mut p, operation, b"KEY", &at, &mut d);
                 let is_number = if operation == 7 {
                     int_at_start(&p.parser.token).is_some()
                 } else {
@@ -946,56 +755,6 @@ mod tests {
         if seeds == SEEDS {
             assert!(found.iter().flatten().all(|&n| n > 1000), "{found:?}");
         }
-    }
-
-    /// Goes through the disc's configuration files with both parsers, every key by its kind.
-    #[test]
-    fn reads_the_files_of_the_disc_as_the_game_does() {
-        let Some(files) = config_fakes::disc_files() else {
-            return;
-        };
-        let mut p = Pair::new(true);
-        for (file, text) in &files {
-            p.load(text);
-            let (mut sections, mut texts, mut numbers) = (0, 0, 0);
-            loop {
-                assert!(step_once(&mut p, 0, b"", file) || p.parser.peek(&mut p.here) == 0);
-                if p.parser.peek(&mut p.here) == 0 {
-                    break;
-                }
-                sections += 1;
-                loop {
-                    let at = format!("{file}, byte {:#x}", p.parser.cursor - TEXT);
-                    assert!(step_once(&mut p, 4, b"", &at), "{at}: past the end");
-                    if p.parser.at_section_end(&mut p.here) {
-                        break;
-                    }
-                    assert!(step_once(&mut p, 5, b"", &at), "{at}: past the end");
-                    let key = p.parser.token.clone();
-                    let rest = &text[(p.parser.cursor - TEXT) as usize..];
-                    let mut rest = rest.iter().skip_while(|b| b" \t".contains(b));
-                    if rest.next() != Some(&b'=') {
-                        continue;
-                    }
-                    let quoted = rest.find(|b| !b" \t".contains(b)) == Some(&b'"');
-                    let cursor = p.parser.cursor;
-                    for operation in if quoted { &[6][..] } else { &[7, 8] } {
-                        p.parser.cursor = cursor;
-                        p.parser.token = key.clone();
-                        p.game.bus.write32(RECORD + RECORD_CURSOR, cursor);
-                        put_bytes(&mut p.game, RECORD + RECORD_TOKEN, &key);
-                        assert!(
-                            step_once(&mut p, *operation, &key, &at),
-                            "{at}: past the end"
-                        );
-                    }
-                    texts += u32::from(quoted);
-                    numbers += u32::from(!quoted);
-                }
-            }
-            eprintln!("{file}: {sections} sections, {texts} texts, {numbers} numbers");
-        }
-        assert!(files.len() >= 6, "{} files", files.len());
     }
 
     /// A parser at the start of `text`, which has no NUL behind it.
@@ -1081,9 +840,7 @@ mod tests {
 
     const READ_FLOAT: Row = Row {
         entry: 0x002a_7e60,
-        old: f_002a7e60__generated,
         table: TYPED,
-        returns: Returns::FloatAndWord,
         seeds: 400,
         unwind_seeds: 60,
         fixture: number_fixture,
@@ -1093,8 +850,6 @@ mod tests {
     };
     const READ_INT: Row = Row {
         entry: 0x002a_7ea8,
-        old: f_002a7ea8__generated,
-        returns: Returns::Word,
         exits: &[(&[STRTOL], None)],
         ..READ_FLOAT
     };

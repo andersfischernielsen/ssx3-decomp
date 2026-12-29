@@ -925,7 +925,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_8`).
     const GATE: u32 = DATA + 0x2ac0;
@@ -1038,7 +1037,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1268,13 +1267,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -1294,93 +1292,86 @@ mod tests {
     // zero and nonzero (whole 64-bit index and pointer lanes forwarded); BuddyApi_Del with its
     // t0=600 journal and whole-64-bit answer.
 
-    wrapped!(old_remove_challenger, ssx3_ee::s07::f_00263018__generated);
     wrapped!(new_remove_challenger, a_buddy_man_remove_challenger);
 
     #[test]
     fn buddy_man_remove_challenger_boundary() {
-        run_calls(
-            old_remove_challenger,
-            new_remove_challenger,
-            0x0026_3018,
-            120,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                fill(c, r, LIST, 0x80 / 4);
-                fill(c, r, ELEM_BASE, 0x200 / 4);
-                fill(c, r, VT, 0x40 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
-                let count = 1 + ((seed / 5) % 3);
-                for i in 0..count {
-                    let elem = if (seed.wrapping_add(i * 3)) % 4 == 0 {
-                        0
-                    } else {
-                        ELEM_BASE + 0x80 * i
-                    };
-                    put32(c, LIST + 4 * i, elem);
-                    if elem != 0 {
-                        put32(c, elem + CHALLENGER_VPTR, VT);
-                    }
-                }
-                put32(c, OBJ + BM_CHALLENGERS_BEGIN, LIST);
-                put32(c, OBJ + BM_CHALLENGERS_END, LIST + 4 * count);
-                let delta: i16 = match seed % 3 {
-                    0 => -0x10,
-                    1 => 0,
-                    _ => 8,
-                };
-                make_vtable(c, VT, delta, VTABLE_TARGET);
-                let negative = seed % 6 == 0;
-                let idx = if negative { 0 } else { (seed / 6) % count };
-                let index_full = if seed % 12 == 0 {
-                    sx(0x8000_0000)
-                } else if negative {
-                    sx(0xffff_ffff)
+        run_calls(new_remove_challenger, 0x0026_3018, 120, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            fill(c, r, LIST, 0x80 / 4);
+            fill(c, r, ELEM_BASE, 0x200 / 4);
+            fill(c, r, VT, 0x40 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
+            let count = 1 + ((seed / 5) % 3);
+            for i in 0..count {
+                let elem = if (seed.wrapping_add(i * 3)) % 4 == 0 {
+                    0
                 } else {
-                    idx as u64
+                    ELEM_BASE + 0x80 * i
                 };
-                put64(c, CFG + CFG_FIND_INDEX, index_full);
-                let is_temp = match (seed / 4) % 5 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0000,
-                    3 => sx(0xffff_ffff),
-                    _ => (r.next_u32() as u64) | 1,
-                };
-                put64(c, CFG + CFG_IS_TEMP, is_temp);
-                let has_msg = match (seed / 7) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0002_0000_0000,
-                    _ => sx(0xdead_beef),
-                };
-                put64(c, CFG + CFG_HAS_MSG, has_msg);
-                let roster_idx = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => sx(0xffff_ffff),
-                    _ => 0x0000_0003_0000_0007,
-                };
-                put64(c, CFG + CFG_ROSTER_IDX, roster_idx);
-                let entry = match (seed / 3) % 4 {
-                    0 => 0u64,
-                    1 => ROSTER_ENTRY as u64,
-                    2 => 0x0000_0002_0000_0000 | ROSTER_ENTRY as u64,
-                    _ => sx(0x8000_0001),
-                };
-                put64(c, CFG + CFG_ROSTER_ENTRY, entry);
-                let del_ret = match (seed / 2) % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x0000_0001_0000_0002,
-                    _ => full_word(r),
-                };
-                put64(c, CFG + CFG_DEL_RET, del_ret);
-                let this_full = 0x0000_0006_0000_0000u64 | OBJ as u64;
-                let name_full = 0x0000_0005_0000_0000u64 | STR as u64;
-                set_args(c, [this_full, name_full, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+                put32(c, LIST + 4 * i, elem);
+                if elem != 0 {
+                    put32(c, elem + CHALLENGER_VPTR, VT);
+                }
+            }
+            put32(c, OBJ + BM_CHALLENGERS_BEGIN, LIST);
+            put32(c, OBJ + BM_CHALLENGERS_END, LIST + 4 * count);
+            let delta: i16 = match seed % 3 {
+                0 => -0x10,
+                1 => 0,
+                _ => 8,
+            };
+            make_vtable(c, VT, delta, VTABLE_TARGET);
+            let negative = seed % 6 == 0;
+            let idx = if negative { 0 } else { (seed / 6) % count };
+            let index_full = if seed % 12 == 0 {
+                sx(0x8000_0000)
+            } else if negative {
+                sx(0xffff_ffff)
+            } else {
+                idx as u64
+            };
+            put64(c, CFG + CFG_FIND_INDEX, index_full);
+            let is_temp = match (seed / 4) % 5 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0000,
+                3 => sx(0xffff_ffff),
+                _ => (r.next_u32() as u64) | 1,
+            };
+            put64(c, CFG + CFG_IS_TEMP, is_temp);
+            let has_msg = match (seed / 7) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0002_0000_0000,
+                _ => sx(0xdead_beef),
+            };
+            put64(c, CFG + CFG_HAS_MSG, has_msg);
+            let roster_idx = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => sx(0xffff_ffff),
+                _ => 0x0000_0003_0000_0007,
+            };
+            put64(c, CFG + CFG_ROSTER_IDX, roster_idx);
+            let entry = match (seed / 3) % 4 {
+                0 => 0u64,
+                1 => ROSTER_ENTRY as u64,
+                2 => 0x0000_0002_0000_0000 | ROSTER_ENTRY as u64,
+                _ => sx(0x8000_0001),
+            };
+            put64(c, CFG + CFG_ROSTER_ENTRY, entry);
+            let del_ret = match (seed / 2) % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 0x0000_0001_0000_0002,
+                _ => full_word(r),
+            };
+            put64(c, CFG + CFG_DEL_RET, del_ret);
+            let this_full = 0x0000_0006_0000_0000u64 | OBJ as u64;
+            let name_full = 0x0000_0005_0000_0000u64 | STR as u64;
+            set_args(c, [this_full, name_full, 0, 0, 0, 0, 0, 0]);
+        });
     }
 
     // --- BuddyMan_HasChallengerStr. -------------------------------------------------------------
@@ -1388,57 +1379,46 @@ mod tests {
     // middle/last (loop stop) or no match (0); `*name` pointer dereferenced and passed whole in
     // the strcmp lanes.
 
-    wrapped!(old_has_challenger_str, ssx3_ee::s07::f_002631e0__generated);
     wrapped!(new_has_challenger_str, a_buddy_man_has_challenger_str);
 
     #[test]
     fn buddy_man_has_challenger_str_boundary() {
-        run_calls(
-            old_has_challenger_str,
-            new_has_challenger_str,
-            0x0026_31e0,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                fill(c, r, LIST, 0x80 / 4);
-                fill(c, r, ELEM_BASE, 0x300 / 4);
-                fill(c, r, STR, 0x400 / 4);
-                let count = (seed / 4) % 4;
-                for i in 0..count {
-                    let elem = ELEM_BASE + 0x80 * i;
-                    let text = STR + 0x20 * (i + 1);
-                    put32(c, LIST + 4 * i, elem);
-                    put32(c, elem, text);
-                }
-                put32(c, OBJ + BM_CHALLENGERS_BEGIN, LIST);
-                put32(c, OBJ + BM_CHALLENGERS_END, LIST + 4 * count);
-                let name_buf = STR + 0x200;
-                put32(c, name_buf, STR + 0x300);
-                let match_ptr = if count > 0 && (seed / 2) % 3 != 0 {
-                    let m = (seed / 3) % count;
-                    (STR + 0x20 * (m + 1)) as u64
-                } else {
-                    0xdead_beefu64
-                };
-                put64(c, CFG + CFG_STRCMP_MATCH, match_ptr);
-                let name_ptr_full = if seed % 2 == 0 {
-                    0x0000_0004_0000_0000u64 | name_buf as u64
-                } else {
-                    name_buf as u64
-                };
-                set_args(c, [OBJ as u64, name_ptr_full, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+        run_calls(new_has_challenger_str, 0x0026_31e0, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            fill(c, r, LIST, 0x80 / 4);
+            fill(c, r, ELEM_BASE, 0x300 / 4);
+            fill(c, r, STR, 0x400 / 4);
+            let count = (seed / 4) % 4;
+            for i in 0..count {
+                let elem = ELEM_BASE + 0x80 * i;
+                let text = STR + 0x20 * (i + 1);
+                put32(c, LIST + 4 * i, elem);
+                put32(c, elem, text);
+            }
+            put32(c, OBJ + BM_CHALLENGERS_BEGIN, LIST);
+            put32(c, OBJ + BM_CHALLENGERS_END, LIST + 4 * count);
+            let name_buf = STR + 0x200;
+            put32(c, name_buf, STR + 0x300);
+            let match_ptr = if count > 0 && (seed / 2) % 3 != 0 {
+                let m = (seed / 3) % count;
+                (STR + 0x20 * (m + 1)) as u64
+            } else {
+                0xdead_beefu64
+            };
+            put64(c, CFG + CFG_STRCMP_MATCH, match_ptr);
+            let name_ptr_full = if seed % 2 == 0 {
+                0x0000_0004_0000_0000u64 | name_buf as u64
+            } else {
+                name_buf as u64
+            };
+            set_args(c, [OBJ as u64, name_ptr_full, 0, 0, 0, 0, 0, 0]);
+        });
     }
 
     // --- BuddyMan_GetChallengerByName. ----------------------------------------------------------
     // Branches: empty vector (0), vector count 1..3 with match at first/middle/last (returns the
     // whole lw-loaded challenger pointer) or no match (0); name pointer forwarded whole in a1.
 
-    wrapped!(
-        old_get_challenger_by_name,
-        ssx3_ee::s07::f_00263270__generated
-    );
     wrapped!(
         new_get_challenger_by_name,
         a_buddy_man_get_challenger_by_name
@@ -1447,7 +1427,6 @@ mod tests {
     #[test]
     fn buddy_man_get_challenger_by_name_boundary() {
         run_calls(
-            old_get_challenger_by_name,
             new_get_challenger_by_name,
             0x0026_3270,
             96,
@@ -1486,99 +1465,92 @@ mod tests {
     // word (old initial read, negative byte count passed to memmove, then release); match at last
     // with item zero (no calls). Vtable deltas positive/zero/negative.
 
-    wrapped!(old_delete_message, ssx3_ee::s07::f_00263500__generated);
     wrapped!(new_delete_message, a_buddy_man_delete_message);
 
     #[test]
     fn buddy_man_delete_message_boundary() {
-        run_calls(
-            old_delete_message,
-            new_delete_message,
-            0x0026_3500,
-            96,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x100 / 4);
-                fill(c, r, LIST, 0x100 / 4);
-                fill(c, r, ELEM_BASE, 0x400 / 4);
-                fill(c, r, VT, 0x80 / 4);
-                let mode = seed % 8;
-                let delta: i16 = match seed % 3 {
-                    0 => -0x10,
-                    1 => 0,
-                    _ => 8,
-                };
-                make_vtable(c, VT, delta, VTABLE_TARGET);
-                for i in 0..4u32 {
-                    let elem = ELEM_BASE + 0x80 * i;
-                    put32(c, elem + MESSAGE_VPTR, VT);
+        run_calls(new_delete_message, 0x0026_3500, 96, &|c, r, seed| {
+            fill(c, r, OBJ, 0x100 / 4);
+            fill(c, r, LIST, 0x100 / 4);
+            fill(c, r, ELEM_BASE, 0x400 / 4);
+            fill(c, r, VT, 0x80 / 4);
+            let mode = seed % 8;
+            let delta: i16 = match seed % 3 {
+                0 => -0x10,
+                1 => 0,
+                _ => 8,
+            };
+            make_vtable(c, VT, delta, VTABLE_TARGET);
+            for i in 0..4u32 {
+                let elem = ELEM_BASE + 0x80 * i;
+                put32(c, elem + MESSAGE_VPTR, VT);
+            }
+            let (n, msg): (u32, u64) = match mode {
+                0 => {
+                    put32(c, OBJ + BM_MESSAGES_BEGIN, LIST);
+                    put32(c, OBJ + BM_MESSAGES_END, LIST);
+                    set_args(c, [OBJ as u64, 0x1234, 0, 0, 0, 0, 0, 0]);
+                    return;
                 }
-                let (n, msg): (u32, u64) = match mode {
-                    0 => {
-                        put32(c, OBJ + BM_MESSAGES_BEGIN, LIST);
-                        put32(c, OBJ + BM_MESSAGES_END, LIST);
-                        set_args(c, [OBJ as u64, 0x1234, 0, 0, 0, 0, 0, 0]);
-                        return;
+                1 => {
+                    for i in 0..3u32 {
+                        put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
                     }
-                    1 => {
-                        for i in 0..3u32 {
-                            put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
-                        }
-                        put32(c, LIST + 12, 0x1111_1111);
-                        (3, 0xdead_beefu64)
+                    put32(c, LIST + 12, 0x1111_1111);
+                    (3, 0xdead_beefu64)
+                }
+                2 => {
+                    for i in 0..3u32 {
+                        put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
                     }
-                    2 => {
-                        for i in 0..3u32 {
-                            put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
-                        }
-                        put32(c, LIST + 12, 0x1111_1111);
-                        (3, (ELEM_BASE + 0x100) as u64)
+                    put32(c, LIST + 12, 0x1111_1111);
+                    (3, (ELEM_BASE + 0x100) as u64)
+                }
+                3 => {
+                    for i in 0..3u32 {
+                        put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
                     }
-                    3 => {
-                        for i in 0..3u32 {
-                            put32(c, LIST + 4 * i, ELEM_BASE + 0x80 * i);
-                        }
-                        put32(c, LIST + 12, 0x1111_1111);
-                        (3, (ELEM_BASE + 0x80) as u64)
-                    }
-                    4 => {
-                        put32(c, LIST, ELEM_BASE);
-                        put32(c, LIST + 4, ELEM_BASE + 0x80);
-                        put32(c, LIST + 8, ELEM_BASE + 0x100);
-                        put32(c, LIST + 12, 0x1111_1111);
-                        (3, ELEM_BASE as u64)
-                    }
-                    5 => {
-                        put32(c, LIST, ELEM_BASE);
-                        put32(c, LIST + 4, 0);
-                        put32(c, LIST + 8, ELEM_BASE + 0x100);
-                        put32(c, LIST + 12, 0x1111_1111);
-                        (3, 0u64)
-                    }
-                    6 => {
-                        put32(c, LIST, ELEM_BASE);
-                        put32(c, LIST + 4, ELEM_BASE + 0x80);
-                        put32(c, LIST + 8, ELEM_BASE + 0x180);
-                        (2, (ELEM_BASE + 0x180) as u64)
-                    }
-                    _ => {
-                        put32(c, LIST, ELEM_BASE);
-                        put32(c, LIST + 4, 0);
-                        put32(c, LIST + 8, 0x3333_3333);
-                        put32(c, LIST + 12, 0x4444_4444);
-                        (2, 0u64)
-                    }
-                };
-                put32(c, OBJ + BM_MESSAGES_BEGIN, LIST);
-                put32(c, OBJ + BM_MESSAGES_END, LIST + 4 * n);
-                let msg_full = if mode == 1 {
-                    // Noncanonical msg mismatch with full 64-bit comparison.
-                    0x0000_0001_0000_0007u64
-                } else {
-                    msg
-                };
-                set_args(c, [OBJ as u64, msg_full, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+                    put32(c, LIST + 12, 0x1111_1111);
+                    (3, (ELEM_BASE + 0x80) as u64)
+                }
+                4 => {
+                    put32(c, LIST, ELEM_BASE);
+                    put32(c, LIST + 4, ELEM_BASE + 0x80);
+                    put32(c, LIST + 8, ELEM_BASE + 0x100);
+                    put32(c, LIST + 12, 0x1111_1111);
+                    (3, ELEM_BASE as u64)
+                }
+                5 => {
+                    put32(c, LIST, ELEM_BASE);
+                    put32(c, LIST + 4, 0);
+                    put32(c, LIST + 8, ELEM_BASE + 0x100);
+                    put32(c, LIST + 12, 0x1111_1111);
+                    (3, 0u64)
+                }
+                6 => {
+                    put32(c, LIST, ELEM_BASE);
+                    put32(c, LIST + 4, ELEM_BASE + 0x80);
+                    put32(c, LIST + 8, ELEM_BASE + 0x180);
+                    (2, (ELEM_BASE + 0x180) as u64)
+                }
+                _ => {
+                    put32(c, LIST, ELEM_BASE);
+                    put32(c, LIST + 4, 0);
+                    put32(c, LIST + 8, 0x3333_3333);
+                    put32(c, LIST + 12, 0x4444_4444);
+                    (2, 0u64)
+                }
+            };
+            put32(c, OBJ + BM_MESSAGES_BEGIN, LIST);
+            put32(c, OBJ + BM_MESSAGES_END, LIST + 4 * n);
+            let msg_full = if mode == 1 {
+                // Noncanonical msg mismatch with full 64-bit comparison.
+                0x0000_0001_0000_0007u64
+            } else {
+                msg
+            };
+            set_args(c, [OBJ as u64, msg_full, 0, 0, 0, 0, 0, 0]);
+        });
     }
 
     // --- Net_DisconnectAll. ---------------------------------------------------------------------
@@ -1589,58 +1561,51 @@ mod tests {
     // 0x116 event, links the node, clears self, returns the old head); node pointer + 8 != 0
     // normal branch.
 
-    wrapped!(old_disconnect_all, ssx3_ee::s07::f_002636f0__generated);
     wrapped!(new_disconnect_all, a_net_disconnect_all);
 
     #[test]
     fn net_disconnect_all_boundary() {
-        run_calls(
-            old_disconnect_all,
-            new_disconnect_all,
-            0x0026_36f0,
-            112,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40 / 4);
-                fill(c, r, BUDDY, 0x100 / 4);
-                fill(c, r, LOBBY, 0x100 / 4);
-                fill(c, r, COMM, 0x40 / 4);
-                fill(c, r, HEAD, 0x40 / 4);
-                fill(c, r, TAIL, 0x40 / 4);
-                fill(c, r, EVENT_BASE, 0x200 / 4);
-                put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
-                put32(c, HEAD + 4, TAIL);
-                put32(c, TAIL, 0x1234_5678);
-                put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
-                put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
-                put32(c, CFG + CFG_CREATE_BUDDY_PTR, BUDDY);
-                let mode = seed % 14;
-                let (buddy0, connected, state, arg_full, create_ptr) = match mode {
-                    0 => (BUDDY, 1u64, 1u32, 0u64, BUDDY),
-                    1 => (BUDDY, 1, 1, 1, BUDDY),
-                    2 => (0, 0, 2, 0, BUDDY),
-                    3 => (BUDDY, 0, 0, 0x0000_0001_0000_0000u64, BUDDY),
-                    4 => (0, 0, 1, 0, 0),
-                    5 => (BUDDY, 0x0000_0002_0000_0000u64, 1, 1, BUDDY),
-                    6 => (BUDDY, 1, 3, 2, BUDDY),
-                    7 => (0, 1, 0, 0, BUDDY),
-                    8 => (BUDDY, 0, 2, 0x0000_0003_0000_0000u64, BUDDY),
-                    9 => (BUDDY, 1, 0xffff_ffff, 0, BUDDY),
-                    10 => (0, 0, 0, 1, BUDDY),
-                    11 => (BUDDY, 0, 1, r.next_u32() as u64 | 1, BUDDY),
-                    12 => (0, 1, 2, 0, BUDDY),
-                    _ => (BUDDY, 1, 0, 0, BUDDY),
-                };
-                put32(c, CFG + CFG_CREATE_BUDDY_PTR, create_ptr);
-                put64(c, CFG + CFG_IS_CONNECTED, connected);
-                put64(c, CFG + CFG_DISCONNECT_RET, full_word(r));
-                put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), buddy0);
-                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
-                put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
-                put32(c, COMM + COMM_STATE, state);
-                let self_full = 0x0000_0007_0000_0000u64 | OBJ as u64;
-                set_args(c, [self_full, arg_full, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+        run_calls(new_disconnect_all, 0x0026_36f0, 112, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40 / 4);
+            fill(c, r, BUDDY, 0x100 / 4);
+            fill(c, r, LOBBY, 0x100 / 4);
+            fill(c, r, COMM, 0x40 / 4);
+            fill(c, r, HEAD, 0x40 / 4);
+            fill(c, r, TAIL, 0x40 / 4);
+            fill(c, r, EVENT_BASE, 0x200 / 4);
+            put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
+            put32(c, HEAD + 4, TAIL);
+            put32(c, TAIL, 0x1234_5678);
+            put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
+            put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
+            put32(c, CFG + CFG_CREATE_BUDDY_PTR, BUDDY);
+            let mode = seed % 14;
+            let (buddy0, connected, state, arg_full, create_ptr) = match mode {
+                0 => (BUDDY, 1u64, 1u32, 0u64, BUDDY),
+                1 => (BUDDY, 1, 1, 1, BUDDY),
+                2 => (0, 0, 2, 0, BUDDY),
+                3 => (BUDDY, 0, 0, 0x0000_0001_0000_0000u64, BUDDY),
+                4 => (0, 0, 1, 0, 0),
+                5 => (BUDDY, 0x0000_0002_0000_0000u64, 1, 1, BUDDY),
+                6 => (BUDDY, 1, 3, 2, BUDDY),
+                7 => (0, 1, 0, 0, BUDDY),
+                8 => (BUDDY, 0, 2, 0x0000_0003_0000_0000u64, BUDDY),
+                9 => (BUDDY, 1, 0xffff_ffff, 0, BUDDY),
+                10 => (0, 0, 0, 1, BUDDY),
+                11 => (BUDDY, 0, 1, r.next_u32() as u64 | 1, BUDDY),
+                12 => (0, 1, 2, 0, BUDDY),
+                _ => (BUDDY, 1, 0, 0, BUDDY),
+            };
+            put32(c, CFG + CFG_CREATE_BUDDY_PTR, create_ptr);
+            put64(c, CFG + CFG_IS_CONNECTED, connected);
+            put64(c, CFG + CFG_DISCONNECT_RET, full_word(r));
+            put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), buddy0);
+            put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
+            put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
+            put32(c, COMM + COMM_STATE, state);
+            let self_full = 0x0000_0007_0000_0000u64 | OBJ as u64;
+            set_args(c, [self_full, arg_full, 0, 0, 0, 0, 0, 0]);
+        });
     }
 
     // --- Net_StartGameSetup. --------------------------------------------------------------------
@@ -1651,7 +1616,6 @@ mod tests {
     // negative deltas. The old sprintf call is folded out by the map; the typed body writes the
     // same text into its scratch frame.
 
-    wrapped!(old_start_game_setup, ssx3_ee::s07::f_002639e0__generated);
     wrapped!(new_start_game_setup, a_net_start_game_setup);
 
     fn drop_sprintf(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -1665,7 +1629,6 @@ mod tests {
     #[test]
     fn net_start_game_setup_boundary() {
         fakes::boundary_mapped(
-            old_start_game_setup,
             new_start_game_setup,
             96,
             &|c, seed| {
@@ -1756,59 +1719,52 @@ mod tests {
     // insert, returns head), arg 0 (event 0x112 + node insert, returns head), other args
     // including high-word-only nonzero (clears self, returns 1, no event).
 
-    wrapped!(old_abort_game_setup, ssx3_ee::s07::f_00263ba8__generated);
     wrapped!(new_abort_game_setup, a_net_abort_game_setup);
 
     #[test]
     fn net_abort_game_setup_boundary() {
-        run_calls(
-            old_abort_game_setup,
-            new_abort_game_setup,
-            0x0026_3ba8,
-            144,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40 / 4);
-                fill(c, r, LOBBY, 0x100 / 4);
-                fill(c, r, SETUP, 0x40 / 4);
-                fill(c, r, HEAD, 0x40 / 4);
-                fill(c, r, TAIL, 0x40 / 4);
-                fill(c, r, EVENT_BASE, 0x200 / 4);
-                fill(c, r, COMM, 0x40 / 4);
-                fill(c, r, VOIP, 0x40 / 4);
-                put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
-                put32(c, HEAD + 4, TAIL);
-                put32(c, TAIL, 0x1234_5678);
-                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
-                put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
-                put32(c, GAME_GP.wrapping_add(GP_VOIP_MAN), VOIP);
-                put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
-                put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
-                let mode = seed % 12;
-                let (session, has_channel, setup, arg_full): (u32, u64, bool, u64) = match mode {
-                    0 => (0, 1, false, 0),
-                    1 => (0, 1, false, 1),
-                    2 => (0, 1, false, 2),
-                    3 => (0, 1, true, 1),
-                    4 => (0x1234_5678, 1, true, 0),
-                    5 => (0x8000_0001, 0, false, 2),
-                    6 => (0x1234_5678, 1, false, 0x0000_0001_0000_0000),
-                    7 => (0, 1, true, 0),
-                    8 => (0x1234_5678, 0x0000_0002_0000_0000, true, 1),
-                    9 => (0, 1, false, 0x0000_0003_0000_0000),
-                    10 => (0x1234_5678, 0, true, 1),
-                    _ => (0, 1, false, 0xffff_ffff_ffff_ffff),
-                };
-                put32(c, OBJ, session);
-                put32(c, OBJ + NET_SETUP_CHANNEL, r.next_u32());
-                put32(
-                    c,
-                    GAME_GP.wrapping_add(GP_SETUP_MAN),
-                    if setup { SETUP } else { 0 },
-                );
-                put64(c, CFG + CFG_HAS_CHANNEL, has_channel);
-                set_args(c, [OBJ as u64, arg_full, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+        run_calls(new_abort_game_setup, 0x0026_3ba8, 144, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40 / 4);
+            fill(c, r, LOBBY, 0x100 / 4);
+            fill(c, r, SETUP, 0x40 / 4);
+            fill(c, r, HEAD, 0x40 / 4);
+            fill(c, r, TAIL, 0x40 / 4);
+            fill(c, r, EVENT_BASE, 0x200 / 4);
+            fill(c, r, COMM, 0x40 / 4);
+            fill(c, r, VOIP, 0x40 / 4);
+            put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
+            put32(c, HEAD + 4, TAIL);
+            put32(c, TAIL, 0x1234_5678);
+            put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
+            put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
+            put32(c, GAME_GP.wrapping_add(GP_VOIP_MAN), VOIP);
+            put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
+            put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
+            let mode = seed % 12;
+            let (session, has_channel, setup, arg_full): (u32, u64, bool, u64) = match mode {
+                0 => (0, 1, false, 0),
+                1 => (0, 1, false, 1),
+                2 => (0, 1, false, 2),
+                3 => (0, 1, true, 1),
+                4 => (0x1234_5678, 1, true, 0),
+                5 => (0x8000_0001, 0, false, 2),
+                6 => (0x1234_5678, 1, false, 0x0000_0001_0000_0000),
+                7 => (0, 1, true, 0),
+                8 => (0x1234_5678, 0x0000_0002_0000_0000, true, 1),
+                9 => (0, 1, false, 0x0000_0003_0000_0000),
+                10 => (0x1234_5678, 0, true, 1),
+                _ => (0, 1, false, 0xffff_ffff_ffff_ffff),
+            };
+            put32(c, OBJ, session);
+            put32(c, OBJ + NET_SETUP_CHANNEL, r.next_u32());
+            put32(
+                c,
+                GAME_GP.wrapping_add(GP_SETUP_MAN),
+                if setup { SETUP } else { 0 },
+            );
+            put64(c, CFG + CFG_HAS_CHANNEL, has_channel);
+            set_args(c, [OBJ as u64, arg_full, 0, 0, 0, 0, 0, 0]);
+        });
     }
 
     // --- Net_UpdateGameSetup. -------------------------------------------------------------------
@@ -1824,210 +1780,203 @@ mod tests {
     // state 0xb abort 2, other state -> 0xb. Full-64 compares exercised on incoming self, state
     // answers and timers.
 
-    wrapped!(old_update_game_setup, ssx3_ee::s07::f_00263cf0__generated);
     wrapped!(new_update_game_setup, a_net_update_game_setup);
 
     #[test]
     fn net_update_game_setup_boundary() {
-        run_calls(
-            old_update_game_setup,
-            new_update_game_setup,
-            0x0026_3cf0,
-            240,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40 / 4);
-                fill(c, r, OBJ2, 0x40 / 4);
-                fill(c, r, APP, 0x100 / 4);
-                fill(c, r, IFACE_BASE, 0x200 / 4);
-                fill(c, r, BUDDY, 0x100 / 4);
-                fill(c, r, LOBBY, 0x100 / 4);
-                fill(c, r, COMM, 0x40 / 4);
-                fill(c, r, SETUP, 0x40 / 4);
-                fill(c, r, HEAD, 0x40 / 4);
-                fill(c, r, TAIL, 0x40 / 4);
-                fill(c, r, EVENT_BASE, 0x200 / 4);
-                fill(c, r, GAMECOMM, 0x40 / 4);
-                fill(c, r, VT, 0x80 / 4);
-                put32(c, APP + 0x78, OBJ2);
-                put32(c, LOBBY + LOBBY_HELLO_RANK, r.next_u32());
-                put32(c, LOBBY + LOBBY_PRESENCE_FIELD, r.next_u32());
-                put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
-                put32(c, HEAD + 4, TAIL);
-                put32(c, TAIL, 0x1234_5678);
-                put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
-                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
-                put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
-                put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), 0);
-                put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), BUDDY);
-                put32(c, GAME_GP.wrapping_add(GP_SETUP_MAN), SETUP);
-                put32(c, DSOCK_CHANNEL_RANK, r.next_u32());
-                put32(c, DSOCK_PLAYER_CHAR, r.next_u32());
-                put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
-                put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
-                put64(c, CFG + CFG_ABORT_RET, full_word(r));
-                put32(c, CFG + CFG_CREATE_SETUP_PTR, SETUP);
-                put32(c, CFG + CFG_CREATE_BUDDY_PTR, BUDDY);
-                let deltas = [-0x10i16, 0, 8];
-                for i in 0..3u32 {
-                    let iface = IFACE_BASE + 0x80 * i;
-                    let vt = VT + 0x20 * i;
-                    put32(c, iface + 0x0c, vt);
-                    make_vtable(c, vt, deltas[i as usize], VTABLE_TARGET);
+        run_calls(new_update_game_setup, 0x0026_3cf0, 240, &|c, r, seed| {
+            fill(c, r, OBJ, 0x40 / 4);
+            fill(c, r, OBJ2, 0x40 / 4);
+            fill(c, r, APP, 0x100 / 4);
+            fill(c, r, IFACE_BASE, 0x200 / 4);
+            fill(c, r, BUDDY, 0x100 / 4);
+            fill(c, r, LOBBY, 0x100 / 4);
+            fill(c, r, COMM, 0x40 / 4);
+            fill(c, r, SETUP, 0x40 / 4);
+            fill(c, r, HEAD, 0x40 / 4);
+            fill(c, r, TAIL, 0x40 / 4);
+            fill(c, r, EVENT_BASE, 0x200 / 4);
+            fill(c, r, GAMECOMM, 0x40 / 4);
+            fill(c, r, VT, 0x80 / 4);
+            put32(c, APP + 0x78, OBJ2);
+            put32(c, LOBBY + LOBBY_HELLO_RANK, r.next_u32());
+            put32(c, LOBBY + LOBBY_PRESENCE_FIELD, r.next_u32());
+            put32(c, LOBBY + LOBBY_EVENT_HEAD, HEAD);
+            put32(c, HEAD + 4, TAIL);
+            put32(c, TAIL, 0x1234_5678);
+            put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
+            put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN), LOBBY);
+            put32(c, GAME_GP.wrapping_sub(GP_COMM_SYSTEM), COMM);
+            put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), 0);
+            put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), BUDDY);
+            put32(c, GAME_GP.wrapping_add(GP_SETUP_MAN), SETUP);
+            put32(c, DSOCK_CHANNEL_RANK, r.next_u32());
+            put32(c, DSOCK_PLAYER_CHAR, r.next_u32());
+            put64(c, CFG + CFG_ALLOC_RES, EVENT_BASE as u64);
+            put64(c, CFG + CFG_ALLOC_RES + 8, (EVENT_BASE + 0x80) as u64);
+            put64(c, CFG + CFG_ABORT_RET, full_word(r));
+            put32(c, CFG + CFG_CREATE_SETUP_PTR, SETUP);
+            put32(c, CFG + CFG_CREATE_BUDDY_PTR, BUDDY);
+            let deltas = [-0x10i16, 0, 8];
+            for i in 0..3u32 {
+                let iface = IFACE_BASE + 0x80 * i;
+                let vt = VT + 0x20 * i;
+                put32(c, iface + 0x0c, vt);
+                make_vtable(c, vt, deltas[i as usize], VTABLE_TARGET);
+            }
+            let mode = seed % 16;
+            let self_full = 0x0000_0003_0000_0000u64 | OBJ as u64;
+            let state: u32;
+            let mut comm_connected = 0u64;
+            let mut comm_status = 0u64;
+            let mut timer = 0u32;
+            let mut has_challenger = 0u32;
+            let mut update_state = 0u32;
+            let mut setup_state = 0u32;
+            let mut buddy0 = 0u32;
+            let mut is_connected = 0u64;
+            let mut game_comm = 0u32;
+            match mode {
+                0 => {
+                    state = 0;
                 }
-                let mode = seed % 16;
-                let self_full = 0x0000_0003_0000_0000u64 | OBJ as u64;
-                let state: u32;
-                let mut comm_connected = 0u64;
-                let mut comm_status = 0u64;
-                let mut timer = 0u32;
-                let mut has_challenger = 0u32;
-                let mut update_state = 0u32;
-                let mut setup_state = 0u32;
-                let mut buddy0 = 0u32;
-                let mut is_connected = 0u64;
-                let mut game_comm = 0u32;
-                match mode {
-                    0 => {
-                        state = 0;
-                    }
-                    1 => {
-                        state = 0xffff_ffff;
-                    }
-                    2 => {
-                        state = 3;
-                    }
-                    3 => {
-                        state = 1;
-                        comm_connected = 1;
-                        has_challenger = 1;
-                    }
-                    4 => {
-                        state = 1;
-                        comm_connected = 0x0000_0002_0000_0000u64;
-                        has_challenger = 0;
-                    }
-                    5 => {
-                        state = 1;
-                        comm_connected = 0;
-                        comm_status = 0x0000_0004_0000_0000u64;
-                    }
-                    6 => {
-                        state = 1;
-                        comm_connected = 0;
-                        comm_status = 0;
-                        timer = match (seed / 16) % 4 {
-                            0 => 0xbf80_0000,
-                            1 => 0xffc0_0000,
-                            2 => 0xffff_ffff,
-                            _ => r.next_u32() | 0x8000_0000,
-                        };
-                    }
-                    7 => {
-                        state = 1;
-                        comm_connected = 0;
-                        comm_status = 0;
-                        timer = match (seed / 16) % 4 {
-                            0 => 0,
-                            1 => 0x8000_0000,
-                            2 => 0x3f80_0000,
-                            _ => r.next_u32() & 0x7fff_ffff,
-                        };
-                        put32(c, APP + 0x14, r.next_u32());
-                    }
-                    8 => {
-                        state = 2;
-                        comm_status = 0x0000_0005_0000_0000u64;
-                        setup_state = if seed % 2 == 0 { 5 } else { 0xffff_ffff };
-                    }
-                    9 => {
-                        state = 2;
-                        comm_status = 1;
-                        setup_state = 0xb;
-                    }
-                    10 => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 0xd;
-                        buddy0 = BUDDY;
-                        is_connected = 1;
-                        game_comm = 0;
-                    }
-                    11 => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 0xd;
-                        buddy0 = 0;
-                        is_connected = 0;
-                        game_comm = GAMECOMM;
-                    }
-                    12 => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 0xd;
-                        buddy0 = 0;
-                        is_connected = 0x0000_0006_0000_0000u64;
-                        game_comm = 0;
-                        put32(c, CFG + CFG_CREATE_BUDDY_PTR, 0);
-                    }
-                    13 => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 0xb;
-                    }
-                    14 => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 5;
-                    }
-                    _ => {
-                        state = 2;
-                        comm_status = 0;
-                        setup_state = 0;
-                        update_state = 0xd;
-                        buddy0 = BUDDY;
-                        is_connected = 0x0000_0007_0000_0000u64;
-                        game_comm = GAMECOMM;
-                    }
+                1 => {
+                    state = 0xffff_ffff;
                 }
-                if mode >= 10 && update_state == 0xd {
-                    put64(
-                        c,
-                        CFG + CFG_IFACE_RES,
-                        0x0000_0008_0000_0000u64 | (IFACE_BASE + 0x80) as u64,
-                    );
-                    put64(
-                        c,
-                        CFG + CFG_IFACE_RES + 8,
-                        0x0000_0009_0000_0000u64 | IFACE_BASE as u64,
-                    );
-                    put64(
-                        c,
-                        CFG + CFG_ALLOC_RES,
-                        0x0000_000a_0000_0000u64 | EVENT_BASE as u64,
-                    );
-                    put64(c, CFG + CFG_CTOR_RET, 0x0000_000b_0000_0000u64 | 0x1234);
-                    put64(c, CFG + CFG_APP_STATE_RET, full_word(r));
+                2 => {
+                    state = 3;
                 }
-                put32(c, OBJ, state);
-                put32(c, OBJ + NET_SETUP_CHANNEL, r.next_u32());
-                put32(c, OBJ + NET_SETUP_PORT, r.next_u32());
-                put32(c, OBJ + NET_SETUP_ARG4, has_challenger);
-                put32(c, OBJ + NET_SETUP_TIMEOUT, timer);
-                put32(c, SETUP + SETUP_STATE, setup_state);
-                put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), buddy0);
-                put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), game_comm);
-                put32(c, GAME_GP.wrapping_sub(GP_NET_DISCONNECT_STATE), 0);
-                put64(c, CFG + CFG_COMM_CONNECTED, comm_connected);
-                put64(c, CFG + CFG_COMM_STATUS, comm_status);
-                put64(c, CFG + CFG_IS_CONNECTED, is_connected);
-                put32(c, CFG + CFG_UPDATE_STATE, update_state);
-                set_args(c, [self_full, 0, 0, 0, 0, 0, 0, 0]);
-            },
-        );
+                3 => {
+                    state = 1;
+                    comm_connected = 1;
+                    has_challenger = 1;
+                }
+                4 => {
+                    state = 1;
+                    comm_connected = 0x0000_0002_0000_0000u64;
+                    has_challenger = 0;
+                }
+                5 => {
+                    state = 1;
+                    comm_connected = 0;
+                    comm_status = 0x0000_0004_0000_0000u64;
+                }
+                6 => {
+                    state = 1;
+                    comm_connected = 0;
+                    comm_status = 0;
+                    timer = match (seed / 16) % 4 {
+                        0 => 0xbf80_0000,
+                        1 => 0xffc0_0000,
+                        2 => 0xffff_ffff,
+                        _ => r.next_u32() | 0x8000_0000,
+                    };
+                }
+                7 => {
+                    state = 1;
+                    comm_connected = 0;
+                    comm_status = 0;
+                    timer = match (seed / 16) % 4 {
+                        0 => 0,
+                        1 => 0x8000_0000,
+                        2 => 0x3f80_0000,
+                        _ => r.next_u32() & 0x7fff_ffff,
+                    };
+                    put32(c, APP + 0x14, r.next_u32());
+                }
+                8 => {
+                    state = 2;
+                    comm_status = 0x0000_0005_0000_0000u64;
+                    setup_state = if seed % 2 == 0 { 5 } else { 0xffff_ffff };
+                }
+                9 => {
+                    state = 2;
+                    comm_status = 1;
+                    setup_state = 0xb;
+                }
+                10 => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 0xd;
+                    buddy0 = BUDDY;
+                    is_connected = 1;
+                    game_comm = 0;
+                }
+                11 => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 0xd;
+                    buddy0 = 0;
+                    is_connected = 0;
+                    game_comm = GAMECOMM;
+                }
+                12 => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 0xd;
+                    buddy0 = 0;
+                    is_connected = 0x0000_0006_0000_0000u64;
+                    game_comm = 0;
+                    put32(c, CFG + CFG_CREATE_BUDDY_PTR, 0);
+                }
+                13 => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 0xb;
+                }
+                14 => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 5;
+                }
+                _ => {
+                    state = 2;
+                    comm_status = 0;
+                    setup_state = 0;
+                    update_state = 0xd;
+                    buddy0 = BUDDY;
+                    is_connected = 0x0000_0007_0000_0000u64;
+                    game_comm = GAMECOMM;
+                }
+            }
+            if mode >= 10 && update_state == 0xd {
+                put64(
+                    c,
+                    CFG + CFG_IFACE_RES,
+                    0x0000_0008_0000_0000u64 | (IFACE_BASE + 0x80) as u64,
+                );
+                put64(
+                    c,
+                    CFG + CFG_IFACE_RES + 8,
+                    0x0000_0009_0000_0000u64 | IFACE_BASE as u64,
+                );
+                put64(
+                    c,
+                    CFG + CFG_ALLOC_RES,
+                    0x0000_000a_0000_0000u64 | EVENT_BASE as u64,
+                );
+                put64(c, CFG + CFG_CTOR_RET, 0x0000_000b_0000_0000u64 | 0x1234);
+                put64(c, CFG + CFG_APP_STATE_RET, full_word(r));
+            }
+            put32(c, OBJ, state);
+            put32(c, OBJ + NET_SETUP_CHANNEL, r.next_u32());
+            put32(c, OBJ + NET_SETUP_PORT, r.next_u32());
+            put32(c, OBJ + NET_SETUP_ARG4, has_challenger);
+            put32(c, OBJ + NET_SETUP_TIMEOUT, timer);
+            put32(c, SETUP + SETUP_STATE, setup_state);
+            put32(c, GAME_GP.wrapping_add(GP_BUDDY_MAN), buddy0);
+            put32(c, GAME_GP.wrapping_sub(GP_GAME_COMM), game_comm);
+            put32(c, GAME_GP.wrapping_sub(GP_NET_DISCONNECT_STATE), 0);
+            put64(c, CFG + CFG_COMM_CONNECTED, comm_connected);
+            put64(c, CFG + CFG_COMM_STATUS, comm_status);
+            put64(c, CFG + CFG_IS_CONNECTED, is_connected);
+            put32(c, CFG + CFG_UPDATE_STATE, update_state);
+            set_args(c, [self_full, 0, 0, 0, 0, 0, 0, 0]);
+        });
     }
 }

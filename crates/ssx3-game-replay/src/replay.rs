@@ -993,7 +993,6 @@ mod tests {
     }
 
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -1001,7 +1000,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1045,7 +1043,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer(c, $addr);
                 }
@@ -1148,9 +1146,8 @@ mod tests {
 
     #[test]
     fn snapshot_list_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e5a8__generated);
         store_v0!(t, a_snapshot_list_ctor);
-        run(o, t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e5a8, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..4 {
                 put32(c, LIST + 4 * w, r.next_u32());
             }
@@ -1162,7 +1159,6 @@ mod tests {
     #[test]
     fn snapshot_list_clear_boundary() {
         run(
-            ssx3_ee::s07::f_0026e5c0__generated,
             a_snapshot_list_clear,
             0x0026_e5c0,
             40,
@@ -1181,48 +1177,32 @@ mod tests {
     /// the middle (the count a real count or random).
     #[test]
     fn snapshot_list_remove_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e608__generated);
         store_v0!(t, a_snapshot_list_remove);
-        run(
-            o,
-            t,
-            0x0026_e608,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                let n = 1 + r.next_u32() as usize % 4;
-                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-                let nodes = snapshots(c, &frames);
-                if r.next_u32() % 4 == 0 {
-                    let count = r.next_u32();
-                    put32(c, LIST + LIST_NUM, count);
-                }
-                let node = nodes[r.next_u32() as usize % n];
-                adopt_list(c, seed, &nodes);
-                args(c, &[LIST, node]);
-            },
-        );
+        run(t, 0x0026_e608, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            let n = 1 + r.next_u32() as usize % 4;
+            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+            let nodes = snapshots(c, &frames);
+            if r.next_u32() % 4 == 0 {
+                let count = r.next_u32();
+                put32(c, LIST + LIST_NUM, count);
+            }
+            let node = nodes[r.next_u32() as usize % n];
+            adopt_list(c, seed, &nodes);
+            args(c, &[LIST, node]);
+        });
     }
 
     #[test]
     fn snapshot_list_pop_front_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e670__generated);
         store_v0!(t, a_snapshot_list_pop_front);
-        run(
-            o,
-            t,
-            0x0026_e670,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                let n = 1 + r.next_u32() as usize % 4;
-                let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
-                let nodes = snapshots(c, &frames);
-                adopt_list(c, seed, &nodes);
-                args(c, &[LIST]);
-            },
-        );
+        run(t, 0x0026_e670, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            let n = 1 + r.next_u32() as usize % 4;
+            let frames: Vec<u32> = (0..n).map(|_| r.next_u32()).collect();
+            let nodes = snapshots(c, &frames);
+            adopt_list(c, seed, &nodes);
+            args(c, &[LIST]);
+        });
     }
 
     /// Lists of one to five nodes with frames from a small signed set (equal, smaller, greater,
@@ -1230,9 +1210,8 @@ mod tests {
     /// before a greater one, and the walk past nodes whose frame is greater.
     #[test]
     fn snapshot_list_find_by_frame_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e6a0__generated);
         store_v0!(t, a_snapshot_list_find_by_frame);
-        run(o, t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e6a0, 400, fakes::kernel_map, &|c, r, seed| {
             let set = [
                 0xffff_fff0u32,
                 0,
@@ -1257,50 +1236,33 @@ mod tests {
     /// The found snapshot with and without a successor.
     #[test]
     fn replay_find_next_snapshot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e468__generated);
         store_v0!(t, a_find_next_snapshot);
-        run(
-            o,
-            t,
-            0x0026_e468,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                found(c, r);
-                adopt_list(c, seed, &[SNAPS]);
-                let frame = r.next_u32();
-                args(c, &[SELF, frame]);
-            },
-        );
+        run(t, 0x0026_e468, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            found(c, r);
+            adopt_list(c, seed, &[SNAPS]);
+            let frame = r.next_u32();
+            args(c, &[SELF, frame]);
+        });
     }
 
     /// The found snapshot with and without a predecessor.
     #[test]
     fn replay_find_prev_snapshot_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e490__generated);
         store_v0!(t, a_find_prev_snapshot);
-        run(
-            o,
-            t,
-            0x0026_e490,
-            SEEDS,
-            fakes::kernel_map,
-            &|c, r, seed| {
-                arm(c);
-                found(c, r);
-                adopt_list(c, seed, &[SNAPS]);
-                let frame = r.next_u32();
-                args(c, &[SELF, frame]);
-            },
-        );
+        run(t, 0x0026_e490, SEEDS, fakes::kernel_map, &|c, r, seed| {
+            arm(c);
+            found(c, r);
+            adopt_list(c, seed, &[SNAPS]);
+            let frame = r.next_u32();
+            args(c, &[SELF, frame]);
+        });
     }
 
     /// Both run lists, one of them or neither set.
     #[test]
     fn replay_snap_to_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e4b8__generated,
             a_snap_to_snapshot,
             0x0026_e4b8,
             SEEDS,
@@ -1323,7 +1285,6 @@ mod tests {
     #[test]
     fn replay_seek_next_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e528__generated,
             a_seek_next_snapshot,
             0x0026_e528,
             SEEDS,
@@ -1342,7 +1303,6 @@ mod tests {
     #[test]
     fn replay_seek_prev_snapshot_boundary() {
         run(
-            ssx3_ee::s07::f_0026e568__generated,
             a_seek_prev_snapshot,
             0x0026_e568,
             SEEDS,
@@ -1362,7 +1322,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_clear_boundary() {
         run(
-            ssx3_ee::s07::f_0026e800__generated,
             a_highlight_slot_clear,
             0x0026_e800,
             SEEDS,
@@ -1383,7 +1342,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_detach_boundary() {
         run(
-            ssx3_ee::s07::f_0026e7f8__generated,
             a_highlight_slot_detach,
             0x0026_e7f8,
             40,
@@ -1399,9 +1357,8 @@ mod tests {
 
     #[test]
     fn replay_stream_ctor_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e8e0__generated);
         store_v0!(t, a_replay_stream_ctor);
-        run(o, t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e8e0, 40, fakes::kernel_map, &|c, r, seed| {
             for w in 0..6 {
                 put32(c, STREAM + 4 * w, r.next_u32());
             }
@@ -1418,7 +1375,6 @@ mod tests {
     #[test]
     fn replay_highlight_slot_begin_boundary() {
         run(
-            ssx3_ee::s07::f_0026e6e0__generated,
             a_highlight_slot_begin,
             0x0026_e6e0,
             SEEDS,
@@ -1450,9 +1406,8 @@ mod tests {
     /// is at least 5.0, else the time), large and negative; time differences zero and not.
     #[test]
     fn replay_highlight_slot_score_boundary() {
-        store_v0!(o, ssx3_ee::s07::f_0026e838__generated);
         store_v0!(t, a_highlight_slot_score);
-        run(o, t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, seed| {
+        run(t, 0x0026_e838, 600, fakes::kernel_map, &|c, r, seed| {
             arm(c);
             let base = r.next_u32() % 5000;
             let off = pick(r, &[0, 1, 999, 1000, 5000, 0xffff_ffff, 0xffff_f830]);
@@ -1492,7 +1447,6 @@ mod tests {
     #[test]
     fn world_state_notify_objects_restored_boundary() {
         run(
-            ssx3_ee::s07::f_0026de58__generated,
             a_notify_objects_restored,
             0x0026_de58,
             SEEDS,
@@ -1522,7 +1476,6 @@ mod tests {
     #[test]
     fn world_state_read_objects_boundary() {
         run(
-            ssx3_ee::s07::f_0026ddc0__generated,
             a_read_objects,
             0x0026_ddc0,
             SEEDS,
@@ -1543,32 +1496,25 @@ mod tests {
     /// negative, large).
     #[test]
     fn world_state_create_object_boundary() {
-        run(
-            ssx3_ee::s07::f_0026ded8__generated,
-            a_create_object,
-            0x0026_ded8,
-            400,
-            map_create,
-            &|c, r, _| {
-                elf_image(c);
-                arm(c);
-                let ty = match r.next_u32() % 30 {
-                    t @ 0..=22 => t,
-                    23 => 23,
-                    24 => 0xffff_ffff,
-                    25 => 0xffff_8000,
-                    26 => 0x7fff_ffff,
-                    _ => 22,
-                };
-                put32(c, A_TYPE, ty);
-                let object = pick(r, &[0, DF_OBJ]);
-                put32(c, A_DEAD_FADE, object);
-                put32(c, DF_OBJ + NODE_VTABLE, DF_VT);
-                slot(c, r, DF_VT, 8, fakes::FAKE);
-                let (this, bucket) = (r.next_u32(), r.next_u32());
-                args(c, &[this, bucket, STREAM]);
-            },
-        );
+        run(a_create_object, 0x0026_ded8, 400, map_create, &|c, r, _| {
+            elf_image(c);
+            arm(c);
+            let ty = match r.next_u32() % 30 {
+                t @ 0..=22 => t,
+                23 => 23,
+                24 => 0xffff_ffff,
+                25 => 0xffff_8000,
+                26 => 0x7fff_ffff,
+                _ => 22,
+            };
+            put32(c, A_TYPE, ty);
+            let object = pick(r, &[0, DF_OBJ]);
+            put32(c, A_DEAD_FADE, object);
+            put32(c, DF_OBJ + NODE_VTABLE, DF_VT);
+            slot(c, r, DF_VT, 8, fakes::FAKE);
+            let (this, bucket) = (r.next_u32(), r.next_u32());
+            args(c, &[this, bucket, STREAM]);
+        });
     }
 
     /// Counts 0, 1, 2, 3 and negative; handles whose set is missing, whose reference is empty or
@@ -1576,7 +1522,6 @@ mod tests {
     #[test]
     fn world_state_read_dead_objects_boundary() {
         run(
-            ssx3_ee::s07::f_0026e340__generated,
             a_read_dead_objects,
             0x0026_e340,
             SEEDS,
@@ -1606,7 +1551,6 @@ mod tests {
     #[test]
     fn world_state_read_boundary() {
         run(
-            ssx3_ee::s07::f_0026dbf0__generated,
             a_world_state_read,
             0x0026_dbf0,
             60,

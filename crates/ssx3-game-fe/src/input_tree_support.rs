@@ -348,7 +348,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f098;
@@ -436,7 +435,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 operator_callback(c, $target);
             }
@@ -525,10 +524,6 @@ mod tests {
         finish(c, ra as u32);
     }
 
-    fn old_group(c: &mut Cpu) {
-        run_operator(c, ee::s13::f_003a51a0__generated, 0x003a_51a0);
-    }
-
     fn new_group(c: &mut Cpu) {
         run_operator(c, group_adapter, 0x003a_51a0);
     }
@@ -537,13 +532,9 @@ mod tests {
     fn ui_group_accept_boundary() {
         // Signed deltas, wide this/visitor/results, mutable operator words,
         // preservation and clobber, and unwind on either of two visits.
-        fakes::boundary(old_group, new_group, 60, &|c, seed| {
+        fakes::boundary(new_group, 60, &|c, seed| {
             operator_setup(c, seed, 0x003a_51a0);
         });
-    }
-
-    fn old_pair(c: &mut Cpu) {
-        run_operator(c, ee::s13::f_0039bd38__generated, 0x0039_bd38);
     }
 
     fn new_pair(c: &mut Cpu) {
@@ -553,7 +544,7 @@ mod tests {
     #[test]
     fn ui_pair_accept_boundary() {
         // Pair independently retains the exact same mutable visitor contract.
-        fakes::boundary(old_pair, new_pair, 60, &|c, seed| {
+        fakes::boundary(new_pair, 60, &|c, seed| {
             operator_setup(c, seed, 0x0039_bd38);
         });
     }
@@ -688,7 +679,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 menu_callback(c, $target);
             }
@@ -743,35 +734,43 @@ mod tests {
     menu_fake!(sound_fe, 0x001a_2e58, ee::s03::f_001a2e58__generated);
 
     fn install_menu_fakes() {
-        for (target, fake) in [
-            (0x001e_1138, input_state_base as GuestFn),
-            (0x001e_1148, input_select_base),
-            (0x001e_1150, input_next_base),
-            (0x001e_1158, input_previous_base),
-            (0x001e_1160, input_option_base),
-            (0x001e_1168, input_misc_base),
-            (0x0017_fdf0, input_state_fe),
-            (0x0017_fea0, input_select_fe),
-            (0x0017_fec0, input_next_fe),
-            (0x0017_fee0, input_previous_fe),
-            (0x0017_ff00, input_option_fe),
-            (0x0017_ff20, input_misc_fe),
-            (0x003a_4bd8, selected_object),
-            (0x003a_13e0, selected_scroll),
-            (0x0039_ff78, get_event),
-            (0x0039_c870, play_frame),
-            (0x0039_ab50, find_next),
-            (0x0039_ac48, find_previous),
-            (0x0039_ae98, select_index),
-            (0x0039_7870, get_at),
-            (0x003a_5b18, widget_event),
-            (0x003a_5b20, widget_menu),
-            (0x003a_0318, get_user_data),
-            (0x0039_ff50, get_state),
-            (0x001e_1078, sound_base),
-            (0x001a_2e58, sound_fe),
+        for (target, fake, prev) in [
+            (
+                0x001e_1138,
+                input_state_base as GuestFn,
+                prev_cell(input_state_base),
+            ),
+            (0x001e_1148, input_select_base, prev_cell(input_select_base)),
+            (0x001e_1150, input_next_base, prev_cell(input_next_base)),
+            (
+                0x001e_1158,
+                input_previous_base,
+                prev_cell(input_previous_base),
+            ),
+            (0x001e_1160, input_option_base, prev_cell(input_option_base)),
+            (0x001e_1168, input_misc_base, prev_cell(input_misc_base)),
+            (0x0017_fdf0, input_state_fe, prev_cell(input_state_fe)),
+            (0x0017_fea0, input_select_fe, prev_cell(input_select_fe)),
+            (0x0017_fec0, input_next_fe, prev_cell(input_next_fe)),
+            (0x0017_fee0, input_previous_fe, prev_cell(input_previous_fe)),
+            (0x0017_ff00, input_option_fe, prev_cell(input_option_fe)),
+            (0x0017_ff20, input_misc_fe, prev_cell(input_misc_fe)),
+            (0x003a_4bd8, selected_object, prev_cell(selected_object)),
+            (0x003a_13e0, selected_scroll, prev_cell(selected_scroll)),
+            (0x0039_ff78, get_event, prev_cell(get_event)),
+            (0x0039_c870, play_frame, prev_cell(play_frame)),
+            (0x0039_ab50, find_next, prev_cell(find_next)),
+            (0x0039_ac48, find_previous, prev_cell(find_previous)),
+            (0x0039_ae98, select_index, prev_cell(select_index)),
+            (0x0039_7870, get_at, prev_cell(get_at)),
+            (0x003a_5b18, widget_event, prev_cell(widget_event)),
+            (0x003a_5b20, widget_menu, prev_cell(widget_menu)),
+            (0x003a_0318, get_user_data, prev_cell(get_user_data)),
+            (0x0039_ff50, get_state, prev_cell(get_state)),
+            (0x001e_1078, sound_base, prev_cell(sound_base)),
+            (0x001a_2e58, sound_fe, prev_cell(sound_fe)),
         ] {
-            hook(target, fake, prev_cell(fake));
+            hook(target, fake, prev);
         }
     }
 
@@ -847,12 +846,6 @@ mod tests {
         c.bus.write32(DEFAULT_LISTENER, SOUND_TABLE);
     }
 
-    fn old_menu(c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        ee::s13::f_0039b000__generated(c);
-        finish(c, ra);
-    }
-
     fn new_menu(c: &mut Cpu) {
         let ra = c.g[RA][0] as u32;
         menu_adapter(c);
@@ -869,7 +862,7 @@ mod tests {
         // live input tables, menu flags, owner chains, indices and selection;
         // full a0-t3/f12-f15 journals, preserving and clobbering callbacks.
         // The second half also unwinds in early and late callbacks.
-        fakes::boundary(old_menu, new_menu, 480, &|c, seed| {
+        fakes::boundary(new_menu, 480, &|c, seed| {
             menu_setup(c, seed);
             let case = seed % 24;
             let variant = seed / 24;

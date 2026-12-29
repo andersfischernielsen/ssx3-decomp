@@ -316,19 +316,19 @@ mod tests {
     /// The functions the original calls for the pass: their generated bodies, or in half the
     /// machines the ones `game.rs` installs.
     fn begin(c: &mut Cpu) {
-        installed_or(c, 0x0022_c1b0, begin, ssx3_ee::s05::f_0022c1b0__generated);
+        installed_or(c, 0x0022_c1b0, begin);
     }
 
     fn draw(c: &mut Cpu) {
-        installed_or(c, 0x0022_c410, draw, ssx3_ee::s05::f_0022c410__generated);
+        installed_or(c, 0x0022_c410, draw);
     }
 
-    fn installed_or(c: &mut Cpu, address: u32, me: GuestFn, generated: GuestFn) {
+    fn installed_or(c: &mut Cpu, address: u32, me: impl Fn(&mut Cpu) + Copy + 'static) {
         if gated(c, GATE) && c.bus.read32(INSTALLED) != 0 {
             let typed = crate::game::TYPED.iter().find(|t| t.0 == address);
             return typed.unwrap().1(c);
         }
-        fall_back(c, prev_cell(me), generated);
+        fall_back(c, prev_cell(me));
     }
 
     fn arm_pass() {
@@ -355,11 +355,6 @@ mod tests {
             }
         }
         journal(c, Answer::V0);
-    }
-
-    fn old_patches(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022c620__generated(c);
-        journal_patches(c);
     }
 
     fn new_patches(c: &mut Cpu) {
@@ -410,7 +405,7 @@ mod tests {
     /// manager.
     #[test]
     fn game_module_render_models_boundary() {
-        compare(old_models, new_models, 500, (6, 0), &[], &|c, seed| {
+        compare(new_models, 500, (6, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0022_c078, 6);
             c.next_event = cycle_budget();
             c.hooks.miss = draw_model;
@@ -447,7 +442,7 @@ mod tests {
 
     #[test]
     fn game_module_end_bezier_pass_boundary() {
-        compare(old_end, new_end, 80, (2, 0), &[], &|c, seed| {
+        compare(new_end, 80, (2, 0), &[], &|c, seed| {
             setup(c, seed, 0x0022_c3b8, 2);
             put(
                 c,
@@ -532,7 +527,6 @@ mod tests {
     #[test]
     fn game_module_render_bezier_patches_boundary() {
         compare_mapped(
-            old_patches,
             new_patches,
             PATCH_SEEDS,
             (PASS_CALLS, 0),
@@ -597,7 +591,7 @@ mod tests {
     #[test]
     fn game_module_render_process_lists_boundary() {
         let heads = [0x0023_0668];
-        compare(old_lists, new_lists, 120, (6, 0), &heads, &|c, seed| {
+        compare(new_lists, 120, (6, 0), &heads, &|c, seed| {
             setup(c, seed, 0x0023_0640, 6);
             for (i, v) in ORDER.into_iter().enumerate() {
                 put(c, RENDER_ORDER + 4 * i as u32, v);

@@ -1089,15 +1089,8 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1123,7 +1116,7 @@ mod tests {
         ($name:ident, $k:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = scripted(c, $k);
                 c.g[V0][0] = sx(v);
@@ -1206,7 +1199,7 @@ mod tests {
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
     fn fake_next(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_next), ssx3_ee::s13::f_003baa00__generated);
+            return fall_back(c, prev_cell(fake_next));
         }
         let n = c.bus.read32(NEXT_N);
         c.bus.write32(NEXT_N, n + 1);
@@ -1224,11 +1217,7 @@ mod tests {
     /// `SND_GetConfig(out)`: writes a block derived from `SEED_WORD`.
     fn fake_get_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_config),
-                ssx3_ee::s13::f_003b4dd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_config));
         }
         let out = c.g[A0][0] as u32;
         let seed = c.bus.read32(SEED_WORD);
@@ -1243,11 +1232,7 @@ mod tests {
     /// `SND_SetConfig(cfg)`: keeps a copy of the block at `SNAP`.
     fn fake_set_config(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_set_config),
-                ssx3_ee::s13::f_003b4fc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_set_config));
         }
         let cfg = c.g[A0][0] as u32;
         for i in 0..BLOCK_WORDS {
@@ -1261,34 +1246,38 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(u32, fn(&mut Cpu)); 24] = [
-            (0x003b_a6e8, fake_handle),
-            (0x003b_aa00, fake_next),
-            (0x003c_2440, fake_stop_voices),
-            (0x003b_a740, fake_calc_send),
-            (0x003c_27e0, fake_apply_send),
-            (0x003c_4318, fake_get_pos),
-            (0x003b_58a0, fake_lock),
-            (0x003b_58d8, fake_unlock),
-            (0x003b_64d8, fake_bank_validate),
-            (0x003b_8ab8, fake_is_done),
-            (0x003c_6540, fake_patch),
-            (0x003b_b820, fake_parse),
-            (0x003b_5e98, fake_free),
-            (0x003b_4dd8, fake_get_config),
-            (0x003b_4fc0, fake_set_config),
-            (0x003b_5320, fake_shutdown),
-            (0x003b_98c0, fake_stop_all),
-            (0x003b_5948, fake_rm_tick),
-            (0x003b_8d98, fake_slot),
-            (0x003b_89e0, fake_stop),
-            (0x003b_9fc8, fake_status),
-            (0x003c_51e8, fake_copy),
-            (0x0042_6f08, fake_check),
-            (0x0042_6d18, fake_call_rpc),
+        let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 24] = [
+            (0x003b_a6e8, fake_handle, prev_cell(fake_handle)),
+            (0x003b_aa00, fake_next, prev_cell(fake_next)),
+            (0x003c_2440, fake_stop_voices, prev_cell(fake_stop_voices)),
+            (0x003b_a740, fake_calc_send, prev_cell(fake_calc_send)),
+            (0x003c_27e0, fake_apply_send, prev_cell(fake_apply_send)),
+            (0x003c_4318, fake_get_pos, prev_cell(fake_get_pos)),
+            (0x003b_58a0, fake_lock, prev_cell(fake_lock)),
+            (0x003b_58d8, fake_unlock, prev_cell(fake_unlock)),
+            (
+                0x003b_64d8,
+                fake_bank_validate,
+                prev_cell(fake_bank_validate),
+            ),
+            (0x003b_8ab8, fake_is_done, prev_cell(fake_is_done)),
+            (0x003c_6540, fake_patch, prev_cell(fake_patch)),
+            (0x003b_b820, fake_parse, prev_cell(fake_parse)),
+            (0x003b_5e98, fake_free, prev_cell(fake_free)),
+            (0x003b_4dd8, fake_get_config, prev_cell(fake_get_config)),
+            (0x003b_4fc0, fake_set_config, prev_cell(fake_set_config)),
+            (0x003b_5320, fake_shutdown, prev_cell(fake_shutdown)),
+            (0x003b_98c0, fake_stop_all, prev_cell(fake_stop_all)),
+            (0x003b_5948, fake_rm_tick, prev_cell(fake_rm_tick)),
+            (0x003b_8d98, fake_slot, prev_cell(fake_slot)),
+            (0x003b_89e0, fake_stop, prev_cell(fake_stop)),
+            (0x003b_9fc8, fake_status, prev_cell(fake_status)),
+            (0x003c_51e8, fake_copy, prev_cell(fake_copy)),
+            (0x0042_6f08, fake_check, prev_cell(fake_check)),
+            (0x0042_6d18, fake_call_rpc, prev_cell(fake_call_rpc)),
         ];
-        for (slot, f) in slots {
-            hook(slot, f, prev_cell(f));
+        for (slot, f, prev) in slots {
+            hook(slot, f, prev);
         }
         c.bus.write32(GATE, MAGIC);
     }
@@ -1316,165 +1305,101 @@ mod tests {
         put32(c, STATE + ST_CHANNELS, CHANS);
     }
 
-    store_v0!(old_is_initialised, ssx3_ee::s13::f_003c5df0__generated);
     store_v0!(new_is_initialised, a_is_initialised);
-    store_v0!(old_get_init_info, ssx3_ee::s13::f_003c5e58__generated);
     store_v0!(new_get_init_info, a_get_init_info);
-    store_v0!(
-        old_set_config_percent4b,
-        ssx3_ee::s13::f_003c5f18__generated
-    );
     store_v0!(new_set_config_percent4b, a_set_config_percent4b);
-    store_v0!(
-        old_get_config_percent4b,
-        ssx3_ee::s13::f_003c5f70__generated
-    );
     store_v0!(new_get_config_percent4b, a_get_config_percent4b);
-    store_v0!(old_mem_free_percent, ssx3_ee::s13::f_003c6240__generated);
     store_v0!(new_mem_free_percent, a_mem_get_free_percent);
-    store_v0!(old_key_off, ssx3_ee::s13::f_003c7138__generated);
     store_v0!(new_key_off, a_channel_key_off);
-    store_v0!(old_calc_prime, ssx3_ee::s14::f_003cfb38__generated);
     store_v0!(new_calc_prime, a_calc_prime_delay);
-    store_v0!(old_isqrt, ssx3_ee::s14::f_003cfb68__generated);
     store_v0!(new_isqrt, a_isqrt);
-    store_v0!(old_next_prime, ssx3_ee::s14::f_003cfb98__generated);
     store_v0!(new_next_prime, a_next_prime_delay);
-    store_v0!(old_bank_in_use, ssx3_ee::s13::f_003b65d0__generated);
     store_v0!(new_bank_in_use, a_bank_is_in_use);
-    store_v0!(old_sound_info, ssx3_ee::s13::f_003b6670__generated);
     store_v0!(new_sound_info, a_get_sound_info);
-    store_v0!(old_aux_send, ssx3_ee::s13::f_003b88c8__generated);
     store_v0!(new_aux_send, a_set_aux_send);
-    store_v0!(old_time_remaining, ssx3_ee::s13::f_003b8ad8__generated);
     store_v0!(new_time_remaining, a_get_time_remaining);
-    store_v0!(old_midi_play, ssx3_ee::s13::f_003b9a00__generated);
     store_v0!(new_midi_play, a_midi_play);
-    store_v0!(old_midi_pause, ssx3_ee::s13::f_003b9d00__generated);
     store_v0!(new_midi_pause, a_midi_pause);
-    store_v0!(old_iop_call_rpc, ssx3_ee::s13::f_003c0b10__generated);
     store_v0!(new_iop_call_rpc, a_iop_call_rpc);
 
     /// Installed flag 1 (yes), 0, 2, -1 and 0x81 (a signed byte).
     #[test]
     fn is_initialised_boundary() {
-        run(
-            old_is_initialised,
-            new_is_initialised,
-            0x003c_5df0,
-            SEEDS,
-            &|c, r, _| {
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2, 0xff, 0x81]));
-            },
-        );
+        run(new_is_initialised, 0x003c_5df0, SEEDS, &|c, r, _| {
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2, 0xff, 0x81]));
+        });
     }
 
     /// The shutdown call and the zeroed heap cell.
     #[test]
     fn shutdown_and_clear_boundary() {
-        run(
-            ssx3_ee::s13::f_003c5e08__generated,
-            a_shutdown_and_clear,
-            0x003c_5e08,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                ans(c, K_SHUTDOWN, [r.next_u32(); 4]);
-                put32(c, HEAP_CELL, r.next_u32() | 1);
-            },
-        );
+        run(a_shutdown_and_clear, 0x003c_5e08, SEEDS, &|c, r, _| {
+            arm(c);
+            ans(c, K_SHUTDOWN, [r.next_u32(); 4]);
+            put32(c, HEAP_CELL, r.next_u32() | 1);
+        });
     }
 
     /// Device 0 and other devices; installed (1), not (0, 2), and the two outputs aliased
     /// now and then (the second store wins).
     #[test]
     fn get_init_info_boundary() {
-        run(
-            old_get_init_info,
-            new_get_init_info,
-            0x003c_5e58,
-            SEEDS,
-            &|c, r, _| {
-                put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2]));
-                put32(c, HEAP_CELL, r.next_u32());
-                put32(c, HEAP_SIZE_CELL, r.next_u32());
-                let device = pick(r, &[0, 0, 0, 1, 5, 0xffff_ffff]);
-                let size_out = if r.next_u32() % 6 == 0 { OUT_A } else { OUT_B };
-                for i in 0..8 {
-                    put32(c, OUT_A + 4 * i, r.next_u32());
-                }
-                args(c, &[device, OUT_A, size_out]);
-            },
-        );
+        run(new_get_init_info, 0x003c_5e58, SEEDS, &|c, r, _| {
+            put8(c, STATE + ST_INSTALLED, pick(r, &[0, 1, 1, 2]));
+            put32(c, HEAP_CELL, r.next_u32());
+            put32(c, HEAP_SIZE_CELL, r.next_u32());
+            let device = pick(r, &[0, 0, 0, 1, 5, 0xffff_ffff]);
+            let size_out = if r.next_u32() % 6 == 0 { OUT_A } else { OUT_B };
+            for i in 0..8 {
+                put32(c, OUT_A + 4 * i, r.next_u32());
+            }
+            args(c, &[device, OUT_A, size_out]);
+        });
     }
 
     /// Both words random; the block the fake wrote is copied back with them in place.
     #[test]
     fn set_config64_boundary() {
-        run(
-            ssx3_ee::s13::f_003c5ed0__generated,
-            a_set_config64,
-            0x003c_5ed0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, SEED_WORD, r.next_u32());
-                let (first, second) = (r.next_u32(), r.next_u32());
-                args(c, &[first, second]);
-            },
-        );
+        run(a_set_config64, 0x003c_5ed0, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, SEED_WORD, r.next_u32());
+            let (first, second) = (r.next_u32(), r.next_u32());
+            args(c, &[first, second]);
+        });
     }
 
     /// Index 0 and other indices; percents: ordinary, zero, negative, huge and arbitrary bits
     /// (the saturating conversion).
     #[test]
     fn set_config_percent4b_boundary() {
-        run(
-            old_set_config_percent4b,
-            new_set_config_percent4b,
-            0x003c_5f18,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, SEED_WORD, r.next_u32());
-                args(c, &[pick(r, &[0, 0, 0, 1, 0x8000_0000])]);
-                c.f[12] = rf(r);
-            },
-        );
+        run(new_set_config_percent4b, 0x003c_5f18, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, SEED_WORD, r.next_u32());
+            args(c, &[pick(r, &[0, 0, 0, 1, 0x8000_0000])]);
+            c.f[12] = rf(r);
+        });
     }
 
     /// Index 0 and other indices; the byte at +0x4b is anything.
     #[test]
     fn get_config_percent4b_boundary() {
-        run(
-            old_get_config_percent4b,
-            new_get_config_percent4b,
-            0x003c_5f70,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, SEED_WORD, r.next_u32());
-                put32(c, OUT_A, r.next_u32());
-                args(c, &[pick(r, &[0, 0, 0, 2]), OUT_A]);
-            },
-        );
+        run(new_get_config_percent4b, 0x003c_5f70, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, SEED_WORD, r.next_u32());
+            put32(c, OUT_A, r.next_u32());
+            args(c, &[pick(r, &[0, 0, 0, 2]), OUT_A]);
+        });
     }
 
     /// Both words random.
     #[test]
     fn set_config_cc_boundary() {
-        run(
-            ssx3_ee::s13::f_003c5fd0__generated,
-            a_set_config_cc,
-            0x003c_5fd0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, SEED_WORD, r.next_u32());
-                let (first, second) = (r.next_u32(), r.next_u32());
-                args(c, &[first, second]);
-            },
-        );
+        run(a_set_config_cc, 0x003c_5fd0, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, SEED_WORD, r.next_u32());
+            let (first, second) = (r.next_u32(), r.next_u32());
+            args(c, &[first, second]);
+        });
     }
 
     /// Fills the callback list of `count_off`/`table_off` with 8 words and the count byte with
@@ -1500,47 +1425,31 @@ mod tests {
     /// or absent.
     #[test]
     fn remove_service_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003c6040__generated,
-            a_remove_service_callback,
-            0x003c_6040,
-            SEEDS,
-            &|c, r, _| callbacks(c, r, ST_SERVICE_CBS, ST_SERVICE_TABLE),
-        );
+        run(a_remove_service_callback, 0x003c_6040, SEEDS, &|c, r, _| {
+            callbacks(c, r, ST_SERVICE_CBS, ST_SERVICE_TABLE)
+        });
     }
 
     /// As the service list, under the (faked) lock.
     #[test]
     fn remove_event_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5a60__generated,
-            a_remove_event_callback,
-            0x003b_5a60,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                callbacks(c, r, ST_EVENT_CBS, ST_EVENT_TABLE);
-            },
-        );
+        run(a_remove_event_callback, 0x003b_5a60, SEEDS, &|c, r, _| {
+            arm(c);
+            callbacks(c, r, ST_EVENT_CBS, ST_EVENT_TABLE);
+        });
     }
 
     /// Totals including 0 (the hardware division by zero), used above total (negative).
     #[test]
     fn mem_get_free_percent_boundary() {
-        run(
-            old_mem_free_percent,
-            new_mem_free_percent,
-            0x003c_6240,
-            SEEDS,
-            &|c, r, _| {
-                put32(c, HEAP_RECORD_PTR, HEAP_REC);
-                let (x, y) = (r.next_u32(), r.next_u32());
-                let total = pick(r, &[0, 1, 100, 0x10000, 0x800000, 0xffff_fff0, x]);
-                let used = pick(r, &[0, 1, 50, 0x8000, 0x900000, 0xffff_fff8, y]);
-                put32(c, HEAP_REC + 8, total);
-                put32(c, HEAP_REC + 0x10, used);
-            },
-        );
+        run(new_mem_free_percent, 0x003c_6240, SEEDS, &|c, r, _| {
+            put32(c, HEAP_RECORD_PTR, HEAP_REC);
+            let (x, y) = (r.next_u32(), r.next_u32());
+            let total = pick(r, &[0, 1, 100, 0x10000, 0x800000, 0xffff_fff0, x]);
+            let used = pick(r, &[0, 1, 50, 0x8000, 0x900000, 0xffff_fff8, y]);
+            put32(c, HEAP_REC + 8, total);
+            put32(c, HEAP_REC + 0x10, used);
+        });
     }
 
     /// Channels with release segments negative (stop), at or below the segment now playing
@@ -1548,7 +1457,7 @@ mod tests {
     /// invalid and valid handles; zero to eight cursors.
     #[test]
     fn channel_key_off_boundary() {
-        run(old_key_off, new_key_off, 0x003c_7138, SEEDS, &|c, r, _| {
+        run(new_key_off, 0x003c_7138, SEEDS, &|c, r, _| {
             arm(c);
             chans(c, r);
             for i in 0..8 {
@@ -1580,38 +1489,32 @@ mod tests {
     /// prime search itself runs in the real callees.
     #[test]
     fn calc_prime_delay_boundary() {
-        run(
-            old_calc_prime,
-            new_calc_prime,
-            0x003c_fb38,
-            SEEDS,
-            &|c, r, _| {
-                let rate = pick(r, &[0, 1, 8000, 22050, 44100, 48000, 0xffff_ff00]);
-                let delay = pick(
-                    r,
-                    &[
-                        0,
-                        1,
-                        15,
-                        16,
-                        17,
-                        100,
-                        1000,
-                        2000,
-                        0xffff_ffff,
-                        0xffff_fff0,
-                        0xffff_ff9c,
-                    ],
-                );
-                args(c, &[rate, delay]);
-            },
-        );
+        run(new_calc_prime, 0x003c_fb38, SEEDS, &|c, r, _| {
+            let rate = pick(r, &[0, 1, 8000, 22050, 44100, 48000, 0xffff_ff00]);
+            let delay = pick(
+                r,
+                &[
+                    0,
+                    1,
+                    15,
+                    16,
+                    17,
+                    100,
+                    1000,
+                    2000,
+                    0xffff_ffff,
+                    0xffff_fff0,
+                    0xffff_ff9c,
+                ],
+            );
+            args(c, &[rate, delay]);
+        });
     }
 
     /// Negative, zero, small, perfect-square and ordinary inputs (the counting loop).
     #[test]
     fn isqrt_boundary() {
-        run(old_isqrt, new_isqrt, 0x003c_fb68, SEEDS, &|c, r, _| {
+        run(new_isqrt, 0x003c_fb68, SEEDS, &|c, r, _| {
             let big = r.next_u32() % 3_000_000;
             let n = pick(
                 r,
@@ -1646,32 +1549,20 @@ mod tests {
     /// numbers; a negative product (clamped too).
     #[test]
     fn next_prime_delay_boundary() {
-        run(
-            old_next_prime,
-            new_next_prime,
-            0x003c_fb98,
-            SEEDS,
-            &|c, r, _| {
-                let duration = pick(r, &[0, 1, 2, 3, 7, 10, 100, 997, 1000, 5000, 0xffff_fff9]);
-                let rate = pick(r, &[0, 1, 3, 1000, 8000, 22050, 44100, 48000]);
-                args(c, &[duration, rate]);
-            },
-        );
+        run(new_next_prime, 0x003c_fb98, SEEDS, &|c, r, _| {
+            let duration = pick(r, &[0, 1, 2, 3, 7, 10, 100, 997, 1000, 5000, 0xffff_fff9]);
+            let rate = pick(r, &[0, 1, 3, 1000, 8000, 22050, 44100, 48000]);
+            args(c, &[duration, rate]);
+        });
     }
 
     /// The callback does nothing.
     #[test]
     fn timer_null_callback_boundary() {
-        run(
-            ssx3_ee::s13::f_003b5470__generated,
-            a_timer_null_callback,
-            0x003b_5470,
-            8,
-            &|c, r, _| {
-                let (x, y) = (r.next_u32(), r.next_u32());
-                args(c, &[x, y]);
-            },
-        );
+        run(a_timer_null_callback, 0x003b_5470, 8, &|c, r, _| {
+            let (x, y) = (r.next_u32(), r.next_u32());
+            args(c, &[x, y]);
+        });
     }
 
     /// Bank validation fails (-8) or passes; zero to eight channels (and a negative count);
@@ -1679,65 +1570,53 @@ mod tests {
     /// match ends the walk).
     #[test]
     fn bank_is_in_use_boundary() {
-        run(
-            old_bank_in_use,
-            new_bank_in_use,
-            0x003b_65d0,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                chans(c, r);
-                let bank = pick(r, &[0, 1, 2, 3]);
-                put16(
-                    c,
-                    STATE + ST_CHANNEL_COUNT,
-                    pick(r, &[0, 1, 3, 8, 8, 0xffff, 0x8000]),
-                );
-                for i in 0..8 {
-                    let ch = CHANS + i * CH_SIZE;
-                    put16(c, ch + CH_BANK, pick(r, &[bank, bank, 0, 1, 2, 3]));
-                }
-                ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 1, 0xffff_fff8]); 4]);
-                let (d0, d1, d2) = (pick(r, &[0, 1]), pick(r, &[0, 1]), pick(r, &[0, 1]));
-                ans(c, K_IS_DONE, [d0, d1, d2, 1]);
-                args(c, &[bank]);
-            },
-        );
+        run(new_bank_in_use, 0x003b_65d0, SEEDS, &|c, r, _| {
+            arm(c);
+            chans(c, r);
+            let bank = pick(r, &[0, 1, 2, 3]);
+            put16(
+                c,
+                STATE + ST_CHANNEL_COUNT,
+                pick(r, &[0, 1, 3, 8, 8, 0xffff, 0x8000]),
+            );
+            for i in 0..8 {
+                let ch = CHANS + i * CH_SIZE;
+                put16(c, ch + CH_BANK, pick(r, &[bank, bank, 0, 1, 2, 3]));
+            }
+            ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 1, 0xffff_fff8]); 4]);
+            let (d0, d1, d2) = (pick(r, &[0, 1]), pick(r, &[0, 1]), pick(r, &[0, 1]));
+            ans(c, K_IS_DONE, [d0, d1, d2, 1]);
+            args(c, &[bank]);
+        });
     }
 
     /// Invalid bank (negative), no patch, then a patch: zero to five track slots, each
     /// holding a buffer or none; the lock and the free calls.
     #[test]
     fn get_sound_info_boundary() {
-        run(
-            old_sound_info,
-            new_sound_info,
-            0x003b_6670,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                put32(c, STATE + ST_BANKS, BANKS);
-                for i in 0..0x20 {
-                    put32(c, BANKS + 4 * i, r.next_u32());
-                }
-                ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 0xffff_fff8, 5]); 4]);
-                ans(c, K_PATCH, [pick(r, &[0, 0x1234, 0x5678, 0x1234]); 4]);
-                ans(c, K_PARSE, [r.next_u32(); 4]);
-                ans(c, K_FREE, [r.next_u32(); 4]);
-                put8(c, INFO + 2, pick(r, &[0, 1, 2, 3, 5]));
-                for i in 0..0x30 {
-                    let w = if r.next_u32() % 3 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 0x100
-                    };
-                    put32(c, TRACK + 4 * i, w);
-                }
-                let bank = pick(r, &[0, 1, 2, 3]);
-                let (a1, t0) = (r.next_u32(), r.next_u32());
-                args(c, &[bank, a1, INFO, TRACK, t0]);
-            },
-        );
+        run(new_sound_info, 0x003b_6670, SEEDS, &|c, r, _| {
+            arm(c);
+            put32(c, STATE + ST_BANKS, BANKS);
+            for i in 0..0x20 {
+                put32(c, BANKS + 4 * i, r.next_u32());
+            }
+            ans(c, K_BANK_VALIDATE, [pick(r, &[0, 0, 0, 0xffff_fff8, 5]); 4]);
+            ans(c, K_PATCH, [pick(r, &[0, 0x1234, 0x5678, 0x1234]); 4]);
+            ans(c, K_PARSE, [r.next_u32(); 4]);
+            ans(c, K_FREE, [r.next_u32(); 4]);
+            put8(c, INFO + 2, pick(r, &[0, 1, 2, 3, 5]));
+            for i in 0..0x30 {
+                let w = if r.next_u32() % 3 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 0x100
+                };
+                put32(c, TRACK + 4 * i, w);
+            }
+            let bank = pick(r, &[0, 1, 2, 3]);
+            let (a1, t0) = (r.next_u32(), r.next_u32());
+            args(c, &[bank, a1, INFO, TRACK, t0]);
+        });
     }
 
     /// The value form against the pointer form with the parser filling its records: an invalid
@@ -1752,15 +1631,6 @@ mod tests {
                 put32(c, OUT_A, rate);
                 put32(c, OUT_A + 4, samples);
             }
-        }
-        fn pointer(c: &mut Cpu) {
-            let (bank, sound) = (arg(c, 0), arg(c, 1));
-            // On the stack like the value form's, where the oracle takes the addresses as equal.
-            let info = c.g[SP][0] as u32 - 0x200;
-            let (track, extra) = (info + 0x80, info + 0x100);
-            let code = get_sound_info(c, bank, sound, info, track, extra).unwrap();
-            let (rate, samples) = (c.lhu(info) as u32, rd32(c, extra));
-            store(c, code, rate, samples);
         }
         fn owned(c: &mut Cpu) {
             let (bank, sound) = (arg(c, 0), arg(c, 1));
@@ -1784,31 +1654,25 @@ mod tests {
             ans(c, K_PATCH, [pick(r, &[0, 0x1234, 0x5678]); 4]);
             args(c, &[r.next_u32() % 4, r.next_u32()]);
         };
-        run(pointer, owned, 0x003b_6670, SEEDS, &fix);
+        run(owned, 0x003b_6670, SEEDS, &fix);
     }
 
     /// Invalid and valid handles; zero to eight cursors; the four send slots; levels as
     /// bytes.
     #[test]
     fn set_aux_send_boundary() {
-        run(
-            old_aux_send,
-            new_aux_send,
-            0x003b_88c8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                chans(c, r);
-                ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 2, 7]); 4]);
-                ans(c, K_CALC_SEND, [r.next_u32(); 4]);
-                ans(c, K_APPLY_SEND, [r.next_u32(); 4]);
-                next_script(c, r, 8);
-                let handle = r.next_u32();
-                let send = pick(r, &[0, 1, 2, 3]);
-                let level = r.next_u32() % 300;
-                args(c, &[handle, send, level]);
-            },
-        );
+        run(new_aux_send, 0x003b_88c8, SEEDS, &|c, r, _| {
+            arm(c);
+            chans(c, r);
+            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 0, 2, 7]); 4]);
+            ans(c, K_CALC_SEND, [r.next_u32(); 4]);
+            ans(c, K_APPLY_SEND, [r.next_u32(); 4]);
+            next_script(c, r, 8);
+            let handle = r.next_u32();
+            let send = pick(r, &[0, 1, 2, 3]);
+            let level = r.next_u32() % 300;
+            args(c, &[handle, send, level]);
+        });
     }
 
     /// Invalid handle (-7); channels playing (skipped), positions negative (skipped) and
@@ -1816,62 +1680,50 @@ mod tests {
     /// answers); the best of several.
     #[test]
     fn get_time_remaining_boundary() {
-        run(
-            old_time_remaining,
-            new_time_remaining,
-            0x003b_8ad8,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                chans(c, r);
-                for i in 0..8 {
-                    let ch = CHANS + i * CH_SIZE;
-                    let any = r.next_u32();
-                    put32(c, ch + CH_PLAYING, pick(r, &[0xffff_fffd, 0, 0, 5]));
-                    put32(
-                        c,
-                        ch + CH_END,
-                        pick(r, &[0, 1000, 100_000, 0x7fff_0000, any]),
-                    );
-                    put16(c, ch + CH_PITCH, pick(r, &[0, 1, 0x1000, 0x2000, 0xffff]));
-                    put16(
-                        c,
-                        ch + CH_PITCH_SCALE,
-                        pick(r, &[0, 0x10, 0x11, 0x1000, 0x2000, 0xffff]),
-                    );
-                    put16(c, ch + CH_RATE, pick(r, &[0, 1, 0x100, 0x1000, 0xffff]));
-                }
-                ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 1, 1, 4]); 4]);
-                let pos = [0xffff_ffff, 0, 7, 500, 100_000];
-                let (p0, p1, p2, p3) = (
-                    pick(r, &pos),
-                    pick(r, &pos),
-                    pick(r, &pos),
-                    pick(r, &[0, 1234]),
+        run(new_time_remaining, 0x003b_8ad8, SEEDS, &|c, r, _| {
+            arm(c);
+            chans(c, r);
+            for i in 0..8 {
+                let ch = CHANS + i * CH_SIZE;
+                let any = r.next_u32();
+                put32(c, ch + CH_PLAYING, pick(r, &[0xffff_fffd, 0, 0, 5]));
+                put32(
+                    c,
+                    ch + CH_END,
+                    pick(r, &[0, 1000, 100_000, 0x7fff_0000, any]),
                 );
-                ans(c, K_GET_POS, [p0, p1, p2, p3]);
-                next_script(c, r, 8);
-                args(c, &[r.next_u32()]);
-            },
-        );
+                put16(c, ch + CH_PITCH, pick(r, &[0, 1, 0x1000, 0x2000, 0xffff]));
+                put16(
+                    c,
+                    ch + CH_PITCH_SCALE,
+                    pick(r, &[0, 0x10, 0x11, 0x1000, 0x2000, 0xffff]),
+                );
+                put16(c, ch + CH_RATE, pick(r, &[0, 1, 0x100, 0x1000, 0xffff]));
+            }
+            ans(c, K_HANDLE, [pick(r, &[0xffff_ffff, 1, 1, 4]); 4]);
+            let pos = [0xffff_ffff, 0, 7, 500, 100_000];
+            let (p0, p1, p2, p3) = (
+                pick(r, &pos),
+                pick(r, &pos),
+                pick(r, &pos),
+                pick(r, &[0, 1234]),
+            );
+            ans(c, K_GET_POS, [p0, p1, p2, p3]);
+            next_script(c, r, 8);
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// The lock, stop-all, tick callback removal, cleared state word and unlock.
     #[test]
     fn midi_shutdown_boundary() {
-        run(
-            ssx3_ee::s13::f_003b9880__generated,
-            a_midi_shutdown,
-            0x003b_9880,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                ans(c, K_LOCK, [r.next_u32(); 4]);
-                ans(c, K_STOP_ALL, [r.next_u32(); 4]);
-                ans(c, K_RM_TICK, [r.next_u32(); 4]);
-                put32(c, MIDI_STATE_WORD, r.next_u32() | 1);
-            },
-        );
+        run(a_midi_shutdown, 0x003b_9880, SEEDS, &|c, r, _| {
+            arm(c);
+            ans(c, K_LOCK, [r.next_u32(); 4]);
+            ans(c, K_STOP_ALL, [r.next_u32(); 4]);
+            ans(c, K_RM_TICK, [r.next_u32(); 4]);
+            put32(c, MIDI_STATE_WORD, r.next_u32() | 1);
+        });
     }
 
     /// Data with the 8-byte header, the 4-byte header and none; a generation counter that
@@ -1879,103 +1731,85 @@ mod tests {
     /// contents in the slots and the song.
     #[test]
     fn midi_play_boundary() {
-        run(
-            old_midi_play,
-            new_midi_play,
-            0x003b_9a00,
-            SEEDS,
-            &|c, r, _| {
-                for i in 0..0x220 {
-                    put32(c, MIDI + 4 * i, r.next_u32());
-                }
-                let active = pick(r, &[0, 0, 1, 2, 5, 15, 16]);
-                for k in 0..16 {
-                    let flag = if k < active {
-                        r.next_u32() & 0x7fff_ffff
-                    } else {
-                        r.next_u32() | 0x8000_0000
-                    };
-                    put32(c, MIDI + k * MIDI_SLOT_SIZE + 0x10, flag);
-                }
-                put32(
-                    c,
-                    MIDI_GENERATION,
-                    pick(r, &[0, 0x20, 0x7fff_ffe0, 0x7fff_ffff, 0xffff_ffe0, 0x100]),
-                );
-                for i in 0..8 {
-                    put32(c, SONG + 4 * i, r.next_u32());
-                    put32(c, MIDI_DATA + 4 * i, r.next_u32());
-                }
-                match r.next_u32() % 3 {
-                    0 => put16(c, MIDI_DATA, 0x444d),
-                    1 => put32(c, MIDI_DATA, 0x7844_494d),
-                    _ => {}
-                }
-                let (a2, a3) = (r.next_u32(), r.next_u32());
-                args(c, &[SONG, MIDI_DATA, a2, a3]);
-            },
-        );
+        run(new_midi_play, 0x003b_9a00, SEEDS, &|c, r, _| {
+            for i in 0..0x220 {
+                put32(c, MIDI + 4 * i, r.next_u32());
+            }
+            let active = pick(r, &[0, 0, 1, 2, 5, 15, 16]);
+            for k in 0..16 {
+                let flag = if k < active {
+                    r.next_u32() & 0x7fff_ffff
+                } else {
+                    r.next_u32() | 0x8000_0000
+                };
+                put32(c, MIDI + k * MIDI_SLOT_SIZE + 0x10, flag);
+            }
+            put32(
+                c,
+                MIDI_GENERATION,
+                pick(r, &[0, 0x20, 0x7fff_ffe0, 0x7fff_ffff, 0xffff_ffe0, 0x100]),
+            );
+            for i in 0..8 {
+                put32(c, SONG + 4 * i, r.next_u32());
+                put32(c, MIDI_DATA + 4 * i, r.next_u32());
+            }
+            match r.next_u32() % 3 {
+                0 => put16(c, MIDI_DATA, 0x444d),
+                1 => put32(c, MIDI_DATA, 0x7844_494d),
+                _ => {}
+            }
+            let (a2, a3) = (r.next_u32(), r.next_u32());
+            args(c, &[SONG, MIDI_DATA, a2, a3]);
+        });
     }
 
     /// Invalid slots (unlock, return it) and valid ones; slots in state 3 (stop the live
     /// entries of the slot: handles negative or not) and others; some status answer.
     #[test]
     fn midi_pause_boundary() {
-        run(
-            old_midi_pause,
-            new_midi_pause,
-            0x003b_9d00,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                for i in 0..0x1f0 {
-                    put32(c, MIDI + 4 * i, r.next_u32());
-                }
-                let slot = pick(r, &[0xffff_ffff, 0, 1, 5, 15]);
-                ans(c, K_SLOT, [slot; 4]);
-                ans(c, K_STATUS, [r.next_u32(); 4]);
-                ans(c, K_STOP, [r.next_u32(); 4]);
-                for k in 0..16 {
-                    put8(c, MIDI + k * MIDI_SLOT_SIZE + 0x28, pick(r, &[3, 3, 0, 5]));
-                }
-                for k in 0..24 {
-                    let e = MIDI_ENTRIES + 8 * k;
-                    put32(c, e, r.next_u32());
-                    put8(
-                        c,
-                        e + 4,
-                        pick(r, &[slot & 0xff, slot & 0xff, 0, 1, 2, 0xff]),
-                    );
-                }
-                args(c, &[r.next_u32()]);
-            },
-        );
+        run(new_midi_pause, 0x003b_9d00, SEEDS, &|c, r, _| {
+            arm(c);
+            for i in 0..0x1f0 {
+                put32(c, MIDI + 4 * i, r.next_u32());
+            }
+            let slot = pick(r, &[0xffff_ffff, 0, 1, 5, 15]);
+            ans(c, K_SLOT, [slot; 4]);
+            ans(c, K_STATUS, [r.next_u32(); 4]);
+            ans(c, K_STOP, [r.next_u32(); 4]);
+            for k in 0..16 {
+                put8(c, MIDI + k * MIDI_SLOT_SIZE + 0x28, pick(r, &[3, 3, 0, 5]));
+            }
+            for k in 0..24 {
+                let e = MIDI_ENTRIES + 8 * k;
+                put32(c, e, r.next_u32());
+                put8(
+                    c,
+                    e + 4,
+                    pick(r, &[slot & 0xff, slot & 0xff, 0, 1, 2, 0xff]),
+                );
+            }
+            args(c, &[r.next_u32()]);
+        });
     }
 
     /// Commands 2 (no wait) and others; no copy (size 0) and a copy; the client busy for none
     /// to two polls; the call's result returned.
     #[test]
     fn iop_call_rpc_boundary() {
-        run(
-            old_iop_call_rpc,
-            new_iop_call_rpc,
-            0x003c_0b10,
-            SEEDS,
-            &|c, r, _| {
-                arm(c);
-                ans(c, K_COPY, [r.next_u32(); 4]);
-                let script = match r.next_u32() % 3 {
-                    0 => [0, 0, 0, 0],
-                    1 => [1, 0, 0, 0],
-                    _ => [1, 1, 0, 0],
-                };
-                ans(c, K_CHECK, script);
-                ans(c, K_CALL_RPC, [r.next_u32(); 4]);
-                let command = pick(r, &[0, 1, 2, 2, 3, 7]);
-                let size = pick(r, &[0, 0x40, 0x100]);
-                args(c, &[command, SRC, size]);
-            },
-        );
+        run(new_iop_call_rpc, 0x003c_0b10, SEEDS, &|c, r, _| {
+            arm(c);
+            ans(c, K_COPY, [r.next_u32(); 4]);
+            let script = match r.next_u32() % 3 {
+                0 => [0, 0, 0, 0],
+                1 => [1, 0, 0, 0],
+                _ => [1, 1, 0, 0],
+            };
+            ans(c, K_CHECK, script);
+            ans(c, K_CALL_RPC, [r.next_u32(); 4]);
+            let command = pick(r, &[0, 1, 2, 2, 3, 7]);
+            let size = pick(r, &[0, 0x40, 0x100]);
+            args(c, &[command, SRC, size]);
+        });
     }
 
     /// The client idles with the second event, or never: a scanline between two polls, `pc` put

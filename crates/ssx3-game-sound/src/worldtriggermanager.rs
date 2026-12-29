@@ -1542,7 +1542,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::sound_state::{WorldTriggerManager, adopt_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1615,7 +1614,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u32 = $body;
                 $c.g[V0][0] = sx(v);
@@ -1628,7 +1627,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u64 = $body;
                 $c.g[V0][0] = v;
@@ -1662,11 +1661,7 @@ mod tests {
 
     fn fake_matches(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_matches),
-                ssx3_ee::s08::f_002b4c08__generated,
-            );
+            return fall_back(c, prev_cell(fake_matches));
         }
         let target = c.bus.read64(CFG_MATCH_TARGET);
         let v = if c.g[A0][0] == target { 1u32 } else { 0u32 };
@@ -1676,11 +1671,7 @@ mod tests {
 
     fn fake_find_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_instance),
-                ssx3_ee::s08::f_002b5bc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_instance));
         }
         if c.bus.read32(CFG_MUTATE_FIND) != 0 {
             let pos = c.bus.read32(CFG_POS_ADDR);
@@ -1703,11 +1694,7 @@ mod tests {
 
     fn fake_find_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_free),
-                ssx3_ee::s08::f_002b5b90__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_free));
         }
         if c.bus.read32(CFG_MUTATE_FREE) != 0 {
             let pos = c.bus.read32(CFG_POS_ADDR);
@@ -1727,11 +1714,7 @@ mod tests {
 
     fn fake_get_trigger_info(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_trigger_info),
-                ssx3_ee::s08::f_002b63d0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_trigger_info));
         }
         for i in 0..4u32 {
             c.bus.write64(J_GETINFO_T0 + 8 * i, c.g[T0 + i as usize][0]);
@@ -1743,11 +1726,7 @@ mod tests {
 
     fn fake_get_trigger_name(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_trigger_name),
-                ssx3_ee::s08::f_002b65b0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_trigger_name));
         }
         for i in 0..4u32 {
             c.bus.write64(J_GETNAME_T0 + 8 * i, c.g[T0 + i as usize][0]);
@@ -1759,11 +1738,7 @@ mod tests {
 
     fn fake_special(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_special),
-                ssx3_ee::s08::f_002b6550__generated,
-            );
+            return fall_back(c, prev_cell(fake_special));
         }
         c.bus.write64(J_SPECIAL_T0, c.g[T0][0]);
         c.bus.write64(J_SPECIAL_T1, c.g[T1][0]);
@@ -1781,11 +1756,7 @@ mod tests {
 
     fn fake_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_strcmp),
-                ssx3_ee::s15::f_004165a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_strcmp));
         }
         if c.bus.read32(CFG_STRCMP_MUTATE) != 0 {
             let mgr = c.bus.read32(CFG_MGR_ADDR);
@@ -1838,14 +1809,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run_leaf(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run_leaf(typed: fn(&mut Cpu), seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1860,13 +1825,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1877,14 +1841,12 @@ mod tests {
     }
 
     fn run_calls_mapped(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1901,12 +1863,7 @@ mod tests {
     }
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -1917,18 +1874,13 @@ mod tests {
 
     // --- WorldTriggerInstance_ctor / dtor / Matches / Reset. -------------------------------------
 
-    v0_pair!(
-        old_instance_ctor,
-        new_instance_ctor,
-        ssx3_ee::s08::f_002b4b70__generated,
-        a_world_trigger_instance_ctor
-    );
+    v0_pair!(new_instance_ctor, a_world_trigger_instance_ctor);
 
     // Branches: none; clears the instance fields, copies the global empty-name byte and returns
     // this.
     #[test]
     fn world_trigger_instance_ctor_boundary() {
-        run_leaf(old_instance_ctor, new_instance_ctor, 40, &|c, r, seed| {
+        run_leaf(new_instance_ctor, 40, &|c, r, seed| {
             c.pc = 0x002b_4b70;
             let this = FIX + 0x1000;
             fill_random(c, r, this, WTI_SIZE / 4);
@@ -1946,7 +1898,6 @@ mod tests {
     #[test]
     fn world_trigger_instance_dtor_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b4be0__generated,
             a_world_trigger_instance_dtor,
             0x002b_4be0,
             40,
@@ -1969,70 +1920,55 @@ mod tests {
         );
     }
 
-    v0_pair!(
-        old_instance_matches,
-        new_instance_matches,
-        ssx3_ee::s08::f_002b4c08__generated,
-        a_world_trigger_instance_matches
-    );
+    v0_pair!(new_instance_matches, a_world_trigger_instance_matches);
 
     // Branches: mismatch at +4, at +8, at +0x3c, all match, and non-canonical high words in the
     // 64-bit comparisons.
     #[test]
     fn world_trigger_instance_matches_boundary() {
-        run_leaf(
-            old_instance_matches,
-            new_instance_matches,
-            60,
-            &|c, r, seed| {
-                c.pc = 0x002b_4c08;
-                let t = FIX + 0x1000;
-                fill_random(c, r, t, 0x40 / 4);
-                let w4 = (r.next_u32() & 0x7fff_ffff) | 1;
-                let w8 = (r.next_u32() & 0x7fff_ffff) | 2;
-                let wc = (r.next_u32() & 0x7fff_ffff) | 4;
-                put32(c, t + WTI_OBJECT_REF, w4);
-                put32(c, t + WTI_VOL_NUM, w8);
-                put32(c, t + WTI_VIEWPORT, wc);
-                let s4 = sx(w4) as u64;
-                let s8 = sx(w8) as u64;
-                let sc = sx(wc) as u64;
-                let (mut a, mut b, mut k) = (s4, s8, sc);
-                match seed % 6 {
-                    0 => a = s4 | (1u64 << 33),
-                    1 => b = s8 | (1u64 << 34),
-                    2 => {}
-                    3 => k = sc ^ 1,
-                    4 => k = sc | (1u64 << 35),
-                    _ => {
-                        a = raw_or(s4, r);
-                        b = s8;
-                        k = sc;
-                    }
+        run_leaf(new_instance_matches, 60, &|c, r, seed| {
+            c.pc = 0x002b_4c08;
+            let t = FIX + 0x1000;
+            fill_random(c, r, t, 0x40 / 4);
+            let w4 = (r.next_u32() & 0x7fff_ffff) | 1;
+            let w8 = (r.next_u32() & 0x7fff_ffff) | 2;
+            let wc = (r.next_u32() & 0x7fff_ffff) | 4;
+            put32(c, t + WTI_OBJECT_REF, w4);
+            put32(c, t + WTI_VOL_NUM, w8);
+            put32(c, t + WTI_VIEWPORT, wc);
+            let s4 = sx(w4) as u64;
+            let s8 = sx(w8) as u64;
+            let sc = sx(wc) as u64;
+            let (mut a, mut b, mut k) = (s4, s8, sc);
+            match seed % 6 {
+                0 => a = s4 | (1u64 << 33),
+                1 => b = s8 | (1u64 << 34),
+                2 => {}
+                3 => k = sc ^ 1,
+                4 => k = sc | (1u64 << 35),
+                _ => {
+                    a = raw_or(s4, r);
+                    b = s8;
+                    k = sc;
                 }
-                c.g[A0][0] = sx(t);
-                c.g[A1][0] = a;
-                c.g[A2][0] = b;
-                c.g[A3][0] = k;
-            },
-        );
+            }
+            c.g[A0][0] = sx(t);
+            c.g[A1][0] = a;
+            c.g[A2][0] = b;
+            c.g[A3][0] = k;
+        });
     }
 
     fn raw_or(v: u64, r: &mut Rng) -> u64 {
         if r.next_u32() & 1 == 0 { v } else { v | 1 }
     }
 
-    v0_pair!(
-        old_instance_reset,
-        new_instance_reset,
-        ssx3_ee::s08::f_002b5898__generated,
-        a_world_trigger_instance_reset
-    );
+    v0_pair!(new_instance_reset, a_world_trigger_instance_reset);
 
     // Branches: none; clears the tail fields, stores the armed global byte and returns it.
     #[test]
     fn world_trigger_instance_reset_boundary() {
-        run_leaf(old_instance_reset, new_instance_reset, 32, &|c, r, seed| {
+        run_leaf(new_instance_reset, 32, &|c, r, seed| {
             c.pc = 0x002b_5898;
             let this = FIX + 0x1000;
             fill_random(c, r, this, WTI_SIZE / 4);
@@ -2048,123 +1984,85 @@ mod tests {
 
     // --- WorldTrigger_GetInfo / GetName wrappers. ----------------------------------------------
 
-    v0_pair!(
-        old_trigger_get_info,
-        new_trigger_get_info,
-        ssx3_ee::s08::f_002b5818__generated,
-        a_world_trigger_get_info
-    );
+    v0_pair!(new_trigger_get_info, a_world_trigger_get_info);
 
     // Branches: one forwarding call; all eight incoming lanes are forwarded whole and the full
     // 64-bit v0 is returned. The fake journals t0-t3.
     #[test]
     fn world_trigger_get_info_boundary() {
-        run_calls(
-            old_trigger_get_info,
-            new_trigger_get_info,
-            0x002b_5818,
-            32,
-            &|c, r, _seed| {
-                let mgr = FIX + 0x1000;
-                put32(c, GAME_GP + 0x21e4, mgr);
-                put64(c, CFG_ANS_TRIGINFO, rand64(r));
-                let args = [
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                ];
-                raw_args(c, &args);
-            },
-        );
+        run_calls(new_trigger_get_info, 0x002b_5818, 32, &|c, r, _seed| {
+            let mgr = FIX + 0x1000;
+            put32(c, GAME_GP + 0x21e4, mgr);
+            put64(c, CFG_ANS_TRIGINFO, rand64(r));
+            let args = [
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+            ];
+            raw_args(c, &args);
+        });
     }
 
-    v0_pair!(
-        old_trigger_get_name,
-        new_trigger_get_name,
-        ssx3_ee::s08::f_002b5878__generated,
-        a_world_trigger_get_name
-    );
+    v0_pair!(new_trigger_get_name, a_world_trigger_get_name);
 
     // Branches: one forwarding call; all eight incoming lanes are forwarded whole and the full
     // 64-bit v0 is returned. The fake journals t0-t3.
     #[test]
     fn world_trigger_get_name_boundary() {
-        run_calls(
-            old_trigger_get_name,
-            new_trigger_get_name,
-            0x002b_5878,
-            32,
-            &|c, r, _seed| {
-                let mgr = FIX + 0x1000;
-                put32(c, GAME_GP + 0x21e4, mgr);
-                put64(c, CFG_ANS_TRIGNAME, rand64(r));
-                let args = [
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                    rand64(r),
-                ];
-                raw_args(c, &args);
-            },
-        );
+        run_calls(new_trigger_get_name, 0x002b_5878, 32, &|c, r, _seed| {
+            let mgr = FIX + 0x1000;
+            put32(c, GAME_GP + 0x21e4, mgr);
+            put64(c, CFG_ANS_TRIGNAME, rand64(r));
+            let args = [
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+                rand64(r),
+            ];
+            raw_args(c, &args);
+        });
     }
 
     // --- WorldTriggerManager_ctor. -------------------------------------------------------------
 
-    v0_pair!(
-        old_manager_ctor,
-        new_manager_ctor,
-        ssx3_ee::s08::f_002b58d0__generated,
-        a_world_trigger_manager_ctor
-    );
+    v0_pair!(new_manager_ctor, a_world_trigger_manager_ctor);
 
     // Branches: none beyond the fixed 40-instance loop; allocator answer (with high garbage),
     // header write, 40 ctor calls 0x70 apart, array pointer store, file pointer clear, load call
     // and full this return.
     #[test]
     fn world_trigger_manager_ctor_boundary() {
-        run_calls(
-            old_manager_ctor,
-            new_manager_ctor,
-            0x002b_58d0,
-            16,
-            &|c, r, _seed| {
-                let mgr = FIX + 0x1000;
-                let block = FIX + 0x2000;
-                fill_random(c, r, mgr, 0x344 / 4);
-                fill_random(c, r, block, 0x1190 / 4);
-                put64(
-                    c,
-                    CFG_ANS_NEW,
-                    sx(block) as u64 | ((r.next_u32() as u64) << 32),
-                );
-                c.g[A0][0] = sx(mgr);
-            },
-        );
+        run_calls(new_manager_ctor, 0x002b_58d0, 16, &|c, r, _seed| {
+            let mgr = FIX + 0x1000;
+            let block = FIX + 0x2000;
+            fill_random(c, r, mgr, 0x344 / 4);
+            fill_random(c, r, block, 0x1190 / 4);
+            put64(
+                c,
+                CFG_ANS_NEW,
+                sx(block) as u64 | ((r.next_u32() as u64) << 32),
+            );
+            c.g[A0][0] = sx(mgr);
+        });
     }
 
     // --- WorldTriggerManager_FindFreeInstance / FindInstance. ----------------------------------
 
-    v0_pair!(
-        old_find_free,
-        new_find_free,
-        ssx3_ee::s08::f_002b5b90__generated,
-        a_world_trigger_manager_find_free_instance
-    );
+    v0_pair!(new_find_free, a_world_trigger_manager_find_free_instance);
 
     // Branches: first slot free, a later slot free, and all 40 active (returns 0).
     #[test]
     fn world_trigger_manager_find_free_instance_boundary() {
-        run_leaf(old_find_free, new_find_free, 80, &|c, r, seed| {
+        run_leaf(new_find_free, 80, &|c, r, seed| {
             c.pc = 0x002b_5b90;
             let mgr = FIX + 0x1000;
             let array = FIX + 0x2000;
@@ -2195,142 +2093,120 @@ mod tests {
         });
     }
 
-    v0_pair!(
-        old_find_instance,
-        new_find_instance,
-        ssx3_ee::s08::f_002b5bc0__generated,
-        a_world_trigger_manager_find_instance
-    );
+    v0_pair!(new_find_instance, a_world_trigger_manager_find_instance);
 
     // Branches: all empty, empty slots skipped, matching instance at first/late slot (reloads the
     // array pointer), no match after 40 slots.
     #[test]
     fn world_trigger_manager_find_instance_boundary() {
-        run_calls(
-            old_find_instance,
-            new_find_instance,
-            0x002b_5bc0,
-            60,
-            &|c, r, seed| {
-                let mgr = FIX + 0x1000;
-                let array = FIX + 0x2000;
-                fill_random(c, r, mgr, 0x20 / 4);
-                fill_random(c, r, array, 40 * WTI_SIZE / 4);
-                let mode = seed % 5;
-                let mut target = 0u32;
-                for i in 0..40u32 {
-                    let slot = array + i * WTI_SIZE;
-                    let active = match mode {
-                        0 => 0,
-                        1 => {
-                            if i == 0 {
-                                0
-                            } else {
-                                1
-                            }
-                        }
-                        2 => 1,
-                        3 => {
-                            if i % 3 == 0 {
-                                1
-                            } else {
-                                0
-                            }
-                        }
-                        _ => 1,
-                    };
-                    put32(c, slot, active);
-                    if active != 0 && i < 40 {
-                        if mode == 1 && i == 1 {
-                            target = slot;
-                        }
-                        if mode == 2 && i == 37 {
-                            target = slot;
-                        }
-                        if mode == 3 && i == 18 {
-                            target = slot;
+        run_calls(new_find_instance, 0x002b_5bc0, 60, &|c, r, seed| {
+            let mgr = FIX + 0x1000;
+            let array = FIX + 0x2000;
+            fill_random(c, r, mgr, 0x20 / 4);
+            fill_random(c, r, array, 40 * WTI_SIZE / 4);
+            let mode = seed % 5;
+            let mut target = 0u32;
+            for i in 0..40u32 {
+                let slot = array + i * WTI_SIZE;
+                let active = match mode {
+                    0 => 0,
+                    1 => {
+                        if i == 0 {
+                            0
+                        } else {
+                            1
                         }
                     }
+                    2 => 1,
+                    3 => {
+                        if i % 3 == 0 {
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 1,
+                };
+                put32(c, slot, active);
+                if active != 0 && i < 40 {
+                    if mode == 1 && i == 1 {
+                        target = slot;
+                    }
+                    if mode == 2 && i == 37 {
+                        target = slot;
+                    }
+                    if mode == 3 && i == 18 {
+                        target = slot;
+                    }
                 }
-                if mode == 4 || mode == 0 {
-                    target = FIX + 0xf000;
-                }
-                put32(c, mgr, array);
-                put64(c, CFG_MATCH_TARGET, sx(target) as u64);
-                raw_args(
-                    c,
-                    &[sx(mgr) as u64, rand64(r), rand64(r), rand64(r), 0, 0, 0, 0],
-                );
-            },
-        );
+            }
+            if mode == 4 || mode == 0 {
+                target = FIX + 0xf000;
+            }
+            put32(c, mgr, array);
+            put64(c, CFG_MATCH_TARGET, sx(target) as u64);
+            raw_args(
+                c,
+                &[sx(mgr) as u64, rand64(r), rand64(r), rand64(r), 0, 0, 0, 0],
+            );
+        });
     }
 
     // --- WorldTriggerManager_AddTrigger. -------------------------------------------------------
 
-    v0_pair!(
-        old_add_trigger,
-        new_add_trigger,
-        ssx3_ee::s08::f_002b5c68__generated,
-        a_world_trigger_manager_add_trigger
-    );
+    v0_pair!(new_add_trigger, a_world_trigger_manager_add_trigger);
 
     // Branches: monitor disabled (0, no calls); existing instance (radius/touch update, with
     // f12/f13 snapshot); new instance (FindFreeInstance, all fields and the 4-word position);
     // position and f12 mutation during the calls must not affect the snapshot.
     #[test]
     fn world_trigger_manager_add_trigger_boundary() {
-        run_calls(
-            old_add_trigger,
-            new_add_trigger,
-            0x002b_5c68,
-            90,
-            &|c, r, seed| {
-                let mgr = FIX + 0x1000;
-                let pos = FIX + 0x2000;
-                let existing = FIX + 0x3000;
-                let free = FIX + 0x4000;
-                fill_random(c, r, mgr, 0x344 / 4);
-                fill_random(c, r, pos, 0x20 / 4);
-                fill_random(c, r, existing, 0x80 / 4);
-                fill_random(c, r, free, 0x80 / 4);
-                let mode = seed % 6;
-                put32(
-                    c,
-                    mgr + WTM_MONITOR_TRIGGERS,
-                    if mode == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                let finds = matches!(mode, 1 | 5);
-                put64(
-                    c,
-                    CFG_ANS_FIND_INST,
-                    if finds { sx(existing) as u64 } else { 0 },
-                );
-                put64(c, CFG_ANS_FIND_FREE, sx(free) as u64);
-                put32(c, CFG_POS_ADDR, pos);
-                put32(c, CFG_MUTATE_FIND, matches!(mode, 2 | 5) as u32);
-                put32(c, CFG_MUTATE_FREE, matches!(mode, 3 | 4) as u32);
-                put32(c, CFG_POS_NEW0, r.next_u32());
-                put32(c, CFG_POS_NEW1, r.next_u32());
-                put32(c, CFG_POS_NEW2, r.next_u32());
-                put32(c, CFG_MUTATE_F12, matches!(mode, 2 | 3 | 4 | 5) as u32);
-                put32(c, CFG_F12_NEW, r.next_u32());
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-                raw_args(
-                    c,
-                    &[
-                        sx(mgr) as u64,
-                        rand64(r),
-                        rand64(r),
-                        rand64(r),
-                        rand64(r),
-                        rand64(r),
-                        sx(pos) as u64,
-                        rand64(r),
-                    ],
-                );
-            },
-        );
+        run_calls(new_add_trigger, 0x002b_5c68, 90, &|c, r, seed| {
+            let mgr = FIX + 0x1000;
+            let pos = FIX + 0x2000;
+            let existing = FIX + 0x3000;
+            let free = FIX + 0x4000;
+            fill_random(c, r, mgr, 0x344 / 4);
+            fill_random(c, r, pos, 0x20 / 4);
+            fill_random(c, r, existing, 0x80 / 4);
+            fill_random(c, r, free, 0x80 / 4);
+            let mode = seed % 6;
+            put32(
+                c,
+                mgr + WTM_MONITOR_TRIGGERS,
+                if mode == 0 { 0 } else { r.next_u32() | 1 },
+            );
+            let finds = matches!(mode, 1 | 5);
+            put64(
+                c,
+                CFG_ANS_FIND_INST,
+                if finds { sx(existing) as u64 } else { 0 },
+            );
+            put64(c, CFG_ANS_FIND_FREE, sx(free) as u64);
+            put32(c, CFG_POS_ADDR, pos);
+            put32(c, CFG_MUTATE_FIND, matches!(mode, 2 | 5) as u32);
+            put32(c, CFG_MUTATE_FREE, matches!(mode, 3 | 4) as u32);
+            put32(c, CFG_POS_NEW0, r.next_u32());
+            put32(c, CFG_POS_NEW1, r.next_u32());
+            put32(c, CFG_POS_NEW2, r.next_u32());
+            put32(c, CFG_MUTATE_F12, matches!(mode, 2 | 3 | 4 | 5) as u32);
+            put32(c, CFG_F12_NEW, r.next_u32());
+            c.f[12] = r.next_u32();
+            c.f[13] = r.next_u32();
+            raw_args(
+                c,
+                &[
+                    sx(mgr) as u64,
+                    rand64(r),
+                    rand64(r),
+                    rand64(r),
+                    rand64(r),
+                    rand64(r),
+                    sx(pos) as u64,
+                    rand64(r),
+                ],
+            );
+        });
     }
 
     // A full pool (FindFree answered null) stores at null without adopting it.
@@ -2375,7 +2251,6 @@ mod tests {
     #[test]
     fn world_trigger_manager_stop_all_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b5e68__generated,
             a_world_trigger_manager_stop_all,
             0x002b_5e68,
             40,
@@ -2404,9 +2279,7 @@ mod tests {
     // --- WorldTriggerManager_TriggerToPatch / GetSpecialTriggerInfo. ----------------------------
 
     v0_pair!(
-        old_trigger_to_patch,
         new_trigger_to_patch,
-        ssx3_ee::s08::f_002b63d0__generated,
         a_world_trigger_manager_get_trigger_info
     );
 
@@ -2416,118 +2289,110 @@ mod tests {
     // high-word garbage in the output pointer arguments.
     #[test]
     fn world_trigger_manager_get_trigger_info_boundary() {
-        run_calls(
-            old_trigger_to_patch,
-            new_trigger_to_patch,
-            0x002b_63d0,
-            120,
-            &|c, r, seed| {
-                let mgr = FIX + 0x1000;
-                let table = FIX + 0x2000;
-                let obj1 = FIX + 0x3000;
-                let obj2 = FIX + 0x3100;
-                let app = FIX + 0x5000;
-                let p1 = FIX + 0x5100;
-                let p2 = FIX + 0x5200;
-                let rand_obj = FIX + 0x5300;
-                let bank_ptr = FIX + 0x6100;
-                let patch_ptr = FIX + 0x6104;
-                let noaudio_ptr = FIX + 0x6108;
-                fill_random(c, r, mgr, 0x344 / 4);
-                fill_random(c, r, table, 0x60 / 4);
-                fill_random(c, r, obj1, 0x80 / 4);
-                fill_random(c, r, obj2, 0x80 / 4);
-                fill_random(c, r, bank_ptr, 0x10 / 4);
-                put32(c, mgr + WTM_TRIGGER_TABLE, table);
-                put32(c, mgr + WTM_NUM_TRIGGERS, 5);
-                // Entry 0: swap; entry 1: banked; entry 2: random; entry 3/4: unknown.
-                put32(c, table + 0 * 8 + TTP_TYPE, 3);
-                put32(c, table + 0 * 8 + TTP_DATA, obj1);
-                put32(c, table + 1 * 8 + TTP_TYPE, 1);
-                put32(c, table + 1 * 8 + TTP_DATA, obj1);
-                put32(c, table + 2 * 8 + TTP_TYPE, 2);
-                put32(c, table + 2 * 8 + TTP_DATA, obj2);
-                put32(c, table + 3 * 8 + TTP_TYPE, 4);
-                put32(c, table + 3 * 8 + TTP_DATA, obj1);
-                put32(c, table + 4 * 8 + TTP_TYPE, 0);
-                put32(c, table + 4 * 8 + TTP_DATA, obj2);
-                put32(c, obj2 + RANDOM_WEIGHT0, 100);
-                put32(c, obj2 + RANDOM_WEIGHT1, 100);
-                put32(c, obj2 + RANDOM_WEIGHT2, 100);
-                put32(c, obj2 + RANDOM_TOTAL_WEIGHT, 0x7fff);
-                put32(c, app + 0x118, p1);
-                put32(c, p1, p2);
-                put32(c, p2 + 0x1d8, rand_obj);
+        run_calls(new_trigger_to_patch, 0x002b_63d0, 120, &|c, r, seed| {
+            let mgr = FIX + 0x1000;
+            let table = FIX + 0x2000;
+            let obj1 = FIX + 0x3000;
+            let obj2 = FIX + 0x3100;
+            let app = FIX + 0x5000;
+            let p1 = FIX + 0x5100;
+            let p2 = FIX + 0x5200;
+            let rand_obj = FIX + 0x5300;
+            let bank_ptr = FIX + 0x6100;
+            let patch_ptr = FIX + 0x6104;
+            let noaudio_ptr = FIX + 0x6108;
+            fill_random(c, r, mgr, 0x344 / 4);
+            fill_random(c, r, table, 0x60 / 4);
+            fill_random(c, r, obj1, 0x80 / 4);
+            fill_random(c, r, obj2, 0x80 / 4);
+            fill_random(c, r, bank_ptr, 0x10 / 4);
+            put32(c, mgr + WTM_TRIGGER_TABLE, table);
+            put32(c, mgr + WTM_NUM_TRIGGERS, 5);
+            // Entry 0: swap; entry 1: banked; entry 2: random; entry 3/4: unknown.
+            put32(c, table + 0 * 8 + TTP_TYPE, 3);
+            put32(c, table + 0 * 8 + TTP_DATA, obj1);
+            put32(c, table + 1 * 8 + TTP_TYPE, 1);
+            put32(c, table + 1 * 8 + TTP_DATA, obj1);
+            put32(c, table + 2 * 8 + TTP_TYPE, 2);
+            put32(c, table + 2 * 8 + TTP_DATA, obj2);
+            put32(c, table + 3 * 8 + TTP_TYPE, 4);
+            put32(c, table + 3 * 8 + TTP_DATA, obj1);
+            put32(c, table + 4 * 8 + TTP_TYPE, 0);
+            put32(c, table + 4 * 8 + TTP_DATA, obj2);
+            put32(c, obj2 + RANDOM_WEIGHT0, 100);
+            put32(c, obj2 + RANDOM_WEIGHT1, 100);
+            put32(c, obj2 + RANDOM_WEIGHT2, 100);
+            put32(c, obj2 + RANDOM_TOTAL_WEIGHT, 0x7fff);
+            put32(c, app + 0x118, p1);
+            put32(c, p1, p2);
+            put32(c, p2 + 0x1d8, rand_obj);
+            put64(
+                c,
+                CFG_ANS_APP,
+                sx(app) as u64 | ((r.next_u32() as u64) << 32),
+            );
+            let mode = seed % 12;
+            let idx: u64 = match mode {
+                0 => 7,
+                1 => 0,
+                2 => 1,
+                3..=6 => 2,
+                7 => 3,
+                8 => 3,
+                9 => 4,
+                10 => 3,
+                _ => 2,
+            };
+            let check: u64 = match mode {
+                0 => r.next_u32() as u64,
+                7 => 1,
+                8 => 0,
+                9 => 0,
+                10 => 0xffff_ffff_ffff_ffff,
+                11 => 0,
+                _ => 0,
+            };
+            if matches!(mode, 3..=6 | 11) {
+                let chosen = match mode {
+                    3 => 50u32,
+                    4 => 150,
+                    5 => 250,
+                    6 => 500,
+                    _ => r.next_u32() & 0x7fff,
+                };
                 put64(
                     c,
-                    CFG_ANS_APP,
-                    sx(app) as u64 | ((r.next_u32() as u64) << 32),
+                    CFG_ANS_RAND,
+                    (chosen as u64) | ((r.next_u32() as u64) << 32),
                 );
-                let mode = seed % 12;
-                let idx: u64 = match mode {
-                    0 => 7,
-                    1 => 0,
-                    2 => 1,
-                    3..=6 => 2,
-                    7 => 3,
-                    8 => 3,
-                    9 => 4,
-                    10 => 3,
-                    _ => 2,
-                };
-                let check: u64 = match mode {
-                    0 => r.next_u32() as u64,
-                    7 => 1,
-                    8 => 0,
-                    9 => 0,
-                    10 => 0xffff_ffff_ffff_ffff,
-                    11 => 0,
-                    _ => 0,
-                };
-                if matches!(mode, 3..=6 | 11) {
-                    let chosen = match mode {
-                        3 => 50u32,
-                        4 => 150,
-                        5 => 250,
-                        6 => 500,
-                        _ => r.next_u32() & 0x7fff,
-                    };
-                    put64(
-                        c,
-                        CFG_ANS_RAND,
-                        (chosen as u64) | ((r.next_u32() as u64) << 32),
-                    );
+            }
+            put32(c, CFG_SPECIAL_MARK, 0x5a5a_1234);
+            put64(c, CFG_ANS_SPECIAL, rand64(r));
+            let high = |v: u64, r: &mut Rng| -> u64 {
+                if r.next_u32() & 1 == 0 {
+                    v
+                } else {
+                    v | 1u64 << 32
                 }
-                put32(c, CFG_SPECIAL_MARK, 0x5a5a_1234);
-                put64(c, CFG_ANS_SPECIAL, rand64(r));
-                let high = |v: u64, r: &mut Rng| -> u64 {
-                    if r.next_u32() & 1 == 0 {
-                        v
-                    } else {
-                        v | 1u64 << 32
-                    }
-                };
-                raw_args(
-                    c,
-                    &[
-                        sx(mgr) as u64,
-                        idx,
-                        high(sx(bank_ptr) as u64, r),
-                        high(sx(patch_ptr) as u64, r),
-                        high(sx(noaudio_ptr) as u64, r),
-                        rand64(r) | 1,
-                        check,
-                        rand64(r),
-                    ],
-                );
-            },
-        );
+            };
+            raw_args(
+                c,
+                &[
+                    sx(mgr) as u64,
+                    idx,
+                    high(sx(bank_ptr) as u64, r),
+                    high(sx(patch_ptr) as u64, r),
+                    high(sx(noaudio_ptr) as u64, r),
+                    rand64(r) | 1,
+                    check,
+                    rand64(r),
+                ],
+            );
+        });
     }
 
     v0_pair!(
-        old_special_info,
         new_special_info,
-        ssx3_ee::s08::f_002b6550__generated,
         a_world_trigger_manager_get_special_trigger_info
     );
 
@@ -2536,58 +2401,50 @@ mod tests {
     // high-word-only 0x4d that must not match the 64-bit compare).
     #[test]
     fn world_trigger_manager_get_special_trigger_info_boundary() {
-        run_calls(
-            old_special_info,
-            new_special_info,
-            0x002b_6550,
-            80,
-            &|c, r, seed| {
-                let bank_ptr = FIX + 0x6100;
-                let patch_ptr = FIX + 0x6104;
-                let noaudio_ptr = FIX + 0x6108;
-                fill_random(c, r, bank_ptr, 0x10 / 4);
-                let trigger: u64 = match seed % 8 {
-                    0 => 0x4d,
-                    1 => 0,
-                    2 => 0x4c,
-                    3 => 0x4e,
-                    4 => 0x1_0000_004d,
-                    5 => 0x4d,
-                    6 => 0xffff_ffff_ffff_ffff,
-                    _ => 0x4d,
-                };
-                put64(c, CFG_ANS_APP, rand64(r));
-                put64(c, CFG_ANS_PASAY, rand64(r));
-                let high = |v: u64, r: &mut Rng| -> u64 {
-                    if r.next_u32() & 1 == 0 {
-                        v
-                    } else {
-                        v | 1u64 << 32
-                    }
-                };
-                raw_args(
-                    c,
-                    &[
-                        rand64(r),
-                        trigger,
-                        high(sx(bank_ptr) as u64, r),
-                        high(sx(patch_ptr) as u64, r),
-                        high(sx(noaudio_ptr) as u64, r),
-                        rand64(r) | 1,
-                        rand64(r),
-                        rand64(r),
-                    ],
-                );
-            },
-        );
+        run_calls(new_special_info, 0x002b_6550, 80, &|c, r, seed| {
+            let bank_ptr = FIX + 0x6100;
+            let patch_ptr = FIX + 0x6104;
+            let noaudio_ptr = FIX + 0x6108;
+            fill_random(c, r, bank_ptr, 0x10 / 4);
+            let trigger: u64 = match seed % 8 {
+                0 => 0x4d,
+                1 => 0,
+                2 => 0x4c,
+                3 => 0x4e,
+                4 => 0x1_0000_004d,
+                5 => 0x4d,
+                6 => 0xffff_ffff_ffff_ffff,
+                _ => 0x4d,
+            };
+            put64(c, CFG_ANS_APP, rand64(r));
+            put64(c, CFG_ANS_PASAY, rand64(r));
+            let high = |v: u64, r: &mut Rng| -> u64 {
+                if r.next_u32() & 1 == 0 {
+                    v
+                } else {
+                    v | 1u64 << 32
+                }
+            };
+            raw_args(
+                c,
+                &[
+                    rand64(r),
+                    trigger,
+                    high(sx(bank_ptr) as u64, r),
+                    high(sx(patch_ptr) as u64, r),
+                    high(sx(noaudio_ptr) as u64, r),
+                    rand64(r) | 1,
+                    rand64(r),
+                    rand64(r),
+                ],
+            );
+        });
     }
 
     // --- WorldTriggerManager_CountActiveOthers. ------------------------------------------------
 
     v0_pair!(
-        old_count_others,
         new_count_others,
-        ssx3_ee::s08::f_002b6630__generated,
         a_world_trigger_manager_count_active_others
     );
 
@@ -2604,70 +2461,62 @@ mod tests {
 
     #[test]
     fn world_trigger_manager_count_active_others_boundary() {
-        run_calls_mapped(
-            old_count_others,
-            new_count_others,
-            0x002b_6630,
-            100,
-            &|c, r, seed| {
-                let mgr = FIX + 0x1000;
-                let array = FIX + 0x2000;
-                let alt = FIX + 0x4000;
-                fill_random(c, r, mgr, 0x20 / 4);
-                fill_random(c, r, array, 40 * WTI_SIZE / 4);
-                fill_random(c, r, alt, 40 * WTI_SIZE / 4);
-                for i in 0..40u32 {
-                    let slot = array + i * WTI_SIZE;
-                    let active = match (seed as u32 + i) % 4 {
-                        0 => 1,
-                        1 => 1,
-                        2 => 0,
-                        _ => r.next_u32() | 2,
-                    };
-                    put32(c, slot, active);
-                    if active == 1 {
-                        let b = if (seed as u32 + i) % 3 == 0 {
-                            0u8
-                        } else {
-                            1 + (r.next_u32() & 0xfe) as u8
-                        };
-                        put8(c, slot + WTI_SWAP_STRING, b);
-                        let trig = match (seed as u32 + i) % 3 {
-                            0 => 5u32,
-                            1 => 0xffff_ffff,
-                            _ => 7,
-                        };
-                        put32(c, slot + WTI_AUDIO_TRIGGER, trig);
-                    }
-                    let alt_slot = alt + i * WTI_SIZE;
-                    put32(c, alt_slot, 0);
-                    put32(c, alt_slot + WTI_AUDIO_TRIGGER, r.next_u32());
-                }
-                put32(c, mgr, array);
-                let other: u64 = match seed % 4 {
-                    0 => rand64(r) | (1u64 << 32),
-                    1 => 5u64,
-                    2 => sx(0xffff_ffff) as u64,
-                    _ => rand64(r) | 1,
+        run_calls_mapped(new_count_others, 0x002b_6630, 100, &|c, r, seed| {
+            let mgr = FIX + 0x1000;
+            let array = FIX + 0x2000;
+            let alt = FIX + 0x4000;
+            fill_random(c, r, mgr, 0x20 / 4);
+            fill_random(c, r, array, 40 * WTI_SIZE / 4);
+            fill_random(c, r, alt, 40 * WTI_SIZE / 4);
+            for i in 0..40u32 {
+                let slot = array + i * WTI_SIZE;
+                let active = match (seed as u32 + i) % 4 {
+                    0 => 1,
+                    1 => 1,
+                    2 => 0,
+                    _ => r.next_u32() | 2,
                 };
-                // The compare is in Rust on the typed side (no `strcmp` call to change the
-                // array pointer through), so the mid-walk repoint is not armed; the walk
-                // still re-reads the array pointer after every compare.
-                put32(c, CFG_STRCMP_MUTATE, 0);
-                put32(c, CFG_MGR_ADDR, mgr);
-                put32(c, CFG_ALT_ARRAY, alt);
-                c.g[A0][0] = sx(mgr);
-                c.g[A1][0] = other;
-            },
-        );
+                put32(c, slot, active);
+                if active == 1 {
+                    let b = if (seed as u32 + i) % 3 == 0 {
+                        0u8
+                    } else {
+                        1 + (r.next_u32() & 0xfe) as u8
+                    };
+                    put8(c, slot + WTI_SWAP_STRING, b);
+                    let trig = match (seed as u32 + i) % 3 {
+                        0 => 5u32,
+                        1 => 0xffff_ffff,
+                        _ => 7,
+                    };
+                    put32(c, slot + WTI_AUDIO_TRIGGER, trig);
+                }
+                let alt_slot = alt + i * WTI_SIZE;
+                put32(c, alt_slot, 0);
+                put32(c, alt_slot + WTI_AUDIO_TRIGGER, r.next_u32());
+            }
+            put32(c, mgr, array);
+            let other: u64 = match seed % 4 {
+                0 => rand64(r) | (1u64 << 32),
+                1 => 5u64,
+                2 => sx(0xffff_ffff) as u64,
+                _ => rand64(r) | 1,
+            };
+            // The compare is in Rust on the typed side (no `strcmp` call to change the
+            // array pointer through), so the mid-walk repoint is not armed; the walk
+            // still re-reads the array pointer after every compare.
+            put32(c, CFG_STRCMP_MUTATE, 0);
+            put32(c, CFG_MGR_ADDR, mgr);
+            put32(c, CFG_ALT_ARRAY, alt);
+            c.g[A0][0] = sx(mgr);
+            c.g[A1][0] = other;
+        });
     }
 
     // --- WorldTriggerManager_IsDuplicateActive. ------------------------------------------------
 
     v0_pair!(
-        old_is_duplicate,
         new_is_duplicate,
-        ssx3_ee::s08::f_002b66e8__generated,
         a_world_trigger_manager_is_duplicate_active
     );
 
@@ -2676,7 +2525,7 @@ mod tests {
     // the except pointer.
     #[test]
     fn world_trigger_manager_is_duplicate_active_boundary() {
-        run_leaf(old_is_duplicate, new_is_duplicate, 100, &|c, r, seed| {
+        run_leaf(new_is_duplicate, 100, &|c, r, seed| {
             c.pc = 0x002b_66e8;
             let mgr = FIX + 0x1000;
             let array = FIX + 0x2000;
@@ -2746,18 +2595,13 @@ mod tests {
 
     // --- WorldTriggerManager_IsTriggerFlag4 / Flag8. -------------------------------------------
 
-    v0_pair!(
-        old_flag4,
-        new_flag4,
-        ssx3_ee::s08::f_002b67d8__generated,
-        a_world_trigger_manager_is_trigger_flag4
-    );
+    v0_pair!(new_flag4, a_world_trigger_manager_is_trigger_flag4);
 
     // Branches: index 0/1 early return; index >= 2 with flag word 1 (true) or other (false);
     // high-word index >= 2 using the low-word offset.
     #[test]
     fn world_trigger_manager_is_trigger_flag4_boundary() {
-        run_leaf(old_flag4, new_flag4, 80, &|c, r, seed| {
+        run_leaf(new_flag4, 80, &|c, r, seed| {
             c.pc = 0x002b_67d8;
             let mgr = FIX + 0x1000;
             let table = FIX + 0x2000;
@@ -2789,17 +2633,12 @@ mod tests {
         });
     }
 
-    v0_pair!(
-        old_flag8,
-        new_flag8,
-        ssx3_ee::s08::f_002b6988__generated,
-        a_world_trigger_manager_is_trigger_flag8
-    );
+    v0_pair!(new_flag8, a_world_trigger_manager_is_trigger_flag8);
 
     // Branches: same as flag4, reading the +8 word of the trigger data.
     #[test]
     fn world_trigger_manager_is_trigger_flag8_boundary() {
-        run_leaf(old_flag8, new_flag8, 80, &|c, r, seed| {
+        run_leaf(new_flag8, 80, &|c, r, seed| {
             c.pc = 0x002b_6988;
             let mgr = FIX + 0x1000;
             let table = FIX + 0x2000;
@@ -2833,12 +2672,7 @@ mod tests {
 
     // --- WorldTriggerManager_WasPlayed / MarkPlayed / ResetPlayedList. --------------------------
 
-    v0_pair!(
-        old_was_played,
-        new_was_played,
-        ssx3_ee::s08::f_002b6808__generated,
-        a_world_trigger_manager_was_played
-    );
+    v0_pair!(new_was_played, a_world_trigger_manager_was_played);
 
     // Branches: cached last id equal (returns cached result with sign extension); id differs with
     // negative count (0xffffffff), zero count, scan hit at several positions, scan miss; full
@@ -2846,11 +2680,7 @@ mod tests {
     #[test]
     fn world_trigger_manager_was_played_boundary() {
         // The manager is live, as in the game.
-        let old = |c: &mut Cpu| {
-            c.release_object(FIX + 0x1000);
-            old_was_played(c);
-        };
-        run_leaf(old, new_was_played, 120, &|c, r, seed| {
+        run_leaf(new_was_played, 120, &|c, r, seed| {
             c.pc = 0x002b_6808;
             let mgr = FIX + 0x1000;
             fill_random(c, r, mgr, 0x340 / 4);
@@ -2928,7 +2758,6 @@ mod tests {
     #[test]
     fn world_trigger_manager_mark_played_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b6868__generated,
             a_world_trigger_manager_mark_played,
             0x002b_6868,
             80,
@@ -2972,7 +2801,6 @@ mod tests {
     #[test]
     fn world_trigger_manager_reset_played_list_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002b6900__generated,
             a_world_trigger_manager_reset_played_list,
             32,
             &|c, r, _seed| {
@@ -2988,13 +2816,6 @@ mod tests {
 
     // The fixture seeds a live history that disagrees with RAM; the generated side
     // releases it before it runs, so only the typed side can see it.
-    fn old_check_crossing(c: &mut Cpu) {
-        let state = c.g[A2][0] as u32;
-        c.release_object(state);
-        ssx3_ee::s08::f_002b69b8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
     fn new_check_crossing(c: &mut Cpu) {
         a_world_trigger_manager_check_crossing(c);
         let v = c.g[V0][0];
@@ -3006,58 +2827,52 @@ mod tests {
     // output combinations).
     #[test]
     fn world_trigger_manager_check_crossing_boundary() {
-        run_calls(
-            old_check_crossing,
-            new_check_crossing,
-            0x002b_69b8,
-            96,
-            &|c, r, seed| {
-                let trig = FIX + 0x1000;
-                let state = FIX + 0x2000;
-                let obj1 = FIX + 0x3000;
-                let obj2 = FIX + 0x4000;
-                fill_random(c, r, trig, 0x40 / 4);
-                fill_random(c, r, state, 0x80 / 4);
-                fill_random(c, r, obj1, 0x20 / 4);
-                fill_random(c, r, obj2, 0x100 / 4);
-                let mode = seed % 8;
-                if mode == 0 {
-                    put32(c, trig + 0xc, 0);
-                } else {
-                    let want_lt = matches!(mode, 1 | 2 | 5 | 6);
-                    let was_zero = matches!(mode, 1 | 3 | 5 | 7);
-                    put32(c, trig + 0xc, obj1);
-                    put32(c, obj1 + 0xc, obj2);
-                    let delta: i16 = if matches!(mode, 5 | 6 | 7) { -8 } else { 12 };
-                    c.bus.write16(obj2 + 0xf0, delta as u16);
-                    put32(c, obj2 + 0xf4, FIX + 0x8000);
-                    c.f[0] = 0x3f80_0000; // 1.0f
-                    put32(
-                        c,
-                        state + HAS_AFTER_COLLISION_STATE_OFFSET,
-                        if want_lt { 0x4000_0000 } else { 0x3f00_0000 },
-                    );
-                    put32(
-                        c,
-                        state + AFTER_COLLISION_STATE_LAST,
-                        if was_zero {
-                            0
-                        } else {
-                            1 + (r.next_u32() & 0xff)
-                        },
-                    );
-                    // The live history disagrees with RAM: the typed side must read
-                    // its own last-frame/decrease, not the bytes.
-                    let inst = c.object::<WorldTriggerInstance>(state);
-                    inst.last_frame = if want_lt { 0x3f00_0000 } else { 0x4000_0000 };
-                    inst.decrease = if was_zero { 7 } else { 0 };
-                }
-                c.g[A0][0] = rand64(r);
-                c.g[A1][0] = sx(trig);
-                c.g[A2][0] = sx(state);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(new_check_crossing, 0x002b_69b8, 96, &|c, r, seed| {
+            let trig = FIX + 0x1000;
+            let state = FIX + 0x2000;
+            let obj1 = FIX + 0x3000;
+            let obj2 = FIX + 0x4000;
+            fill_random(c, r, trig, 0x40 / 4);
+            fill_random(c, r, state, 0x80 / 4);
+            fill_random(c, r, obj1, 0x20 / 4);
+            fill_random(c, r, obj2, 0x100 / 4);
+            let mode = seed % 8;
+            if mode == 0 {
+                put32(c, trig + 0xc, 0);
+            } else {
+                let want_lt = matches!(mode, 1 | 2 | 5 | 6);
+                let was_zero = matches!(mode, 1 | 3 | 5 | 7);
+                put32(c, trig + 0xc, obj1);
+                put32(c, obj1 + 0xc, obj2);
+                let delta: i16 = if matches!(mode, 5 | 6 | 7) { -8 } else { 12 };
+                c.bus.write16(obj2 + 0xf0, delta as u16);
+                put32(c, obj2 + 0xf4, FIX + 0x8000);
+                c.f[0] = 0x3f80_0000; // 1.0f
+                put32(
+                    c,
+                    state + HAS_AFTER_COLLISION_STATE_OFFSET,
+                    if want_lt { 0x4000_0000 } else { 0x3f00_0000 },
+                );
+                put32(
+                    c,
+                    state + AFTER_COLLISION_STATE_LAST,
+                    if was_zero {
+                        0
+                    } else {
+                        1 + (r.next_u32() & 0xff)
+                    },
+                );
+                // The live history disagrees with RAM: the typed side must read
+                // its own last-frame/decrease, not the bytes.
+                let inst = c.object::<WorldTriggerInstance>(state);
+                inst.last_frame = if want_lt { 0x3f00_0000 } else { 0x4000_0000 };
+                inst.decrease = if was_zero { 7 } else { 0 };
+            }
+            c.g[A0][0] = rand64(r);
+            c.g[A1][0] = sx(trig);
+            c.g[A2][0] = sx(state);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
     // --- WorldTriggerManager_FlagAllActive. -----------------------------------------------------
@@ -3067,7 +2882,6 @@ mod tests {
     #[test]
     fn world_trigger_manager_flag_all_active_boundary() {
         run_leaf(
-            ssx3_ee::s08::f_002b6a68__generated,
             a_world_trigger_manager_flag_all_active,
             40,
             &|c, r, seed| {
@@ -3095,90 +2909,63 @@ mod tests {
 
     // --- cWorldSound_ctor / dtor / section hooks / InsertEmitters / RemoveEmitter. -------------
 
-    v0_pair!(
-        old_world_sound_ctor,
-        new_world_sound_ctor,
-        ssx3_ee::s08::f_002b6aa0__generated,
-        a_c_world_sound_ctor
-    );
+    v0_pair!(new_world_sound_ctor, a_c_world_sound_ctor);
 
     // Branches: the fixed two-list loop; clears each list's first word and copies the 16-byte
     // source at 0x4ff120 to each list's +0x110 tail; returns this.
     #[test]
     fn c_world_sound_ctor_boundary() {
-        run_leaf(
-            old_world_sound_ctor,
-            new_world_sound_ctor,
-            32,
-            &|c, r, _seed| {
-                c.pc = 0x002b_6aa0;
-                let this = FIX + 0x1000;
-                fill_random(c, r, this, 0x240 / 4);
-                for i in 0..4u32 {
-                    put32(c, WORLD_SOUND_TRIGGER_DATA + 4 * i, r.next_u32());
-                }
-                c.g[A0][0] = sx(this);
-            },
-        );
+        run_leaf(new_world_sound_ctor, 32, &|c, r, _seed| {
+            c.pc = 0x002b_6aa0;
+            let this = FIX + 0x1000;
+            fill_random(c, r, this, 0x240 / 4);
+            for i in 0..4u32 {
+                put32(c, WORLD_SOUND_TRIGGER_DATA + 4 * i, r.next_u32());
+            }
+            c.g[A0][0] = sx(this);
+        });
     }
 
     // Branches: flags & 1 zero and nonzero (delete).
     #[test]
     fn c_world_sound_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b6ae0__generated,
-            a_c_world_sound_dtor,
-            0x002b_6ae0,
-            40,
-            &|c, r, seed| {
-                let this = FIX + 0x1000;
-                let flags: u64 = match seed % 7 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0xffff_ffff_ffff_ffff,
-                    5 => 0x1_0000_0001,
-                    _ => rand64(r) | 1,
-                };
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = flags;
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(a_c_world_sound_dtor, 0x002b_6ae0, 40, &|c, r, seed| {
+            let this = FIX + 0x1000;
+            let flags: u64 = match seed % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0xffff_ffff_ffff_ffff,
+                5 => 0x1_0000_0001,
+                _ => rand64(r) | 1,
+            };
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = flags;
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
-    v0_pair!(
-        old_section_loaded,
-        new_section_loaded,
-        ssx3_ee::s08::f_002b6b08__generated,
-        a_c_world_sound_on_section_loaded
-    );
+    v0_pair!(new_section_loaded, a_c_world_sound_on_section_loaded);
 
     // Branches: section zero (no call) and nonzero (call with both lanes, including a high-word-
     // only section value); always returns 1.
     #[test]
     fn c_world_sound_on_section_loaded_boundary() {
-        run_calls(
-            old_section_loaded,
-            new_section_loaded,
-            0x002b_6b08,
-            40,
-            &|c, r, seed| {
-                let this = FIX + 0x1000;
-                let section: u64 = match seed % 4 {
-                    0 => 0,
-                    1 => sx(FIX + 0x2000) as u64,
-                    2 => 0x1_0000_0000,
-                    _ => rand64(r) | 1,
-                };
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = section;
-                c.g[A2][0] = rand64(r);
-                c.g[A3][0] = rand64(r);
-            },
-        );
+        run_calls(new_section_loaded, 0x002b_6b08, 40, &|c, r, seed| {
+            let this = FIX + 0x1000;
+            let section: u64 = match seed % 4 {
+                0 => 0,
+                1 => sx(FIX + 0x2000) as u64,
+                2 => 0x1_0000_0000,
+                _ => rand64(r) | 1,
+            };
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = section;
+            c.g[A2][0] = rand64(r);
+            c.g[A3][0] = rand64(r);
+        });
     }
 
     // Branches: section zero (no call) and nonzero (call with both lanes, including a high-word-
@@ -3186,7 +2973,6 @@ mod tests {
     #[test]
     fn c_world_sound_on_section_unloaded_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b6b30__generated,
             a_c_world_sound_on_section_unloaded,
             0x002b_6b30,
             40,
@@ -3206,110 +2992,90 @@ mod tests {
         );
     }
 
-    v0_pair!(
-        old_insert_emitters,
-        new_insert_emitters,
-        ssx3_ee::s08::f_002b6c90__generated,
-        a_c_world_sound_insert_emitters
-    );
+    v0_pair!(new_insert_emitters, a_c_world_sound_insert_emitters);
 
     // Branches: count <= 0 (0, -1, high negative) skips; positive counts 1/4/3 walk the 0x18-
     // stride entries, skipping flag==0 entries and calling AddInstanceToGrid for the others,
     // including a full 64-bit count with a high word.
     #[test]
     fn c_world_sound_insert_emitters_boundary() {
-        run_calls(
-            old_insert_emitters,
-            new_insert_emitters,
-            0x002b_6c90,
-            90,
-            &|c, r, seed| {
-                let this = FIX + 0x1000;
-                let list = FIX + 0x2000;
-                fill_random(c, r, list, 8 * 0x18 / 4);
-                let (count, nflags, flags): (u64, usize, [bool; 4]) = match seed % 6 {
-                    0 => (0, 0, [false; 4]),
-                    1 => (u64::MAX, 0, [false; 4]),
-                    2 => (0x8000_0000_0000_0000, 0, [false; 4]),
-                    3 => (1, 1, [true, false, false, false]),
-                    4 => (4, 4, [false, true, true, false]),
-                    _ => (0x1_0000_0003, 3, [true, true, true, false]),
-                };
-                for i in 0..nflags {
-                    let flag = flags[i];
-                    put32(
-                        c,
-                        list + i as u32 * 0x18 + 0xc,
-                        if flag { 1 + (r.next_u32() & 0xff) } else { 0 },
-                    );
-                }
-                raw_args(
+        run_calls(new_insert_emitters, 0x002b_6c90, 90, &|c, r, seed| {
+            let this = FIX + 0x1000;
+            let list = FIX + 0x2000;
+            fill_random(c, r, list, 8 * 0x18 / 4);
+            let (count, nflags, flags): (u64, usize, [bool; 4]) = match seed % 6 {
+                0 => (0, 0, [false; 4]),
+                1 => (u64::MAX, 0, [false; 4]),
+                2 => (0x8000_0000_0000_0000, 0, [false; 4]),
+                3 => (1, 1, [true, false, false, false]),
+                4 => (4, 4, [false, true, true, false]),
+                _ => (0x1_0000_0003, 3, [true, true, true, false]),
+            };
+            for i in 0..nflags {
+                let flag = flags[i];
+                put32(
                     c,
-                    &[
-                        sx(this) as u64,
-                        rand64(r),
-                        sx(list) as u64,
-                        count,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
+                    list + i as u32 * 0x18 + 0xc,
+                    if flag { 1 + (r.next_u32() & 0xff) } else { 0 },
                 );
-            },
-        );
+            }
+            raw_args(
+                c,
+                &[
+                    sx(this) as u64,
+                    rand64(r),
+                    sx(list) as u64,
+                    count,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            );
+        });
     }
 
     // Branches: both 0x120 lists with count <= 0 and count > 0; matching and non-matching entries
     // (cleared to 0); full 64-bit pointer comparison including a high-word non-canonical inst.
     #[test]
     fn c_world_sound_remove_emitter_boundary() {
-        run_leaf(
-            |c| {
-                c.release_object(FIX + 0x1000);
-                c.release_object(FIX + 0x1000 + WORLD_SOUND_LIST_SIZE);
-                ssx3_ee::s08::f_002b77c0__generated(c);
-            },
-            a_c_world_sound_remove_emitter,
-            64,
-            &|c, r, seed| {
-                c.pc = 0x002b_77c0;
-                let this = FIX + 0x1000;
-                fill_random(c, r, this, 0x240 / 4);
-                let mode = seed % 5;
-                let (p_word, p_inst): (u32, u64) = match mode {
-                    0 => (0x1234_5678, sx(0x1234_5678u32) as u64),
-                    1 => (0x8000_0001, sx(0x8000_0001u32) as u64),
-                    2 => (0xffff_ffff, sx(0xffff_ffffu32) as u64),
-                    3 => (0x1234_5678, 0x1234_5678u64 | (1u64 << 32)),
-                    _ => (0x8000_0001, sx(0x8000_0001u32) as u64),
+        run_leaf(a_c_world_sound_remove_emitter, 64, &|c, r, seed| {
+            c.pc = 0x002b_77c0;
+            let this = FIX + 0x1000;
+            fill_random(c, r, this, 0x240 / 4);
+            let mode = seed % 5;
+            let (p_word, p_inst): (u32, u64) = match mode {
+                0 => (0x1234_5678, sx(0x1234_5678u32) as u64),
+                1 => (0x8000_0001, sx(0x8000_0001u32) as u64),
+                2 => (0xffff_ffff, sx(0xffff_ffffu32) as u64),
+                3 => (0x1234_5678, 0x1234_5678u64 | (1u64 << 32)),
+                _ => (0x8000_0001, sx(0x8000_0001u32) as u64),
+            };
+            for l in 0..2u32 {
+                let base = this + l * WORLD_SOUND_LIST_SIZE;
+                let count: u32 = match (seed as u32 + l * 3) % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 4,
+                    // Past the 67 ids: the position, then the next list.
+                    _ if l == 0 && seed % 2 == 0 => [68, 72][seed as usize / 2 % 2],
+                    _ => 6,
                 };
-                for l in 0..2u32 {
-                    let base = this + l * WORLD_SOUND_LIST_SIZE;
-                    let count: u32 = match (seed as u32 + l * 3) % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => 4,
-                        // Past the 67 ids: the position, then the next list.
-                        _ if l == 0 && seed % 2 == 0 => [68, 72][seed as usize / 2 % 2],
-                        _ => 6,
-                    };
-                    put32(c, base, count);
-                    for j in 0..count {
-                        let mut w = r.next_u32();
-                        if j == 0 || (j == 2 && count > 2) || j == 67 {
-                            w = p_word;
-                        }
-                        put32(c, base + 4 + 4 * j, w);
+                put32(c, base, count);
+                for j in 0..count {
+                    let mut w = r.next_u32();
+                    if j == 0 || (j == 2 && count > 2) || j == 67 {
+                        w = p_word;
                     }
+                    put32(c, base + 4 + 4 * j, w);
                 }
-                adopt_stale::<WorldSoundList>(c, this);
-                adopt_stale::<WorldSoundList>(c, this + WORLD_SOUND_LIST_SIZE);
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = p_inst;
-            },
-        );
+            }
+            adopt_stale::<WorldSoundList>(c, this);
+            adopt_stale::<WorldSoundList>(c, this + WORLD_SOUND_LIST_SIZE);
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = p_inst;
+        });
     }
 
     // --- n45: the owned-result cores (`trigger_to_patch_value`, `world_trigger_is_type5`,
@@ -3345,7 +3111,7 @@ mod tests {
         ($name:ident, $module:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(CGATE) != CMAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$module::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 let v: u64 = $body;
                 $c.g[V0][0] = v;
@@ -3458,12 +3224,6 @@ mod tests {
         put64(c, C_PASAY, rand64(r));
     }
 
-    fn old_is_type5(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b5838__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(CRES, v);
-    }
-
     fn new_is_type5(c: &mut Cpu) {
         a_world_trigger_is_type5(c);
         let v = c.g[V0][0];
@@ -3477,7 +3237,6 @@ mod tests {
     #[test]
     fn world_trigger_is_type5_boundary() {
         fakes::boundary_mapped(
-            old_is_type5,
             new_is_type5,
             120,
             &|c, seed| {
@@ -3499,12 +3258,6 @@ mod tests {
             core_map,
             &[],
         );
-    }
-
-    fn old_trigger_to_patch_value(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b63d0__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(CRES, v);
     }
 
     /// The test adapter of the core: stores its answer into the out-words as the pointer form does.
@@ -3534,7 +3287,6 @@ mod tests {
     #[test]
     fn trigger_to_patch_value_boundary() {
         fakes::boundary_mapped(
-            old_trigger_to_patch_value,
             new_trigger_to_patch_value,
             180,
             &|c, seed| {
@@ -3584,12 +3336,6 @@ mod tests {
         );
     }
 
-    fn old_any_trigger_flagged(c: &mut Cpu) {
-        ssx3_ee::s08::f_002b6740__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(CRES, v);
-    }
-
     fn new_any_trigger_flagged(c: &mut Cpu) {
         a_world_trigger_manager_any_trigger_flagged(c);
         let v = c.g[V0][0];
@@ -3602,7 +3348,6 @@ mod tests {
     #[test]
     fn world_trigger_manager_any_trigger_flagged_boundary() {
         fakes::boundary_mapped(
-            old_any_trigger_flagged,
             new_any_trigger_flagged,
             200,
             &|c, seed| {

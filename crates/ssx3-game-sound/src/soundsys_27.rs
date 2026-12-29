@@ -460,7 +460,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -506,7 +505,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -610,12 +609,7 @@ mod tests {
 
     /// Wrap an old/new pair storing the 64-bit result register into `RES`.
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -658,29 +652,16 @@ mod tests {
         c.bus.write64(RES, 0);
     }
 
-    v0_pair!(
-        old_read_token,
-        new_read_token,
-        ssx3_ee::s08::f_002a7da0__generated,
-        a_ini_parser_read_token
-    );
+    v0_pair!(new_read_token, a_ini_parser_read_token);
 
     #[test]
     fn ini_parser_read_token_boundary() {
-        fakes::boundary(old_read_token, new_read_token, 72, &|c, seed| {
-            setup_read_token(c, seed)
-        });
+        fakes::boundary(new_read_token, 72, &|c, seed| setup_read_token(c, seed));
     }
 
     // --- SSXAudioSystem_OnCountdownEnter (0x29c418). --------------------------------------------
     //
     // Leaf: returns to ra, leaves v0/registers alone (boundary_mapped because there are no calls).
-
-    fn old_on_countdown_enter(c: &mut Cpu) {
-        ssx3_ee::s08::f_0029c418__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
 
     fn new_on_countdown_enter(c: &mut Cpu) {
         a_oc817_ssx_audio_system_on_countdown_enter(c);
@@ -691,7 +672,6 @@ mod tests {
     #[test]
     fn oc817_ssx_audio_system_on_countdown_enter_boundary() {
         fakes::boundary_mapped(
-            old_on_countdown_enter,
             new_on_countdown_enter,
             16,
             &|c, seed| {
@@ -778,18 +758,11 @@ mod tests {
         adopt_vbases(c, seed, &[D_BANK_SYS + SYS_MONITOR]);
     }
 
-    v0_pair!(
-        old_delayed_sound,
-        new_delayed_sound,
-        ssx3_ee::s07::f_00290018__generated,
-        a_audio_on_delayed_sound
-    );
+    v0_pair!(new_delayed_sound, a_audio_on_delayed_sound);
 
     #[test]
     fn audio_on_delayed_sound_boundary() {
-        fakes::boundary(old_delayed_sound, new_delayed_sound, 120, &|c, seed| {
-            setup_delayed(c, seed)
-        });
+        fakes::boundary(new_delayed_sound, 120, &|c, seed| setup_delayed(c, seed));
     }
 
     // --- SSXAudioSystem_RestartHandleSound (0x291438). ------------------------------------------
@@ -887,19 +860,14 @@ mod tests {
     }
 
     v0_pair!(
-        old_restart_handle_sound,
         new_restart_handle_sound,
-        ssx3_ee::s07::f_00291438__generated,
         a_ssx_audio_system_restart_handle_sound
     );
 
     #[test]
     fn ssx_audio_system_restart_handle_sound_boundary() {
-        fakes::boundary(
-            old_restart_handle_sound,
-            new_restart_handle_sound,
-            160,
-            &|c, seed| setup_restart(c, seed),
-        );
+        fakes::boundary(new_restart_handle_sound, 160, &|c, seed| {
+            setup_restart(c, seed)
+        });
     }
 }

@@ -364,7 +364,7 @@ mod tests {
 
     fn fake_ui_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_CTOR, ssx3_ee::s13::f_0039e2a0__generated);
+            return fall_back(c, &PREV_UI_CTOR);
         }
         let this = c.g[A0][0] as u32;
         let chat = c.bus.read16(CHAT_AFTER_CALL);
@@ -379,7 +379,7 @@ mod tests {
 
     fn fake_ui_dtor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, &PREV_UI_DTOR, ssx3_ee::s13::f_0039e390__generated);
+            return fall_back(c, &PREV_UI_DTOR);
         }
         let this = c.g[A0][0] as u32;
         let vtable = c.bus.read32(this + STATE_VTABLE);
@@ -449,14 +449,10 @@ mod tests {
     // whole-pointer results (including noncanonical upper words).
     #[test]
     fn ui_icon_flags_ctor_boundary() {
-        fn old(c: &mut Cpu) {
-            store_result(c, ssx3_ee::s05::f_0021ccc8__generated);
-        }
         fn native(c: &mut Cpu) {
             store_result(c, ui_icon_flags_ctor_a);
         }
         fakes::boundary_mapped(
-            old,
             native,
             256,
             &|c, seed| {
@@ -477,7 +473,6 @@ mod tests {
     #[test]
     fn ov_state_static_init_record_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s05::f_0021cb70__generated,
             ov_state_static_init_record_a,
             SEEDS,
             &|c, seed| {
@@ -498,7 +493,6 @@ mod tests {
             fn $test() {
                 install_fakes();
                 fakes::boundary(
-                    ssx3_ee::s05::$old,
                     $adapter,
                     SEEDS,
                     &|c, seed| ui_setup(c, seed, $entry),
@@ -542,15 +536,11 @@ mod tests {
         ($($test:ident $adapter:ident $entry:literal $old:ident;)*) => {$(
             #[test]
             fn $test() {
-                fn old(c: &mut Cpu) {
-                    store_result(c, ssx3_ee::s05::$old);
-                }
                 fn native(c: &mut Cpu) {
                     store_result(c, $adapter);
                 }
                 install_fakes();
                 fakes::boundary(
-                    old,
                     native,
                     SEEDS,
                     &|c, seed| ui_setup(c, seed, $entry),

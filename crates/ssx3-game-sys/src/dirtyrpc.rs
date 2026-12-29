@@ -599,7 +599,6 @@ mod tests {
     #[test]
     fn process_replies() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003f4a78__generated,
             process_replies_a,
             512,
             &|c, seed| {
@@ -676,7 +675,6 @@ mod tests {
     #[test]
     fn shutdown() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003f53f8__generated,
             shutdown_a,
             48,
             &|c, seed| {
@@ -749,7 +747,7 @@ mod send_tests {
         ($name:ident, $shard:ident, $gen:ident, |$c:ident| $body:block) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -906,7 +904,6 @@ mod send_tests {
     #[test]
     fn send_matches() {
         fakes::boundary_mapped(
-            ssx3_ee::s14::f_003f4528__generated,
             send_a,
             512,
             &|c, seed| {

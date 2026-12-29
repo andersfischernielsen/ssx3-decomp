@@ -263,7 +263,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -437,10 +437,6 @@ mod tests {
         };
     }
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f4db8__generated(c);
-    }
-
     fn new(c: &mut Cpu) {
         a_lens_fx_update_sun_position(c);
     }
@@ -458,7 +454,7 @@ mod tests {
     /// the edge minus 16 or leaving it; both slot deltas of either sign.
     #[test]
     fn lens_fx_update_sun_position_boundary() {
-        fakes::boundary_mapped(old, new, 300, &setup, map, &[]);
+        fakes::boundary_mapped(new, 300, &setup, map, &[]);
     }
 
     #[test]
@@ -468,6 +464,6 @@ mod tests {
             adopt_stale::<LensFx>(c, CAM);
             new(c);
         };
-        fakes::boundary_mapped(old, live, 300, &setup, map, &[]);
+        fakes::boundary_mapped(live, 300, &setup, map, &[]);
     }
 }

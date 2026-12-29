@@ -341,7 +341,6 @@ fn a_upload(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fakes, fill, fresh};
-    use ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
 
     const WAIT_FROM_SPR: u32 = 0x0038_f768;
@@ -457,7 +456,7 @@ mod tests {
             ($fake:ident, $slot:ident, $old:ident, $target:expr) => {{
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), s12::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     record_call(c, $target);
                 }
@@ -525,10 +524,6 @@ mod tests {
         install();
         fakes::boundary_mapped(
             |c| {
-                s12::f_0038f460__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_begin(c);
                 journal(c);
             },
@@ -552,10 +547,6 @@ mod tests {
     fn spr_stream_begin_block_upload_boundary() {
         install();
         fakes::boundary_mapped(
-            |c| {
-                s12::f_0038f4f8__generated(c);
-                journal_v0(c);
-            },
             |c| {
                 a_begin_upload(c);
                 journal_v0(c);
@@ -597,10 +588,6 @@ mod tests {
     fn spr_stream_end_block_boundary() {
         install();
         fakes::boundary_mapped(
-            |c| {
-                s12::f_0038f598__generated(c);
-                journal(c);
-            },
             |c| {
                 a_end(c);
                 journal(c);
@@ -649,10 +636,6 @@ mod tests {
         install();
         fakes::boundary(
             |c| {
-                s12::f_0038f668__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_end_aligned(c);
                 journal(c);
             },
@@ -679,10 +662,6 @@ mod tests {
     fn spr_stream_upload_boundary() {
         fakes::boundary_mapped(
             |c| {
-                s12::f_0038f708__generated(c);
-                journal_v0(c);
-            },
-            |c| {
                 a_upload(c);
                 journal_v0(c);
             },
@@ -705,10 +684,6 @@ mod tests {
     #[test]
     fn spr_stream_next_index_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                s12::f_0038f6a8__generated(c);
-                journal(c);
-            },
             |c| {
                 a_next(c);
                 journal(c);
@@ -771,10 +746,6 @@ mod tests {
     fn dma_to_scratchpad_boundary() {
         fakes::boundary_mapped(
             |c| {
-                s12::f_00371d10__generated(c);
-                journal(c);
-            },
-            |c| {
                 a_dma_to(c);
                 journal(c);
             },
@@ -788,10 +759,6 @@ mod tests {
     #[test]
     fn dma_from_scratchpad_boundary() {
         fakes::boundary_mapped(
-            |c| {
-                s12::f_00371dd8__generated(c);
-                journal(c);
-            },
             |c| {
                 a_dma_from(c);
                 journal(c);

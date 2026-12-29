@@ -1293,7 +1293,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     $body(c)
                 }
@@ -1333,14 +1333,12 @@ mod tests {
 
     // A scrambled machine at `entry`, the fakes armed, the counters cleared, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         skip: &[std::ops::Range<u32>],
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1379,12 +1377,9 @@ mod tests {
         };
     }
 
-    wrapped_f0!(old_closest, ssx3_ee::s11::f_003342d0__generated);
     wrapped_f0!(new_closest, a_overlap_list_find_closest_contact);
-    wrapped_v0!(old_rail, ssx3_ee::s11::f_00334680__generated);
     wrapped_v0!(new_rail, a_overlap_list_find_nearest_rail);
     wrapped_v0!(core_rail, a_rail_at);
-    wrapped_v0!(old_object, ssx3_ee::s11::f_00334888__generated);
     wrapped_v0!(new_object, a_collide_volume_object);
 
     // --- OverlapList_FindClosestContact. -------------------------------------------------------------
@@ -1401,7 +1396,6 @@ mod tests {
     #[test]
     fn overlap_list_find_closest_contact_boundary() {
         run(
-            old_closest,
             new_closest,
             0x0033_42d0,
             &[STACK - 0x2100..STACK],
@@ -1447,7 +1441,7 @@ mod tests {
     // `list`, `pos`, `out` and `mask` as whole 64-bit words.
     #[test]
     fn overlap_list_find_nearest_rail_boundary() {
-        run(old_rail, new_rail, 0x0033_4680, &[], &|c, r| {
+        run(new_rail, 0x0033_4680, &[], &|c, r| {
             rail_fixture(c, r, POSQ, 0)
         });
     }
@@ -1476,7 +1470,7 @@ mod tests {
     // The same scenes as the entry's, the old body against the value core.
     #[test]
     fn overlap_list_find_nearest_rail_at_boundary() {
-        run(old_rail, core_rail, 0x0033_4680, &[], &|c, r| {
+        run(core_rail, 0x0033_4680, &[], &|c, r| {
             rail_fixture(c, r, POS_STACK, BY_VALUE)
         });
     }
@@ -1719,7 +1713,6 @@ mod tests {
     #[test]
     fn collide_volume_object_boundary() {
         run(
-            old_object,
             new_object,
             0x0033_4888,
             &[STACK - 0x2800..STACK],

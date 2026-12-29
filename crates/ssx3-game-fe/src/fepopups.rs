@@ -4118,7 +4118,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     match callee_mode(c, $address) {
                         // The old body's callee runs as the real generated body (its own
@@ -5578,24 +5578,16 @@ mod tests {
         }
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary(old, new, seeds, &|c, seed| setup(c, seed, entry));
+    fn boundary(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary(new, seeds, &|c, seed| setup(c, seed, entry));
     }
 
-    fn boundary_find(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
-        fakes::boundary_mapped(
-            old,
-            new,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            find_map,
-            &[],
-        );
+    fn boundary_find(new: GuestFn, entry: u32, seeds: u32) {
+        fakes::boundary_mapped(new, seeds, &|c, seed| setup(c, seed, entry), find_map, &[]);
     }
 
-    fn boundary_leaf(old: GuestFn, new: GuestFn, entry: u32, seeds: u32) {
+    fn boundary_leaf(new: GuestFn, entry: u32, seeds: u32) {
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| setup(c, seed, entry),
@@ -5605,11 +5597,7 @@ mod tests {
     }
 
     macro_rules! return_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -5618,11 +5606,7 @@ mod tests {
     }
 
     macro_rules! float_pair {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                $generated(c);
-                c.bus.write32(RESULT, c.f[0]);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 c.bus.write32(RESULT, c.f[0]);
@@ -5630,141 +5614,51 @@ mod tests {
         };
     }
 
-    return_pair!(
-        old_001c58e8,
-        new_001c58e8,
-        ssx3_ee::s03::f_001c58e8__generated,
-        popup_confirm_base_ctor_a
-    );
-    return_pair!(
-        old_001c5a90,
-        new_001c5a90,
-        ssx3_ee::s03::f_001c5a90__generated,
-        popup_confirm_base_dtor_a
-    );
-    return_pair!(
-        old_001c5b68,
-        new_001c5b68,
-        ssx3_ee::s03::f_001c5b68__generated,
-        popup_confirm_v05_a
-    );
-    return_pair!(
-        old_001c5c30,
-        new_001c5c30,
-        ssx3_ee::s03::f_001c5c30__generated,
-        popup_confirm_transition_in_a
-    );
-    return_pair!(
-        old_001c5dd0,
-        new_001c5dd0,
-        ssx3_ee::s03::f_001c5dd0__generated,
-        popup_confirm_transition_out_a
-    );
-    return_pair!(
-        old_001c6d30,
-        new_001c6d30,
-        ssx3_ee::s03::f_001c6d30__generated,
-        popup_confirm_layout_text_entry_a
-    );
-    return_pair!(
-        old_001c75c8,
-        new_001c75c8,
-        ssx3_ee::s03::f_001c75c8__generated,
-        popup_confirm_select_option_a
-    );
-    float_pair!(
-        old_001c7be0,
-        new_001c7be0,
-        ssx3_ee::s03::f_001c7be0__generated,
-        popup_confirm_get_centered_x_a
-    );
-    return_pair!(
-        old_001ca150,
-        new_001ca150,
-        ssx3_ee::s03::f_001ca150__generated,
-        popup_confirm_get_selection_a
-    );
-    return_pair!(
-        old_001ca180,
-        new_001ca180,
-        ssx3_ee::s03::f_001ca180__generated,
-        popup_confirm_on_widget_notify_a
-    );
-    return_pair!(
-        old_001ca4f8,
-        new_001ca4f8,
-        ssx3_ee::s03::f_001ca4f8__generated,
-        popup_confirm_v24_a
-    );
-    return_pair!(
-        old_001ca528,
-        new_001ca528,
-        ssx3_ee::s03::f_001ca528__generated,
-        popup_confirm_update_a
-    );
-    return_pair!(
-        old_001ca578,
-        new_001ca578,
-        ssx3_ee::s03::f_001ca578__generated,
-        popup_confirm_render_a
-    );
-    return_pair!(
-        old_001ddbd0,
-        new_001ddbd0,
-        ssx3_ee::s04::f_001ddbd0__generated,
-        popup_confirm_base_ctor_2_a
-    );
-    return_pair!(
-        old_001dde78,
-        new_001dde78,
-        ssx3_ee::s04::f_001dde78__generated,
-        popup_confirm_ctor_2_a
-    );
-    return_pair!(
-        old_001ddeb8,
-        new_001ddeb8,
-        ssx3_ee::s04::f_001ddeb8__generated,
-        popup_confirm_dtor_a
-    );
+    return_pair!(new_001c58e8, popup_confirm_base_ctor_a);
+    return_pair!(new_001c5a90, popup_confirm_base_dtor_a);
+    return_pair!(new_001c5b68, popup_confirm_v05_a);
+    return_pair!(new_001c5c30, popup_confirm_transition_in_a);
+    return_pair!(new_001c5dd0, popup_confirm_transition_out_a);
+    return_pair!(new_001c6d30, popup_confirm_layout_text_entry_a);
+    return_pair!(new_001c75c8, popup_confirm_select_option_a);
+    float_pair!(new_001c7be0, popup_confirm_get_centered_x_a);
+    return_pair!(new_001ca150, popup_confirm_get_selection_a);
+    return_pair!(new_001ca180, popup_confirm_on_widget_notify_a);
+    return_pair!(new_001ca4f8, popup_confirm_v24_a);
+    return_pair!(new_001ca528, popup_confirm_update_a);
+    return_pair!(new_001ca578, popup_confirm_render_a);
+    return_pair!(new_001ddbd0, popup_confirm_base_ctor_2_a);
+    return_pair!(new_001dde78, popup_confirm_ctor_2_a);
+    return_pair!(new_001ddeb8, popup_confirm_dtor_a);
 
     #[test]
     fn t_001c58e8_cfepopupconfirmbasector() {
-        boundary(old_001c58e8, new_001c58e8, 0x001c_58e8, 32);
+        boundary(new_001c58e8, 0x001c_58e8, 32);
     }
 
     #[test]
     fn t_001c5a90_cfepopupconfirmbasedtor() {
-        boundary(old_001c5a90, new_001c5a90, 0x001c_5a90, 32);
+        boundary(new_001c5a90, 0x001c_5a90, 32);
     }
 
     #[test]
     fn t_001c5af8_cfepopupconfirmv04() {
-        boundary(
-            ssx3_ee::s03::f_001c5af8__generated,
-            popup_confirm_v04_a,
-            0x001c_5af8,
-            48,
-        );
+        boundary(popup_confirm_v04_a, 0x001c_5af8, 48);
     }
 
     #[test]
     fn t_001c5b68_cfepopupconfirmv05() {
-        boundary(old_001c5b68, new_001c5b68, 0x001c_5b68, 32);
+        boundary(new_001c5b68, 0x001c_5b68, 32);
     }
 
     #[test]
     fn t_001c5b88_cfepopupconfirmv06() {
-        boundary(
-            ssx3_ee::s03::f_001c5b88__generated,
-            popup_confirm_v06_a,
-            0x001c_5b88,
-            48,
-        );
+        boundary(popup_confirm_v06_a, 0x001c_5b88, 48);
     }
 
     #[test]
     fn t_001c5c30_cfepopupconfirmv07() {
-        boundary(old_001c5c30, new_001c5c30, 0x001c_5c30, 64);
+        boundary(new_001c5c30, 0x001c_5c30, 64);
     }
 
     /// The grow-in takes as long at any rate: 25 calls at 60 (24 steps and the last), about
@@ -5799,328 +5693,177 @@ mod tests {
 
     #[test]
     fn t_001c5dd0_cfepopupconfirmtransitionout() {
-        boundary_leaf(old_001c5dd0, new_001c5dd0, 0x001c_5dd0, 8);
+        boundary_leaf(new_001c5dd0, 0x001c_5dd0, 8);
     }
 
     #[test]
     fn t_001c5e58_cfepopupconfirmsetcontentvisible() {
-        boundary(
-            ssx3_ee::s03::f_001c5e58__generated,
-            popup_confirm_set_content_visible_a,
-            0x001c_5e58,
-            48,
-        );
+        boundary(popup_confirm_set_content_visible_a, 0x001c_5e58, 48);
     }
 
     #[test]
     fn t_001c5f20_cfepopupconfirmsetfade() {
-        boundary(
-            ssx3_ee::s03::f_001c5f20__generated,
-            popup_confirm_set_fade_a,
-            0x001c_5f20,
-            48,
-        );
+        boundary(popup_confirm_set_fade_a, 0x001c_5f20, 48);
     }
 
     #[test]
     fn t_001c6230_cfepopupconfirmfindwidgets() {
-        boundary_find(
-            ssx3_ee::s03::f_001c6230__generated,
-            popup_confirm_find_widgets_a,
-            0x001c_6230,
-            48,
-        );
+        boundary_find(popup_confirm_find_widgets_a, 0x001c_6230, 48);
     }
 
     #[test]
     fn t_001c66e8_cfepopupconfirmapplybackgroundstyle() {
-        boundary(
-            ssx3_ee::s03::f_001c66e8__generated,
-            popup_confirm_apply_background_style_a,
-            0x001c_66e8,
-            64,
-        );
+        boundary(popup_confirm_apply_background_style_a, 0x001c_66e8, 64);
     }
 
     #[test]
     fn t_001c6b08_cfepopupconfirmapplyconfig() {
-        boundary(
-            ssx3_ee::s03::f_001c6b08__generated,
-            popup_confirm_apply_config_a,
-            0x001c_6b08,
-            64,
-        );
+        boundary(popup_confirm_apply_config_a, 0x001c_6b08, 64);
     }
 
     #[test]
     fn t_001c6d30_cfepopupconfirmlayouttextentry() {
-        boundary_find(old_001c6d30, new_001c6d30, 0x001c_6d30, 96);
+        boundary_find(new_001c6d30, 0x001c_6d30, 96);
     }
 
     #[test]
     fn t_001c7040_cfepopupconfirmlayoutposttext() {
-        boundary(
-            ssx3_ee::s03::f_001c7040__generated,
-            popup_confirm_layout_post_text_a,
-            0x001c_7040,
-            48,
-        );
+        boundary(popup_confirm_layout_post_text_a, 0x001c_7040, 48);
     }
 
     #[test]
     fn t_001c70f0_cfepopupconfirmresizetextwidgets() {
-        boundary(
-            ssx3_ee::s03::f_001c70f0__generated,
-            popup_confirm_resize_text_widgets_a,
-            0x001c_70f0,
-            48,
-        );
+        boundary(popup_confirm_resize_text_widgets_a, 0x001c_70f0, 48);
     }
 
     #[test]
     fn t_001c7258_cfepopupconfirmlayoutbodytext() {
-        boundary_find(
-            ssx3_ee::s03::f_001c7258__generated,
-            popup_confirm_layout_body_text_a,
-            0x001c_7258,
-            64,
-        );
+        boundary_find(popup_confirm_layout_body_text_a, 0x001c_7258, 64);
     }
 
     #[test]
     fn t_001c7388_cfepopupconfirmlayoutoptions() {
-        boundary_find(
-            ssx3_ee::s03::f_001c7388__generated,
-            popup_confirm_layout_options_a,
-            0x001c_7388,
-            96,
-        );
+        boundary_find(popup_confirm_layout_options_a, 0x001c_7388, 96);
     }
 
     #[test]
     fn t_001c75c8_cfepopupconfirmselectoption() {
-        boundary(old_001c75c8, new_001c75c8, 0x001c_75c8, 64);
+        boundary(new_001c75c8, 0x001c_75c8, 64);
     }
 
     #[test]
     fn t_001c7620_cfepopupconfirmcomputebackgroundscale() {
-        boundary(
-            ssx3_ee::s03::f_001c7620__generated,
-            popup_confirm_compute_background_scale_a,
-            0x001c_7620,
-            48,
-        );
+        boundary(popup_confirm_compute_background_scale_a, 0x001c_7620, 48);
     }
 
     #[test]
     fn t_001c7738_cfepopupconfirmapplybackgroundscale() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c7738__generated,
-            popup_confirm_apply_background_scale_a,
-            0x001c_7738,
-            64,
-        );
+        boundary_leaf(popup_confirm_apply_background_scale_a, 0x001c_7738, 64);
     }
 
     #[test]
     fn t_001c78c0_cfepopupconfirmpositionbackground() {
-        boundary(
-            ssx3_ee::s03::f_001c78c0__generated,
-            popup_confirm_position_background_a,
-            0x001c_78c0,
-            64,
-        );
+        boundary(popup_confirm_position_background_a, 0x001c_78c0, 64);
     }
 
     #[test]
     fn t_001c7be0_cfepopupconfirmgetcenteredx() {
-        boundary_leaf(old_001c7be0, new_001c7be0, 0x001c_7be0, 32);
+        boundary_leaf(new_001c7be0, 0x001c_7be0, 32);
     }
 
     #[test]
     fn t_001c7c20_cfepopupconfirmlayoutframe() {
-        boundary(
-            ssx3_ee::s03::f_001c7c20__generated,
-            popup_confirm_layout_frame_a,
-            0x001c_7c20,
-            48,
-        );
+        boundary(popup_confirm_layout_frame_a, 0x001c_7c20, 48);
     }
 
     #[test]
     fn t_001c7eb0_cfepopupconfirmlayouttextentrybox() {
-        boundary(
-            ssx3_ee::s03::f_001c7eb0__generated,
-            popup_confirm_layout_text_entry_box_a,
-            0x001c_7eb0,
-            48,
-        );
+        boundary(popup_confirm_layout_text_entry_box_a, 0x001c_7eb0, 48);
     }
 
     #[test]
     fn t_001c8050_cfepopupconfirmsettextfromdesc() {
-        boundary(
-            ssx3_ee::s03::f_001c8050__generated,
-            popup_confirm_set_text_from_desc_a,
-            0x001c_8050,
-            48,
-        );
+        boundary(popup_confirm_set_text_from_desc_a, 0x001c_8050, 48);
     }
 
     #[test]
     fn t_001c80e8_cfepopupconfirmdesctostring() {
-        boundary_find(
-            ssx3_ee::s03::f_001c80e8__generated,
-            popup_confirm_desc_to_string_a,
-            0x001c_80e8,
-            64,
-        );
+        boundary_find(popup_confirm_desc_to_string_a, 0x001c_80e8, 64);
     }
 
     #[test]
     fn t_001c8258_cfepopupconfirmgetwidgettext() {
-        boundary(
-            ssx3_ee::s03::f_001c8258__generated,
-            popup_confirm_get_widget_text_a,
-            0x001c_8258,
-            48,
-        );
+        boundary(popup_confirm_get_widget_text_a, 0x001c_8258, 48);
     }
 
     #[test]
     fn t_001c8320_cfepopupconfirmmeasuredesc() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8320__generated,
-            popup_confirm_measure_desc_a,
-            0x001c_8320,
-            64,
-        );
+        boundary_find(popup_confirm_measure_desc_a, 0x001c_8320, 64);
     }
 
     #[test]
     fn t_001c84a8_cfepopupconfirmmeasureline() {
-        boundary_find(
-            ssx3_ee::s03::f_001c84a8__generated,
-            popup_confirm_measure_line_a,
-            0x001c_84a8,
-            32,
-        );
+        boundary_find(popup_confirm_measure_line_a, 0x001c_84a8, 32);
     }
 
     #[test]
     fn t_001c8568_cfepopupconfirmmeasurelinew() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8568__generated,
-            popup_confirm_measure_line_w_a,
-            0x001c_8568,
-            32,
-        );
+        boundary_find(popup_confirm_measure_line_w_a, 0x001c_8568, 32);
     }
 
     #[test]
     fn t_001c8628_cfepopupconfirmgetwidgetsize() {
-        boundary(
-            ssx3_ee::s03::f_001c8628__generated,
-            popup_confirm_get_widget_size_a,
-            0x001c_8628,
-            32,
-        );
+        boundary(popup_confirm_get_widget_size_a, 0x001c_8628, 32);
     }
 
     #[test]
     fn t_001c8678_cfepopupconfirmlayouttitle() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8678__generated,
-            popup_confirm_layout_title_a,
-            0x001c_8678,
-            48,
-        );
+        boundary_find(popup_confirm_layout_title_a, 0x001c_8678, 48);
     }
 
     #[test]
     fn t_001c8758_cfepopupconfirmlayoutmenu() {
-        boundary(
-            ssx3_ee::s03::f_001c8758__generated,
-            popup_confirm_layout_menu_a,
-            0x001c_8758,
-            48,
-        );
+        boundary(popup_confirm_layout_menu_a, 0x001c_8758, 48);
     }
 
     #[test]
     fn t_001c88c8_cfepopupconfirmpositionbuttons() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c88c8__generated,
-            popup_confirm_position_buttons_a,
-            0x001c_88c8,
-            32,
-        );
+        boundary_leaf(popup_confirm_position_buttons_a, 0x001c_88c8, 32);
     }
 
     #[test]
     fn t_001c8930_cfepopupconfirmsetwidgetalign() {
-        boundary(
-            ssx3_ee::s03::f_001c8930__generated,
-            popup_confirm_set_widget_align_a,
-            0x001c_8930,
-            64,
-        );
+        boundary(popup_confirm_set_widget_align_a, 0x001c_8930, 64);
     }
 
     #[test]
     fn t_001c8a38_cfepopupconfirmresetlayout() {
-        boundary(
-            ssx3_ee::s03::f_001c8a38__generated,
-            popup_confirm_reset_layout_a,
-            0x001c_8a38,
-            64,
-        );
+        boundary(popup_confirm_reset_layout_a, 0x001c_8a38, 64);
     }
 
     #[test]
     fn t_001c8ef0_cfepopupconfirmmeasuredescbox() {
-        boundary_find(
-            ssx3_ee::s03::f_001c8ef0__generated,
-            popup_confirm_measure_desc_box_a,
-            0x001c_8ef0,
-            64,
-        );
+        boundary_find(popup_confirm_measure_desc_box_a, 0x001c_8ef0, 64);
     }
 
     #[test]
     fn t_001c9038_cfepopupconfirmgettextboxsizew() {
-        boundary_find(
-            ssx3_ee::s03::f_001c9038__generated,
-            popup_confirm_get_text_box_size_w_a,
-            0x001c_9038,
-            48,
-        );
+        boundary_find(popup_confirm_get_text_box_size_w_a, 0x001c_9038, 48);
     }
 
     #[test]
     fn t_001c9210_cfepopupconfirmgettextboxsize() {
-        boundary_find(
-            ssx3_ee::s03::f_001c9210__generated,
-            popup_confirm_get_text_box_size_a,
-            0x001c_9210,
-            48,
-        );
+        boundary_find(popup_confirm_get_text_box_size_a, 0x001c_9210, 48);
     }
 
     #[test]
     fn t_001c93b0_cfepopupconfirmgetdesclinewrapsize() {
-        boundary_find(
-            ssx3_ee::s03::f_001c93b0__generated,
-            popup_confirm_get_desc_line_wrap_size_a,
-            0x001c_93b0,
-            64,
-        );
+        boundary_find(popup_confirm_get_desc_line_wrap_size_a, 0x001c_93b0, 64);
     }
 
     #[test]
     fn t_001c94b0_cfepopupconfirmgetmessagelinewrapsizew() {
         boundary(
-            ssx3_ee::s03::f_001c94b0__generated,
             popup_confirm_get_message_line_wrap_size_w_a,
             0x001c_94b0,
             48,
@@ -6129,171 +5872,106 @@ mod tests {
 
     #[test]
     fn t_001c9648_cfepopupconfirmgetmessagelinewrapsize() {
-        boundary(
-            ssx3_ee::s03::f_001c9648__generated,
-            popup_confirm_get_message_line_wrap_size_a,
-            0x001c_9648,
-            48,
-        );
+        boundary(popup_confirm_get_message_line_wrap_size_a, 0x001c_9648, 48);
     }
 
     #[test]
     fn t_001c97e0_cfepopupconfirmsetwrappedtext() {
-        boundary_find(
-            ssx3_ee::s03::f_001c97e0__generated,
-            popup_confirm_set_wrapped_text_a,
-            0x001c_97e0,
-            64,
-        );
+        boundary_find(popup_confirm_set_wrapped_text_a, 0x001c_97e0, 64);
     }
 
     #[test]
     fn t_001c9938_cfepopupconfirmwordwrapw() {
-        boundary(
-            ssx3_ee::s03::f_001c9938__generated,
-            popup_confirm_word_wrap_w_a,
-            0x001c_9938,
-            48,
-        );
+        boundary(popup_confirm_word_wrap_w_a, 0x001c_9938, 48);
     }
 
     #[test]
     fn t_001c9b28_cfepopupconfirmsettextmeasured() {
-        boundary(
-            ssx3_ee::s03::f_001c9b28__generated,
-            popup_confirm_set_text_measured_a,
-            0x001c_9b28,
-            32,
-        );
+        boundary(popup_confirm_set_text_measured_a, 0x001c_9b28, 32);
     }
 
     #[test]
     fn t_001c9b68_cfepopupconfirmaccumulatesize() {
-        boundary_leaf(
-            ssx3_ee::s03::f_001c9b68__generated,
-            popup_confirm_accumulate_size_a,
-            0x001c_9b68,
-            32,
-        );
+        boundary_leaf(popup_confirm_accumulate_size_a, 0x001c_9b68, 32);
     }
 
     #[test]
     fn t_001c9b98_cfepopupconfirmopenconfirmpopup() {
-        boundary(
-            ssx3_ee::s03::f_001c9b98__generated,
-            popup_confirm_open_confirm_popup_a,
-            0x001c_9b98,
-            48,
-        );
+        boundary(popup_confirm_open_confirm_popup_a, 0x001c_9b98, 48);
     }
 
     #[test]
     fn t_001c9cd0_cfepopupconfirmadjustdrawlayer() {
-        boundary(
-            ssx3_ee::s03::f_001c9cd0__generated,
-            popup_confirm_adjust_draw_layer_a,
-            0x001c_9cd0,
-            48,
-        );
+        boundary(popup_confirm_adjust_draw_layer_a, 0x001c_9cd0, 48);
     }
 
     #[test]
     fn t_001ca0f0_cfepopupconfirmsetoptionenabled() {
-        boundary(
-            ssx3_ee::s03::f_001ca0f0__generated,
-            popup_confirm_set_option_enabled_a,
-            0x001c_a0f0,
-            48,
-        );
+        boundary(popup_confirm_set_option_enabled_a, 0x001c_a0f0, 48);
     }
 
     #[test]
     fn t_001ca150_cfepopupconfirmgetselection() {
-        boundary_leaf(old_001ca150, new_001ca150, 0x001c_a150, 48);
+        boundary_leaf(new_001ca150, 0x001c_a150, 48);
     }
 
     #[test]
     fn t_001ca180_cfepopupconfirmonwidgetnotify() {
-        boundary(old_001ca180, new_001ca180, 0x001c_a180, 64);
+        boundary(new_001ca180, 0x001c_a180, 64);
     }
 
     #[test]
     fn t_001ca298_cfepopupconfirmonwidgetaction() {
-        boundary(
-            ssx3_ee::s03::f_001ca298__generated,
-            popup_confirm_on_widget_action_a,
-            0x001c_a298,
-            96,
-        );
+        boundary(popup_confirm_on_widget_action_a, 0x001c_a298, 96);
     }
 
     #[test]
     fn t_001ca488_cfepopupconfirmhidewidget() {
-        boundary(
-            ssx3_ee::s03::f_001ca488__generated,
-            popup_confirm_hide_widget_a,
-            0x001c_a488,
-            32,
-        );
+        boundary(popup_confirm_hide_widget_a, 0x001c_a488, 32);
     }
 
     #[test]
     fn t_001ca4c0_cfepopupconfirmshowwidget() {
-        boundary(
-            ssx3_ee::s03::f_001ca4c0__generated,
-            popup_confirm_show_widget_a,
-            0x001c_a4c0,
-            32,
-        );
+        boundary(popup_confirm_show_widget_a, 0x001c_a4c0, 32);
     }
 
     #[test]
     fn t_001ca4f8_cfepopupconfirmv24() {
-        boundary(old_001ca4f8, new_001ca4f8, 0x001c_a4f8, 32);
+        boundary(new_001ca4f8, 0x001c_a4f8, 32);
     }
 
     #[test]
     fn t_001ca528_cfepopupconfirmupdate() {
-        boundary(old_001ca528, new_001ca528, 0x001c_a528, 32);
+        boundary(new_001ca528, 0x001c_a528, 32);
     }
 
     #[test]
     fn t_001ca578_cfepopupconfirmrender() {
-        boundary(old_001ca578, new_001ca578, 0x001c_a578, 32);
+        boundary(new_001ca578, 0x001c_a578, 32);
     }
 
     #[test]
     fn t_001ca598_cfepopupconfirmonchildevent() {
-        boundary(
-            ssx3_ee::s03::f_001ca598__generated,
-            popup_confirm_on_child_event_a,
-            0x001c_a598,
-            64,
-        );
+        boundary(popup_confirm_on_child_event_a, 0x001c_a598, 64);
     }
 
     #[test]
     fn t_001ca6a0_cfepopupconfirmcheckandfixtextentry() {
-        boundary(
-            ssx3_ee::s03::f_001ca6a0__generated,
-            popup_confirm_check_and_fix_text_entry_a,
-            0x001c_a6a0,
-            64,
-        );
+        boundary(popup_confirm_check_and_fix_text_entry_a, 0x001c_a6a0, 64);
     }
 
     #[test]
     fn t_001ddbd0_cfepopupconfirmbasector2() {
-        boundary(old_001ddbd0, new_001ddbd0, 0x001d_dbd0, 32);
+        boundary(new_001ddbd0, 0x001d_dbd0, 32);
     }
 
     #[test]
     fn t_001dde78_cfepopupconfirmctor2() {
-        boundary(old_001dde78, new_001dde78, 0x001d_de78, 32);
+        boundary(new_001dde78, 0x001d_de78, 32);
     }
 
     #[test]
     fn t_001ddeb8_cfepopupconfirmdtor() {
-        boundary(old_001ddeb8, new_001ddeb8, 0x001d_deb8, 32);
+        boundary(new_001ddeb8, 0x001d_deb8, 32);
     }
 }

@@ -704,14 +704,7 @@ mod tests {
     }
 
     macro_rules! pair64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                let pc = c.pc;
-                c.bus.write64(RESULT, v);
-                c.bus.write64(RESULT_PC, pc as u64);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -726,11 +719,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s15::f_004034a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         c.bus.write64(JOURNAL, c.g[A0][0]);
         c.bus.write64(JOURNAL + 8, c.g[A1][0]);
@@ -747,11 +736,7 @@ mod tests {
 
     fn fake_dispatch(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_dispatch),
-                ssx3_ee::s15::f_00402c30__generated,
-            );
+            return fall_back(c, prev_cell(fake_dispatch));
         }
         let record = c.g[A1][0] as u32;
         let record_val = c.bus.read32(record);
@@ -786,77 +771,67 @@ mod tests {
     // unwinding (seed % 11 == 0) and normal return; whole `v0` returned. Not reached: a real
     // callback body (all callback targets are fakes).
 
-    pair64!(
-        old_dispatch_callback,
-        new_dispatch_callback,
-        ssx3_ee::s15::f_00402c30__generated,
-        a_libmpeg_dispatch_callback
-    );
+    pair64!(new_dispatch_callback, a_libmpeg_dispatch_callback);
 
     #[test]
     fn libmpeg_dispatch_callback_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_dispatch_callback,
-            new_dispatch_callback,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_DISPATCH);
-                let cb_ret = match seed % 5 {
+        fakes::boundary(new_dispatch_callback, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY_DISPATCH);
+            let cb_ret = match seed % 5 {
+                0 => 0,
+                1 => 0x8000_0000_0000_0001,
+                2 => u64::MAX,
+                _ => full64(&mut r),
+            };
+            c.bus.write64(CFG_ERROR_RET, cb_ret);
+            c.bus.write32(CFG_JOURNAL_A2, 1);
+            c.bus.write32(CFG_UNWIND, (seed % 11 == 0) as u32);
+            // System block and callback entries.
+            let sys_word = if seed % 7 == 0 { 0 } else { SYS };
+            for j in 0..6u32 {
+                let fn_word = match (seed / 6 + j) % 5 {
                     0 => 0,
-                    1 => 0x8000_0000_0000_0001,
-                    2 => u64::MAX,
-                    _ => full64(&mut r),
+                    1 | 2 => LIBMPEG_ERROR,
+                    _ => fakes::FAKE,
                 };
-                c.bus.write64(CFG_ERROR_RET, cb_ret);
-                c.bus.write32(CFG_JOURNAL_A2, 1);
-                c.bus.write32(CFG_UNWIND, (seed % 11 == 0) as u32);
-                // System block and callback entries.
-                let sys_word = if seed % 7 == 0 { 0 } else { SYS };
-                for j in 0..6u32 {
-                    let fn_word = match (seed / 6 + j) % 5 {
-                        0 => 0,
-                        1 | 2 => LIBMPEG_ERROR,
-                        _ => fakes::FAKE,
-                    };
-                    let arg_word = match (seed + j) % 6 {
-                        0 => 0,
-                        1 => 0x8000_0000,
-                        2 => 0xffff_ffff,
-                        3 => 0x7fff_ffff,
-                        _ => r.next_u32(),
-                    };
-                    c.bus.write32(
-                        SYS.wrapping_add(CB_ENTRY_STRIDE.wrapping_mul(j))
-                            .wrapping_add(CB_FN),
-                        fn_word,
-                    );
-                    c.bus.write32(
-                        SYS.wrapping_add(CB_ENTRY_STRIDE.wrapping_mul(j))
-                            .wrapping_add(CB_ARG),
-                        arg_word,
-                    );
-                }
-                let low_idx = (seed / 2) % 4;
-                let index = if seed % 9 == 0 {
-                    0x2000_0000 | low_idx
-                } else {
-                    low_idx
+                let arg_word = match (seed + j) % 6 {
+                    0 => 0,
+                    1 => 0x8000_0000,
+                    2 => 0xffff_ffff,
+                    3 => 0x7fff_ffff,
+                    _ => r.next_u32(),
                 };
-                c.bus.write32(CB, index);
-                let mpeg_full = if seed % 8 == 0 {
-                    0
-                } else {
-                    high_bits(&mut r, seed) | MPEG as u64
-                };
-                c.bus.write32(MPEG.wrapping_add(MPEG_SYS), sys_word);
-                let cb_full = high_bits(&mut r, seed / 3) | CB as u64;
-                c.g[A0][0] = mpeg_full;
-                c.g[A1][0] = cb_full;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+                c.bus.write32(
+                    SYS.wrapping_add(CB_ENTRY_STRIDE.wrapping_mul(j))
+                        .wrapping_add(CB_FN),
+                    fn_word,
+                );
+                c.bus.write32(
+                    SYS.wrapping_add(CB_ENTRY_STRIDE.wrapping_mul(j))
+                        .wrapping_add(CB_ARG),
+                    arg_word,
+                );
+            }
+            let low_idx = (seed / 2) % 4;
+            let index = if seed % 9 == 0 {
+                0x2000_0000 | low_idx
+            } else {
+                low_idx
+            };
+            c.bus.write32(CB, index);
+            let mpeg_full = if seed % 8 == 0 {
+                0
+            } else {
+                high_bits(&mut r, seed) | MPEG as u64
+            };
+            c.bus.write32(MPEG.wrapping_add(MPEG_SYS), sys_word);
+            let cb_full = high_bits(&mut r, seed / 3) | CB as u64;
+            c.g[A0][0] = mpeg_full;
+            c.g[A1][0] = cb_full;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- libmpeg_CallbackNodata. ---------------------------------------------------------------
@@ -864,17 +839,12 @@ mod tests {
     // word 1, returning 1; and the dispatch fake unwinding (seed % 6 == 0) leaving the early
     // return and the fake's whole `v0`. Incoming a1..a3 are not arguments of the callee.
 
-    pair64!(
-        old_callback_nodata,
-        new_callback_nodata,
-        ssx3_ee::s15::f_00402c80__generated,
-        a_libmpeg_callback_nodata
-    );
+    pair64!(new_callback_nodata, a_libmpeg_callback_nodata);
 
     #[test]
     fn libmpeg_callback_nodata_boundary() {
         install_fakes();
-        fakes::boundary(old_callback_nodata, new_callback_nodata, 48, &|c, seed| {
+        fakes::boundary(new_callback_nodata, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_CALLBACK_NODATA);
             c.bus.write64(CFG_DISPATCH_RET, full64(&mut r));
             c.bus.write32(CFG_UNWIND, (seed % 6 == 0) as u32);
@@ -898,29 +868,13 @@ mod tests {
     // Restore: cursor/mark random signed words, loaded word returned whole (sign-extended) and
     // stored low 32 bits at the sibling field.
 
-    pair64!(
-        old_work_area_init,
-        new_work_area_init,
-        ssx3_ee::s15::f_00402d50__generated,
-        a_libmpeg_work_area_init
-    );
-    pair64!(
-        old_work_area_mark,
-        new_work_area_mark,
-        ssx3_ee::s15::f_00402d68__generated,
-        a_libmpeg_work_area_mark
-    );
-    pair64!(
-        old_work_area_restore,
-        new_work_area_restore,
-        ssx3_ee::s15::f_00402d78__generated,
-        a_libmpeg_work_area_restore
-    );
+    pair64!(new_work_area_init, a_libmpeg_work_area_init);
+    pair64!(new_work_area_mark, a_libmpeg_work_area_mark);
+    pair64!(new_work_area_restore, a_libmpeg_work_area_restore);
 
     #[test]
     fn libmpeg_work_area_init_boundary() {
         fakes::boundary_mapped(
-            old_work_area_init,
             new_work_area_init,
             24,
             &|c, seed| {
@@ -944,7 +898,6 @@ mod tests {
     #[test]
     fn libmpeg_work_area_mark_boundary() {
         fakes::boundary_mapped(
-            old_work_area_mark,
             new_work_area_mark,
             24,
             &|c, seed| {
@@ -971,7 +924,6 @@ mod tests {
     #[test]
     fn libmpeg_work_area_restore_boundary() {
         fakes::boundary_mapped(
-            old_work_area_restore,
             new_work_area_restore,
             24,
             &|c, seed| {
@@ -1002,17 +954,12 @@ mod tests {
     // and the gated libmpeg_Error fake unwinding (seed % 11 == 0); success advances cursor and
     // returns whole sign-extended block start.
 
-    pair64!(
-        old_work_area_alloc,
-        new_work_area_alloc,
-        ssx3_ee::s15::f_00402d88__generated,
-        a_libmpeg_work_area_alloc
-    );
+    pair64!(new_work_area_alloc, a_libmpeg_work_area_alloc);
 
     #[test]
     fn libmpeg_work_area_alloc_boundary() {
         install_fakes();
-        fakes::boundary(old_work_area_alloc, new_work_area_alloc, 96, &|c, seed| {
+        fakes::boundary(new_work_area_alloc, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_ALLOC);
             c.bus.write64(CFG_ERROR_RET, full64(&mut r));
             c.bus.write32(CFG_JOURNAL_A2, 0);
@@ -1076,22 +1023,14 @@ mod tests {
 
     fn fold_scalbnf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_scalbnf),
-                ssx3_ee::s15::f_0040f9f8__generated,
-            );
+            return fall_back(c, prev_cell(fold_scalbnf));
         }
         fakes::fold(c, ssx3_ee::s15::f_0040f9f8__generated);
     }
 
     fn fold_floorf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fold_floorf),
-                ssx3_ee::s15::f_0040f8e8__generated,
-            );
+            return fall_back(c, prev_cell(fold_floorf));
         }
         fakes::fold(c, ssx3_ee::s15::f_0040f8e8__generated);
     }
@@ -1104,18 +1043,12 @@ mod tests {
         });
     }
 
-    pair64!(
-        old_kernel_rem_pio2f,
-        new_kernel_rem_pio2f,
-        ssx3_ee::s15::f_0040ec58__generated,
-        a_kernel_rem_pio2f
-    );
+    pair64!(new_kernel_rem_pio2f, a_kernel_rem_pio2f);
 
     #[test]
     fn kernel_rem_pio2f_boundary() {
         install_krem_folds();
         fakes::boundary_mapped(
-            old_kernel_rem_pio2f,
             new_kernel_rem_pio2f,
             162,
             &|c, seed| {

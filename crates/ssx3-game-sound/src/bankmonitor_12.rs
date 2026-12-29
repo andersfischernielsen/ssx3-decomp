@@ -916,9 +916,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::{Rng, fill};
-    use crate::driver_fakes::{self, BASE, Returns, Row, Script, pick, rand64};
+    use crate::driver_fakes::{self, BASE, Row, Script, pick, rand64};
     use crate::path_fakes;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
 
     const EVENT: u32 = BASE + 0x8000;
@@ -1277,9 +1276,7 @@ mod tests {
     fn path_execute_action_boundary() {
         driver_fakes::check(Row {
             entry: 0x003c_fc30,
-            old: ssx3_ee::s14::f_003cfc30__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 6000,
             unwind_seeds: 120,
             fixture,

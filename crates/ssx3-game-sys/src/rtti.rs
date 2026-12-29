@@ -1377,14 +1377,8 @@ mod tests {
         fakes::kernel_map(c, r)
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -1421,11 +1415,10 @@ mod tests {
     }
 
     // __throw_type_match: equal names (returns the third argument) and different names (0).
-    store_v0!(o_ttm, ssx3_ee::s15::f_004103d8__generated);
     store_v0!(t_ttm, a_throw_type_match);
     #[test]
     fn throw_type_match_matches() {
-        run(o_ttm, t_ttm, 0x0041_03d8, &|c, r, seed| {
+        run(t_ttm, 0x0041_03d8, &|c, r, seed| {
             put_str(c, STR_A, b"typeA");
             put_str(c, STR_B, if seed % 2 == 0 { b"typeA" } else { b"typeB" });
             c.g[A0][0] = STR_A as u64;
@@ -1436,11 +1429,10 @@ mod tests {
 
     // exception_what: calls the slot (a fake: the target lies beyond the game image, so no
     // real code runs with a frame laid out differently by the two sides), reads the word its result points at.
-    store_v0!(o_what, ssx3_ee::s15::f_00412e10__generated);
     store_v0!(t_what, a_exception_what);
     #[test]
     fn exception_what_matches() {
-        run(o_what, t_what, 0x0041_2e10, &|c, r, _seed| {
+        run(t_what, 0x0041_2e10, &|c, r, _seed| {
             c.bus.write32(OBJ_A, VTAB);
             c.bus
                 .write32(VTAB + EXC_WHAT_SLOT, 0x0070_0000 + (r.next_u32() & 0xff0));
@@ -1451,12 +1443,11 @@ mod tests {
     // Destructors: a1 low bit set (delete called, its result returned) and clear (the vtable
     // word returned), both from the scrambled a1.
     macro_rules! dtor_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| {
+                run($typed, $entry, &|c, _r, seed| {
                     c.g[A0][0] = OBJ_A as u64;
                     let a1 = c.g[A1][0] as u32;
                     c.g[A1][0] = ((a1 & !1) | (seed & 1)) as u64;
@@ -1466,53 +1457,27 @@ mod tests {
     }
     dtor_test!(
         bad_exception_dtor_matches,
-        o_bed,
         t_bed,
-        f_00412e38__generated,
         a_bad_exception_dtor,
         0x0041_2e38
     );
-    dtor_test!(
-        exception_dtor_matches,
-        o_ed,
-        t_ed,
-        f_00412ed0__generated,
-        a_exception_dtor,
-        0x0041_2ed0
-    );
-    dtor_test!(
-        type_info_dtor_matches,
-        o_tid,
-        t_tid,
-        f_00414b68__generated,
-        a_type_info_dtor,
-        0x0041_4b68
-    );
+    dtor_test!(exception_dtor_matches, t_ed, a_exception_dtor, 0x0041_2ed0);
+    dtor_test!(type_info_dtor_matches, t_tid, a_type_info_dtor, 0x0041_4b68);
     dtor_test!(
         bad_typeid_dtor_matches,
-        o_btd,
         t_btd,
-        f_00415088__generated,
         a_bad_typeid_dtor,
         0x0041_5088
     );
-    dtor_test!(
-        bad_cast_dtor_matches,
-        o_bcd,
-        t_bcd,
-        f_00415120__generated,
-        a_bad_cast_dtor,
-        0x0041_5120
-    );
+    dtor_test!(bad_cast_dtor_matches, t_bcd, a_bad_cast_dtor, 0x0041_5120);
 
     // Constructors and `name`: straight-line stores.
     macro_rules! this_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, _seed| {
+                run($typed, $entry, &|c, _r, _seed| {
                     c.g[A0][0] = OBJ_A as u64;
                     c.bus.write32(OBJ_A, STR_A);
                 });
@@ -1521,50 +1486,24 @@ mod tests {
     }
     this_test!(
         bad_exception_ctor_matches,
-        o_bec,
         t_bec,
-        f_00412e68__generated,
         a_bad_exception_ctor,
         0x0041_2e68
     );
-    this_test!(
-        exception_ctor_matches,
-        o_ec,
-        t_ec,
-        f_00412f00__generated,
-        a_exception_ctor,
-        0x0041_2f00
-    );
+    this_test!(exception_ctor_matches, t_ec, a_exception_ctor, 0x0041_2f00);
     this_test!(
         bad_typeid_ctor_matches,
-        o_btc,
         t_btc,
-        f_004150b8__generated,
         a_bad_typeid_ctor,
         0x0041_50b8
     );
-    this_test!(
-        bad_cast_ctor_matches,
-        o_bcc,
-        t_bcc,
-        f_00415150__generated,
-        a_bad_cast_ctor,
-        0x0041_5150
-    );
-    this_test!(
-        type_info_name_matches,
-        o_tin,
-        t_tin,
-        f_004151d8__generated,
-        a_type_info_name,
-        0x0041_51d8
-    );
+    this_test!(bad_cast_ctor_matches, t_bcc, a_bad_cast_ctor, 0x0041_5150);
+    this_test!(type_info_name_matches, t_tin, a_type_info_name, 0x0041_51d8);
 
-    store_v0!(o_tic, ssx3_ee::s15::f_004151e0__generated);
     store_v0!(t_tic, a_type_info_ctor);
     #[test]
     fn type_info_ctor_matches() {
-        run(o_tic, t_tic, 0x0041_51e0, &|c, r, _seed| {
+        run(t_tic, 0x0041_51e0, &|c, r, _seed| {
             c.g[A0][0] = OBJ_A as u64;
             c.g[A1][0] = (DATA + (r.next_u32() & 0xfff0)) as u64;
         });
@@ -1572,48 +1511,30 @@ mod tests {
 
     // type_info ==, != and before: same object (no strcmp), equal strings, less, greater.
     macro_rules! pair_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| two_infos(c, seed));
+                run($typed, $entry, &|c, _r, seed| two_infos(c, seed));
             }
         };
     }
-    pair_test!(
-        type_info_eq_matches,
-        o_eq,
-        t_eq,
-        f_00414b98__generated,
-        a_type_info_eq,
-        0x0041_4b98
-    );
-    pair_test!(
-        type_info_ne_matches,
-        o_ne,
-        t_ne,
-        f_004151b8__generated,
-        a_type_info_ne,
-        0x0041_51b8
-    );
+    pair_test!(type_info_eq_matches, t_eq, a_type_info_eq, 0x0041_4b98);
+    pair_test!(type_info_ne_matches, t_ne, a_type_info_ne, 0x0041_51b8);
     pair_test!(
         type_info_before_matches,
-        o_bf,
         t_bf,
-        f_00415238__generated,
         a_type_info_before,
         0x0041_5238
     );
 
     // The getters: the slot built (zero) and already installed (nonzero), by seed.
     macro_rules! tf_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal, $slot:expr) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal, $slot:expr) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| {
+                run($typed, $entry, &|c, _r, seed| {
                     c.bus
                         .write32($slot, if seed % 2 == 0 { 0 } else { 0x0050_1000 });
                 });
@@ -1622,27 +1543,21 @@ mod tests {
     }
     tf_test!(
         tfq24rcmp5codec_matches,
-        o_t1,
         t_t1,
-        f_0042e2b0__generated,
         a_tfq24rcmp5codec,
         0x0042_e2b0,
         SLOT_CODEC
     );
     tf_test!(
         tfq24rcmp7decoder_matches,
-        o_t2,
         t_t2,
-        f_0042e458__generated,
         a_tfq24rcmp7decoder,
         0x0042_e458,
         SLOT_DECODER
     );
     tf_test!(
         tfq24rcmp11rcmp_system_matches,
-        o_t3,
         t_t3,
-        f_0042e4c8__generated,
         a_tfq24rcmp11rcmp_system,
         0x0042_e4c8,
         SLOT_RCMP_SYSTEM
@@ -1650,11 +1565,10 @@ mod tests {
 
     // PS2_SONY_CODEC_INTERNAL: info built (seed % 4 >= 2: nothing called), else the CODEC
     // slot missing (seed % 4 = 0: `__rtti_user` then `__rtti_si`) or present (1: `__rtti_si`).
-    store_v0!(o_sony, ssx3_ee::s15::f_0042e200__generated);
     store_v0!(t_sony, a_tf23ps2_sony_codec_internal);
     #[test]
     fn tf23ps2_sony_codec_internal_matches() {
-        run(o_sony, t_sony, 0x0042_e200, &|c, _r, seed| {
+        run(t_sony, 0x0042_e200, &|c, _r, seed| {
             c.bus
                 .write32(TI_SONY_CODEC, if seed % 4 >= 2 { 0x0050_2000 } else { 0 });
             c.bus
@@ -1665,29 +1579,26 @@ mod tests {
     // ---- list n4-rtti-2 ----
 
     // __rtti_si / __rtti_user: obj null (nothing written) and set, by seed.
-    store_v0!(o_rsi, ssx3_ee::s15::f_00414c00__generated);
     store_v0!(t_rsi, a_rtti_si);
     #[test]
     fn rtti_si_matches() {
-        run(o_rsi, t_rsi, 0x0041_4c00, &|c, _r, seed| {
+        run(t_rsi, 0x0041_4c00, &|c, _r, seed| {
             c.g[A0][0] = if seed % 4 == 0 { 0 } else { OBJ_A as u64 };
         });
     }
-    store_v0!(o_rus, ssx3_ee::s15::f_00414c20__generated);
     store_v0!(t_rus, a_rtti_user);
     #[test]
     fn rtti_user_matches() {
-        run(o_rus, t_rus, 0x0041_4c20, &|c, _r, seed| {
+        run(t_rus, 0x0041_4c20, &|c, _r, seed| {
             c.g[A0][0] = if seed % 4 == 0 { 0 } else { OBJ_A as u64 };
         });
     }
 
     // dcast: same object, equal names (obj returned), less / greater (0).
-    store_v0!(o_dcast, ssx3_ee::s15::f_00414c40__generated);
     store_v0!(t_dcast, a_user_type_info_dcast);
     #[test]
     fn user_type_info_dcast_matches() {
-        run(o_dcast, t_dcast, 0x0041_4c40, &|c, _r, seed| {
+        run(t_dcast, 0x0041_4c40, &|c, _r, seed| {
             two_infos(c, seed);
             c.g[A3][0] = (DATA + 0x500 + 4 * seed) as u64;
         });
@@ -1696,43 +1607,34 @@ mod tests {
     // The four subclass destructors: flags bit set (delete) and clear.
     dtor_test!(
         class_type_info_dtor_matches,
-        o_ctd,
         t_ctd,
-        f_00414f50__generated,
         a_type_info_subclass_dtor,
         0x0041_4f50
     );
     dtor_test!(
         si_type_info_dtor_matches,
-        o_std,
         t_std,
-        f_00414fe0__generated,
         a_type_info_subclass_dtor,
         0x0041_4fe0
     );
     dtor_test!(
         user_type_info_dtor_matches,
-        o_utd,
         t_utd,
-        f_00415068__generated,
         a_type_info_subclass_dtor,
         0x0041_5068
     );
     dtor_test!(
         array_type_info_dtor_matches,
-        o_atd,
         t_atd,
-        f_00415cf8__generated,
         a_type_info_subclass_dtor,
         0x0041_5cf8
     );
 
     // __tfv: the void type info empty (filled) or already filled.
-    store_v0!(o_tfv, ssx3_ee::s15::f_004158f0__generated);
     store_v0!(t_tfv, a_tfv);
     #[test]
     fn tfv_matches() {
-        run(o_tfv, t_tfv, 0x0041_58f0, &|c, _r, seed| {
+        run(t_tfv, 0x0041_58f0, &|c, _r, seed| {
             c.bus
                 .write32(TI_VOID, if seed % 2 == 0 { 0 } else { 0x0050_3000 });
         });
@@ -1742,13 +1644,12 @@ mod tests {
     // the root object the `pre` getter checks is also empty or built, by another bit (so the
     // nested build and the nested no-op are both reached, whether the callees are faked or real).
     macro_rules! lazy_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal,
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal,
          $obj:expr, $root:expr) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| {
+                run($typed, $entry, &|c, _r, seed| {
                     c.bus
                         .write32($obj, if seed % 3 == 0 { 0x0050_4000 } else { 0 });
                     if let Some(root) = $root {
@@ -1761,9 +1662,7 @@ mod tests {
     }
     lazy_test!(
         tf13bad_exception_matches,
-        o_l1,
         t_l1,
-        f_00412e80__generated,
         a_tf13bad_exception,
         0x0041_2e80,
         0x0053_ea10,
@@ -1771,9 +1670,7 @@ mod tests {
     );
     lazy_test!(
         tf9exception_matches,
-        o_l2,
         t_l2,
-        f_00412f18__generated,
         a_tf9exception,
         0x0041_2f18,
         0x004a_5ba8,
@@ -1781,9 +1678,7 @@ mod tests {
     );
     lazy_test!(
         tf9type_info_matches,
-        o_l3,
         t_l3,
-        f_004151f8__generated,
         a_tf9type_info,
         0x0041_51f8,
         0x004a_5bb0,
@@ -1791,9 +1686,7 @@ mod tests {
     );
     lazy_test!(
         tf16_user_type_info_matches,
-        o_l4,
         t_l4,
-        f_00415018__generated,
         a_tf16_user_type_info,
         0x0041_5018,
         0x0053_ea40,
@@ -1801,9 +1694,7 @@ mod tests {
     );
     lazy_test!(
         tf17_class_type_info_matches,
-        o_l5,
         t_l5,
-        f_00414f00__generated,
         a_tf17_class_type_info,
         0x0041_4f00,
         0x0053_ea60,
@@ -1811,9 +1702,7 @@ mod tests {
     );
     lazy_test!(
         tf14_si_type_info_matches,
-        o_l6,
         t_l6,
-        f_00414f90__generated,
         a_tf14_si_type_info,
         0x0041_4f90,
         0x0053_ea50,
@@ -1821,9 +1710,7 @@ mod tests {
     );
     lazy_test!(
         tf10bad_typeid_matches,
-        o_l7,
         t_l7,
-        f_004150d0__generated,
         a_tf10bad_typeid,
         0x0041_50d0,
         0x0053_ea20,
@@ -1831,9 +1718,7 @@ mod tests {
     );
     lazy_test!(
         tf8bad_cast_matches,
-        o_l8,
         t_l8,
-        f_00415168__generated,
         a_tf8bad_cast,
         0x0041_5168,
         0x0053_ea30,
@@ -1841,9 +1726,7 @@ mod tests {
     );
     lazy_test!(
         tf17_array_type_info_matches,
-        o_l9,
         t_l9,
-        f_00415ca8__generated,
         a_tf17_array_type_info,
         0x0041_5ca8,
         0x0053_eaa0,
@@ -1851,9 +1734,7 @@ mod tests {
     );
     lazy_test!(
         tf16_ptmd_type_info_matches,
-        o_l10,
         t_l10,
-        f_00415d18__generated,
         a_tf16_ptmd_type_info,
         0x0041_5d18,
         0x0053_eac0,
@@ -1865,49 +1746,37 @@ mod tests {
     // The six destructors of the further type-info subclasses: flags bit set (delete) and clear.
     dtor_test!(
         ptmd_type_info_dtor_matches,
-        o_d1,
         t_d1,
-        f_00415d68__generated,
         a_type_info_subclass_dtor,
         0x0041_5d68
     );
     dtor_test!(
         ptmf_type_info_dtor_matches,
-        o_d2,
         t_d2,
-        f_00415dd8__generated,
         a_type_info_subclass_dtor,
         0x0041_5dd8
     );
     dtor_test!(
         func_type_info_dtor_matches,
-        o_d3,
         t_d3,
-        f_00415e48__generated,
         a_type_info_subclass_dtor,
         0x0041_5e48
     );
     dtor_test!(
         builtin_type_info_dtor_matches,
-        o_d4,
         t_d4,
-        f_00415eb8__generated,
         a_type_info_subclass_dtor,
         0x0041_5eb8
     );
     dtor_test!(
         attr_type_info_dtor_matches,
-        o_d5,
         t_d5,
-        f_00415f28__generated,
         a_type_info_subclass_dtor,
         0x0041_5f28
     );
     dtor_test!(
         pointer_type_info_dtor_matches,
-        o_d6,
         t_d6,
-        f_00415f98__generated,
         a_type_info_subclass_dtor,
         0x0041_5f98
     );
@@ -1916,9 +1785,7 @@ mod tests {
     // built, by seed.
     lazy_test!(
         tf16_ptmf_type_info_matches,
-        o_g1,
         t_g1,
-        f_00415d88__generated,
         a_tf16_ptmf_type_info,
         0x0041_5d88,
         0x0053_ea90,
@@ -1926,9 +1793,7 @@ mod tests {
     );
     lazy_test!(
         tf16_func_type_info_matches,
-        o_g2,
         t_g2,
-        f_00415df8__generated,
         a_tf16_func_type_info,
         0x0041_5df8,
         0x0053_ea70,
@@ -1936,9 +1801,7 @@ mod tests {
     );
     lazy_test!(
         tf19_builtin_type_info_matches,
-        o_g3,
         t_g3,
-        f_00415e68__generated,
         a_tf19_builtin_type_info,
         0x0041_5e68,
         0x0053_ead0,
@@ -1946,9 +1809,7 @@ mod tests {
     );
     lazy_test!(
         tf16_attr_type_info_matches,
-        o_g4,
         t_g4,
-        f_00415ed8__generated,
         a_tf16_attr_type_info,
         0x0041_5ed8,
         0x0053_ea80,
@@ -1956,9 +1817,7 @@ mod tests {
     );
     lazy_test!(
         tf19_pointer_type_info_matches,
-        o_g5,
         t_g5,
-        f_00415f48__generated,
         a_tf19_pointer_type_info,
         0x0041_5f48,
         0x0053_eab0,
@@ -1966,52 +1825,46 @@ mod tests {
     );
 
     // __rtti_class / __rtti_ptr: obj null (nothing written, `0x4a0000` left in v0) and set.
-    store_v0!(o_rcl, ssx3_ee::s15::f_00414bd8__generated);
     store_v0!(t_rcl, a_rtti_class);
     #[test]
     fn rtti_class_matches() {
-        run(o_rcl, t_rcl, 0x0041_4bd8, &|c, _r, seed| {
+        run(t_rcl, 0x0041_4bd8, &|c, _r, seed| {
             c.g[A0][0] = if seed % 4 == 0 { 0 } else { OBJ_A as u64 };
         });
     }
-    store_v0!(o_rpt, ssx3_ee::s15::f_00415778__generated);
     store_v0!(t_rpt, a_rtti_ptr);
     #[test]
     fn rtti_ptr_matches() {
-        run(o_rpt, t_rpt, 0x0041_5778, &|c, _r, seed| {
+        run(t_rpt, 0x0041_5778, &|c, _r, seed| {
             c.g[A0][0] = if seed % 4 == 0 { 0 } else { OBJ_A as u64 };
         });
     }
 
     // The three constructors: straight-line stores, `this` returned.
-    store_v0!(o_cc, ssx3_ee::s15::f_00414ee0__generated);
     store_v0!(t_cc, a_class_type_info_ctor);
     #[test]
     fn class_type_info_ctor_matches() {
-        run(o_cc, t_cc, 0x0041_4ee0, &|c, _r, _seed| {
+        run(t_cc, 0x0041_4ee0, &|c, _r, _seed| {
             c.g[A0][0] = OBJ_A as u64;
         });
     }
-    store_v0!(o_sc, ssx3_ee::s15::f_00414f70__generated);
     store_v0!(t_sc, a_si_type_info_ctor);
     #[test]
     fn si_type_info_ctor_matches() {
-        run(o_sc, t_sc, 0x0041_4f70, &|c, _r, _seed| {
+        run(t_sc, 0x0041_4f70, &|c, _r, _seed| {
             c.g[A0][0] = OBJ_A as u64;
         });
     }
-    store_v0!(o_uc, ssx3_ee::s15::f_00415000__generated);
     store_v0!(t_uc, a_user_type_info_ctor);
     #[test]
     fn user_type_info_ctor_matches() {
-        run(o_uc, t_uc, 0x0041_5000, &|c, _r, _seed| {
+        run(t_uc, 0x0041_5000, &|c, _r, _seed| {
             c.g[A0][0] = OBJ_A as u64;
         });
     }
 
     /// `run` with a seed count and a call map of its own.
     fn run_with(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -2019,7 +1872,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -2038,12 +1890,11 @@ mod tests {
     // __si_type_info::dcast: same object / equal names (obj returned, `type_info::operator==`
     // only), different names (the base's `dcast` slot called with `this + delta`, delta of
     // either sign, the result returned). `t0`, `t1` are the scrambled registers.
-    store_v0!(o_sid, ssx3_ee::s15::f_00414c70__generated);
     store_v0!(t_sid, a_si_type_info_dcast);
     #[test]
     fn si_type_info_dcast_matches() {
         const BASE_T: u32 = DATA + 0x700;
-        run(o_sid, t_sid, 0x0041_4c70, &|c, r, seed| {
+        run(t_sid, 0x0041_4c70, &|c, r, seed| {
             two_infos(c, seed);
             c.bus.write32(OBJ_A + 8, BASE_T);
             c.bus.write32(BASE_T + 4, VTAB);
@@ -2091,11 +1942,10 @@ mod tests {
         rtti_map(c, r)
     }
 
-    store_v0!(o_cdc, ssx3_ee::s15::f_00414d08__generated);
     store_v0!(t_cdc, a_class_type_info_dcast);
     #[test]
     fn class_type_info_dcast_matches() {
-        run_with(o_cdc, t_cdc, 0x0041_4d08, 600, dcast_map, &|c, r, seed| {
+        run_with(t_cdc, 0x0041_4d08, 600, dcast_map, &|c, r, seed| {
             c.bus.write32(OBJ_A, STR_A);
             c.bus.write32(OBJ_B, STR_B);
             put_str(c, STR_A, b"A");
@@ -2168,11 +2018,7 @@ mod tests {
 
     fn fake_dyncast(c: &mut Cpu) {
         if c.bus.read32(DC_GATE) != DC_MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_dyncast),
-                ssx3_ee::s15::f_00415840__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_dyncast));
         }
         let n = c.bus.read32(DC_N);
         for (i, reg) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
@@ -2198,70 +2044,62 @@ mod tests {
         if i == 5 { TI_VOID } else { POOL + 0x40 * i }
     }
 
-    store_v0!(o_rtti2, ssx3_ee::s15::f_00415260__generated);
     store_v0!(t_rtti2, a_throw_type_match_rtti_2);
     #[test]
     fn throw_type_match_rtti_2_matches() {
         fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
-        run_with(
-            o_rtti2,
-            t_rtti2,
-            0x0041_5260,
-            1500,
-            rtti_map,
-            &|c, r, seed| {
-                for k in 0..8u32 {
-                    put_str(c, NAMES + 0x10 * k, &[b'n', b'0' + k as u8]);
-                }
-                c.bus.write16(POOL_VT, 8);
-                c.bus.write32(POOL_VT + 4, 0x0070_0100);
-                c.bus.write16(POOL_VT + DCAST_SLOT, 0xfff8u16);
-                c.bus.write32(POOL_VT + DCAST_SLOT + 4, FAKE_DCAST + 0x200);
-                for i in 0..6u32 {
-                    let o = pool(i);
-                    c.bus.write32(o, NAMES + 0x10 * (r.next_u32() % 8));
-                    c.bus.write32(o + 4, POOL_VT);
-                    let pointee = if i < 5 && r.next_u32() % 6 != 0 {
-                        pool(i + 1 + r.next_u32() % (5 - i))
+        run_with(t_rtti2, 0x0041_5260, 1500, rtti_map, &|c, r, seed| {
+            for k in 0..8u32 {
+                put_str(c, NAMES + 0x10 * k, &[b'n', b'0' + k as u8]);
+            }
+            c.bus.write16(POOL_VT, 8);
+            c.bus.write32(POOL_VT + 4, 0x0070_0100);
+            c.bus.write16(POOL_VT + DCAST_SLOT, 0xfff8u16);
+            c.bus.write32(POOL_VT + DCAST_SLOT + 4, FAKE_DCAST + 0x200);
+            for i in 0..6u32 {
+                let o = pool(i);
+                c.bus.write32(o, NAMES + 0x10 * (r.next_u32() % 8));
+                c.bus.write32(o + 4, POOL_VT);
+                let pointee = if i < 5 && r.next_u32() % 6 != 0 {
+                    pool(i + 1 + r.next_u32() % (5 - i))
+                } else {
+                    0
+                };
+                c.bus.write32(o + PT_TYPE, pointee);
+                c.bus.write32(o + AT_ATTR, r.next_u32() % 4);
+            }
+            let chance = [
+                [10u32, 50, 90][(r.next_u32() % 3) as usize],
+                [10u32, 50, 90][(r.next_u32() % 3) as usize],
+                [10u32, 50, 90][(r.next_u32() % 3) as usize],
+                [10u32, 50, 90][(r.next_u32() % 3) as usize],
+            ];
+            let kinds = [
+                TF16_USER_TYPE_INFO,
+                TF19_POINTER_TYPE_INFO,
+                TF16_ATTR_TYPE_INFO,
+                TF16_FUNC_TYPE_INFO,
+            ];
+            let mut at = DC_SCRIPT;
+            for i in 0..6u32 {
+                for (k, to) in kinds.iter().enumerate() {
+                    let res = if r.next_u32() % 100 < chance[k] {
+                        pool(i)
                     } else {
                         0
                     };
-                    c.bus.write32(o + PT_TYPE, pointee);
-                    c.bus.write32(o + AT_ATTR, r.next_u32() % 4);
+                    c.bus.write32(at, pool(i));
+                    c.bus.write32(at + 4, *to);
+                    c.bus.write32(at + 8, res);
+                    at += 12;
                 }
-                let chance = [
-                    [10u32, 50, 90][(r.next_u32() % 3) as usize],
-                    [10u32, 50, 90][(r.next_u32() % 3) as usize],
-                    [10u32, 50, 90][(r.next_u32() % 3) as usize],
-                    [10u32, 50, 90][(r.next_u32() % 3) as usize],
-                ];
-                let kinds = [
-                    TF16_USER_TYPE_INFO,
-                    TF19_POINTER_TYPE_INFO,
-                    TF16_ATTR_TYPE_INFO,
-                    TF16_FUNC_TYPE_INFO,
-                ];
-                let mut at = DC_SCRIPT;
-                for i in 0..6u32 {
-                    for (k, to) in kinds.iter().enumerate() {
-                        let res = if r.next_u32() % 100 < chance[k] {
-                            pool(i)
-                        } else {
-                            0
-                        };
-                        c.bus.write32(at, pool(i));
-                        c.bus.write32(at + 4, *to);
-                        c.bus.write32(at + 8, res);
-                        at += 12;
-                    }
-                }
-                c.bus.write32(DC_GATE, DC_MAGIC);
-                c.bus.write32(DC_N, 0);
-                c.g[A0][0] = pool(r.next_u32() % 5) as u64;
-                c.g[A1][0] = pool(r.next_u32() % 6) as u64;
-                c.g[A2][0] = (DATA + 0x4000 + 4 * seed) as u64;
-            },
-        );
+            }
+            c.bus.write32(DC_GATE, DC_MAGIC);
+            c.bus.write32(DC_N, 0);
+            c.g[A0][0] = pool(r.next_u32() % 5) as u64;
+            c.g[A1][0] = pool(r.next_u32() % 6) as u64;
+            c.g[A2][0] = (DATA + 0x4000 + 4 * seed) as u64;
+        });
         assert!(
             MAX_CASTS.load(std::sync::atomic::Ordering::Relaxed) >= 12,
             "the fixtures never reach the multi-level pointer loop"
@@ -2269,12 +2107,11 @@ mod tests {
     }
 
     // __is_pointer: null (false, no call), and a type info whose cast answers 0 or an address.
-    store_v0!(o_isp, ssx3_ee::s15::f_00415728__generated);
     store_v0!(t_isp, a_is_pointer);
     #[test]
     fn is_pointer_matches() {
         fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
-        run(o_isp, t_isp, 0x0041_5728, &|c, _r, seed| {
+        run(t_isp, 0x0041_5728, &|c, _r, seed| {
             c.bus
                 .write16(POOL_VT, if seed % 2 == 0 { 8 } else { 0xfff8u16 });
             c.bus.write32(POOL_VT + 4, 0x0070_0100);
@@ -2295,66 +2132,29 @@ mod tests {
     // __rtti_attr / func / ptmf / ptmd / array: obj null (nothing written, `0x4a0000` in v0) and
     // set (all the stores, the vtable word returned).
     macro_rules! builder_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| {
+                run($typed, $entry, &|c, _r, seed| {
                     c.g[A0][0] = if seed % 4 == 0 { 0 } else { OBJ_A as u64 };
                 });
             }
         };
     }
-    builder_test!(
-        rtti_attr_matches,
-        o_ra,
-        t_ra,
-        f_00415798__generated,
-        a_rtti_attr,
-        0x0041_5798
-    );
-    builder_test!(
-        rtti_func_matches,
-        o_rf,
-        t_rf,
-        f_004157c0__generated,
-        a_rtti_func,
-        0x0041_57c0
-    );
-    builder_test!(
-        rtti_ptmf_matches,
-        o_rpf,
-        t_rpf,
-        f_004157e0__generated,
-        a_rtti_ptmf,
-        0x0041_57e0
-    );
-    builder_test!(
-        rtti_ptmd_matches,
-        o_rpd,
-        t_rpd,
-        f_00415800__generated,
-        a_rtti_ptmd,
-        0x0041_5800
-    );
-    builder_test!(
-        rtti_array_matches,
-        o_rar,
-        t_rar,
-        f_00415820__generated,
-        a_rtti_array,
-        0x0041_5820
-    );
+    builder_test!(rtti_attr_matches, t_ra, a_rtti_attr, 0x0041_5798);
+    builder_test!(rtti_func_matches, t_rf, a_rtti_func, 0x0041_57c0);
+    builder_test!(rtti_ptmf_matches, t_rpf, a_rtti_ptmf, 0x0041_57e0);
+    builder_test!(rtti_ptmd_matches, t_rpd, a_rtti_ptmd, 0x0041_5800);
+    builder_test!(rtti_array_matches, t_rar, a_rtti_array, 0x0041_5820);
 
     // The fundamental type infos: the slot empty (filled) or already filled, by seed.
     macro_rules! fund_test {
-        ($test:ident, $old:ident, $typed:ident, $gen:ident, $adapter:ident, $entry:literal, $k:literal) => {
-            store_v0!($old, ssx3_ee::s15::$gen);
+        ($test:ident, $typed:ident, $adapter:ident, $entry:literal, $k:literal) => {
             store_v0!($typed, $adapter);
             #[test]
             fn $test() {
-                run($old, $typed, $entry, &|c, _r, seed| {
+                run($typed, $entry, &|c, _r, seed| {
                     c.bus.write32(
                         FUND_SLOTS + 8 * $k,
                         if seed % 2 == 0 { 0 } else { 0x0050_3000 },
@@ -2363,150 +2163,22 @@ mod tests {
             }
         };
     }
-    fund_test!(
-        tfx_matches,
-        o_f0,
-        t_f0,
-        f_00415928__generated,
-        a_tfx,
-        0x0041_5928,
-        0
-    );
-    fund_test!(
-        tfl_matches,
-        o_f1,
-        t_f1,
-        f_00415960__generated,
-        a_tfl,
-        0x0041_5960,
-        1
-    );
-    fund_test!(
-        tfi_matches,
-        o_f2,
-        t_f2,
-        f_00415998__generated,
-        a_tfi,
-        0x0041_5998,
-        2
-    );
-    fund_test!(
-        tfs_matches,
-        o_f3,
-        t_f3,
-        f_004159d0__generated,
-        a_tfs,
-        0x0041_59d0,
-        3
-    );
-    fund_test!(
-        tfb_matches,
-        o_f4,
-        t_f4,
-        f_00415a08__generated,
-        a_tfb,
-        0x0041_5a08,
-        4
-    );
-    fund_test!(
-        tfc_matches,
-        o_f5,
-        t_f5,
-        f_00415a40__generated,
-        a_tfc,
-        0x0041_5a40,
-        5
-    );
-    fund_test!(
-        tfw_matches,
-        o_f6,
-        t_f6,
-        f_00415a78__generated,
-        a_tfw,
-        0x0041_5a78,
-        6
-    );
-    fund_test!(
-        tfr_matches,
-        o_f7,
-        t_f7,
-        f_00415ab0__generated,
-        a_tfr,
-        0x0041_5ab0,
-        7
-    );
-    fund_test!(
-        tfd_matches,
-        o_f8,
-        t_f8,
-        f_00415ae8__generated,
-        a_tfd,
-        0x0041_5ae8,
-        8
-    );
-    fund_test!(
-        tff_matches,
-        o_f9,
-        t_f9,
-        f_00415b20__generated,
-        a_tff,
-        0x0041_5b20,
-        9
-    );
-    fund_test!(
-        tfui_matches,
-        o_f10,
-        t_f10,
-        f_00415b58__generated,
-        a_tfui,
-        0x0041_5b58,
-        10
-    );
-    fund_test!(
-        tful_matches,
-        o_f11,
-        t_f11,
-        f_00415b90__generated,
-        a_tful,
-        0x0041_5b90,
-        11
-    );
-    fund_test!(
-        tfux_matches,
-        o_f12,
-        t_f12,
-        f_00415bc8__generated,
-        a_tfux,
-        0x0041_5bc8,
-        12
-    );
-    fund_test!(
-        tfus_matches,
-        o_f13,
-        t_f13,
-        f_00415c00__generated,
-        a_tfus,
-        0x0041_5c00,
-        13
-    );
-    fund_test!(
-        tfuc_matches,
-        o_f14,
-        t_f14,
-        f_00415c38__generated,
-        a_tfuc,
-        0x0041_5c38,
-        14
-    );
-    fund_test!(
-        tfsc_matches,
-        o_f15,
-        t_f15,
-        f_00415c70__generated,
-        a_tfsc,
-        0x0041_5c70,
-        15
-    );
+    fund_test!(tfx_matches, t_f0, a_tfx, 0x0041_5928, 0);
+    fund_test!(tfl_matches, t_f1, a_tfl, 0x0041_5960, 1);
+    fund_test!(tfi_matches, t_f2, a_tfi, 0x0041_5998, 2);
+    fund_test!(tfs_matches, t_f3, a_tfs, 0x0041_59d0, 3);
+    fund_test!(tfb_matches, t_f4, a_tfb, 0x0041_5a08, 4);
+    fund_test!(tfc_matches, t_f5, a_tfc, 0x0041_5a40, 5);
+    fund_test!(tfw_matches, t_f6, a_tfw, 0x0041_5a78, 6);
+    fund_test!(tfr_matches, t_f7, a_tfr, 0x0041_5ab0, 7);
+    fund_test!(tfd_matches, t_f8, a_tfd, 0x0041_5ae8, 8);
+    fund_test!(tff_matches, t_f9, a_tff, 0x0041_5b20, 9);
+    fund_test!(tfui_matches, t_f10, a_tfui, 0x0041_5b58, 10);
+    fund_test!(tful_matches, t_f11, a_tful, 0x0041_5b90, 11);
+    fund_test!(tfux_matches, t_f12, a_tfux, 0x0041_5bc8, 12);
+    fund_test!(tfus_matches, t_f13, a_tfus, 0x0041_5c00, 13);
+    fund_test!(tfuc_matches, t_f14, a_tfuc, 0x0041_5c38, 14);
+    fund_test!(tfsc_matches, t_f15, a_tfsc, 0x0041_5c70, 15);
 
     // __dynamic_cast: the three getters are fakes outside the game image answered by the map
     // (the from / to / sub type infos); `from`'s vtable `dcast` slot (delta +8, -8 or 0 by seed)
@@ -2533,11 +2205,10 @@ mod tests {
         }
     }
 
-    store_v0!(o_dc4, ssx3_ee::s15::f_00415840__generated);
     store_v0!(t_dc4, a_dynamic_cast);
     #[test]
     fn dynamic_cast_matches() {
-        run_with(o_dc4, t_dc4, 0x0041_5840, SEEDS, dc4_map, &|c, r, seed| {
+        run_with(t_dc4, 0x0041_5840, SEEDS, dc4_map, &|c, r, seed| {
             c.bus.write32(OBJ_A + TI_VTABLE, VTAB);
             let delta = [8u16, 0xfff8, 0][(seed % 3) as usize];
             c.bus.write16(VTAB + DCAST_SLOT, delta);

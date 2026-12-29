@@ -3480,7 +3480,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -4955,11 +4955,7 @@ mod tests {
     /// aside while it runs, so every callee inside is real code.
     fn fake_002c26d0(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(fake_002c26d0),
-                ee::s08::f_002c26d0__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(fake_002c26d0));
         }
         c.bus.write32(GATE, 0);
         fakes::fold(c, ee::s08::f_002c26d0__generated);
@@ -5027,7 +5023,6 @@ mod tests {
     #[test]
     fn ov_screen_pda_template_init_boundary() {
         fakes::boundary_mapped(
-            ee::s05::f_0020a778__generated,
             ov_screen_pda_template_init_a,
             128,
             &|c, seed| setup(c, seed, 0x0020_a778),
@@ -5040,22 +5035,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    $seeds,
-                    &|c, seed| setup(c, seed, $entry),
-                    keep,
-                    &[],
-                );
+                fakes::boundary_mapped(new, $seeds, &|c, seed| setup(c, seed, $entry), keep, &[]);
             }
         };
     }
@@ -5064,16 +5048,11 @@ mod tests {
         ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn new(c: &mut Cpu) {
                     $new(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
                 fakes::boundary_mapped(
-                    old,
                     new,
                     $seeds,
                     &|c, seed| setup(c, seed, $entry),

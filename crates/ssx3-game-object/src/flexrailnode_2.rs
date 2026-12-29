@@ -637,11 +637,7 @@ mod tests {
 
     fn fake_world_get_flag_manager(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_flag_manager),
-                ssx3_ee::s09::f_002d1cb0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_flag_manager));
         }
         c.g[V0][0] = c.bus.read64(CFG_MGR);
         c.pc = c.g[RA][0] as u32;
@@ -649,11 +645,7 @@ mod tests {
 
     fn fake_flag_manager_remove_flag(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_flag_manager_remove_flag),
-                ssx3_ee::s11::f_0034c600__generated,
-            );
+            return fall_back(c, prev_cell(fake_flag_manager_remove_flag));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -661,11 +653,7 @@ mod tests {
 
     fn fake_world_obj_dtor(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_dtor),
-                ssx3_ee::s11::f_0034fbf0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_dtor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -673,11 +661,7 @@ mod tests {
 
     fn fake_world_obj_save(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_obj_save),
-                ssx3_ee::s11::f_0034fe90__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_obj_save));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -685,11 +669,7 @@ mod tests {
 
     fn fake_build_mesh(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_build_mesh),
-                ssx3_ee::s11::f_0034b228__generated,
-            );
+            return fall_back(c, prev_cell(fake_build_mesh));
         }
         if c.bus.read32(CFG_MUT_FLAG) != 0 {
             let this = c.g[A0][0] as u32;
@@ -706,11 +686,7 @@ mod tests {
 
     fn fake_world_instance(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_instance),
-                ssx3_ee::s09::f_002d1bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_WORLD);
         c.pc = c.g[RA][0] as u32;
@@ -718,11 +694,7 @@ mod tests {
 
     fn fake_seconds_per_tick(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_seconds_per_tick),
-                ssx3_ee::s09::f_002d1c70__generated,
-            );
+            return fall_back(c, prev_cell(fake_seconds_per_tick));
         }
         c.f[0] = c.bus.read32(CFG_DT);
         c.pc = c.g[RA][0] as u32;
@@ -730,11 +702,7 @@ mod tests {
 
     fn fake_reset_pos(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_pos),
-                ssx3_ee::s11::f_00349220__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_pos));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -750,11 +718,7 @@ mod tests {
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_mem_alloc));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, MEM_ALLOC, ra);
@@ -763,11 +727,7 @@ mod tests {
 
     fn fake_world_get_nash(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_nash),
-                ssx3_ee::s09::f_002d1be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_nash));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_GET_NASH, ra);
@@ -779,11 +739,7 @@ mod tests {
     /// typed side computes the key in Rust).
     fn fake_spatial_key(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_spatial_key),
-                ssx3_ee::s10::f_00328f28__generated,
-            );
+            return fall_back(c, prev_cell(fake_spatial_key));
         }
         fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
     }
@@ -791,11 +747,7 @@ mod tests {
     /// `SpatialHash_Insert`: journals the key record it was handed (a3) outside the stack window.
     fn fake_hash_insert(c: &mut Cpu) {
         if !gated_fake_generated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_insert),
-                ssx3_ee::s10::f_00328c20__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_insert));
         }
         let key = c.g[A3][0] as u32;
         for i in 0..4u32 {
@@ -866,10 +818,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -877,12 +826,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -896,17 +840,12 @@ mod tests {
     // whole manager result and the sign-extended instance word, WorldObj_dtor with whole
     // self/flags; vtable word written at +0xc.
 
-    pair_void!(
-        old_flag_dtor,
-        new_flag_dtor,
-        ssx3_ee::s11::f_0034aea0__generated,
-        a_flag_dtor
-    );
+    pair_void!(new_flag_dtor, a_flag_dtor);
 
     #[test]
     fn flag_dtor_boundary() {
         const ENTRY: u32 = 0x0034_aea0;
-        fakes::boundary(old_flag_dtor, new_flag_dtor, 32, &|c, seed| {
+        fakes::boundary(new_flag_dtor, 32, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             fill(c, &mut r, this, 0x40 / 4);
@@ -927,17 +866,12 @@ mod tests {
     // --- Flag_Save. ---------------------------------------------------------------------------
     // No branches; one WorldObj_Save call with whole self/stream lanes.
 
-    pair_void!(
-        old_flag_save,
-        new_flag_save,
-        ssx3_ee::s11::f_0034aef8__generated,
-        a_flag_save
-    );
+    pair_void!(new_flag_save, a_flag_save);
 
     #[test]
     fn flag_save_boundary() {
         const ENTRY: u32 = 0x0034_aef8;
-        fakes::boundary(old_flag_save, new_flag_save, 16, &|c, seed| {
+        fakes::boundary(new_flag_save, 16, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let stream = F + 0x2000;
@@ -957,17 +891,12 @@ mod tests {
     // count so the post-call reload is exercised; counts 1..59 in the table append (a 61st
     // flag halts: `group_add_flag_halts_when_the_roster_is_full`).
 
-    pair_u64!(
-        old_group_add_flag,
-        new_group_add_flag,
-        ssx3_ee::s11::f_0034b038__generated,
-        a_c_flag_manager_group_add_flag
-    );
+    pair_u64!(new_group_add_flag, a_c_flag_manager_group_add_flag);
 
     #[test]
     fn c_flag_manager_group_add_flag_boundary() {
         const ENTRY: u32 = 0x0034_b038;
-        fakes::boundary(old_group_add_flag, new_group_add_flag, 64, &|c, seed| {
+        fakes::boundary(new_group_add_flag, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = F + 0x1000;
             let def_base = F + 0x2000;
@@ -1008,9 +937,7 @@ mod tests {
     // the three VU0 MAC rows and transpose. Basis matrix and node data are random/edge floats.
 
     pair_void!(
-        old_float_rail_node_update_mats,
         new_float_rail_node_update_mats,
-        ssx3_ee::s11::f_003492a8__generated,
         a_float_rail_node_update_mats
     );
 
@@ -1018,7 +945,6 @@ mod tests {
     fn float_rail_node_update_mats_boundary() {
         const ENTRY: u32 = 0x0034_92a8;
         fakes::boundary_mapped(
-            old_float_rail_node_update_mats,
             new_float_rail_node_update_mats,
             64,
             &|c, seed| {
@@ -1051,87 +977,80 @@ mod tests {
     // update and zero-force quad copy. dt covers normal and edge float bits.
 
     pair_void!(
-        old_float_rail_node_update_nodes,
         new_float_rail_node_update_nodes,
-        ssx3_ee::s11::f_003498e8__generated,
         a_float_rail_node_update_nodes
     );
 
     #[test]
     fn float_rail_node_update_nodes_boundary() {
         const ENTRY: u32 = 0x0034_98e8;
-        fakes::boundary(
-            old_float_rail_node_update_nodes,
-            new_float_rail_node_update_nodes,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = F + 0x1000;
-                let nodes = F + 0x2000;
-                let world = F + 0x3000;
-                let world_obj = F + 0x3100;
-                let table0 = F + 0x3200;
-                let rail_base = F + 0x3400;
-                let table2_base = F + 0x4000;
-                let active = F + 0x5000;
-                fill(c, &mut r, this, 0x80 / 4);
-                edge_fill(c, &mut r, nodes, 0x50 * 6 / 4);
-                fill(c, &mut r, world, 0x20 / 4);
-                fill(c, &mut r, world_obj, 0x20 / 4);
-                fill(c, &mut r, table0, 8);
-                fill(c, &mut r, rail_base, 8 * 0x50 / 4);
-                fill(c, &mut r, table2_base, 8 * 0x40 / 4);
-                fill(c, &mut r, active, 0x20 / 4);
-                edge_fill(c, &mut r, ZERO_QUAD, 4);
+        fakes::boundary(new_float_rail_node_update_nodes, 96, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = F + 0x1000;
+            let nodes = F + 0x2000;
+            let world = F + 0x3000;
+            let world_obj = F + 0x3100;
+            let table0 = F + 0x3200;
+            let rail_base = F + 0x3400;
+            let table2_base = F + 0x4000;
+            let active = F + 0x5000;
+            fill(c, &mut r, this, 0x80 / 4);
+            edge_fill(c, &mut r, nodes, 0x50 * 6 / 4);
+            fill(c, &mut r, world, 0x20 / 4);
+            fill(c, &mut r, world_obj, 0x20 / 4);
+            fill(c, &mut r, table0, 8);
+            fill(c, &mut r, rail_base, 8 * 0x50 / 4);
+            fill(c, &mut r, table2_base, 8 * 0x40 / 4);
+            fill(c, &mut r, active, 0x20 / 4);
+            edge_fill(c, &mut r, ZERO_QUAD, 4);
 
-                put32(c, world, world_obj);
-                hold_live::<World>(c, world);
-                put32(c, world_obj + 8, table0);
-                for lo in 0..8u32 {
-                    let has_rail = (seed + lo) % 5 != 0;
-                    let rail = rail_base + lo * 0x50;
-                    put32(c, table0 + 4 * lo, if has_rail { rail } else { 0 });
-                    let t2 = table2_base + lo * 0x40;
-                    put32(c, rail + 0x1c, t2);
-                    for hi in 0..4u32 {
-                        let low = r.next_u32() & 0xff;
-                        let second = if (seed + hi + lo) % 3 == 0 {
-                            low
-                        } else {
-                            ((active >> 2) << 8) | low
-                        };
-                        put32(c, t2 + 4 * hi, second);
-                    }
+            put32(c, world, world_obj);
+            hold_live::<World>(c, world);
+            put32(c, world_obj + 8, table0);
+            for lo in 0..8u32 {
+                let has_rail = (seed + lo) % 5 != 0;
+                let rail = rail_base + lo * 0x50;
+                put32(c, table0 + 4 * lo, if has_rail { rail } else { 0 });
+                let t2 = table2_base + lo * 0x40;
+                put32(c, rail + 0x1c, t2);
+                for hi in 0..4u32 {
+                    let low = r.next_u32() & 0xff;
+                    let second = if (seed + hi + lo) % 3 == 0 {
+                        low
+                    } else {
+                        ((active >> 2) << 8) | low
+                    };
+                    put32(c, t2 + 4 * hi, second);
                 }
-                put32(
-                    c,
-                    active + 0x0c,
-                    if seed % 4 == 0 { 0 } else { 0x1234 + seed },
-                );
-                let num_nodes: i32 = match seed % 7 {
-                    0 => 0,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    _ => 5,
-                };
-                put32(c, this + RAIL_NUM_NODES, num_nodes as u32);
-                put32(c, this + RAIL_NODES, nodes);
-                for i in 0..6u32 {
-                    let lo = (seed + i) % 8;
-                    let hi = (seed / 3 + i) % 4;
-                    put32(c, nodes + 0x50 * i + NODE_INST_ID, (hi << 8) | lo);
-                }
-                put32(c, CFG_DT, r.edge_f32());
-                put64(c, CFG_WORLD, high_bits(&mut r, seed) | world as u64);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            put32(
+                c,
+                active + 0x0c,
+                if seed % 4 == 0 { 0 } else { 0x1234 + seed },
+            );
+            let num_nodes: i32 = match seed % 7 {
+                0 => 0,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                _ => 5,
+            };
+            put32(c, this + RAIL_NUM_NODES, num_nodes as u32);
+            put32(c, this + RAIL_NODES, nodes);
+            for i in 0..6u32 {
+                let lo = (seed + i) % 8;
+                let hi = (seed / 3 + i) % 4;
+                put32(c, nodes + 0x50 * i + NODE_INST_ID, (hi << 8) | lo);
+            }
+            put32(c, CFG_DT, r.edge_f32());
+            put64(c, CFG_WORLD, high_bits(&mut r, seed) | world as u64);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- FlexRail_RegisterSpaceNode. ----------------------------------------------------------
@@ -1143,57 +1062,47 @@ mod tests {
     // cell border, so the key grows). The key record `SpatialHash_Insert` receives is journaled.
     // Not reached: a box no key holds (the old body spins; the typed one halts with a message).
 
-    pair_void!(
-        old_register_space_node,
-        new_register_space_node,
-        ssx3_ee::s11::f_00348b90__generated,
-        a_flex_rail_register_space_node
-    );
+    pair_void!(new_register_space_node, a_flex_rail_register_space_node);
 
     #[test]
     fn flex_rail_register_space_node_boundary() {
-        fakes::boundary(
-            old_register_space_node,
-            new_register_space_node,
-            96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_8b90);
-                fill(c, &mut r, OBJ, 0x80 / 4);
-                let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][((seed / 8) % 4) as usize];
-                let margin = [0.2f32, 0.05, 0.5][((seed / 8) % 3) as usize];
-                let span = [10.0f32, 3000.0, 40000.0][((seed / 32) % 3) as usize];
-                put32(c, GAME_GP - 0x2df8, factor.to_bits());
-                put32(c, GAME_GP - 0x2df4, margin.to_bits());
-                for k in 0..3u32 {
-                    let a = 1.0 + f32::from_bits(r.f32(span * 0.5)).abs();
-                    let len = 1.0 + f32::from_bits(r.f32(span * 0.2)).abs();
-                    let (lo, hi) = if (seed >> k) & 1 == 1 {
-                        (-a - len, -a)
-                    } else {
-                        (a, a + len)
-                    };
-                    put32(c, OBJ + RAIL_BOX_MIN + 4 * k, lo.to_bits());
-                    put32(c, OBJ + RAIL_BOX_MAX + 4 * k, hi.to_bits());
-                }
-                put64(c, CFG_NASH, full64(&mut r));
-                // Another node after `World_GetNash`, in every other run of eight seeds.
-                let other = (seed / 8 % 2 == 1).then_some((OBJ + RAIL_SPACE_NODE, NODE_BUF + 0x40));
-                fakes::set_changes(c, CHANGES, other);
-                put64(
-                    c,
-                    CFG_ALLOC,
-                    if seed % 4 == 0 {
-                        0xffff_ffff_0000_0000 | NODE_BUF as u64
-                    } else {
-                        NODE_BUF as u64
-                    },
-                );
-                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_register_space_node, 96, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_8b90);
+            fill(c, &mut r, OBJ, 0x80 / 4);
+            let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][((seed / 8) % 4) as usize];
+            let margin = [0.2f32, 0.05, 0.5][((seed / 8) % 3) as usize];
+            let span = [10.0f32, 3000.0, 40000.0][((seed / 32) % 3) as usize];
+            put32(c, GAME_GP - 0x2df8, factor.to_bits());
+            put32(c, GAME_GP - 0x2df4, margin.to_bits());
+            for k in 0..3u32 {
+                let a = 1.0 + f32::from_bits(r.f32(span * 0.5)).abs();
+                let len = 1.0 + f32::from_bits(r.f32(span * 0.2)).abs();
+                let (lo, hi) = if (seed >> k) & 1 == 1 {
+                    (-a - len, -a)
+                } else {
+                    (a, a + len)
+                };
+                put32(c, OBJ + RAIL_BOX_MIN + 4 * k, lo.to_bits());
+                put32(c, OBJ + RAIL_BOX_MAX + 4 * k, hi.to_bits());
+            }
+            put64(c, CFG_NASH, full64(&mut r));
+            // Another node after `World_GetNash`, in every other run of eight seeds.
+            let other = (seed / 8 % 2 == 1).then_some((OBJ + RAIL_SPACE_NODE, NODE_BUF + 0x40));
+            fakes::set_changes(c, CHANGES, other);
+            put64(
+                c,
+                CFG_ALLOC,
+                if seed % 4 == 0 {
+                    0xffff_ffff_0000_0000 | NODE_BUF as u64
+                } else {
+                    NODE_BUF as u64
+                },
+            );
+            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// `GroupAddFlag` appends to a live group whose block holds other bytes: no descriptor

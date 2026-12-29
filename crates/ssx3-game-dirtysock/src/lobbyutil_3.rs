@@ -468,7 +468,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, SP as STACK};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -486,12 +485,7 @@ mod tests {
     const HEX_END: u32 = DATA + 0x25004;
 
     macro_rules! v0_pair {
-        ($old:ident, $new:ident, $oldf:path, $newf:path) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RES, v);
-            }
+        ($new:ident, $newf:path) => {
             fn $new(c: &mut Cpu) {
                 ($newf)(c);
                 let v = c.g[V0][0];
@@ -551,21 +545,11 @@ mod tests {
         c.g[A2][0] = sx(IN);
     }
 
-    v0_pair!(
-        old_utf8_decode_to_ucs2,
-        typed_utf8_decode_to_ucs2,
-        ssx3_ee::s14::f_003efa48__generated,
-        a_utf8_decode_to_ucs2
-    );
+    v0_pair!(typed_utf8_decode_to_ucs2, a_utf8_decode_to_ucs2);
 
     #[test]
     fn utf8_decode_to_ucs2_boundary() {
-        fakes::boundary(
-            old_utf8_decode_to_ucs2,
-            typed_utf8_decode_to_ucs2,
-            64,
-            &setup_utf8_decode_to_ucs2,
-        );
+        fakes::boundary(typed_utf8_decode_to_ucs2, 64, &setup_utf8_decode_to_ucs2);
     }
 
     // --- Utf8EncodeFrom8Bit. -------------------------------------------------------------------
@@ -603,17 +587,11 @@ mod tests {
         c.g[A3][0] = sx(TABLE);
     }
 
-    v0_pair!(
-        old_utf8_encode_from_8_bit,
-        typed_utf8_encode_from_8_bit,
-        ssx3_ee::s14::f_003efaf8__generated,
-        a_utf8_encode_from_8_bit
-    );
+    v0_pair!(typed_utf8_encode_from_8_bit, a_utf8_encode_from_8_bit);
 
     #[test]
     fn utf8_encode_from_8_bit_boundary() {
         fakes::boundary(
-            old_utf8_encode_from_8_bit,
             typed_utf8_encode_from_8_bit,
             64,
             &setup_utf8_encode_from_8_bit,
@@ -667,12 +645,7 @@ mod tests {
         c.g[T0][0] = sx(TABLE);
     }
 
-    v0_pair!(
-        old_utf8_translate_to_8_bit,
-        typed_utf8_translate_to_8_bit,
-        ssx3_ee::s14::f_003efba0__generated,
-        a_utf8_translate_to_8_bit
-    );
+    v0_pair!(typed_utf8_translate_to_8_bit, a_utf8_translate_to_8_bit);
 
     /// The typed body calls the decoder core and the code-point mapper directly: their entries
     /// (and the sequence-length helper inside the decoder) are dropped from the old log.
@@ -686,7 +659,6 @@ mod tests {
     #[test]
     fn utf8_translate_to_8_bit_boundary() {
         fakes::boundary_mapped(
-            old_utf8_translate_to_8_bit,
             typed_utf8_translate_to_8_bit,
             96,
             &setup_utf8_translate_to_8_bit,
@@ -719,17 +691,11 @@ mod tests {
         c.g[A1][0] = sx(OUT);
     }
 
-    v0_pair!(
-        old_lobby_parse_hex,
-        typed_lobby_parse_hex,
-        ssx3_ee::s14::f_003efc68__generated,
-        a_lobby_parse_hex
-    );
+    v0_pair!(typed_lobby_parse_hex, a_lobby_parse_hex);
 
     #[test]
     fn lobby_parse_hex_boundary() {
         fakes::boundary_mapped(
-            old_lobby_parse_hex,
             typed_lobby_parse_hex,
             64,
             &setup_lobby_parse_hex,
@@ -760,17 +726,11 @@ mod tests {
         c.g[A2][0] = sx(HEX_END);
     }
 
-    v0_pair!(
-        old_lobby_parse_hex_range,
-        typed_lobby_parse_hex_range,
-        ssx3_ee::s14::f_003efcd8__generated,
-        a_lobby_parse_hex_range
-    );
+    v0_pair!(typed_lobby_parse_hex_range, a_lobby_parse_hex_range);
 
     #[test]
     fn lobby_parse_hex_range_boundary() {
         fakes::boundary(
-            old_lobby_parse_hex_range,
             typed_lobby_parse_hex_range,
             40,
             &setup_lobby_parse_hex_range,
@@ -783,7 +743,6 @@ mod hash_tests {
     use super::*;
     use crate::difftest::{GAME_GP, Rng};
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     /// The program's memory, for the fixtures.
     const FIRST: u32 = 0x0089_0000;
@@ -832,7 +791,6 @@ mod hash_tests {
 
     const HASH: Row = Row {
         entry: LOBBY_HASH_MEMORY_RANGES,
-        old: s14::f_003efd30__generated,
         table: TYPED,
         seeds: 49,
         fixture: ranges,

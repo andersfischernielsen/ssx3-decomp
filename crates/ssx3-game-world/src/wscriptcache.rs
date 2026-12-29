@@ -1429,7 +1429,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::wscript_state::{
@@ -1501,7 +1500,7 @@ mod tests {
         ($name:ident, $shard:ident, $gen:ident, $slot:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 let v = c.bus.read64(CFG + $slot);
                 c.g[V0][0] = v;
@@ -1580,11 +1579,7 @@ mod tests {
     /// argument (`noAudio`) in REC, so the boundary catches dropped `t0`..`t3`/stack lanes.
     fn fake_av_player_init(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_av_player_init),
-                ssx3_ee::s13::f_003adec8__generated,
-            );
+            return fall_back(c, prev_cell(fake_av_player_init));
         }
         let sp = c.g[SP][0] as u32;
         let vals = [
@@ -1609,11 +1604,7 @@ mod tests {
     /// reload it after the lock; a typed body that hoists the field read would see the old value).
     fn fake_snd_lock(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_snd_lock),
-                ssx3_ee::s13::f_003b58a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_snd_lock));
         }
         let field = c.bus.read32(CFG + CFG_LOCK_FIELD);
         let new = c.bus.read32(CFG + CFG_LOCK_NEW);
@@ -1731,12 +1722,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1746,10 +1732,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1762,16 +1745,11 @@ mod tests {
     // total+0x10) for aligned and unaligned sizes; ReleaseChunk; sceMpegAddBs with stream, hdr
     // and total; count incremented.
 
-    pair_void!(
-        old_feed_bitstream,
-        new_feed_bitstream,
-        ssx3_ee::s13::f_003b0b40__generated,
-        a_ps2_sony_codec_internal_feed_bitstream
-    );
+    pair_void!(new_feed_bitstream, a_ps2_sony_codec_internal_feed_bitstream);
 
     #[test]
     fn ps2_sony_codec_internal_feed_bitstream_boundary() {
-        fakes::boundary(old_feed_bitstream, new_feed_bitstream, 48, &|c, seed| {
+        fakes::boundary(new_feed_bitstream, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_0b40);
             let me = SELF;
             let block = BUF;
@@ -1812,16 +1790,11 @@ mod tests {
     // (backward entry destructor loop then free); new count 0 (no ctor loop) and 1..6 (ctor
     // loop); header count store, array pointer, current cleared.
 
-    pair_void!(
-        old_wscript_alloc,
-        new_wscript_alloc,
-        ssx3_ee::s13::f_003ac800__generated,
-        a_cwscriptcache_alloc
-    );
+    pair_void!(new_wscript_alloc, a_cwscriptcache_alloc);
 
     #[test]
     fn cwscriptcache_alloc_boundary() {
-        fakes::boundary(old_wscript_alloc, new_wscript_alloc, 48, &|c, seed| {
+        fakes::boundary(new_wscript_alloc, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_c800);
             let me = SELF;
             let old_mem = BUF;
@@ -1905,16 +1878,11 @@ mod tests {
     // Branches: straight-line delegation with signed/positive indices and whole index/value
     // lanes forwarded to tWScriptCache_SetData.
 
-    pair_void!(
-        old_cache_set_data,
-        new_cache_set_data,
-        ssx3_ee::s13::f_003aca10__generated,
-        a_cwscript_cache_set_data
-    );
+    pair_void!(new_cache_set_data, a_cwscript_cache_set_data);
 
     #[test]
     fn cwscript_cache_set_data_boundary() {
-        fakes::boundary(old_cache_set_data, new_cache_set_data, 32, &|c, seed| {
+        fakes::boundary(new_cache_set_data, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ca10);
             let me = SELF;
             let items = BUF + 0x800;
@@ -1938,17 +1906,11 @@ mod tests {
     // --- cWScriptCache_GetData (0x3aca38). -----------------------------------------------------
     // Leaf: index * 0xc entry lookup at +8 for positive and negative indices.
 
-    pair!(
-        old_cache_get_data,
-        new_cache_get_data,
-        ssx3_ee::s13::f_003aca38__generated,
-        a_c_wscript_cache_get_data
-    );
+    pair!(new_cache_get_data, a_c_wscript_cache_get_data);
 
     #[test]
     fn c_wscript_cache_get_data_boundary() {
         fakes::boundary_mapped(
-            old_cache_get_data,
             new_cache_get_data,
             32,
             &|c, seed| {
@@ -1976,17 +1938,11 @@ mod tests {
     // --- tWScriptCache_ctor (0x3aca50). --------------------------------------------------------
     // Leaf: straight-line field initialisation, whole incoming self returned.
 
-    pair!(
-        old_wscript_ctor,
-        new_wscript_ctor,
-        ssx3_ee::s13::f_003aca50__generated,
-        a_t_wscript_cache_ctor
-    );
+    pair!(new_wscript_ctor, a_t_wscript_cache_ctor);
 
     #[test]
     fn t_wscript_cache_ctor_boundary() {
         fakes::boundary_mapped(
-            old_wscript_ctor,
             new_wscript_ctor,
             24,
             &|c, seed| {
@@ -2004,16 +1960,11 @@ mod tests {
     // Branches: block == 0; block != 0 and owned (free with block); block != 0 and referenced
     // (no free); flags bit 0 clear / set (operator delete with whole self).
 
-    pair_void!(
-        old_wscript_dtor,
-        new_wscript_dtor,
-        ssx3_ee::s13::f_003aca70__generated,
-        a_wscript_cache_dtor
-    );
+    pair_void!(new_wscript_dtor, a_wscript_cache_dtor);
 
     #[test]
     fn t_wscript_cache_dtor_boundary() {
-        fakes::boundary(old_wscript_dtor, new_wscript_dtor, 48, &|c, seed| {
+        fakes::boundary(new_wscript_dtor, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ca70);
             let me = SELF;
             fill(c, &mut r, me, 0x20 / 4);
@@ -2037,16 +1988,11 @@ mod tests {
     // Branches: straight-line value store, type/owned shorts, gp relocation tags read, and
     // Relocate with whole item/index lanes and index in both a2 and a3.
 
-    pair_void!(
-        old_entry_set_data,
-        new_entry_set_data,
-        ssx3_ee::s13::f_003acc50__generated,
-        a_wscript_cache_set_data
-    );
+    pair_void!(new_entry_set_data, a_wscript_cache_set_data);
 
     #[test]
     fn wscript_cache_set_data_boundary() {
-        fakes::boundary(old_entry_set_data, new_entry_set_data, 32, &|c, seed| {
+        fakes::boundary(new_entry_set_data, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_cc50);
             fill(c, &mut r, SELF, 0x40 / 4);
             let tag_slot = GAME_GP.wrapping_add(GP_WSCRIPT_RELOCATE_GP);
@@ -2067,16 +2013,11 @@ mod tests {
     // Branches: block == 0; block != 0 owned (free); block != 0 borrowed (clear only); type
     // short cleared in all paths.
 
-    pair_void!(
-        old_entry_free,
-        new_entry_free,
-        ssx3_ee::s13::f_003acc90__generated,
-        a_t_w_script_cache_free
-    );
+    pair_void!(new_entry_free, a_t_w_script_cache_free);
 
     #[test]
     fn t_w_script_cache_free_boundary() {
-        fakes::boundary(old_entry_free, new_entry_free, 36, &|c, seed| {
+        fakes::boundary(new_entry_free, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_cc90);
             let entry = SELF;
             fill(c, &mut r, entry, 0x20 / 4);
@@ -2098,17 +2039,11 @@ mod tests {
     // --- SSXApp_GetGameModule (0x3ad188). ------------------------------------------------------
     // Leaf: gp-relative app -> game pointer.
 
-    pair!(
-        old_get_game_module,
-        new_get_game_module,
-        ssx3_ee::s13::f_003ad188__generated,
-        a_ssx_app_get_game_module
-    );
+    pair!(new_get_game_module, a_ssx_app_get_game_module);
 
     #[test]
     fn ssx_app_get_game_module_boundary() {
         fakes::boundary_mapped(
-            old_get_game_module,
             new_get_game_module,
             24,
             &|c, seed| {
@@ -2128,17 +2063,11 @@ mod tests {
     // --- GameModule_GetOcclusionMan (0x3ad198). ------------------------------------------------
     // Leaf: gp-relative app -> game -> occlusion manager pointer.
 
-    pair!(
-        old_occlusion_man,
-        new_occlusion_man,
-        ssx3_ee::s13::f_003ad198__generated,
-        a_game_module_get_occlusion_man
-    );
+    pair!(new_occlusion_man, a_game_module_get_occlusion_man);
 
     #[test]
     fn game_module_get_occlusion_man_boundary() {
         fakes::boundary_mapped(
-            old_occlusion_man,
             new_occlusion_man,
             24,
             &|c, seed| {
@@ -2160,16 +2089,11 @@ mod tests {
     // Branches: AI == 0; AI rider count <= 0 (-1, 0); count 1..4 (Rider_ClearNearbyLights loop,
     // reloading the count and advancing the rider slot); light manager reset always called.
 
-    pair_void!(
-        old_reset_lights,
-        new_reset_lights,
-        ssx3_ee::s13::f_003ad1a8__generated,
-        a_world_reset_lights
-    );
+    pair_void!(new_reset_lights, a_world_reset_lights);
 
     #[test]
     fn world_reset_lights_boundary() {
-        fakes::boundary(old_reset_lights, new_reset_lights, 48, &|c, seed| {
+        fakes::boundary(new_reset_lights, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_d1a8);
             let app = OBJ;
             let game = BUF;
@@ -2200,26 +2124,16 @@ mod tests {
     // --- cPS2ChunkResolve_BaseDtor (0x3adc18). -------------------------------------------------
     // Branches: flags bit 0 clear (vtable only) / set (vtable + operator delete with whole self).
 
-    pair_void!(
-        old_chunk_resolve_dtor,
-        new_chunk_resolve_dtor,
-        ssx3_ee::s13::f_003adc18__generated,
-        a_c_ps2_chunk_resolve_base_dtor
-    );
+    pair_void!(new_chunk_resolve_dtor, a_c_ps2_chunk_resolve_base_dtor);
 
     #[test]
     fn c_ps2_chunk_resolve_base_dtor_boundary() {
-        fakes::boundary(
-            old_chunk_resolve_dtor,
-            new_chunk_resolve_dtor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_dc18);
-                fill(c, &mut r, SELF, 0x20 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed % 2) as u64);
-            },
-        );
+        fakes::boundary(new_chunk_resolve_dtor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_dc18);
+            fill(c, &mut r, SELF, 0x20 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | ((seed % 2) as u64);
+        });
     }
 
     // --- tWScriptCache field getters (0x3adce0..0x3add70). ------------------------------------
@@ -2250,12 +2164,11 @@ mod tests {
     }
 
     macro_rules! field_pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident, $test:ident) => {
-            pair!($old, $new, $oldf, $adm);
+        ($new:ident, $adm:ident, $test:ident) => {
+            pair!($new, $adm);
             #[test]
             fn $test() {
                 fakes::boundary_mapped(
-                    $old,
                     $new,
                     36,
                     &|c, seed| wscript_field_setup(c, seed),
@@ -2267,30 +2180,22 @@ mod tests {
     }
 
     field_pair!(
-        old_process_count,
         new_process_count,
-        ssx3_ee::s13::f_003adce0__generated,
         a_t_wscript_cache_get_process_count,
         t_wscript_cache_get_process_count_boundary
     );
     field_pair!(
-        old_processes,
         new_processes,
-        ssx3_ee::s13::f_003add10__generated,
         a_t_wscript_cache_get_processes,
         t_wscript_cache_get_processes_boundary
     );
     field_pair!(
-        old_mission_count,
         new_mission_count,
-        ssx3_ee::s13::f_003add40__generated,
         a_t_wscript_cache_get_mission_count,
         t_wscript_cache_get_mission_count_boundary
     );
     field_pair!(
-        old_missions,
         new_missions,
-        ssx3_ee::s13::f_003add70__generated,
         a_t_wscript_cache_get_missions,
         t_wscript_cache_get_missions_boundary
     );
@@ -2300,16 +2205,11 @@ mod tests {
     // RCMP_AV_PLAYER_Init (a2 = 0, a3 = incoming a2, t0 = incoming a3, t1 = 0, t2 = incoming t0,
     // t3 = incoming t1, ninth arg incoming t2 on the stack at sp+0); whole self returned.
 
-    pair!(
-        old_player_ctor,
-        new_player_ctor,
-        ssx3_ee::s13::f_003ade08__generated,
-        a_av_player_ctor_2
-    );
+    pair!(new_player_ctor, a_av_player_ctor_2);
 
     #[test]
     fn av_player_ctor_2_boundary() {
-        fakes::boundary(old_player_ctor, new_player_ctor, 32, &|c, seed| {
+        fakes::boundary(new_player_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_de08);
             fill(c, &mut r, SELF, 0x80 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -2327,16 +2227,11 @@ mod tests {
     // Straight line: f0/f12 stored at +0x48, fptoui call, DecodeFrame(decoder, converted) stored
     // at +0x74, GetFrameNumber(decoder) stored at +0x44, returns +0x74.
 
-    pair!(
-        old_player_decode,
-        new_player_decode,
-        ssx3_ee::s13::f_003ae6c8__generated,
-        a_av_player_decode_frame
-    );
+    pair!(new_player_decode, a_av_player_decode_frame);
 
     #[test]
     fn av_player_decode_frame_boundary() {
-        fakes::boundary(old_player_decode, new_player_decode, 32, &|c, seed| {
+        fakes::boundary(new_player_decode, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_e6c8);
             fill(c, &mut r, SELF, 0x80 / 4);
             put32(c, SELF + AV_PLAYER_DECODER, OBJ);
@@ -2353,16 +2248,11 @@ mod tests {
     // Branches: no subtitle array (0); array with current frame != 0 (direct FindSubtitle by
     // +0x44); array with current frame == 0 (fptoui of +0x48 in f12, reload list, FindSubtitle).
 
-    pair!(
-        old_player_subtitle,
-        new_player_subtitle,
-        ssx3_ee::s13::f_003ae718__generated,
-        a_av_player_get_current_subtitle
-    );
+    pair!(new_player_subtitle, a_av_player_get_current_subtitle);
 
     #[test]
     fn av_player_get_current_subtitle_boundary() {
-        fakes::boundary(old_player_subtitle, new_player_subtitle, 36, &|c, seed| {
+        fakes::boundary(new_player_subtitle, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_e718);
             fill(c, &mut r, SELF, 0x80 / 4);
             let list = BUF + 0x100;
@@ -2391,16 +2281,11 @@ mod tests {
     // --- AV_Player_SetVolume (0x3ae978). -------------------------------------------------------
     // Branches: no audio object (0, no call); audio object (whole volume forwarded).
 
-    pair!(
-        old_player_volume,
-        new_player_volume,
-        ssx3_ee::s13::f_003ae978__generated,
-        a_av_player_set_volume
-    );
+    pair!(new_player_volume, a_av_player_set_volume);
 
     #[test]
     fn av_player_set_volume_boundary() {
-        fakes::boundary(old_player_volume, new_player_volume, 32, &|c, seed| {
+        fakes::boundary(new_player_volume, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_e978);
             fill(c, &mut r, SELF, 0x20 / 4);
             put32(
@@ -2419,64 +2304,44 @@ mod tests {
     // whole chunk forwarded); chunk == 0 (reads *chunk before the null check, returns the first
     // call's result).
 
-    pair!(
-        old_player_release_chunk,
-        new_player_release_chunk,
-        ssx3_ee::s13::f_003aece0__generated,
-        a_av_player_release_chunk
-    );
+    pair!(new_player_release_chunk, a_av_player_release_chunk);
 
     #[test]
     fn av_player_release_chunk_boundary() {
-        fakes::boundary(
-            old_player_release_chunk,
-            new_player_release_chunk,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_ece0);
-                fill(c, &mut r, SELF, 0x40 / 4);
-                fill(c, &mut r, BUF, 0x20 / 4);
-                put32(c, SELF + AV_PLAYER_VIDEO_STREAM, OBJ);
-                put32(c, BUF, r.next_u32());
-                put32(c, RCMP_FREE_FUNC_PTR, fakes::FAKE);
-                put64(c, CFG + CFG_RELEASE_RET, full64(&mut r));
-                let chunk = if seed % 3 == 0 {
-                    0
-                } else {
-                    high_bits(&mut r, seed) | BUF as u64
-                };
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
-                c.g[A1][0] = chunk;
-            },
-        );
+        fakes::boundary(new_player_release_chunk, 32, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_ece0);
+            fill(c, &mut r, SELF, 0x40 / 4);
+            fill(c, &mut r, BUF, 0x20 / 4);
+            put32(c, SELF + AV_PLAYER_VIDEO_STREAM, OBJ);
+            put32(c, BUF, r.next_u32());
+            put32(c, RCMP_FREE_FUNC_PTR, fakes::FAKE);
+            put64(c, CFG + CFG_RELEASE_RET, full64(&mut r));
+            let chunk = if seed % 3 == 0 {
+                0
+            } else {
+                high_bits(&mut r, seed) | BUF as u64
+            };
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
+            c.g[A1][0] = chunk;
+        });
     }
 
     // --- AV_Player_ReleaseChunkCallback (0x3aed20). --------------------------------------------
     // Straight line: load player through the context word, forward chunk and context to
     // AV_Player_ReleaseChunk.
 
-    pair_void!(
-        old_player_release_cb,
-        new_player_release_cb,
-        ssx3_ee::s13::f_003aed20__generated,
-        a_av_player_release_chunk_callback
-    );
+    pair_void!(new_player_release_cb, a_av_player_release_chunk_callback);
 
     #[test]
     fn av_player_release_chunk_callback_boundary() {
-        fakes::boundary(
-            old_player_release_cb,
-            new_player_release_cb,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x003a_ed20);
-                fill(c, &mut r, SELF, 0x20 / 4);
-                put32(c, SELF, OBJ);
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A2][0] = high_bits(&mut r, seed / 2) | BUF as u64;
-            },
-        );
+        fakes::boundary(new_player_release_cb, 24, &|c, seed| {
+            let mut r = prepare(c, seed, 0x003a_ed20);
+            fill(c, &mut r, SELF, 0x20 / 4);
+            put32(c, SELF, OBJ);
+            c.g[A0][0] = full64(&mut r);
+            c.g[A1][0] = high_bits(&mut r, seed) | SELF as u64;
+            c.g[A2][0] = high_bits(&mut r, seed / 2) | BUF as u64;
+        });
     }
 
     // --- AV_Audio_Init (0x3aed40). -------------------------------------------------------------
@@ -2488,12 +2353,7 @@ mod tests {
     // `SND_InitPlayParams` record is dropped; the buffer is in the excluded stack window), and
     // `SND_IsInitialized` is answered from the fixture on both sides.
 
-    pair!(
-        old_audio_init,
-        new_audio_init,
-        ssx3_ee::s13::f_003aed40__generated,
-        a_av_audio_init
-    );
+    pair!(new_audio_init, a_av_audio_init);
 
     /// Normalise the calls whose stale argument lanes the typed side does not reproduce
     /// (`r[0]` is the target, `r[1..]` the lanes `a0..a3, t0, t1`).
@@ -2518,7 +2378,6 @@ mod tests {
     #[test]
     fn av_audio_init_boundary() {
         fakes::boundary_mapped(
-            old_audio_init,
             new_audio_init,
             48,
             &|c, seed| {
@@ -2541,16 +2400,11 @@ mod tests {
     // Branches: mpBuffer == 0 (skip close/free); mpBuffer != 0 (SNDSTRM_Close, free through
     // global, clear +4); flags bit 0 clear / set (free self).
 
-    pair_void!(
-        old_audio_dtor,
-        new_audio_dtor,
-        ssx3_ee::s13::f_003aee30__generated,
-        a_av_audio_dtor
-    );
+    pair_void!(new_audio_dtor, a_av_audio_dtor);
 
     #[test]
     fn av_audio_dtor_boundary() {
-        fakes::boundary(old_audio_dtor, new_audio_dtor, 36, &|c, seed| {
+        fakes::boundary(new_audio_dtor, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ee30);
             fill(c, &mut r, SELF, 0x20 / 4);
             put32(
@@ -2569,16 +2423,11 @@ mod tests {
     // Branches: mRequest == -1 (0, no calls); otherwise lock, reload mRequest (the lock fake may
     // replace it), SetPrebuffer(request, 0), unlock, return the prebuffer result.
 
-    pair!(
-        old_audio_start,
-        new_audio_start,
-        ssx3_ee::s13::f_003aeef8__generated,
-        a_av_audio_start
-    );
+    pair!(new_audio_start, a_av_audio_start);
 
     #[test]
     fn av_audio_start_boundary() {
-        fakes::boundary(old_audio_start, new_audio_start, 36, &|c, seed| {
+        fakes::boundary(new_audio_start, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_eef8);
             fill(c, &mut r, SELF, 0x20 / 4);
             put32(
@@ -2603,16 +2452,11 @@ mod tests {
     // Branches: mStream == -1 (0, no calls); otherwise lock, reload mStream (the lock fake may
     // replace it), SetVolume(stream, whole volume), unlock, return the result.
 
-    pair!(
-        old_audio_volume,
-        new_audio_volume,
-        ssx3_ee::s13::f_003aef48__generated,
-        a_av_audio_set_volume
-    );
+    pair!(new_audio_volume, a_av_audio_set_volume);
 
     #[test]
     fn av_audio_set_volume_boundary() {
-        fakes::boundary(old_audio_volume, new_audio_volume, 36, &|c, seed| {
+        fakes::boundary(new_audio_volume, 36, &|c, seed| {
             let mut r = prepare(c, seed, 0x003a_ef48);
             fill(c, &mut r, SELF, 0x20 / 4);
             put32(
@@ -2635,16 +2479,11 @@ mod tests {
     // backward loop) and count 1..3 (backward -0x34 loop), free base-0x10 and clear base;
     // clear count always; flags bit 0 clear / set (free array through global).
 
-    pair_void!(
-        old_free_subtitles,
-        new_free_subtitles,
-        ssx3_ee::s13::f_003af020__generated,
-        a_av_free_subtitles
-    );
+    pair_void!(new_free_subtitles, a_av_free_subtitles);
 
     #[test]
     fn av_free_subtitles_boundary() {
-        fakes::boundary(old_free_subtitles, new_free_subtitles, 48, &|c, seed| {
+        fakes::boundary(new_free_subtitles, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x003af020);
             let list = SELF;
             let mem = BUF;
@@ -2667,17 +2506,11 @@ mod tests {
     // Leaf: count == 0 returns 0; positive counts run the binary search over sorted frames and
     // return the clamped record; a negative count takes the count < 1 early exit.
 
-    pair!(
-        old_find_subtitle,
-        new_find_subtitle,
-        ssx3_ee::s13::f_003af258__generated,
-        a_av_find_subtitle_by_frame
-    );
+    pair!(new_find_subtitle, a_av_find_subtitle_by_frame);
 
     #[test]
     fn av_find_subtitle_by_frame_boundary() {
         fakes::boundary_mapped(
-            old_find_subtitle,
             new_find_subtitle,
             48,
             &|c, seed| {
@@ -2723,17 +2556,11 @@ mod tests {
     // Leaf: count 0; first char not whitespace; whitespace run shorter/longer than the count;
     // NUL inside the span; pp/plen alias (pp's store changes the count reloaded afterwards).
 
-    pair_void!(
-        old_skip_whitespace,
-        new_skip_whitespace,
-        ssx3_ee::s13::f_003af300__generated,
-        a_av_skip_whitespace
-    );
+    pair_void!(new_skip_whitespace, a_av_skip_whitespace);
 
     #[test]
     fn av_skip_whitespace_boundary() {
         fakes::boundary_mapped(
-            old_skip_whitespace,
             new_skip_whitespace,
             48,
             &|c, seed| {
@@ -2784,17 +2611,11 @@ mod tests {
     // Leaf: empty lhs/rhs, exact equal, case-insensitive equal, first/middle mismatch, one
     // string shorter, digits; ctype uppercase bit drives lowering.
 
-    pair!(
-        old_str_icmp,
-        new_str_icmp,
-        ssx3_ee::s13::f_003af378__generated,
-        a_av_str_icmp
-    );
+    pair!(new_str_icmp, a_av_str_icmp);
 
     #[test]
     fn av_str_icmp_boundary() {
         fakes::boundary_mapped(
-            old_str_icmp,
             new_str_icmp,
             48,
             &|c, seed| {
@@ -2862,17 +2683,11 @@ mod tests {
     // --- AV_SubtitleInit (0x3b0340). -----------------------------------------------------------
     // Leaf: straight-line constructor writes, whole self returned.
 
-    pair!(
-        old_subtitle_init,
-        new_subtitle_init,
-        ssx3_ee::s13::f_003b0340__generated,
-        a_av_subtitle_init
-    );
+    pair!(new_subtitle_init, a_av_subtitle_init);
 
     #[test]
     fn av_subtitle_init_boundary() {
         fakes::boundary_mapped(
-            old_subtitle_init,
             new_subtitle_init,
             24,
             &|c, seed| {
@@ -2888,17 +2703,11 @@ mod tests {
     // --- RCMP_SYSTEM_ctor (0x3b0410). ----------------------------------------------------------
     // Leaf: clear +0/+4, vtable at +0xc, whole self returned.
 
-    pair!(
-        old_system_ctor,
-        new_system_ctor,
-        ssx3_ee::s13::f_003b0410__generated,
-        a_rcmp_system_ctor
-    );
+    pair!(new_system_ctor, a_rcmp_system_ctor);
 
     #[test]
     fn rcmp_system_ctor_boundary() {
         fakes::boundary_mapped(
-            old_system_ctor,
             new_system_ctor,
             24,
             &|c, seed| {
@@ -2916,16 +2725,11 @@ mod tests {
     // of the key into m_IData (both words read before either store, so an aliasing key works),
     // m_codec and m_FirstChunk cleared, whole self returned. Key offsets cover all alignments.
 
-    pair!(
-        old_decoder_ctor,
-        new_decoder_ctor,
-        ssx3_ee::s13::f_003b0430__generated,
-        a_rcmp_decoder_ctor
-    );
+    pair!(new_decoder_ctor, a_rcmp_decoder_ctor);
 
     #[test]
     fn rcmp_decoder_ctor_boundary() {
-        fakes::boundary(old_decoder_ctor, new_decoder_ctor, 32, &|c, seed| {
+        fakes::boundary(new_decoder_ctor, 32, &|c, seed| {
             let mut r = prepare(c, seed, 0x003b_0430);
             fill(c, &mut r, SELF, 0x40 / 4);
             fill(c, &mut r, BUF, 0x80 / 4);

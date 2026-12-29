@@ -618,7 +618,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, adopt_stale, fill, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_game_base::script_engine::VidEngine;
     use ssx3_game_base::view_man::{
@@ -686,9 +685,9 @@ mod tests {
         c.bus.write32(a, v);
     }
 
-    fn gated(c: &mut Cpu, me: fn(&mut Cpu), generated: fn(&mut Cpu), target: u32) -> bool {
+    fn gated(c: &mut Cpu, me: impl Fn(&mut Cpu) + Copy + 'static, target: u32) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev_cell(me), generated);
+            fall_back(c, prev_cell(me));
             return false;
         }
         let ra = c.g[RA][0] as u32;
@@ -707,7 +706,7 @@ mod tests {
     macro_rules! plain_fake {
         ($name:ident, $target:expr, $shard:ident, $gen:ident) => {
             fn $name(c: &mut Cpu) {
-                gated(c, $name, ssx3_ee::$shard::$gen, $target);
+                gated(c, $name, $target);
             }
         };
     }
@@ -725,11 +724,7 @@ mod tests {
     /// value (`load_matrix_rows`) without a call, so the old side's loads write the matrix into
     /// RAM where the compare sees it (the camera-matrix calls are dropped by `map`).
     fn fake_transform(c: &mut Cpu) {
-        fall_back(
-            c,
-            prev_cell(fake_transform),
-            ssx3_ee::s13::f_00395c38__generated,
-        );
+        fall_back(c, prev_cell(fake_transform));
     }
     plain_fake!(fake_begin_view, 0x0039_5420, s13, f_00395420__generated);
     plain_fake!(fake_select_view, 0x0038_6688, s12, f_00386688__generated);
@@ -823,12 +818,7 @@ mod tests {
 
     fn fake_ensure(c: &mut Cpu) {
         let manager = c.g[A0][0] as u32;
-        if gated(
-            c,
-            fake_ensure,
-            ssx3_ee::s13::f_003956b0__generated,
-            ENSURE_VIEW_MATRICES,
-        ) {
+        if gated(c, fake_ensure, ENSURE_VIEW_MATRICES) {
             let at = manager.wrapping_add(0x58a0 + 8);
             let v = c.bus.read32(at);
             c.bus.write32(at, v ^ 0x0040_0000);
@@ -841,12 +831,7 @@ mod tests {
         let world = c.g[A0][0] as u32;
         let view_box = c.g[A3][0] as u32;
         let lanes = [c.g[A1][0] as u32, c.g[A2][0] as u32, c.g[T0][0] as u32];
-        if gated(
-            c,
-            fake_gather,
-            ssx3_ee::s05::f_0022add8__generated,
-            NASH_GATHER_VISIBLE,
-        ) {
+        if gated(c, fake_gather, NASH_GATHER_VISIBLE) {
             let mut words = lanes.to_vec();
             words.extend((0..8).map(|k| c.bus.read32(view_box + 4 * k)));
             journal(c, &words);
@@ -863,7 +848,7 @@ mod tests {
             fn $name(c: &mut Cpu) {
                 let world = c.g[A1][0] as u32;
                 let view = if $takes_view { c.g[A2][0] as u32 } else { 0 };
-                if gated(c, $name, ssx3_ee::s05::$gen, $target) {
+                if gated(c, $name, $target) {
                     let token = c.bus.read32(world + 0x94);
                     journal(c, &[$target, token, view]);
                 }
@@ -987,12 +972,6 @@ mod tests {
             None if out != *r => Map::As(out),
             None => Map::Keep,
         }
-    }
-
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s05::f_0022b008__generated(c);
-        let v0 = c.g[V0][0];
-        c.bus.write64(RESULT, v0);
     }
 
     fn typed(c: &mut Cpu) {
@@ -1137,14 +1116,7 @@ mod tests {
 
     #[test]
     fn game_module_render_boundary() {
-        fakes::boundary_mapped(
-            old,
-            typed,
-            64,
-            &setup,
-            map,
-            &[STACK - 0x2_0000..STACK - 0x1000],
-        );
+        fakes::boundary_mapped(typed, 64, &setup, map, &[STACK - 0x2_0000..STACK - 0x1000]);
     }
 
     /// Any of the calls of a frame unwinds, with the UI layer shown and hidden on every path (in
@@ -1153,7 +1125,6 @@ mod tests {
     #[test]
     fn game_module_render_unwinds() {
         fakes::boundary_mapped_unwinding(
-            old,
             typed,
             1016,
             127,

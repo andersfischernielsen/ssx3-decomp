@@ -1064,7 +1064,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1138,7 +1137,7 @@ mod tests {
     macro_rules! gated {
         ($c:ident, $name:ident, $gen:path) => {
             if $c.bus.read32(GATE) != MAGIC {
-                return fall_back($c, prev_cell($name), $gen);
+                return fall_back($c, prev_cell($name));
             }
         };
     }
@@ -1566,12 +1565,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1581,10 +1575,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1595,16 +1586,11 @@ mod tests {
     // Branches: none (one ConcatInPlace call, self, len 1, stack char buffer). The fake journals
     // the char byte read through a2; whole 64-bit self and char lanes with high bits vary.
 
-    pair!(
-        old_append_char,
-        new_append_char,
-        ssx3_ee::s10::f_00318968__generated,
-        a_bx_string_append_char
-    );
+    pair!(new_append_char, a_bx_string_append_char);
 
     #[test]
     fn bx_string_append_char_boundary() {
-        fakes::boundary(old_append_char, new_append_char, 12, &|c, seed| {
+        fakes::boundary(new_append_char, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8968);
             let ch = [0x51u8, 0, 0x7f, 0xff][seed as usize % 4] as u64;
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -1616,43 +1602,28 @@ mod tests {
     // Branches: none (GetBuffer then length header store, NUL store, reloaded text return). The
     // length keeps varied high 64-bit bits while its low word stays 0..7.
 
-    pair!(
-        old_get_buffer_set_length,
-        new_get_buffer_set_length,
-        ssx3_ee::s10::f_00318af8__generated,
-        a_bx_string_get_buffer_set_length
-    );
+    pair!(new_get_buffer_set_length, a_bx_string_get_buffer_set_length);
 
     #[test]
     fn bx_string_get_buffer_set_length_boundary() {
-        fakes::boundary(
-            old_get_buffer_set_length,
-            new_get_buffer_set_length,
-            16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0031_8af8);
-                clear(c, SELF, 4);
-                clear(c, BUF.wrapping_sub(0x10), 0x40);
-                let len = high_bits(&mut r, seed) | (seed % 8) as u64;
-                c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
-                c.g[A1][0] = len;
-            },
-        );
+        fakes::boundary(new_get_buffer_set_length, 16, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0031_8af8);
+            clear(c, SELF, 4);
+            clear(c, BUF.wrapping_sub(0x10), 0x40);
+            let len = high_bits(&mut r, seed) | (seed % 8) as u64;
+            c.g[A0][0] = high_bits(&mut r, seed / 2) | SELF as u64;
+            c.g[A1][0] = len;
+        });
     }
 
     // --- cBXString_LockBuffer. -----------------------------------------------------------------
     // Branches: none (GetBuffer(self, 0), refcount -1 store, GetBuffer's v0 returned).
 
-    pair!(
-        old_lock_buffer,
-        new_lock_buffer,
-        ssx3_ee::s10::f_00318bc0__generated,
-        a_bx_string_lock_buffer
-    );
+    pair!(new_lock_buffer, a_bx_string_lock_buffer);
 
     #[test]
     fn bx_string_lock_buffer_boundary() {
-        fakes::boundary(old_lock_buffer, new_lock_buffer, 12, &|c, seed| {
+        fakes::boundary(new_lock_buffer, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8bc0);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1664,16 +1635,11 @@ mod tests {
     // Branches: found (offset from text) and missing (-1), including the terminator byte, the
     // byte at start, and the two high bytes that only match through the sign-extended char.
 
-    pair!(
-        old_find_char,
-        new_find_char,
-        ssx3_ee::s10::f_00318c18__generated,
-        a_bx_string_find_char
-    );
+    pair!(new_find_char, a_bx_string_find_char);
 
     #[test]
     fn bx_string_find_char_boundary() {
-        fakes::boundary(old_find_char, new_find_char, 48, &|c, seed| {
+        fakes::boundary(new_find_char, 48, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8c18);
             let start = (seed / 6 % 12) as u32;
             clear(c, SELF, 4);
@@ -1698,16 +1664,11 @@ mod tests {
     // Branches: found and missing (strpbrk), including empty sets and sets whose first hit is a
     // high byte.
 
-    pair!(
-        old_find_one_of,
-        new_find_one_of,
-        ssx3_ee::s10::f_00318c60__generated,
-        a_bx_string_find_one_of
-    );
+    pair!(new_find_one_of, a_bx_string_find_one_of);
 
     #[test]
     fn bx_string_find_one_of_boundary() {
-        fakes::boundary(old_find_one_of, new_find_one_of, 24, &|c, seed| {
+        fakes::boundary(new_find_one_of, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8c60);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1724,16 +1685,11 @@ mod tests {
     // --- cBXString_ReverseFind. ----------------------------------------------------------------
     // Branches: found (last match offset) and missing (-1), including terminator and high bytes.
 
-    pair!(
-        old_reverse_find,
-        new_reverse_find,
-        ssx3_ee::s10::f_00318ca0__generated,
-        a_bx_string_reverse_find
-    );
+    pair!(new_reverse_find, a_bx_string_reverse_find);
 
     #[test]
     fn bx_string_reverse_find_boundary() {
-        fakes::boundary(old_reverse_find, new_reverse_find, 30, &|c, seed| {
+        fakes::boundary(new_reverse_find, 30, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8ca0);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1749,16 +1705,11 @@ mod tests {
     // Branches: found and missing (strstr), present/missing/empty/overlapping needles, high-byte
     // needles and starts 0..11 (including starts past the match).
 
-    pair!(
-        old_find_str,
-        new_find_str,
-        ssx3_ee::s10::f_00318ce8__generated,
-        a_bx_string_find_str
-    );
+    pair!(new_find_str, a_bx_string_find_str);
 
     #[test]
     fn bx_string_find_str_boundary() {
-        fakes::boundary(old_find_str, new_find_str, 30, &|c, seed| {
+        fakes::boundary(new_find_str, 30, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8ce8);
             let start = (seed / 5 % 9) as u32;
             clear(c, SELF, 4);
@@ -1779,16 +1730,11 @@ mod tests {
     // high bytes whose sign-extended class entries have or lack bit 1. Event delivery is not
     // scheduled (60 Hz boundary; native code charges no cycles).
 
-    pair_void!(
-        old_make_lower,
-        new_make_lower,
-        ssx3_ee::s10::f_00318d90__generated,
-        a_bx_string_make_lower
-    );
+    pair_void!(new_make_lower, a_bx_string_make_lower);
 
     #[test]
     fn bx_string_make_lower_boundary() {
-        fakes::boundary(old_make_lower, new_make_lower, 26, &|c, seed| {
+        fakes::boundary(new_make_lower, 26, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8d90);
             let len = seed % 13;
             clear(c, SELF, 4);
@@ -1815,16 +1761,11 @@ mod tests {
     // Branches: length 0 skips the loop; lengths 1..12 run it; matching and non-matching `from`,
     // including high bytes that match only as sign-extended bytes and extra register bits.
 
-    pair_void!(
-        old_replace_char,
-        new_replace_char,
-        ssx3_ee::s10::f_00318df8__generated,
-        a_bx_string_replace_char
-    );
+    pair_void!(new_replace_char, a_bx_string_replace_char);
 
     #[test]
     fn bx_string_replace_char_boundary() {
-        fakes::boundary(old_replace_char, new_replace_char, 52, &|c, seed| {
+        fakes::boundary(new_replace_char, 52, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8df8);
             let len = seed % 13;
             clear(c, SELF, 4);
@@ -1846,16 +1787,11 @@ mod tests {
     // low word) skips AllocBuffer/memset; positive n runs them, including a high-word-only count
     // whose low 32 bits are zero.
 
-    pair!(
-        old_ctor_char_count,
-        new_ctor_char_count,
-        ssx3_ee::s10::f_00318eb8__generated,
-        a_bx_string_ctor_char_count
-    );
+    pair!(new_ctor_char_count, a_bx_string_ctor_char_count);
 
     #[test]
     fn bx_string_ctor_char_count_boundary() {
-        fakes::boundary(old_ctor_char_count, new_ctor_char_count, 24, &|c, seed| {
+        fakes::boundary(new_ctor_char_count, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8eb8);
             clear(c, SELF, 4);
             clear(c, BUF2.wrapping_sub(0x10), 0x40);
@@ -1878,16 +1814,11 @@ mod tests {
     // Branches: none (AssignCopy with self, 1 and the stack char buffer). The fake journals the
     // byte read through a2.
 
-    pair!(
-        old_assign_char,
-        new_assign_char,
-        ssx3_ee::s10::f_00318f20__generated,
-        a_bx_string_assign_char
-    );
+    pair!(new_assign_char, a_bx_string_assign_char);
 
     #[test]
     fn bx_string_assign_char_boundary() {
-        fakes::boundary(old_assign_char, new_assign_char, 12, &|c, seed| {
+        fakes::boundary(new_assign_char, 12, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8f20);
             let ch = [b'k', 0, 0x80, 0xfe][seed as usize / 3 % 4] as u64;
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -1899,16 +1830,11 @@ mod tests {
     // Branches: none (Mid called with the 32-bit sign-extended length - start count and the whole
     // incoming self/other/start lanes).
 
-    pair!(
-        old_mid_from,
-        new_mid_from,
-        ssx3_ee::s10::f_00318f58__generated,
-        a_bx_string_mid_from
-    );
+    pair!(new_mid_from, a_bx_string_mid_from);
 
     #[test]
     fn bx_string_mid_from_boundary() {
-        fakes::boundary(old_mid_from, new_mid_from, 20, &|c, seed| {
+        fakes::boundary(new_mid_from, 20, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_8f58);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1925,16 +1851,11 @@ mod tests {
     // --- cBXString_SpanIncluding. --------------------------------------------------------------
     // Branches: none (strspn then Left, forwarding the whole 64-bit count).
 
-    pair!(
-        old_span_including,
-        new_span_including,
-        ssx3_ee::s10::f_00319120__generated,
-        a_bx_string_span_including
-    );
+    pair!(new_span_including, a_bx_string_span_including);
 
     #[test]
     fn bx_string_span_including_boundary() {
-        fakes::boundary(old_span_including, new_span_including, 24, &|c, seed| {
+        fakes::boundary(new_span_including, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9120);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1954,16 +1875,11 @@ mod tests {
     // --- cBXString_SpanExcluding. --------------------------------------------------------------
     // Branches: none (strcspn then Left, forwarding the whole 64-bit count).
 
-    pair!(
-        old_span_excluding,
-        new_span_excluding,
-        ssx3_ee::s10::f_00319170__generated,
-        a_bx_string_span_excluding
-    );
+    pair!(new_span_excluding, a_bx_string_span_excluding);
 
     #[test]
     fn bx_string_span_excluding_boundary() {
-        fakes::boundary(old_span_excluding, new_span_excluding, 24, &|c, seed| {
+        fakes::boundary(new_span_excluding, 24, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9170);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -1985,16 +1901,11 @@ mod tests {
     // fake FormatV hashes all ten spilled words into CFG_JOURNAL so RAM comparison checks the
     // whole layout.
 
-    pair!(
-        old_format,
-        new_format,
-        ssx3_ee::s10::f_003194a8__generated,
-        a_bx_string_format
-    );
+    pair!(new_format, a_bx_string_format);
 
     #[test]
     fn bx_string_format_boundary() {
-        fakes::boundary(old_format, new_format, 16, &|c, seed| {
+        fakes::boundary(new_format, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_94a8);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | FMT as u64;
@@ -2017,16 +1928,11 @@ mod tests {
     // class bit 8; end != 0 truncates and stores the new length, end == 0 leaves the string
     // alone. Event delivery is not scheduled (60 Hz boundary).
 
-    pair_void!(
-        old_trim_right,
-        new_trim_right,
-        ssx3_ee::s10::f_003194f0__generated,
-        a_bx_string_trim_right
-    );
+    pair_void!(new_trim_right, a_bx_string_trim_right);
 
     #[test]
     fn bx_string_trim_right_boundary() {
-        fakes::boundary(old_trim_right, new_trim_right, 16, &|c, seed| {
+        fakes::boundary(new_trim_right, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_94f0);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -2064,16 +1970,11 @@ mod tests {
     // lengths (including full-string and empty body); byte-class bit 8 through sign-extended
     // high bytes; memmove slides the remainder and stores the new length.
 
-    pair_void!(
-        old_trim_left,
-        new_trim_left,
-        ssx3_ee::s10::f_00319578__generated,
-        a_bx_string_trim_left
-    );
+    pair_void!(new_trim_left, a_bx_string_trim_left);
 
     #[test]
     fn bx_string_trim_left_boundary() {
-        fakes::boundary(old_trim_left, new_trim_left, 16, &|c, seed| {
+        fakes::boundary(new_trim_left, 16, &|c, seed| {
             let mut r = prepare(c, seed, 0x0031_9578);
             clear(c, SELF, 4);
             clear(c, BUF.wrapping_sub(0x10), 0x40);
@@ -2169,17 +2070,12 @@ mod tests {
         b"%5c",
     ];
 
-    pair!(
-        old_format_v,
-        new_format_v,
-        ssx3_ee::s10::f_003191c0__generated,
-        a_bx_string_format_v
-    );
+    pair!(new_format_v, a_bx_string_format_v);
 
     #[test]
     fn bx_string_format_v_boundary() {
         let seeds = (FV_FMTS.len() * 3) as u32;
-        fakes::boundary(old_format_v, new_format_v, seeds, &|c, seed| {
+        fakes::boundary(new_format_v, seeds, &|c, seed| {
             let which = seed as usize % FV_FMTS.len();
             let round = seed as usize / FV_FMTS.len();
             let mut r = prepare(c, seed, 0x0031_91c0);

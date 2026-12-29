@@ -1038,7 +1038,6 @@ mod tests {
     const RIDER_STATE: u32 = 0x2f4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1123,7 +1122,7 @@ mod tests {
         ($name:ident, $shard:ident, $slot:ident, $gen:ident, |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE) != MAGIC {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body
             }
@@ -1514,7 +1513,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_flush_pending_speech_boundary() {
         fakes::boundary(
-            ssx3_ee::s08::f_002a43b8__generated,
             a_ssx_audio_system_flush_pending_speech,
             SEEDS,
             &|c, seed| {
@@ -1580,7 +1578,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_airborne_riders_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_002947b0__generated,
             a_ssx_audio_system_update_airborne_riders,
             SEEDS,
             &|c, seed| {
@@ -1633,49 +1630,44 @@ mod tests {
 
     #[test]
     fn ssx_audio_update_uber_speech_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029b738__generated,
-            a_ssx_audio_update_uber_speech,
-            SEEDS,
-            &|c, seed| {
-                let _ = base(c, seed, 0x29b738, 0x0029_b738);
-                let this = U_THIS;
-                let this64 = if seed % 5 == 0 {
-                    (1u64 << 32) | this as u64
-                } else {
-                    sx(this)
-                };
-                c.g[A0][0] = this64;
-                put32(c, CFG_MODULE, U_MODULE);
-                let replay = match seed % 4 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0x1_0000_0000,
-                    _ => 0,
-                };
-                put64(c, CFG_REPLAY, replay);
-                let rider64 = if seed % 3 == 0 {
-                    (0x1u64 << 32) | U_RIDER as u64
-                } else {
-                    sx(U_RIDER)
-                };
-                put64(c, CFG_FIND, rider64);
-                let id = (seed / 4) % 3;
-                let tracked = if (seed >> 4) & 1 != 0 {
-                    id.wrapping_add(1)
-                } else {
-                    id
-                };
-                put32(c, U_RIDER + RIDER_PLAYER_ID, id);
-                put32(c, this + SYS_UBER_RIDER_ID, tracked);
-                let state = if (seed >> 5) & 1 != 0 { 10 } else { 3 };
-                put32(c, U_RIDER + RIDER_STATE, state);
-                let last = if (seed >> 6) & 1 != 0 { 10 } else { 0 };
-                put32(c, this + SYS_UBER_LAST_STATE, last);
-                let mode = if (seed >> 7) & 1 != 0 { 4 } else { 2 };
-                put32(c, U_MODULE + UBER_GAME_MODE, mode);
-            },
-        );
+        fakes::boundary(a_ssx_audio_update_uber_speech, SEEDS, &|c, seed| {
+            let _ = base(c, seed, 0x29b738, 0x0029_b738);
+            let this = U_THIS;
+            let this64 = if seed % 5 == 0 {
+                (1u64 << 32) | this as u64
+            } else {
+                sx(this)
+            };
+            c.g[A0][0] = this64;
+            put32(c, CFG_MODULE, U_MODULE);
+            let replay = match seed % 4 {
+                0 => 0,
+                1 => 1,
+                2 => 0x1_0000_0000,
+                _ => 0,
+            };
+            put64(c, CFG_REPLAY, replay);
+            let rider64 = if seed % 3 == 0 {
+                (0x1u64 << 32) | U_RIDER as u64
+            } else {
+                sx(U_RIDER)
+            };
+            put64(c, CFG_FIND, rider64);
+            let id = (seed / 4) % 3;
+            let tracked = if (seed >> 4) & 1 != 0 {
+                id.wrapping_add(1)
+            } else {
+                id
+            };
+            put32(c, U_RIDER + RIDER_PLAYER_ID, id);
+            put32(c, this + SYS_UBER_RIDER_ID, tracked);
+            let state = if (seed >> 5) & 1 != 0 { 10 } else { 3 };
+            put32(c, U_RIDER + RIDER_STATE, state);
+            let last = if (seed >> 6) & 1 != 0 { 10 } else { 0 };
+            put32(c, this + SYS_UBER_LAST_STATE, last);
+            let mode = if (seed >> 7) & 1 != 0 { 4 } else { 2 };
+            put32(c, U_MODULE + UBER_GAME_MODE, mode);
+        });
     }
 
     // --- SSXAudioSystem_UpdateLoopSfx (0x29d610). --------------------------------------------
@@ -1687,49 +1679,38 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_update_loop_sfx_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_0029d610__generated,
-            a_ssx_audio_system_update_loop_sfx,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x29d610, 0x0029_d610);
-                let this = L_THIS;
-                let this64 = if seed % 5 == 0 {
-                    (1u64 << 32) | this as u64
-                } else {
-                    sx(this)
-                };
-                c.g[A0][0] = this64;
-                let active = if seed % 5 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, this + SYS_LOOP_ACTIVE, active);
-                let handle = if seed % 3 == 0 {
-                    0x8000_0000 | (r.next_u32() & 0xff)
-                } else {
-                    r.next_u32() & 0xff
-                };
-                put32(c, this + SYS_LOOP_HANDLE, handle);
-                let done = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff_ffff_ffff_ffff,
-                    3 => 0x1_0000_0000,
-                    _ => seed as u64 + 1,
-                };
-                put64(c, CFG_DONE, done);
-            },
-        );
+        fakes::boundary(a_ssx_audio_system_update_loop_sfx, SEEDS, &|c, seed| {
+            let mut r = base(c, seed, 0x29d610, 0x0029_d610);
+            let this = L_THIS;
+            let this64 = if seed % 5 == 0 {
+                (1u64 << 32) | this as u64
+            } else {
+                sx(this)
+            };
+            c.g[A0][0] = this64;
+            let active = if seed % 5 == 0 { 0 } else { r.next_u32() | 1 };
+            put32(c, this + SYS_LOOP_ACTIVE, active);
+            let handle = if seed % 3 == 0 {
+                0x8000_0000 | (r.next_u32() & 0xff)
+            } else {
+                r.next_u32() & 0xff
+            };
+            put32(c, this + SYS_LOOP_HANDLE, handle);
+            let done = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff_ffff_ffff,
+                3 => 0x1_0000_0000,
+                _ => seed as u64 + 1,
+            };
+            put64(c, CFG_DONE, done);
+        });
     }
 
     // --- SSXAudioSystem_CalcSurfaceLoopRemoteGroup0 (0x293b50). ------------------------------
     //
     // Branches: one forwarding call with every argument register a0..t3 arbitrary 64-bit values,
     // and the full 64-bit return value passed through.
-
-    fn old_remote0(c: &mut Cpu) {
-        ssx3_ee::s07::f_00293b50__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
 
     fn new_remote0(c: &mut Cpu) {
         a_ssx_audio_system_calc_surface_loop_remote_group0(c);
@@ -1739,7 +1720,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_calc_surface_loop_remote_group0_boundary() {
-        fakes::boundary(old_remote0, new_remote0, 80, &|c, seed| {
+        fakes::boundary(new_remote0, 80, &|c, seed| {
             let mut r = base(c, seed, 0x293b50, 0x0029_3b50);
             for i in 0..8usize {
                 c.g[A0 + i][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
@@ -1767,104 +1748,99 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_play_wall_hit_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_00296088__generated,
-            a_ssx_audio_system_play_wall_hit_sound,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x296088, 0x0029_6088);
-                let this64 = if seed % 5 == 0 {
-                    (0x1u64 << 32) | W_THIS as u64
-                } else {
-                    sx(W_THIS)
-                };
-                let rider64 = sx(W_RIDER);
-                let evt64 = sx(W_EVT);
-                let idx64: u64 = match seed % 8 {
-                    0 => u64::MAX,
-                    1 => sx(0xffff_fffe),
-                    2 => (1u64 << 32) | 1,
-                    3 => 0,
-                    _ => (seed % 5) as u64,
-                };
-                c.g[A0][0] = this64;
-                c.g[A1][0] = rider64;
-                c.g[A2][0] = evt64;
-                c.g[A3][0] = idx64;
-                // Real cRider vtable for the controller subobject at rider+0x6c0: delta 0xf940.
-                put32(c, W_RIDER + RIDER_CONTROLLER, W_VT);
-                put32(c, W_VT + CONTROLLER_POS_SLOT, 0x0000_f940);
-                put32(c, W_VT + CONTROLLER_POS_SLOT + 4, 0x0014_08f0);
-                put32(c, W_VT + CONTROLLER_VEL_SLOT, 0x0000_f940);
-                put32(c, W_VT + CONTROLLER_VEL_SLOT + 4, 0x0014_0910);
-                for k in 0..4u32 {
-                    put32(c, W_RIDER + 0x1e0 + 4 * k, r.edge_f32());
-                    put32(c, W_RIDER + 0x110 + 4 * k, r.next_u32());
-                }
-                if seed % 11 == 0 {
-                    put32(c, W_EVT + EVENT_SOUNDS_TABLE, 0);
-                } else {
-                    put32(c, W_EVT + EVENT_SOUNDS_TABLE, W_SOUNDS);
-                    put32(c, W_SOUNDS + 0x10, W_TABLE);
-                    let count = match seed % 5 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 2,
-                        3 => 4,
-                        _ => r.next_u32() % 5,
-                    };
-                    put32(c, W_TABLE, count);
-                    for k in 0..4u32 {
-                        let id = if r.next_u32() % 3 == 0 {
-                            0
-                        } else {
-                            1 + r.next_u32() % 7
-                        };
-                        put32(c, W_TABLE + 8 + 4 * k, id);
-                    }
-                }
-                put32(c, GAME_GP + TRIGGER_MANAGER_GP, W_WTM);
-                put32(c, W_THIS + SYS_AUDIO, W_PLAYER);
-                put32(c, W_PLAYER, W_CLOCK);
-                put32(c, W_CLOCK + PLAYER_CLOCK, r.next_u32());
-                let view = match seed % 6 {
-                    0 => 0xffff_ffff_ffff_ffff,
-                    1 => 0xffff_ffff_ffff_fffe,
-                    2 => 0,
-                    3 => 1,
-                    4 => 0x1_0000_0000,
-                    _ => (r.next_u32() % 4) as u64,
-                };
-                put64(c, CFG_VIEW, view);
-                let tracked = match seed % 5 {
+        fakes::boundary(a_ssx_audio_system_play_wall_hit_sound, SEEDS, &|c, seed| {
+            let mut r = base(c, seed, 0x296088, 0x0029_6088);
+            let this64 = if seed % 5 == 0 {
+                (0x1u64 << 32) | W_THIS as u64
+            } else {
+                sx(W_THIS)
+            };
+            let rider64 = sx(W_RIDER);
+            let evt64 = sx(W_EVT);
+            let idx64: u64 = match seed % 8 {
+                0 => u64::MAX,
+                1 => sx(0xffff_fffe),
+                2 => (1u64 << 32) | 1,
+                3 => 0,
+                _ => (seed % 5) as u64,
+            };
+            c.g[A0][0] = this64;
+            c.g[A1][0] = rider64;
+            c.g[A2][0] = evt64;
+            c.g[A3][0] = idx64;
+            // Real cRider vtable for the controller subobject at rider+0x6c0: delta 0xf940.
+            put32(c, W_RIDER + RIDER_CONTROLLER, W_VT);
+            put32(c, W_VT + CONTROLLER_POS_SLOT, 0x0000_f940);
+            put32(c, W_VT + CONTROLLER_POS_SLOT + 4, 0x0014_08f0);
+            put32(c, W_VT + CONTROLLER_VEL_SLOT, 0x0000_f940);
+            put32(c, W_VT + CONTROLLER_VEL_SLOT + 4, 0x0014_0910);
+            for k in 0..4u32 {
+                put32(c, W_RIDER + 0x1e0 + 4 * k, r.edge_f32());
+                put32(c, W_RIDER + 0x110 + 4 * k, r.next_u32());
+            }
+            if seed % 11 == 0 {
+                put32(c, W_EVT + EVENT_SOUNDS_TABLE, 0);
+            } else {
+                put32(c, W_EVT + EVENT_SOUNDS_TABLE, W_SOUNDS);
+                put32(c, W_SOUNDS + 0x10, W_TABLE);
+                let count = match seed % 5 {
                     0 => 0,
                     1 => 1,
-                    2 => 0x1_0000_0000,
-                    3 => 0xffff_ffff_ffff_ffff,
-                    _ => 0,
+                    2 => 2,
+                    3 => 4,
+                    _ => r.next_u32() % 5,
                 };
-                put64(c, CFG_TRACKED, tracked);
-                let curve = match seed % 7 {
-                    0 => (-5.0f32).to_bits(),
-                    1 => 0.0f32.to_bits(),
-                    2 => 25.0f32.to_bits(),
-                    3 => 126.0f32.to_bits(),
-                    4 => 127.0f32.to_bits(),
-                    5 => 128.0f32.to_bits(),
-                    _ => 5000.0f32.to_bits(),
-                };
-                put32(c, CFG_CURVE, curve);
-                let trigger = match seed % 5 {
-                    0 => 0xffff_ffff_ffff_ffff,
-                    1 => 0xffff_ffff_ffff_fffb,
-                    2 => 0,
-                    3 => 5,
-                    _ => (0x1u64 << 32) | 7,
-                };
-                put64(c, CFG_TRIGGER, trigger);
-                adopt_vbases(c, seed, &[W_THIS + SYS_AUDIO, W_PLAYER]);
-            },
-        );
+                put32(c, W_TABLE, count);
+                for k in 0..4u32 {
+                    let id = if r.next_u32() % 3 == 0 {
+                        0
+                    } else {
+                        1 + r.next_u32() % 7
+                    };
+                    put32(c, W_TABLE + 8 + 4 * k, id);
+                }
+            }
+            put32(c, GAME_GP + TRIGGER_MANAGER_GP, W_WTM);
+            put32(c, W_THIS + SYS_AUDIO, W_PLAYER);
+            put32(c, W_PLAYER, W_CLOCK);
+            put32(c, W_CLOCK + PLAYER_CLOCK, r.next_u32());
+            let view = match seed % 6 {
+                0 => 0xffff_ffff_ffff_ffff,
+                1 => 0xffff_ffff_ffff_fffe,
+                2 => 0,
+                3 => 1,
+                4 => 0x1_0000_0000,
+                _ => (r.next_u32() % 4) as u64,
+            };
+            put64(c, CFG_VIEW, view);
+            let tracked = match seed % 5 {
+                0 => 0,
+                1 => 1,
+                2 => 0x1_0000_0000,
+                3 => 0xffff_ffff_ffff_ffff,
+                _ => 0,
+            };
+            put64(c, CFG_TRACKED, tracked);
+            let curve = match seed % 7 {
+                0 => (-5.0f32).to_bits(),
+                1 => 0.0f32.to_bits(),
+                2 => 25.0f32.to_bits(),
+                3 => 126.0f32.to_bits(),
+                4 => 127.0f32.to_bits(),
+                5 => 128.0f32.to_bits(),
+                _ => 5000.0f32.to_bits(),
+            };
+            put32(c, CFG_CURVE, curve);
+            let trigger = match seed % 5 {
+                0 => 0xffff_ffff_ffff_ffff,
+                1 => 0xffff_ffff_ffff_fffb,
+                2 => 0,
+                3 => 5,
+                _ => (0x1u64 << 32) | 7,
+            };
+            put64(c, CFG_TRIGGER, trigger);
+            adopt_vbases(c, seed, &[W_THIS + SYS_AUDIO, W_PLAYER]);
+        });
     }
 
     // --- CrowdAudio_Update (0x2a6d18). --------------------------------------------------------
@@ -1878,42 +1854,37 @@ mod tests {
 
     #[test]
     fn crowd_audio_update_boundary() {
-        fakes::boundary(
-            ssx3_ee::s08::f_002a6d18__generated,
-            a_crowd_audio_update,
-            SEEDS,
-            &|c, seed| {
-                let mut r = base(c, seed, 0x2a6d18, 0x002a_6d18);
-                c.g[A0][0] = sx(CROWD_THIS);
-                put32(c, CFG_CROWD_CTR, 0);
-                let count: i32 = match seed % 8 {
-                    0 => 0,
-                    1 => -1,
-                    2 => -5,
-                    3 => 1,
-                    4 => 2,
-                    5 => 3,
-                    6 => 4,
-                    _ => 1 + (r.next_u32() % 4) as i32,
-                };
-                put32(c, CROWD_THIS + CROWD_COUNT, count as u32);
-                put32(c, CROWD_THIS + CROWD_INSTANCES, C_ARR1);
-                let mode = (seed / 8) % 4;
-                put32(c, CFG_MUTATE, mode as u32);
-                put32(
-                    c,
-                    CFG_CROWD_ALT,
-                    if (seed / 32) % 2 == 0 { C_ARR2 } else { C_ARR1 },
-                );
-                let new_count = match (seed / 64) % 4 {
-                    0 => 0,
-                    1 => 2,
-                    2 => 4,
-                    _ => 5,
-                };
-                put32(c, CFG_CROWD_COUNT, new_count);
-            },
-        );
+        fakes::boundary(a_crowd_audio_update, SEEDS, &|c, seed| {
+            let mut r = base(c, seed, 0x2a6d18, 0x002a_6d18);
+            c.g[A0][0] = sx(CROWD_THIS);
+            put32(c, CFG_CROWD_CTR, 0);
+            let count: i32 = match seed % 8 {
+                0 => 0,
+                1 => -1,
+                2 => -5,
+                3 => 1,
+                4 => 2,
+                5 => 3,
+                6 => 4,
+                _ => 1 + (r.next_u32() % 4) as i32,
+            };
+            put32(c, CROWD_THIS + CROWD_COUNT, count as u32);
+            put32(c, CROWD_THIS + CROWD_INSTANCES, C_ARR1);
+            let mode = (seed / 8) % 4;
+            put32(c, CFG_MUTATE, mode as u32);
+            put32(
+                c,
+                CFG_CROWD_ALT,
+                if (seed / 32) % 2 == 0 { C_ARR2 } else { C_ARR1 },
+            );
+            let new_count = match (seed / 64) % 4 {
+                0 => 0,
+                1 => 2,
+                2 => 4,
+                _ => 5,
+            };
+            put32(c, CFG_CROWD_COUNT, new_count);
+        });
     }
 
     // --- SSXAudioSystem_UpdateRiderAirState (0x294678). ---------------------------------------
@@ -1931,7 +1902,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_update_rider_air_state_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_00294678__generated,
             a_ssx_audio_system_update_rider_air_state,
             SEEDS,
             &|c, seed| {
@@ -2017,12 +1987,6 @@ mod tests {
     const CG_CROWD: u32 = DATA + 0x20000;
     const CG_INST: u32 = DATA + 0x21000;
 
-    fn old_crowd_get(c: &mut Cpu) {
-        ssx3_ee::s08::f_002a77c8__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn new_crowd_get(c: &mut Cpu) {
         a_crowd_audio_get_instance_reaction(c);
         let v = c.g[V0][0];
@@ -2032,7 +1996,6 @@ mod tests {
     #[test]
     fn crowd_audio_get_instance_reaction_boundary() {
         fakes::boundary_mapped(
-            old_crowd_get,
             new_crowd_get,
             200,
             &|c, seed| {
@@ -2093,7 +2056,6 @@ mod tests {
     #[test]
     fn ssx_audio_system_calc_surface_loop_group1_boundary() {
         fakes::boundary(
-            ssx3_ee::s07::f_00293740__generated,
             a_ssx_audio_system_calc_surface_loop_group1,
             SEEDS,
             &|c, seed| {
@@ -2184,12 +2146,6 @@ mod tests {
     const T_SYS: u32 = DATA + 0x22100;
     const T_RING: u32 = DATA + 0x23000;
 
-    fn old_tracked(c: &mut Cpu) {
-        ssx3_ee::s08::f_00295028__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn new_tracked(c: &mut Cpu) {
         a_ssx_audio_system_is_tracked_sound_playing(c);
         let v = c.g[V0][0];
@@ -2198,7 +2154,7 @@ mod tests {
 
     #[test]
     fn ssx_audio_system_is_tracked_sound_playing_boundary() {
-        fakes::boundary(old_tracked, new_tracked, 240, &|c, seed| {
+        fakes::boundary(new_tracked, 240, &|c, seed| {
             let mut r = base(c, seed, 0x295028, 0x0029_5028);
             let this = T_THIS;
             c.g[A0][0] = sx(this);

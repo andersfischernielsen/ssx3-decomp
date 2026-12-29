@@ -670,7 +670,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     let v: u32 = $body;
                     $c.g[V0][0] = sx(v);
@@ -775,17 +775,8 @@ mod tests {
         c.bus.write32(RES, v);
     }
 
-    fn old_place(c: &mut Cpu) {
-        ssx3_ee::s00::f_0011dd98__generated(c);
-    }
-
     fn new_place(c: &mut Cpu) {
         a_rider_place_at_start(c);
-    }
-
-    fn old_wall(c: &mut Cpu) {
-        ssx3_ee::s00::f_00106f78__generated(c);
-        store_v0(c);
     }
 
     fn new_wall(c: &mut Cpu) {
@@ -808,15 +799,8 @@ mod tests {
         }
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        salt: u64,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), salt: u64, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -853,7 +837,7 @@ mod tests {
     /// to the placement (so the add of the scaled direction is compared) and the snap radius.
     #[test]
     fn rider_place_at_start_boundary() {
-        run(old_place, new_place, 0x11dd98, 200, &|c, r, seed| {
+        run(new_place, 0x11dd98, 200, &|c, r, seed| {
             c.pc = 0x0011_dd98;
             for i in 0..8 {
                 let w = r.edge_f32();
@@ -886,7 +870,7 @@ mod tests {
     /// small or an edge float. Not reachable: a callee unwinding.
     #[test]
     fn rider_handle_wall_rail_contact_boundary() {
-        run(old_wall, new_wall, 0x106f78, 900, &|c, r, seed| {
+        run(new_wall, 0x106f78, 900, &|c, r, seed| {
             c.pc = 0x0010_6f78;
             // The rider.
             put32(c, THIS + R_SKELETON, SKEL);

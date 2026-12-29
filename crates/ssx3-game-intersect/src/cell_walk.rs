@@ -423,7 +423,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::s11::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     collide(c, $which)
                 }
@@ -488,10 +488,10 @@ mod tests {
         }
     }
 
-    fn compare(entry: u32, old: GuestFn, new: GuestFn) {
+    fn compare(entry: u32, new: GuestFn) {
         let setup = |c: &mut Cpu, seed| setup(c, seed, entry);
         let frames = [worldsphtree_14::walk_frames()];
-        fakes::boundary_mapped(old, new, SEEDS, &setup, collisions_only, &frames);
+        fakes::boundary_mapped(new, SEEDS, &setup, collisions_only, &frames);
     }
 
     fn probe_vertical() -> GuestFn {
@@ -501,20 +501,17 @@ mod tests {
 
     #[test]
     fn nash_collide_volume_boundary() {
-        let old = ssx3_ee::s11::f_00335d78__generated;
-        compare(COLLIDE_VOLUME, old, a_nash_collide_volume);
+        compare(COLLIDE_VOLUME, a_nash_collide_volume);
     }
 
     #[test]
     fn nash_collide_objects_boundary() {
-        let old = ssx3_ee::s11::f_00336f30__generated;
-        compare(COLLIDE_OBJECTS, old, a_nash_collide_objects);
+        compare(COLLIDE_OBJECTS, a_nash_collide_objects);
     }
 
     #[test]
     fn nash_probe_vertical_walk() {
-        let old = ssx3_ee::s11::f_003369d8__generated;
-        compare(PROBE_VERTICAL, old, probe_vertical());
+        compare(PROBE_VERTICAL, probe_vertical());
     }
 
     /// The root at the origin alone, with one instance in its cell and one in its child there, and
@@ -549,10 +546,10 @@ mod tests {
     const LAST: u32 = 7;
 
     /// How many collisions there are with this change, as in the old body.
-    fn collisions(entry: u32, old: GuestFn, new: GuestFn, change: Option<(u32, u32)>) -> u32 {
+    fn collisions(entry: u32, new: GuestFn, change: Option<(u32, u32)>) -> u32 {
         let setup = |c: &mut Cpu, _| change_after_the_first(c, entry, change);
         let frames = [worldsphtree_14::walk_frames()];
-        fakes::boundary_mapped(old, new, 1, &setup, collisions_only, &frames);
+        fakes::boundary_mapped(new, 1, &setup, collisions_only, &frames);
         let mut c = crate::difftest::fresh();
         setup(&mut c, 0);
         new(&mut c);
@@ -564,7 +561,7 @@ mod tests {
     #[test]
     fn the_key_of_a_root_is_read_again_after_its_items() {
         let key = nash::root_key(NASH, LAST);
-        for (entry, old, new) in [
+        for (entry, _, new) in [
             (
                 COLLIDE_VOLUME,
                 ssx3_ee::s11::f_00335d78__generated as GuestFn,
@@ -581,7 +578,7 @@ mod tests {
                 probe_vertical(),
             ),
         ] {
-            let calls = |change| collisions(entry, old, new, change);
+            let calls = |change| collisions(entry, new, change);
             assert_eq!(calls(None), 2);
             assert_eq!(calls(Some((key, LEAF_LEVEL as u32))), 1);
             assert_eq!(calls(Some((key + 4, 5))), 1);
@@ -595,8 +592,7 @@ mod tests {
     /// A collision can move the point of a probe out of the cells that are still to come.
     #[test]
     fn the_point_of_a_probe_is_read_for_each_cell() {
-        let old = ssx3_ee::s11::f_003369d8__generated;
-        let calls = |change| collisions(PROBE_VERTICAL, old, probe_vertical(), change);
+        let calls = |change| collisions(PROBE_VERTICAL, probe_vertical(), change);
         let away = 1e6f32.to_bits();
         assert_eq!(calls(Some((QUERY, away))), 1);
         assert_eq!(calls(Some((QUERY + 4, away))), 1);

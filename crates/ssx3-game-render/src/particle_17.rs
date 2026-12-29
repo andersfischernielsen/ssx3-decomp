@@ -1114,7 +1114,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
 
@@ -1147,46 +1146,30 @@ mod tests {
 
     // --- Gated fakes. -------------------------------------------------------------------------
 
-    fn gate_off(
-        c: &mut Cpu,
-        prev: &std::sync::atomic::AtomicUsize,
-        generated: fn(&mut Cpu),
-    ) -> bool {
+    fn gate_off(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) -> bool {
         if c.bus.read32(GATE) != MAGIC {
-            fall_back(c, prev, generated);
+            fall_back(c, prev);
             return true;
         }
         false
     }
 
     fn fake_memset(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_memset),
-            ssx3_ee::s14::f_003e6448__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_memset)) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_defer(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_defer),
-            ssx3_ee::s12::f_003645b8__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_defer)) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
     }
 
     fn fake_set_display_regs(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_set_display_regs),
-            ssx3_ee::s12::f_00382af0__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_set_display_regs)) {
             return;
         }
         c.pc = c.g[RA][0] as u32;
@@ -1196,11 +1179,7 @@ mod tests {
     const SHADOW_JOURNAL: u32 = F + 0x200;
 
     fn fake_emit_shadow(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_emit_shadow),
-            ssx3_ee::s12::f_00387ec0__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_emit_shadow)) {
             return;
         }
         let n = c.bus.read32(SHADOW_COUNT);
@@ -1218,11 +1197,7 @@ mod tests {
     const LIGHT_RESULTS: u32 = F + 0x400;
 
     fn fake_light_hook(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_light_hook),
-            ssx3_ee::s13::f_00393008__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_light_hook)) {
             return;
         }
         let n = c.bus.read32(LIGHT_COUNT);
@@ -1236,11 +1211,7 @@ mod tests {
     const DMA_JOURNAL: u32 = F + 0x30000;
 
     fn fake_dma_send(c: &mut Cpu) {
-        if gate_off(
-            c,
-            prev_cell(fake_dma_send),
-            ssx3_ee::s12::f_00371f98__generated,
-        ) {
+        if gate_off(c, prev_cell(fake_dma_send)) {
             return;
         }
         for i in 0..0x300u32 {
@@ -1275,14 +1246,10 @@ mod tests {
     #[test]
     fn bezier_patch_cache_reset_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003739d0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_bezier_patch_cache_reset(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             160,
             &|c, seed| {
@@ -1333,16 +1300,11 @@ mod tests {
 
     #[test]
     fn ps2_graphics_man_transform_to_clip_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_0037df40__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_transform_to_clip(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             160,
             &|c, seed| {
@@ -1398,16 +1360,11 @@ mod tests {
                 fakes::kernel_map(c, rec)
             }
         }
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00383770__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_upload_to_draw_buffer(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             72,
             &|c, seed| {
@@ -1469,14 +1426,10 @@ mod tests {
 
     #[test]
     fn cps2_grid_mesh_delete_list_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003865e8__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_cps2_grid_mesh_delete_list(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             120,
             &|c, seed| {
@@ -1527,14 +1480,10 @@ mod tests {
     #[test]
     fn ps2_graphics_man_draw_shadow_mesh_pass_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_00386d10__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_draw_shadow_mesh_pass(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             160,
             &|c, seed| {
@@ -1589,16 +1538,11 @@ mod tests {
 
     #[test]
     fn renderer_return_self_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s13::f_00393008__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_renderer_return_self(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             96,
             &|c, seed| {
@@ -1622,14 +1566,10 @@ mod tests {
 
     #[test]
     fn renderer_set_light_entry_boundary() {
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s13::f_003943c0__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_renderer_set_light_entry(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             200,
             &|c, seed| {
@@ -1671,16 +1611,11 @@ mod tests {
     #[test]
     fn renderer_has_light_state_changed_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s13::f_003947d8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_renderer_has_light_state_changed(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             60,
             &|c, seed| {
@@ -1755,16 +1690,11 @@ mod tests {
                 fakes::kernel_map(c, rec)
             }
         }
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s13::f_00395ed8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_ps2_graphics_man_project_point_to_screen_int(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             200,
             &|c, seed| {
@@ -1832,16 +1762,11 @@ mod tests {
     #[test]
     fn renderer_set_display_regs_default_boundary() {
         install_fakes();
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s13::f_003960e8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
         fn new_entry(c: &mut Cpu) {
             a_renderer_set_display_regs_default(c);
             c.bus.write64(RESULT, c.g[V0][0]);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             96,
             &|c, seed| {
@@ -1871,14 +1796,10 @@ mod tests {
         const GM: u32 = F + 0x4000;
         const VT: u32 = F + 0x6000;
         const TOP: u32 = F + 0x7000;
-        fn old_entry(c: &mut Cpu) {
-            ssx3_ee::s12::f_003726c8__generated(c);
-        }
         fn new_entry(c: &mut Cpu) {
             a_rail_tube_render(c);
         }
         fakes::boundary_mapped(
-            old_entry,
             new_entry,
             200,
             &|c, seed| {
@@ -2016,10 +1937,6 @@ mod tests {
         }
     }
 
-    fn old_emit_model_header(c: &mut Cpu) {
-        ssx3_ee::s12::f_0037e120__generated(c);
-    }
-
     fn new_emit_model_header(c: &mut Cpu) {
         a_ps2_graphics_man_emit_model_header(c);
     }
@@ -2027,7 +1944,6 @@ mod tests {
     #[test]
     fn ps2_graphics_man_emit_model_header_boundary() {
         fakes::boundary_mapped(
-            old_emit_model_header,
             new_emit_model_header,
             64,
             &|c, seed| {

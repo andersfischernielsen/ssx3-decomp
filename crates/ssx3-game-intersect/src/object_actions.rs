@@ -434,7 +434,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let n = journal(c, $tag, &[$($reg),*]);
                     let effect: fn(&mut Cpu, u32) = $effect;
@@ -488,15 +488,8 @@ mod tests {
     /// A scrambled machine at `entry`, the fakes armed, the world set up, then `fix`. All five
     /// functions are called through `boundary_mapped`: the leaves make no calls, the others only
     /// the armed fakes' targets.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        calls: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             SEEDS,
             &|c, seed| {
@@ -538,7 +531,6 @@ mod tests {
 
     // --- SplineModifier_SetSpeed. ----------------------------------------------------------------
 
-    wrapped!(old_set_speed, ssx3_ee::s11::f_00359688__generated, false);
     wrapped!(typed_set_speed, a_spline_modifier_set_speed, false);
 
     // Branches: the speed in `f12` (common and edge floats) times the word at `gp - 0x2a60` (the
@@ -548,32 +540,25 @@ mod tests {
     // function has no rate conversion of its own, so no rate test).
     #[test]
     fn spline_modifier_set_speed_boundary() {
-        run(
-            old_set_speed,
-            typed_set_speed,
-            0x0035_9688,
-            0,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x40);
-                let real = 1000.0f32 / 36.0;
-                let scale = match r.next_u32() % 6 {
-                    0 => real.to_bits(),
-                    1 => (real * 0.5).to_bits(),
-                    2 => (real * 2.0).to_bits(),
-                    3 => 1.0f32.to_bits(),
-                    _ => r.edge_f32(),
-                };
-                put32(c, GAME_GP - GP_SPEED_SCALE, scale);
-                args64(c, &[junk(r, THIS)]);
-                c.f[12] = fpick(r);
-                maybe_stale::<SplineModifier>(c, r, THIS);
-            },
-        );
+        run(typed_set_speed, 0x0035_9688, 0, &|c, r, _| {
+            fill(c, r, THIS, 0x40);
+            let real = 1000.0f32 / 36.0;
+            let scale = match r.next_u32() % 6 {
+                0 => real.to_bits(),
+                1 => (real * 0.5).to_bits(),
+                2 => (real * 2.0).to_bits(),
+                3 => 1.0f32.to_bits(),
+                _ => r.edge_f32(),
+            };
+            put32(c, GAME_GP - GP_SPEED_SCALE, scale);
+            args64(c, &[junk(r, THIS)]);
+            c.f[12] = fpick(r);
+            maybe_stale::<SplineModifier>(c, r, THIS);
+        });
     }
 
     // --- TexFlipModifier_SetFrame. ---------------------------------------------------------------
 
-    wrapped!(old_set_frame, ssx3_ee::s12::f_0035f378__generated, false);
     wrapped!(typed_set_frame, a_tex_flip_modifier_set_frame, false);
 
     // Branches: the number of frames (zero, one, small, the largest, the sign bit, all ones) at
@@ -601,30 +586,23 @@ mod tests {
             2,
         ];
         const FRAME_COUNTS: [u32; 8] = [0, 1, 2, 5, 100, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff];
-        run(
-            old_set_frame,
-            typed_set_frame,
-            0x0035_f378,
-            1,
-            &|c, r, seed| {
-                fill(c, r, THIS, 0x40);
-                let frames = FRAME_COUNTS[seed as usize % FRAME_COUNTS.len()];
-                put32(c, THIS + FLIP_FRAMES, frames);
-                let k = (seed / 8) as usize % 15;
-                let frame = match k {
-                    0..=11 => FRAMES[k],
-                    12 => sx(frames.wrapping_sub(1)),
-                    13 => sx(frames),
-                    _ => sx(frames.wrapping_add(1)),
-                };
-                args64(c, &[junk(r, THIS), frame]);
-            },
-        );
+        run(typed_set_frame, 0x0035_f378, 1, &|c, r, seed| {
+            fill(c, r, THIS, 0x40);
+            let frames = FRAME_COUNTS[seed as usize % FRAME_COUNTS.len()];
+            put32(c, THIS + FLIP_FRAMES, frames);
+            let k = (seed / 8) as usize % 15;
+            let frame = match k {
+                0..=11 => FRAMES[k],
+                12 => sx(frames.wrapping_sub(1)),
+                13 => sx(frames),
+                _ => sx(frames.wrapping_add(1)),
+            };
+            args64(c, &[junk(r, THIS), frame]);
+        });
     }
 
     // --- TexFlipModifier_ApplyFrame. -------------------------------------------------------------
 
-    wrapped!(old_apply_frame, ssx3_ee::s12::f_0035f3a8__generated, false);
     wrapped!(typed_apply_frame, a_tex_flip_modifier_apply_frame, false);
 
     /// A flip modifier for `seed`: the number of items (zero, negative, one to three), the frame
@@ -690,21 +668,14 @@ mod tests {
     // the alias item, with another table); `this` with a random upper half on one seed in four.
     #[test]
     fn tex_flip_modifier_apply_frame_boundary() {
-        run(
-            old_apply_frame,
-            typed_apply_frame,
-            0x0035_f3a8,
-            0,
-            &|c, r, seed| {
-                flip_object(c, r, seed);
-                args64(c, &[junk(r, THIS)]);
-            },
-        );
+        run(typed_apply_frame, 0x0035_f3a8, 0, &|c, r, seed| {
+            flip_object(c, r, seed);
+            args64(c, &[junk(r, THIS)]);
+        });
     }
 
     // --- AnimObject_FireEndScript. ---------------------------------------------------------------
 
-    wrapped!(old_fire, ssx3_ee::s11::f_0034eba0__generated, true);
     wrapped!(typed_fire, a_anim_object_fire_end_script, true);
 
     // Branches: the list pointer at +0x2c (a list, the other list, or an address with the sign bit
@@ -716,7 +687,7 @@ mod tests {
     // one seed in four; one seed in seven unwinds in the call.
     #[test]
     fn anim_object_fire_end_script_boundary() {
-        run(old_fire, typed_fire, 0x0034_eba0, 1, &|c, r, seed| {
+        run(typed_fire, 0x0034_eba0, 1, &|c, r, seed| {
             fill(c, r, THIS, 0x40);
             let link = THIS + ANIM_LINK;
             let first_matches = (seed / 6) % 2 == 0;
@@ -745,7 +716,6 @@ mod tests {
 
     // --- ModObj_GetMatrixAt. ---------------------------------------------------------------------
 
-    wrapped!(old_matrix, ssx3_ee::s12::f_003610e0__generated, true);
     wrapped!(typed_matrix, a_mod_obj_get_matrix_at, true);
 
     // Branches: flag bit 0 clear (seeds divisible by 3: no call; the matrix table as it is) and
@@ -768,7 +738,7 @@ mod tests {
             0xffff_ffff,
             0x1234_5678,
         ];
-        run(old_matrix, typed_matrix, 0x0036_10e0, 1, &|c, r, seed| {
+        run(typed_matrix, 0x0036_10e0, 1, &|c, r, seed| {
             fill(c, r, THIS, 0x40);
             let flags = (r.next_u32() as u16 & !1) | (seed % 3 != 0) as u16;
             c.bus.write16(THIS + MOD_FLAGS, flags);

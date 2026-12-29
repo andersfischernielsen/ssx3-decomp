@@ -283,7 +283,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -348,11 +347,7 @@ mod tests {
 
     fn fake_error(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_error),
-                ssx3_ee::s15::f_004034a8__generated,
-            );
+            return fall_back(c, prev_cell(fake_error));
         }
         let n = c.bus.read32(CFG + CFG_COUNT).wrapping_add(1);
         c.bus.write32(CFG + CFG_COUNT, n);
@@ -478,14 +473,6 @@ mod tests {
         r
     }
 
-    fn old_libmpeg_add_pred_and_store(c: &mut Cpu) {
-        ssx3_ee::s15::f_00404b78__generated(c);
-        let v = c.g[V0][0];
-        let pc = c.pc;
-        c.bus.write64(RESULT, v);
-        c.bus.write64(RESULT_PC, pc as u64);
-    }
-
     fn new_libmpeg_add_pred_and_store(c: &mut Cpu) {
         a_libmpeg_add_pred_and_store(c);
         let v = c.g[V0][0];
@@ -508,13 +495,8 @@ mod tests {
     #[test]
     fn libmpeg_add_pred_and_store_boundary() {
         install_fakes();
-        fakes::boundary(
-            old_libmpeg_add_pred_and_store,
-            new_libmpeg_add_pred_and_store,
-            144,
-            &|c, seed| {
-                let _ = prepare(c, seed);
-            },
-        );
+        fakes::boundary(new_libmpeg_add_pred_and_store, 144, &|c, seed| {
+            let _ = prepare(c, seed);
+        });
     }
 }

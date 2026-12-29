@@ -599,7 +599,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -644,11 +643,7 @@ mod tests {
     /// `CFG_RET`; falls back to the generated body when the gate is off.
     fn fake_world_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_world_get_instance),
-                ssx3_ee::s09::f_002d1bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_world_get_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_RET);
         c.pc = c.g[RA][0] as u32;
@@ -663,10 +658,6 @@ mod tests {
                 prev_cell(fake_world_get_instance),
             );
         });
-    }
-
-    fn old_conveyor_v42(c: &mut Cpu) {
-        ssx3_ee::s11::f_00343130__generated(c);
     }
 
     fn new_conveyor_v42(c: &mut Cpu) {
@@ -692,7 +683,7 @@ mod tests {
         /// `fake_det`'s deterministic `v0` for call 0 targeting `fakes::FAKE`.
         const WORLD_MAT: u32 = DATA + 0x1_bda0;
 
-        fakes::boundary(old_conveyor_v42, new_conveyor_v42, 160, &|c, seed| {
+        fakes::boundary(new_conveyor_v42, 160, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             for i in 0..5u32 {
                 let next = if i == 0 || (seed + i) % 3 == 0 {
@@ -755,10 +746,6 @@ mod tests {
         });
     }
 
-    fn old_crowd_man3d_group_build_matrices(c: &mut Cpu) {
-        ssx3_ee::s11::f_00344aa0__generated(c);
-    }
-
     fn new_crowd_man3d_group_build_matrices(c: &mut Cpu) {
         a_crowd_man3d_group_build_matrices(c);
     }
@@ -787,84 +774,79 @@ mod tests {
         const GROUP: u32 = DATA + 0x2_7000;
 
         arm();
-        fakes::boundary(
-            old_crowd_man3d_group_build_matrices,
-            new_crowd_man3d_group_build_matrices,
-            180,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                c.bus
-                    .write64(CFG_RET, high_bits(&mut r, seed) | CELL as u64);
-                c.bus.write32(CELL, WORLD);
-                c.bus.write32(WORLD + WORLD_SETS, SETS);
+        fakes::boundary(new_crowd_man3d_group_build_matrices, 180, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            c.bus
+                .write64(CFG_RET, high_bits(&mut r, seed) | CELL as u64);
+            c.bus.write32(CELL, WORLD);
+            c.bus.write32(WORLD + WORLD_SETS, SETS);
 
-                let mode = seed % 5;
-                let lo = r.next_u32() % 4;
-                let hi = r.next_u32() % 4;
-                for k in 0..4u32 {
-                    let set = if mode != 0 && k == lo { SET } else { 0 };
-                    c.bus.write32(SETS + 4 * k, set);
-                    let word = if mode == 1 {
-                        0x55u32
-                    } else {
-                        ((INST >> 2) << 8) | (r.next_u32() & 0xff)
-                    };
-                    c.bus.write32(REFS + 4 * k, word);
-                }
-                c.bus.write32(THIS + CROWD_ID, (hi << 8) | lo);
-                c.bus.write32(SET + SET_REFS, REFS);
-                c.bus
-                    .write32(INST + INST_SCALE, float_word(&mut r, seed, 0x400));
-                c.bus.write32(INST_SCALE, float_word(&mut r, seed, 0x401));
-
-                c.bus.write32(THIS + CROWD_OUT, OUT);
-                c.bus.write32(THIS + CROWD_SRC, SRC);
-                c.bus.write32(THIS + CROWD_GROUP, GROUP);
-                let count: i32 = match seed % 7 {
-                    0 => 0,
-                    1 => -1,
-                    _ => 1 + (r.next_u32() % 4) as i32,
+            let mode = seed % 5;
+            let lo = r.next_u32() % 4;
+            let hi = r.next_u32() % 4;
+            for k in 0..4u32 {
+                let set = if mode != 0 && k == lo { SET } else { 0 };
+                c.bus.write32(SETS + 4 * k, set);
+                let word = if mode == 1 {
+                    0x55u32
+                } else {
+                    ((INST >> 2) << 8) | (r.next_u32() & 0xff)
                 };
-                c.bus.write32(GROUP + GROUP_COUNT, count as u32);
-                c.bus.write32(GROUP + GROUP_LIST, LIST);
+                c.bus.write32(REFS + 4 * k, word);
+            }
+            c.bus.write32(THIS + CROWD_ID, (hi << 8) | lo);
+            c.bus.write32(SET + SET_REFS, REFS);
+            c.bus
+                .write32(INST + INST_SCALE, float_word(&mut r, seed, 0x400));
+            c.bus.write32(INST_SCALE, float_word(&mut r, seed, 0x401));
 
-                for k in 0..8 * 16u32 {
-                    c.bus
-                        .write32(OUT + 4 * k, float_word(&mut r, seed, 0x500 + k));
+            c.bus.write32(THIS + CROWD_OUT, OUT);
+            c.bus.write32(THIS + CROWD_SRC, SRC);
+            c.bus.write32(THIS + CROWD_GROUP, GROUP);
+            let count: i32 = match seed % 7 {
+                0 => 0,
+                1 => -1,
+                _ => 1 + (r.next_u32() % 4) as i32,
+            };
+            c.bus.write32(GROUP + GROUP_COUNT, count as u32);
+            c.bus.write32(GROUP + GROUP_LIST, LIST);
+
+            for k in 0..8 * 16u32 {
+                c.bus
+                    .write32(OUT + 4 * k, float_word(&mut r, seed, 0x500 + k));
+            }
+            for k in 0..4 * 16u32 {
+                c.bus
+                    .write32(ENTRY_MATS + 4 * k, float_word(&mut r, seed, 0x600 + k));
+            }
+            for item in 0..4u32 {
+                for k in 0..16u32 {
+                    c.bus.write32(
+                        SRC + SRC_STRIDE * item + SRC_MATRIX + 4 * k,
+                        float_word(&mut r, seed, 0x700 + item * 16 + k),
+                    );
                 }
-                for k in 0..4 * 16u32 {
-                    c.bus
-                        .write32(ENTRY_MATS + 4 * k, float_word(&mut r, seed, 0x600 + k));
-                }
-                for item in 0..4u32 {
-                    for k in 0..16u32 {
-                        c.bus.write32(
-                            SRC + SRC_STRIDE * item + SRC_MATRIX + 4 * k,
-                            float_word(&mut r, seed, 0x700 + item * 16 + k),
-                        );
-                    }
-                }
-                for i in 0..4u32 {
-                    let e = LIST + ENTRY_STRIDE * i;
-                    let parent = if i == 0 || (seed + i) % 3 == 0 {
-                        0xffff_ffffu32
-                    } else {
-                        r.next_u32() % i
-                    };
-                    c.bus.write32(e + ENTRY_PARENT, parent);
-                    let flag = if (seed + 2 * i) % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    };
-                    c.bus.write32(e + ENTRY_FLAG, flag);
-                    c.bus.write32(e + ENTRY_MATRIX, ENTRY_MATS + OUT_STRIDE * i);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-                c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
-            },
-        );
+            }
+            for i in 0..4u32 {
+                let e = LIST + ENTRY_STRIDE * i;
+                let parent = if i == 0 || (seed + i) % 3 == 0 {
+                    0xffff_ffffu32
+                } else {
+                    r.next_u32() % i
+                };
+                c.bus.write32(e + ENTRY_PARENT, parent);
+                let flag = if (seed + 2 * i) % 2 == 0 {
+                    0
+                } else {
+                    r.next_u32() | 1
+                };
+                c.bus.write32(e + ENTRY_FLAG, flag);
+                c.bus.write32(e + ENTRY_MATRIX, ENTRY_MATS + OUT_STRIDE * i);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+            c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        });
     }
 
     // --- Conveyor_Render. -----------------------------------------------------------------------
@@ -895,7 +877,6 @@ mod tests {
     #[test]
     fn conveyor_render_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_00343588__generated,
             a_conveyor_render,
             160,
             &|c, seed| {

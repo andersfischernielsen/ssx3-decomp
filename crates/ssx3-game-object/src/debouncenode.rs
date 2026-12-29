@@ -1153,7 +1153,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1236,7 +1235,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body;
                     $c.pc = $c.g[RA][0] as u32;
@@ -1323,12 +1322,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1338,10 +1332,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1353,17 +1344,12 @@ mod tests {
     // stream read virtuals with signed delta extremes and full high bits in `this`/`stream`;
     // returns the whole incoming `self`.
 
-    pair_u64!(
-        old_debounce_ctor,
-        new_debounce_ctor,
-        ssx3_ee::s11::f_00342d10__generated,
-        a_debounce_ctor
-    );
+    pair_u64!(new_debounce_ctor, a_debounce_ctor);
 
     #[test]
     fn debounce_ctor_boundary() {
         const ENTRY: u32 = 0x0034_2d10;
-        fakes::boundary(old_debounce_ctor, new_debounce_ctor, 64, &|c, seed| {
+        fakes::boundary(new_debounce_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let stream = DATA + 0x21000;
@@ -1391,17 +1377,12 @@ mod tests {
     // (store 0 and call expire slot 34 with a1 = 1); signed vtable delta extremes; whole `self`
     // return 0/1. Event delivery is never due in the 60 Hz fixture.
 
-    pair_u64!(
-        old_debounce_v15,
-        new_debounce_v15,
-        ssx3_ee::s11::f_00342d88__generated,
-        a_debounce_v15
-    );
+    pair_u64!(new_debounce_v15, a_debounce_v15);
 
     #[test]
     fn debounce_v15_boundary() {
         const ENTRY: u32 = 0x0034_2d88;
-        fakes::boundary(old_debounce_v15, new_debounce_v15, 60, &|c, seed| {
+        fakes::boundary(new_debounce_v15, 60, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let vt = DATA + 0x21000;
@@ -1465,17 +1446,12 @@ mod tests {
     // sign-extended instance), each with `self` null and non-null; slot-8 destructor virtual with
     // signed delta; whole `self` null test. `self == 0` uses low RAM words at 0x18/0x2c/0x30.
 
-    pair_void!(
-        old_debounce_kill,
-        new_debounce_kill,
-        ssx3_ee::s11::f_00342dd8__generated,
-        a_debounce_kill
-    );
+    pair_void!(new_debounce_kill, a_debounce_kill);
 
     #[test]
     fn debounce_kill_boundary() {
         const ENTRY: u32 = 0x0034_2dd8;
-        fakes::boundary(old_debounce_kill, new_debounce_kill, 96, &|c, seed| {
+        fakes::boundary(new_debounce_kill, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let vt = DATA + 0x21000;
@@ -1521,17 +1497,12 @@ mod tests {
     // rotate bytes from stride-4 desc bytes, instance flags `(flags & ~2) | 4`; whole `self`
     // return with high bits.
 
-    pair_u64!(
-        old_conveyor_ctor,
-        new_conveyor_ctor,
-        ssx3_ee::s11::f_00343010__generated,
-        a_conveyor_ctor
-    );
+    pair_u64!(new_conveyor_ctor, a_conveyor_ctor);
 
     #[test]
     fn conveyor_ctor_boundary() {
         const ENTRY: u32 = 0x0034_3010;
-        fakes::boundary(old_conveyor_ctor, new_conveyor_ctor, 64, &|c, seed| {
+        fakes::boundary(new_conveyor_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let params = DATA + 0x21000;
@@ -1553,17 +1524,11 @@ mod tests {
     // Leaf (no calls): u > 1, -1 < u < 1 and u < -1, and the same three branches for v, with
     // boundary values 1.0 and -1.0; 100 combinations cover all three outcomes on each axis.
 
-    pair_void!(
-        old_conveyor_update,
-        new_conveyor_update,
-        ssx3_ee::s11::f_003434e8__generated,
-        a_conveyor_update
-    );
+    pair_void!(new_conveyor_update, a_conveyor_update);
 
     #[test]
     fn conveyor_update_boundary() {
         fakes::boundary_mapped(
-            old_conveyor_update,
             new_conveyor_update,
             100,
             &|c, seed| {
@@ -1611,17 +1576,12 @@ mod tests {
     // Straight line (no branches): WorldObj_Save with whole `(self, stream)`, then the stream
     // write slot (offset 8) with `(adjusted stream, self + 0x1c, 0x2c)` and a signed delta.
 
-    pair_void!(
-        old_conveyor_save,
-        new_conveyor_save,
-        ssx3_ee::s11::f_00343718__generated,
-        a_conveyor_save
-    );
+    pair_void!(new_conveyor_save, a_conveyor_save);
 
     #[test]
     fn conveyor_save_boundary() {
         const ENTRY: u32 = 0x0034_3718;
-        fakes::boundary(old_conveyor_save, new_conveyor_save, 64, &|c, seed| {
+        fakes::boundary(new_conveyor_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let stream = DATA + 0x21000;
@@ -1648,17 +1608,12 @@ mod tests {
     // Straight line (no branches): WorldObj_ctor(self, a1, 7, a2), counter vtable store,
     // sign-extended `lh` from cfg + 4 into +0x1c, +0x20 cleared; whole `self` return.
 
-    pair_u64!(
-        old_counter_ctor,
-        new_counter_ctor,
-        ssx3_ee::s11::f_00343768__generated,
-        a_counter_ctor
-    );
+    pair_u64!(new_counter_ctor, a_counter_ctor);
 
     #[test]
     fn counter_ctor_boundary() {
         const ENTRY: u32 = 0x0034_3768;
-        fakes::boundary(old_counter_ctor, new_counter_ctor, 64, &|c, seed| {
+        fakes::boundary(new_counter_ctor, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let host = DATA + 0x21000;
@@ -1684,17 +1639,12 @@ mod tests {
     // vtable store, then stream read slot (offset 0x10) with `(adjusted stream, self + 0x1c, 8)`;
     // whole `self` return.
 
-    pair_u64!(
-        old_counter_ctor_2,
-        new_counter_ctor_2,
-        ssx3_ee::s11::f_003437c0__generated,
-        a_counter_ctor_2
-    );
+    pair_u64!(new_counter_ctor_2, a_counter_ctor_2);
 
     #[test]
     fn counter_ctor_2_boundary() {
         const ENTRY: u32 = 0x0034_37c0;
-        fakes::boundary(old_counter_ctor_2, new_counter_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_counter_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let stream = DATA + 0x21000;
@@ -1721,17 +1671,12 @@ mod tests {
     // Branches: count zero (store -1 and call expire slot 34 with a1 = 1) and count nonzero
     // (positive, -1, 0x80000000; no store and no call).
 
-    pair_void!(
-        old_counter_update,
-        new_counter_update,
-        ssx3_ee::s11::f_00343820__generated,
-        a_counter_update
-    );
+    pair_void!(new_counter_update, a_counter_update);
 
     #[test]
     fn counter_update_boundary() {
         const ENTRY: u32 = 0x0034_3820;
-        fakes::boundary(old_counter_update, new_counter_update, 48, &|c, seed| {
+        fakes::boundary(new_counter_update, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let vt = DATA + 0x21000;
@@ -1763,17 +1708,11 @@ mod tests {
     // messages; latch already set / unset, level-1 and predecessor-set order, and positive /
     // zero / negative counts. RAM diffs check the latch and count stores.
 
-    pair_void!(
-        old_counter_handle_event,
-        new_counter_handle_event,
-        ssx3_ee::s11::f_00343868__generated,
-        a_counter_handle_event
-    );
+    pair_void!(new_counter_handle_event, a_counter_handle_event);
 
     #[test]
     fn counter_handle_event_boundary() {
         fakes::boundary_mapped(
-            old_counter_handle_event,
             new_counter_handle_event,
             280,
             &|c, seed| {
@@ -1839,17 +1778,12 @@ mod tests {
     // Straight line (no branches): WorldObj_Save with whole `(self, stream)`, then the stream
     // write slot (offset 8) with `(adjusted stream, self + 0x1c, 8)`.
 
-    pair_void!(
-        old_counter_save,
-        new_counter_save,
-        ssx3_ee::s11::f_00343a18__generated,
-        a_counter_save
-    );
+    pair_void!(new_counter_save, a_counter_save);
 
     #[test]
     fn counter_save_boundary() {
         const ENTRY: u32 = 0x0034_3a18;
-        fakes::boundary(old_counter_save, new_counter_save, 64, &|c, seed| {
+        fakes::boundary(new_counter_save, 64, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             let this = DATA + 0x20000;
             let stream = DATA + 0x21000;
@@ -1877,31 +1811,21 @@ mod tests {
     // at 60 Hz): model id + member ids written to -1, GroupReset called per block, global
     // `gp + 0xf00` set to the low word of `self`, and the whole incoming `self` returned.
 
-    pair_u64!(
-        old_crowd_man3d_ctor,
-        new_crowd_man3d_ctor,
-        ssx3_ee::s11::f_00343a68__generated,
-        a_crowd_man3d_ctor
-    );
+    pair_u64!(new_crowd_man3d_ctor, a_crowd_man3d_ctor);
 
     #[test]
     fn crowd_man3d_ctor_boundary() {
         const ENTRY: u32 = 0x0034_3a68;
-        fakes::boundary(
-            old_crowd_man3d_ctor,
-            new_crowd_man3d_ctor,
-            32,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, CROWD_BLOCK_END / 4);
-                put32(c, GAME_GP + GP_CROWD_MANAGER, r.next_u32());
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_ctor, 32, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, CROWD_BLOCK_END / 4);
+            put32(c, GAME_GP + GP_CROWD_MANAGER, r.next_u32());
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_dtor. ---------------------------------------------------------------------
@@ -1910,118 +1834,79 @@ mod tests {
     // high bits ignored), signed vtable deltas in GroupFree calls. The skip-reverse guard
     // `self == self + 0x9c4` is always false for every 64-bit `self`, so it is not reached.
 
-    pair_void!(
-        old_crowd_man3d_dtor,
-        new_crowd_man3d_dtor,
-        ssx3_ee::s11::f_00343b28__generated,
-        a_crowd_man3d_dtor
-    );
+    pair_void!(new_crowd_man3d_dtor, a_crowd_man3d_dtor);
 
     #[test]
     fn crowd_man3d_dtor_boundary() {
         const ENTRY: u32 = 0x0034_3b28;
-        fakes::boundary(
-            old_crowd_man3d_dtor,
-            new_crowd_man3d_dtor,
-            48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let this_full = if seed % 6 == 0 { 0u64 } else { this as u64 };
-                fill(c, &mut r, this, 0x40 / 4);
-                put32(c, GAME_GP + GP_CROWD_MANAGER, r.next_u32());
-                let flags_low = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 2,
-                    _ => 3,
-                };
-                let flags = high_bits(&mut r, seed) | flags_low;
-                c.g[A0][0] = this_full;
-                c.g[A1][0] = flags;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_dtor, 48, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let this_full = if seed % 6 == 0 { 0u64 } else { this as u64 };
+            fill(c, &mut r, this, 0x40 / 4);
+            put32(c, GAME_GP + GP_CROWD_MANAGER, r.next_u32());
+            let flags_low = match seed % 4 {
+                0 => 0u64,
+                1 => 1,
+                2 => 2,
+                _ => 3,
+            };
+            let flags = high_bits(&mut r, seed) | flags_low;
+            c.g[A0][0] = this_full;
+            c.g[A1][0] = flags;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_Reset. --------------------------------------------------------------------
     // Fixed five-block loop (event delivery not due at 60 Hz): GroupFree then GroupReset on
     // each block, `self` only used as the block cursor.
 
-    pair_void!(
-        old_crowd_man3d_reset,
-        new_crowd_man3d_reset,
-        ssx3_ee::s11::f_00343bc0__generated,
-        a_crowd_man3d_reset
-    );
+    pair_void!(new_crowd_man3d_reset, a_crowd_man3d_reset);
 
     #[test]
     fn crowd_man3d_reset_boundary() {
         const ENTRY: u32 = 0x0034_3bc0;
-        fakes::boundary(
-            old_crowd_man3d_reset,
-            new_crowd_man3d_reset,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, 0x40 / 4);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_reset, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, 0x40 / 4);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_RemoveSection. ------------------------------------------------------------
     // Fixed five-block loop: GroupRemoveSection(block, whole section) on every block.
 
-    pair_void!(
-        old_crowd_man3d_remove_section,
-        new_crowd_man3d_remove_section,
-        ssx3_ee::s11::f_00343c08__generated,
-        a_crowd_man3d_remove_section
-    );
+    pair_void!(new_crowd_man3d_remove_section, a_crowd_man3d_remove_section);
 
     #[test]
     fn crowd_man3d_remove_section_boundary() {
         const ENTRY: u32 = 0x0034_3c08;
-        fakes::boundary(
-            old_crowd_man3d_remove_section,
-            new_crowd_man3d_remove_section,
-            24,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                fill(c, &mut r, this, 0x40 / 4);
-                let section = if seed % 2 == 0 {
-                    full64(&mut r)
-                } else {
-                    high_bits(&mut r, seed) | (seed as u64)
-                };
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = section;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_remove_section, 24, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            fill(c, &mut r, this, 0x40 / 4);
+            let section = if seed % 2 == 0 {
+                full64(&mut r)
+            } else {
+                high_bits(&mut r, seed) | (seed as u64)
+            };
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = section;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_LoadState. ----------------------------------------------------------------
     // Branches: per block key == -1 (skip GroupLoad) and key != -1 (call GroupLoad with the
     // whole stream), reset call first, five stream read virtuals with signed delta and
     // freshly re-read stream vtable; keys alternate -1/non--1 every three blocks.
-
-    /// The generated side gets the live groups released first, as the typed side does.
-    fn old_crowd_man3d_load_state(c: &mut Cpu) {
-        let this = c.g[A0][0] as u32;
-        for i in 0..CROWD_BLOCK_COUNT {
-            c.release_object(this + i * CROWD_BLOCK_SIZE);
-        }
-        ssx3_ee::s11::f_00344240__generated(c);
-    }
 
     fn new_crowd_man3d_load_state(c: &mut Cpu) {
         a_crowd_man3d_load_state(c);
@@ -2030,65 +1915,54 @@ mod tests {
     #[test]
     fn crowd_man3d_load_state_boundary() {
         const ENTRY: u32 = 0x0034_4240;
-        fakes::boundary(
-            old_crowd_man3d_load_state,
-            new_crowd_man3d_load_state,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let stream = DATA + 0x22000;
-                let vt = DATA + 0x23000;
-                fill(c, &mut r, this, CROWD_BLOCK_END / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                put32(c, stream, vt);
-                set_slot(
-                    c,
-                    vt,
-                    STREAM_READ_SLOT,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
+        fakes::boundary(new_crowd_man3d_load_state, 80, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let stream = DATA + 0x22000;
+            let vt = DATA + 0x23000;
+            fill(c, &mut r, this, CROWD_BLOCK_END / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            put32(c, stream, vt);
+            set_slot(
+                c,
+                vt,
+                STREAM_READ_SLOT,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            for i in 0..CROWD_BLOCK_COUNT {
+                let key = if (seed + i) % 3 == 0 {
+                    0xffff_ffff
+                } else {
+                    r.next_u32() & 0xffff_fffe
+                };
+                put32(c, this + i * CROWD_BLOCK_SIZE + CROWD_KEY, key);
+            }
+            c.hooks.miss = miss_stream_keys;
+            if seed % 2 == 0 {
+                // Live groups whose typed keys disagree with the RAM fill.
                 for i in 0..CROWD_BLOCK_COUNT {
-                    let key = if (seed + i) % 3 == 0 {
-                        0xffff_ffff
-                    } else {
-                        r.next_u32() & 0xffff_fffe
-                    };
-                    put32(c, this + i * CROWD_BLOCK_SIZE + CROWD_KEY, key);
+                    c.object::<CrowdGroup3d>(this + i * CROWD_BLOCK_SIZE).key =
+                        if i % 2 == 0 { 0x2b } else { -1 };
                 }
-                c.hooks.miss = miss_stream_keys;
-                if seed % 2 == 0 {
-                    // Live groups whose typed keys disagree with the RAM fill.
-                    for i in 0..CROWD_BLOCK_COUNT {
-                        c.object::<CrowdGroup3d>(this + i * CROWD_BLOCK_SIZE).key =
-                            if i % 2 == 0 { 0x2b } else { -1 };
-                    }
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_GroupReset. ---------------------------------------------------------------
     // Leaf (no calls): clears counters/pointers and resets 32 member entries to
     // {id = -1, value = 0}; fixed loop, event delivery not due at 60 Hz.
 
-    pair_void!(
-        old_crowd_man3d_group_reset,
-        new_crowd_man3d_group_reset,
-        ssx3_ee::s11::f_003442e0__generated,
-        a_crowd_man3d_group_reset
-    );
+    pair_void!(new_crowd_man3d_group_reset, a_crowd_man3d_group_reset);
 
     #[test]
     fn crowd_man3d_group_reset_boundary() {
         fakes::boundary_mapped(
-            old_crowd_man3d_group_reset,
             new_crowd_man3d_group_reset,
             32,
             &|c, seed| {
@@ -2109,41 +1983,31 @@ mod tests {
     // Straight line (no branches): model id stored, time cleared, step = 1.0f / TimerHz via
     // PS2 cvt.s.w + div.s at gp + 0x2a74 -> +0x10, then GroupCreateMeshes with whole lanes.
 
-    pair_void!(
-        old_crowd_man3d_group_init,
-        new_crowd_man3d_group_init,
-        ssx3_ee::s11::f_00344368__generated,
-        a_crowd_man3d_group_init
-    );
+    pair_void!(new_crowd_man3d_group_init, a_crowd_man3d_group_init);
 
     #[test]
     fn crowd_man3d_group_init_boundary() {
         const ENTRY: u32 = 0x0034_4368;
-        fakes::boundary(
-            old_crowd_man3d_group_init,
-            new_crowd_man3d_group_init,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let app_man = DATA + 0x21000;
-                fill(c, &mut r, this, 0x200 / 4);
-                fill(c, &mut r, app_man, 0x20 / 4);
-                put32(c, GAME_GP + GP_APP_MAN, app_man);
-                let hz = match seed % 5 {
-                    0 => 1,
-                    1 => 30,
-                    2 => 60,
-                    3 => 120,
-                    _ => 1 + (r.next_u32() % 240),
-                };
-                put32(c, app_man + APP_MAN_TIMER_HZ, hz);
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | (1 + (seed as u64 & 0xff));
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_group_init, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let app_man = DATA + 0x21000;
+            fill(c, &mut r, this, 0x200 / 4);
+            fill(c, &mut r, app_man, 0x20 / 4);
+            put32(c, GAME_GP + GP_APP_MAN, app_man);
+            let hz = match seed % 5 {
+                0 => 1,
+                1 => 30,
+                2 => 60,
+                3 => 120,
+                _ => 1 + (r.next_u32() % 240),
+            };
+            put32(c, app_man + APP_MAN_TIMER_HZ, hz);
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | (1 + (seed as u64 & 0xff));
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_GroupSetMeshFrame. --------------------------------------------------------
@@ -2153,96 +2017,89 @@ mod tests {
     // the World_GetInstance answer and in `self`/index. Event delivery is not due at 60 Hz.
 
     pair_void!(
-        old_crowd_man3d_group_set_mesh_frame,
         new_crowd_man3d_group_set_mesh_frame,
-        ssx3_ee::s11::f_00344730__generated,
         a_crowd_man3d_group_set_mesh_frame
     );
 
     #[test]
     fn crowd_man3d_group_set_mesh_frame_boundary() {
         const ENTRY: u32 = 0x0034_4730;
-        fakes::boundary(
-            old_crowd_man3d_group_set_mesh_frame,
-            new_crowd_man3d_group_set_mesh_frame,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let cell = DATA + 0x21000;
-                let world = DATA + 0x21100;
-                let sets = DATA + 0x21200;
-                let set = DATA + 0x21300;
-                let refs = DATA + 0x21400;
-                let model = DATA + 0x22000;
-                let list = DATA + 0x23000;
-                let items = DATA + 0x24000;
-                let data = DATA + 0x25000;
-                fill(c, &mut r, this, 0x400 / 4);
-                fill(c, &mut r, world, 0x20 / 4);
-                fill(c, &mut r, sets, 0x20 / 4);
-                fill(c, &mut r, set, 0x40 / 4);
-                fill(c, &mut r, refs, 0x20 / 4);
-                fill(c, &mut r, model, 0x100 / 4);
-                fill(c, &mut r, list, 0x40 / 4);
-                fill(c, &mut r, items, 0x100 / 4);
-                fill(c, &mut r, data, 0x200 / 4);
-                put32(c, cell, world);
-                hold_live::<World>(c, cell);
-                put32(c, world + WORLD_SETS, sets);
-                put32(c, sets + 0, 0);
-                put32(c, sets + 4, set);
-                put32(c, sets + 8, set);
-                put32(c, sets + 12, 0);
-                put32(c, set + SET_REFS, refs);
-                put32(c, refs + 0, 0x0000_00ff);
-                let target_word = ((model >> 2) << TAG_LOC_SHIFT) | 0x5a;
-                put32(c, refs + 4, target_word);
-                put32(c, refs + 8, target_word);
-                put32(c, refs + 12, target_word);
-                put32(c, model + CROWD_MODEL_MATERIALS, list);
-                for i in 0..4u32 {
-                    let item = items + 0x20 * i;
-                    put32(c, list + CROWD_LIST_ITEMS + 4 * i, item);
-                    let has_data = match (seed % 8, i) {
-                        (4, 0) => false,
-                        (5, 0) | (6, 1) | (7, 2) => false,
-                        _ => true,
-                    };
-                    put32(
-                        c,
-                        item + CROWD_ITEM_DATA,
-                        if has_data { data + 0x40 * i } else { 0 },
-                    );
-                }
-                let (set_index, ref_index, count) = match seed % 8 {
-                    0 => (0u32, 0u32, 0u32),
-                    1 => (3, 0, 0),
-                    2 => (1, 0, 0),
-                    3 => {
-                        let count: u32 = if (seed / 8) % 2 == 0 { 0 } else { 0xffff_ffff };
-                        (2, 1, count)
-                    }
-                    4 => (1, 1, 1),
-                    5 => (2, 2, 2),
-                    6 => (1, 1, 3),
-                    _ => (2, 2, 4),
+        fakes::boundary(new_crowd_man3d_group_set_mesh_frame, 160, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let cell = DATA + 0x21000;
+            let world = DATA + 0x21100;
+            let sets = DATA + 0x21200;
+            let set = DATA + 0x21300;
+            let refs = DATA + 0x21400;
+            let model = DATA + 0x22000;
+            let list = DATA + 0x23000;
+            let items = DATA + 0x24000;
+            let data = DATA + 0x25000;
+            fill(c, &mut r, this, 0x400 / 4);
+            fill(c, &mut r, world, 0x20 / 4);
+            fill(c, &mut r, sets, 0x20 / 4);
+            fill(c, &mut r, set, 0x40 / 4);
+            fill(c, &mut r, refs, 0x20 / 4);
+            fill(c, &mut r, model, 0x100 / 4);
+            fill(c, &mut r, list, 0x40 / 4);
+            fill(c, &mut r, items, 0x100 / 4);
+            fill(c, &mut r, data, 0x200 / 4);
+            put32(c, cell, world);
+            hold_live::<World>(c, cell);
+            put32(c, world + WORLD_SETS, sets);
+            put32(c, sets + 0, 0);
+            put32(c, sets + 4, set);
+            put32(c, sets + 8, set);
+            put32(c, sets + 12, 0);
+            put32(c, set + SET_REFS, refs);
+            put32(c, refs + 0, 0x0000_00ff);
+            let target_word = ((model >> 2) << TAG_LOC_SHIFT) | 0x5a;
+            put32(c, refs + 4, target_word);
+            put32(c, refs + 8, target_word);
+            put32(c, refs + 12, target_word);
+            put32(c, model + CROWD_MODEL_MATERIALS, list);
+            for i in 0..4u32 {
+                let item = items + 0x20 * i;
+                put32(c, list + CROWD_LIST_ITEMS + 4 * i, item);
+                let has_data = match (seed % 8, i) {
+                    (4, 0) => false,
+                    (5, 0) | (6, 1) | (7, 2) => false,
+                    _ => true,
                 };
-                let model_id = (ref_index << 8) | set_index;
-                put32(c, this + CROWD_MODEL_ID, model_id);
-                put32(c, this + CROWD_COUNT, count);
-                put64(
+                put32(
                     c,
-                    CFG + CFG_WORLD_RET,
-                    high_bits(&mut r, seed) | cell as u64,
+                    item + CROWD_ITEM_DATA,
+                    if has_data { data + 0x40 * i } else { 0 },
                 );
-                let index = (seed / 8) % 4;
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            }
+            let (set_index, ref_index, count) = match seed % 8 {
+                0 => (0u32, 0u32, 0u32),
+                1 => (3, 0, 0),
+                2 => (1, 0, 0),
+                3 => {
+                    let count: u32 = if (seed / 8) % 2 == 0 { 0 } else { 0xffff_ffff };
+                    (2, 1, count)
+                }
+                4 => (1, 1, 1),
+                5 => (2, 2, 2),
+                6 => (1, 1, 3),
+                _ => (2, 2, 4),
+            };
+            let model_id = (ref_index << 8) | set_index;
+            put32(c, this + CROWD_MODEL_ID, model_id);
+            put32(c, this + CROWD_COUNT, count);
+            put64(
+                c,
+                CFG + CFG_WORLD_RET,
+                high_bits(&mut r, seed) | cell as u64,
+            );
+            let index = (seed / 8) % 4;
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_GroupUpdate. --------------------------------------------------------------
@@ -2250,73 +2107,63 @@ mod tests {
     // (skip item loop) vs positive (1..4 virtual item updates with signed delta), event
     // delivery at the back edge not due at 60 Hz, then GroupBuildMatrices with whole `self`.
 
-    pair_void!(
-        old_crowd_man3d_group_update,
-        new_crowd_man3d_group_update,
-        ssx3_ee::s11::f_003449f0__generated,
-        a_crowd_man3d_group_update
-    );
+    pair_void!(new_crowd_man3d_group_update, a_crowd_man3d_group_update);
 
     #[test]
     fn crowd_man3d_group_update_boundary() {
         const ENTRY: u32 = 0x0034_49f0;
-        fakes::boundary(
-            old_crowd_man3d_group_update,
-            new_crowd_man3d_group_update,
-            128,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let items = DATA + 0x22000;
-                let vts = DATA + 0x23000;
-                fill(c, &mut r, this, 0x200 / 4);
-                fill(c, &mut r, items, 0x400 / 4);
-                fill(c, &mut r, vts, 0x100 / 4);
-                put32(c, this + CROWD_ANIM_ITEMS, items);
-                let count = match seed % 8 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    6 => 0,
-                    _ => 0x8000_0000,
-                };
-                put32(c, this + CROWD_ANIM_COUNT, count);
-                let (time, step, period) = match (seed / 8) % 6 {
-                    0 => (1.0f32, 0.5, 10.0),
-                    1 => (9.5, 1.0, 10.0),
-                    2 => (10.0, 0.0, 10.0),
-                    3 => (5.0, 5.0, 10.0),
-                    4 => (
-                        f32::from_bits(r.edge_f32()),
-                        f32::from_bits(r.edge_f32()),
-                        f32::from_bits(r.edge_f32()),
-                    ),
-                    _ => (-1.0, 0.5, 10.0),
-                };
-                put32(c, this + CROWD_TIME, fbits(time));
-                put32(c, this + CROWD_STEP, fbits(step));
-                put32(c, this + CROWD_PERIOD, fbits(period));
-                for i in 0..4u32 {
-                    let item = items + i * CROWD_ANIM_STRIDE;
-                    let vt = vts + 0x20 * i;
-                    put32(c, item + CROWD_ITEM_VTABLE, vt);
-                    set_slot(
-                        c,
-                        vt,
-                        ANIM_UPDATE_SLOT,
-                        delta_for(seed + i, &mut r),
-                        fakes::FAKE,
-                    );
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_group_update, 128, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let items = DATA + 0x22000;
+            let vts = DATA + 0x23000;
+            fill(c, &mut r, this, 0x200 / 4);
+            fill(c, &mut r, items, 0x400 / 4);
+            fill(c, &mut r, vts, 0x100 / 4);
+            put32(c, this + CROWD_ANIM_ITEMS, items);
+            let count = match seed % 8 {
+                0 => 0u32,
+                1 => 0xffff_ffff,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                5 => 4,
+                6 => 0,
+                _ => 0x8000_0000,
+            };
+            put32(c, this + CROWD_ANIM_COUNT, count);
+            let (time, step, period) = match (seed / 8) % 6 {
+                0 => (1.0f32, 0.5, 10.0),
+                1 => (9.5, 1.0, 10.0),
+                2 => (10.0, 0.0, 10.0),
+                3 => (5.0, 5.0, 10.0),
+                4 => (
+                    f32::from_bits(r.edge_f32()),
+                    f32::from_bits(r.edge_f32()),
+                    f32::from_bits(r.edge_f32()),
+                ),
+                _ => (-1.0, 0.5, 10.0),
+            };
+            put32(c, this + CROWD_TIME, fbits(time));
+            put32(c, this + CROWD_STEP, fbits(step));
+            put32(c, this + CROWD_PERIOD, fbits(period));
+            for i in 0..4u32 {
+                let item = items + i * CROWD_ANIM_STRIDE;
+                let vt = vts + 0x20 * i;
+                put32(c, item + CROWD_ITEM_VTABLE, vt);
+                set_slot(
+                    c,
+                    vt,
+                    ANIM_UPDATE_SLOT,
+                    delta_for(seed + i, &mut r),
+                    fakes::FAKE,
+                );
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_GroupSave. ----------------------------------------------------------------
@@ -2364,12 +2211,6 @@ mod tests {
         fakes::fake_call(c, target);
     }
 
-    /// The generated side gets the live group released first, as the typed side does.
-    fn old_crowd_man3d_group_save(c: &mut Cpu) {
-        c.release_object(c.g[A0][0] as u32);
-        ssx3_ee::s11::f_00344fc0__generated(c);
-    }
-
     fn new_crowd_man3d_group_save(c: &mut Cpu) {
         a_crowd_man3d_group_save(c);
     }
@@ -2377,52 +2218,41 @@ mod tests {
     #[test]
     fn crowd_man3d_group_save_boundary() {
         const ENTRY: u32 = 0x0034_4fc0;
-        fakes::boundary(
-            old_crowd_man3d_group_save,
-            new_crowd_man3d_group_save,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let stream = DATA + 0x21000;
-                let vt = DATA + 0x22000;
-                fill(c, &mut r, this, CROWD_GROUP_REPLAY_SIZE as u32 / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                put32(c, stream, vt);
-                set_slot(
-                    c,
-                    vt,
-                    STREAM_WRITE_SLOT,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.hooks.miss = miss_stream_save;
-                if seed % 2 == 0 {
-                    // A live group whose typed head disagrees with the RAM fill.
-                    let g = c.object::<CrowdGroup3d>(this);
-                    g.count = 2;
-                    g.key = 0x1234;
-                    g.slots[0] = [0x77, 0x88];
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_group_save, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let stream = DATA + 0x21000;
+            let vt = DATA + 0x22000;
+            fill(c, &mut r, this, CROWD_GROUP_REPLAY_SIZE as u32 / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            put32(c, stream, vt);
+            set_slot(
+                c,
+                vt,
+                STREAM_WRITE_SLOT,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.hooks.miss = miss_stream_save;
+            if seed % 2 == 0 {
+                // A live group whose typed head disagrees with the RAM fill.
+                let g = c.object::<CrowdGroup3d>(this);
+                g.count = 2;
+                g.key = 0x1234;
+                g.slots[0] = [0x77, 0x88];
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- CrowdMan3d_GroupLoad. ----------------------------------------------------------------
     // Straight line (no branches): stream read slot (offset 0x10) with `(adjusted stream,
     // whole self, 0x10c)` and a signed delta, then GroupFreeMeshes(self) and
     // GroupCreateMeshes(self).
-
-    /// The generated side gets the live group released first, as the typed side does.
-    fn old_crowd_man3d_group_load(c: &mut Cpu) {
-        c.release_object(c.g[A0][0] as u32);
-        ssx3_ee::s11::f_00344ff8__generated(c);
-    }
 
     fn new_crowd_man3d_group_load(c: &mut Cpu) {
         a_crowd_man3d_group_load(c);
@@ -2431,39 +2261,34 @@ mod tests {
     #[test]
     fn crowd_man3d_group_load_boundary() {
         const ENTRY: u32 = 0x0034_4ff8;
-        fakes::boundary(
-            old_crowd_man3d_group_load,
-            new_crowd_man3d_group_load,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                let this = DATA + 0x20000;
-                let stream = DATA + 0x21000;
-                let vt = DATA + 0x22000;
-                fill(c, &mut r, this, CROWD_GROUP_REPLAY_SIZE as u32 / 4);
-                fill(c, &mut r, stream, 0x20 / 4);
-                fill(c, &mut r, vt, 0x20 / 4);
-                put32(c, stream, vt);
-                set_slot(
-                    c,
-                    vt,
-                    STREAM_READ_SLOT,
-                    delta_for(seed, &mut r),
-                    fakes::FAKE,
-                );
-                c.hooks.miss = miss_stream_load;
-                if seed % 2 == 0 {
-                    // A live group whose typed head disagrees with the RAM fill.
-                    let g = c.object::<CrowdGroup3d>(this);
-                    g.count = 3;
-                    g.model_id = 0x5151;
-                    g.slots[1] = [0x66, 0x55];
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_crowd_man3d_group_load, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            let this = DATA + 0x20000;
+            let stream = DATA + 0x21000;
+            let vt = DATA + 0x22000;
+            fill(c, &mut r, this, CROWD_GROUP_REPLAY_SIZE as u32 / 4);
+            fill(c, &mut r, stream, 0x20 / 4);
+            fill(c, &mut r, vt, 0x20 / 4);
+            put32(c, stream, vt);
+            set_slot(
+                c,
+                vt,
+                STREAM_READ_SLOT,
+                delta_for(seed, &mut r),
+                fakes::FAKE,
+            );
+            c.hooks.miss = miss_stream_load;
+            if seed % 2 == 0 {
+                // A live group whose typed head disagrees with the RAM fill.
+                let g = c.object::<CrowdGroup3d>(this);
+                g.count = 3;
+                g.model_id = 0x5151;
+                g.slots[1] = [0x66, 0x55];
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 }

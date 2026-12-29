@@ -947,7 +947,6 @@ mod update_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::lobby_fakes::{CONNECTED, PACKET_CALLBACK, *};
-    use crate::ssx3_ee::s14;
 
     const API: u32 = LOBBY;
     const NOW: u32 = 0x10_0000;
@@ -1010,7 +1009,6 @@ mod update_tests {
     fn update(seeds: u32, fixture: Fixture, exits: Exits) -> Row {
         Row {
             entry: 0x003e_95c8,
-            old: s14::f_003e95c8__generated,
             table: TYPED,
             seeds,
             fixture,

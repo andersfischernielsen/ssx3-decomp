@@ -147,7 +147,6 @@ mod tests {
     use super::wp_fixture::getter_boundary;
     use super::*;
     use crate::difftest::{DATA, GAME_GP, fakes};
-    use ssx3_ee::s09;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
 
     const GATE: u32 = DATA + 0x67_1000;
@@ -168,16 +167,11 @@ mod tests {
     // reading the just-written first colour, and both inputs sharing storage.
     #[test]
     fn world_painter_blend_view_colours_boundary() {
-        fn old(c: &mut Cpu) {
-            s09::f_002ed1d0__generated(c);
-            journal(c, EXIT);
-        }
         fn typed(c: &mut Cpu) {
             a_blend_view_colours(c);
             journal(c, EXIT);
         }
         fakes::boundary_mapped(
-            old,
             typed,
             72,
             &|c, seed| {
@@ -454,16 +448,11 @@ pub(crate) mod wp_fixture {
         ) => {
             #[test]
             fn $test() {
-                fn old(c: &mut ssx3_ee_rt::Cpu) {
-                    $old(c);
-                    $crate::view_colours::wp_fixture::$result(c);
-                }
                 fn typed(c: &mut ssx3_ee_rt::Cpu) {
                     $typed(c);
                     $crate::view_colours::wp_fixture::$result(c);
                 }
                 $crate::difftest::fakes::boundary_mapped(
-                    old,
                     typed,
                     60,
                     &|c, seed| {

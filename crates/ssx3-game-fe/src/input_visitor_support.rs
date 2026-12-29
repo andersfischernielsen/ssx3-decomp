@@ -142,7 +142,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f088;
@@ -276,7 +275,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 node_callback(c, $target);
             }
@@ -305,7 +304,7 @@ mod tests {
         ($fake:ident, $target:expr, $old:path) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), $old);
+                    return fall_back(c, prev_cell($fake));
                 }
                 input_callback(c, $target);
             }
@@ -389,16 +388,20 @@ mod tests {
         for &(table, target) in INPUT_INTERFACES {
             slot(c, table, INPUT_SLOT, 0, target);
         }
-        for (slot, fake) in [
-            (0x003a_4bd8, object_input as GuestFn),
-            (0x003a_13e0, scroll_input),
-            (0x0039_dfe8, slider_input),
-            (0x0039_9970, list_box_input),
-            (0x0039_bed8, pair_input),
-            (0x0039_b000, menu_input),
-            (0x0039_8798, group_input),
+        for (slot, fake, prev) in [
+            (
+                0x003a_4bd8,
+                object_input as GuestFn,
+                prev_cell(object_input),
+            ),
+            (0x003a_13e0, scroll_input, prev_cell(scroll_input)),
+            (0x0039_dfe8, slider_input, prev_cell(slider_input)),
+            (0x0039_9970, list_box_input, prev_cell(list_box_input)),
+            (0x0039_bed8, pair_input, prev_cell(pair_input)),
+            (0x0039_b000, menu_input, prev_cell(menu_input)),
+            (0x0039_8798, group_input, prev_cell(group_input)),
         ] {
-            hook(slot, fake, prev_cell(fake));
+            hook(slot, fake, prev);
         }
         let target = INPUT_TARGETS[seed as usize % INPUT_TARGETS.len()];
         let next_target = INPUT_TARGETS[(seed as usize + 1) % INPUT_TARGETS.len()];
@@ -427,12 +430,6 @@ mod tests {
         }
     }
 
-    fn old_list(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s13::f_003979f8__generated(c);
-        finish(c, return_address);
-    }
-
     fn new_list(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         list_adapter(c);
@@ -445,7 +442,7 @@ mod tests {
         // high-only results; signed this deltas; current/future link and table
         // mutations; changed operator words; every callback can unwind. All
         // eight integer and four float argument lanes survive conservatively.
-        fakes::boundary(old_list, new_list, 72, &|c, seed| {
+        fakes::boundary(new_list, 72, &|c, seed| {
             setup(c, seed, 0x0039_79f8);
             match seed % 12 {
                 0 => c.bus.write32(LIST + NODE_NEXT, SENTINEL),
@@ -476,10 +473,6 @@ mod tests {
         finish(c, ra as u32);
     }
 
-    fn old_input(c: &mut Cpu) {
-        run_input(c, ee::s13::f_003a4d00__generated);
-    }
-
     fn new_input(c: &mut Cpu) {
         run_input(c, input_adapter);
     }
@@ -490,7 +483,7 @@ mod tests {
         // answers; noncanonical object and operator high words; sign-extended
         // input words; positive/negative this deltas; changed object/operator
         // state and input read again on the second visit; both unwinds.
-        fakes::boundary(old_input, new_input, 126, &|c, seed| {
+        fakes::boundary(new_input, 126, &|c, seed| {
             input_setup(c, seed);
             let case = seed / 7 % 9;
             c.bus
@@ -525,7 +518,7 @@ mod tests {
     fn ui_input_visit_value_boundary() {
         // The Rust value follows the same interface as the live pointer
         // adapter, without constructing any operator in production.
-        fakes::boundary(old_input, new_value_input, 42, &|c, seed| {
+        fakes::boundary(new_value_input, 42, &|c, seed| {
             input_setup(c, seed);
             c.bus.write32(ACCEPT_AT, if seed / 7 == 0 { 1 } else { 0 });
             c.bus.write32(MUTATE, seed / 14);

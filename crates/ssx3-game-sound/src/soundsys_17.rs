@@ -570,7 +570,6 @@ mod tests {
     const RIDER_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_game_base::vbase::VbPtr;
 
     const GATE: u32 = DATA + 0x23e0;
@@ -617,7 +616,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -808,119 +807,114 @@ mod tests {
     // parameter/volume/source/listener/replay-flag tables and the play handle store.
     #[test]
     fn ssx_audio_system_play_landing_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_002948d0__generated,
-            a_ssx_audio_system_play_landing_sound,
-            512,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x2948d0, 0);
-                c.pc = 0x0029_48d0;
-                arm(c);
-                setup_common(c, &mut r, seed, MON);
-                // The curve and the 0.65 .lit4 threshold the generated body reads.
-                for (i, v) in [0.0f32, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]
-                    .into_iter()
-                    .enumerate()
-                {
-                    put32(c, LANDING_VOLUME_CURVE + 4 * i as u32, v.to_bits());
-                }
-                put32(c, GAME_GP - 0x45a4, 0.65f32.to_bits());
-                // Controller vtable slots IS_COMPUTER (+0x48) and POSITION (+0x28).
-                fill(c, &mut r, VT, 0x100 / 4);
-                put32(c, RIDER + RIDER_CONTROLLER, VT);
-                let is_target = if (r.next_u32() & 1) == 0 {
-                    RETURN_0
-                } else {
-                    GET_SELF
-                };
-                let pos_target = if (r.next_u32() & 1) == 0 {
-                    GET_SELF
-                } else {
-                    RETURN_0
-                };
-                let delta_is = (((r.next_u32() % 5) as i16) - 2) * 4;
-                let delta_pos = (((r.next_u32() % 5) as i16) - 2) * 4;
-                c.bus.write16(VT + VT_IS_COMPUTER, delta_is as u16);
-                put32(c, VT + VT_IS_COMPUTER + 4, is_target);
-                c.bus.write16(VT + VT_POSITION, delta_pos as u16);
-                put32(c, VT + VT_POSITION + 4, pos_target);
-                // Rider fields: seed bits 0..4 are replay / human / local(2) / found, bits
-                // 5..7 select the speed and bit 8 switches to an edge float.
-                let human = ((seed >> 1) & 1) as u32;
-                let local = match (seed >> 2) & 3 {
+        fakes::boundary(a_ssx_audio_system_play_landing_sound, 512, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x2948d0, 0);
+            c.pc = 0x0029_48d0;
+            arm(c);
+            setup_common(c, &mut r, seed, MON);
+            // The curve and the 0.65 .lit4 threshold the generated body reads.
+            for (i, v) in [0.0f32, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]
+                .into_iter()
+                .enumerate()
+            {
+                put32(c, LANDING_VOLUME_CURVE + 4 * i as u32, v.to_bits());
+            }
+            put32(c, GAME_GP - 0x45a4, 0.65f32.to_bits());
+            // Controller vtable slots IS_COMPUTER (+0x48) and POSITION (+0x28).
+            fill(c, &mut r, VT, 0x100 / 4);
+            put32(c, RIDER + RIDER_CONTROLLER, VT);
+            let is_target = if (r.next_u32() & 1) == 0 {
+                RETURN_0
+            } else {
+                GET_SELF
+            };
+            let pos_target = if (r.next_u32() & 1) == 0 {
+                GET_SELF
+            } else {
+                RETURN_0
+            };
+            let delta_is = (((r.next_u32() % 5) as i16) - 2) * 4;
+            let delta_pos = (((r.next_u32() % 5) as i16) - 2) * 4;
+            c.bus.write16(VT + VT_IS_COMPUTER, delta_is as u16);
+            put32(c, VT + VT_IS_COMPUTER + 4, is_target);
+            c.bus.write16(VT + VT_POSITION, delta_pos as u16);
+            put32(c, VT + VT_POSITION + 4, pos_target);
+            // Rider fields: seed bits 0..4 are replay / human / local(2) / found, bits
+            // 5..7 select the speed and bit 8 switches to an edge float.
+            let human = ((seed >> 1) & 1) as u32;
+            let local = match (seed >> 2) & 3 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                _ => 0,
+            };
+            put32(c, RIDER + RIDER_HUMAN, human);
+            put32(c, RIDER + RIDER_LOCAL, local);
+            put32(c, RIDER + RIDER_VIEW, r.next_u32() % 5);
+            put32(c, RIDER + RIDER_LANDING_SPEED, r.next_u32());
+            // Scripted fake results.
+            put32(c, CFG + CFG_IS_REPLAY, if (seed & 1) != 0 { 1 } else { 0 });
+            put32(
+                c,
+                CFG + CFG_FIND_RIDER,
+                if ((seed >> 4) & 1) != 0 { RIDER } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_VIEW_RESULT,
+                match r.next_u32() & 3 {
                     0 => 0,
                     1 => 1,
                     2 => 0xffff_ffff,
-                    _ => 0,
-                };
-                put32(c, RIDER + RIDER_HUMAN, human);
-                put32(c, RIDER + RIDER_LOCAL, local);
-                put32(c, RIDER + RIDER_VIEW, r.next_u32() % 5);
-                put32(c, RIDER + RIDER_LANDING_SPEED, r.next_u32());
-                // Scripted fake results.
-                put32(c, CFG + CFG_IS_REPLAY, if (seed & 1) != 0 { 1 } else { 0 });
-                put32(
-                    c,
-                    CFG + CFG_FIND_RIDER,
-                    if ((seed >> 4) & 1) != 0 { RIDER } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_VIEW_RESULT,
-                    match r.next_u32() & 3 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xffff_ffff,
-                        _ => 0x8000_0000,
-                    },
-                );
-                put32(
-                    c,
-                    CFG + CFG_CURVE,
-                    match r.next_u32() & 7 {
-                        0 => (-5.0f32).to_bits(),
-                        1 => 0.0f32.to_bits(),
-                        2 => 50.0f32.to_bits(),
-                        3 => 126.9f32.to_bits(),
-                        4 => 127.0f32.to_bits(),
-                        5 => 128.0f32.to_bits(),
-                        6 => 1000.0f32.to_bits(),
-                        _ => 1.0e20f32.to_bits(),
-                    },
-                );
-                put32(
-                    c,
-                    CFG + CFG_HANDLE_DONE,
-                    match r.next_u32() & 3 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xffff_ffff,
-                        _ => 0x8000_0000,
-                    },
-                );
-                let mode = if (r.next_u32() & 1) == 0 { 2 } else { 1 };
-                c.bus.write8(GAME_MODE_BYTE, mode);
-                put32(c, SYS + SYS_LANDING_HANDLE, r.next_u32());
-                c.f[12] = if (seed & 0x100) != 0 {
-                    r.edge_f32()
-                } else {
-                    match (seed >> 5) & 7 {
-                        0 => (-1.0f32).to_bits(),
-                        1 => 0.0f32.to_bits(),
-                        2 => 0.1f32.to_bits(),
-                        3 => 0.2f32.to_bits(),
-                        4 => 0.3f32.to_bits(),
-                        5 => 0.6f32.to_bits(),
-                        6 => 0.7f32.to_bits(),
-                        _ => 2.5f32.to_bits(),
-                    }
-                };
-                c.f[13] = r.next_u32();
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(RIDER);
-                adopt_vbases(c, seed);
-            },
-        );
+                    _ => 0x8000_0000,
+                },
+            );
+            put32(
+                c,
+                CFG + CFG_CURVE,
+                match r.next_u32() & 7 {
+                    0 => (-5.0f32).to_bits(),
+                    1 => 0.0f32.to_bits(),
+                    2 => 50.0f32.to_bits(),
+                    3 => 126.9f32.to_bits(),
+                    4 => 127.0f32.to_bits(),
+                    5 => 128.0f32.to_bits(),
+                    6 => 1000.0f32.to_bits(),
+                    _ => 1.0e20f32.to_bits(),
+                },
+            );
+            put32(
+                c,
+                CFG + CFG_HANDLE_DONE,
+                match r.next_u32() & 3 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 0xffff_ffff,
+                    _ => 0x8000_0000,
+                },
+            );
+            let mode = if (r.next_u32() & 1) == 0 { 2 } else { 1 };
+            c.bus.write8(GAME_MODE_BYTE, mode);
+            put32(c, SYS + SYS_LANDING_HANDLE, r.next_u32());
+            c.f[12] = if (seed & 0x100) != 0 {
+                r.edge_f32()
+            } else {
+                match (seed >> 5) & 7 {
+                    0 => (-1.0f32).to_bits(),
+                    1 => 0.0f32.to_bits(),
+                    2 => 0.1f32.to_bits(),
+                    3 => 0.2f32.to_bits(),
+                    4 => 0.3f32.to_bits(),
+                    5 => 0.6f32.to_bits(),
+                    6 => 0.7f32.to_bits(),
+                    _ => 2.5f32.to_bits(),
+                }
+            };
+            c.f[13] = r.next_u32();
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = sx(RIDER);
+            adopt_vbases(c, seed);
+        });
     }
 
     // --- PlayTakeoffSound boundary. ------------------------------------------------------------
@@ -934,65 +928,60 @@ mod tests {
     // listener, replay flags and the takeoff handle store.
     #[test]
     fn ssxaudio_play_takeoff_sound_boundary() {
-        fakes::boundary(
-            ssx3_ee::s07::f_00294170__generated,
-            a_ssxaudio_play_takeoff_sound,
-            512,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x294170, 0);
-                c.pc = 0x0029_4170;
-                arm(c);
-                setup_common(c, &mut r, seed, MON);
-                let human = ((seed >> 1) & 1) as u32;
-                let local = match (seed >> 2) & 3 {
+        fakes::boundary(a_ssxaudio_play_takeoff_sound, 512, &|c, seed| {
+            let mut r = fakes::machine(c, seed, 0x294170, 0);
+            c.pc = 0x0029_4170;
+            arm(c);
+            setup_common(c, &mut r, seed, MON);
+            let human = ((seed >> 1) & 1) as u32;
+            let local = match (seed >> 2) & 3 {
+                0 => 0,
+                1 => 1,
+                2 => 0xffff_ffff,
+                _ => 0,
+            };
+            put32(c, RIDER + RIDER_HUMAN, human);
+            put32(c, RIDER + RIDER_LOCAL, local);
+            put32(c, RIDER + RIDER_VIEW, r.next_u32() % 5);
+            let speed_bits = if (seed & 0x100) != 0 {
+                r.edge_f32()
+            } else {
+                match (seed >> 5) & 7 {
+                    0 => 0.0f32.to_bits(),
+                    1 => 0.4f32.to_bits(),
+                    2 => 0.5f32.to_bits(),
+                    3 => 0.6f32.to_bits(),
+                    4 => 0.8f32.to_bits(),
+                    5 => 1.0f32.to_bits(),
+                    6 => 2.0f32.to_bits(),
+                    _ => (-1.0f32).to_bits(),
+                }
+            };
+            put32(c, RIDER + RIDER_TAKEOFF_SPEED, speed_bits);
+            put32(c, CFG + CFG_IS_REPLAY, if (seed & 1) != 0 { 1 } else { 0 });
+            put32(
+                c,
+                CFG + CFG_FIND_RIDER,
+                if ((seed >> 4) & 1) != 0 { RIDER } else { 0 },
+            );
+            put32(
+                c,
+                CFG + CFG_HANDLE_DONE,
+                match r.next_u32() & 3 {
                     0 => 0,
                     1 => 1,
                     2 => 0xffff_ffff,
-                    _ => 0,
-                };
-                put32(c, RIDER + RIDER_HUMAN, human);
-                put32(c, RIDER + RIDER_LOCAL, local);
-                put32(c, RIDER + RIDER_VIEW, r.next_u32() % 5);
-                let speed_bits = if (seed & 0x100) != 0 {
-                    r.edge_f32()
-                } else {
-                    match (seed >> 5) & 7 {
-                        0 => 0.0f32.to_bits(),
-                        1 => 0.4f32.to_bits(),
-                        2 => 0.5f32.to_bits(),
-                        3 => 0.6f32.to_bits(),
-                        4 => 0.8f32.to_bits(),
-                        5 => 1.0f32.to_bits(),
-                        6 => 2.0f32.to_bits(),
-                        _ => (-1.0f32).to_bits(),
-                    }
-                };
-                put32(c, RIDER + RIDER_TAKEOFF_SPEED, speed_bits);
-                put32(c, CFG + CFG_IS_REPLAY, if (seed & 1) != 0 { 1 } else { 0 });
-                put32(
-                    c,
-                    CFG + CFG_FIND_RIDER,
-                    if ((seed >> 4) & 1) != 0 { RIDER } else { 0 },
-                );
-                put32(
-                    c,
-                    CFG + CFG_HANDLE_DONE,
-                    match r.next_u32() & 3 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 0xffff_ffff,
-                        _ => 0x8000_0000,
-                    },
-                );
-                let mode = if (r.next_u32() & 1) == 0 { 2 } else { 1 };
-                c.bus.write8(GAME_MODE_BYTE, mode);
-                put32(c, SYS + SYS_TAKEOFF_HANDLE, r.next_u32());
-                c.f[12] = r.next_u32() | 1;
-                c.f[13] = r.next_u32();
-                c.g[A0][0] = sx(SYS);
-                c.g[A1][0] = sx(RIDER);
-                adopt_vbases(c, seed);
-            },
-        );
+                    _ => 0x8000_0000,
+                },
+            );
+            let mode = if (r.next_u32() & 1) == 0 { 2 } else { 1 };
+            c.bus.write8(GAME_MODE_BYTE, mode);
+            put32(c, SYS + SYS_TAKEOFF_HANDLE, r.next_u32());
+            c.f[12] = r.next_u32() | 1;
+            c.f[13] = r.next_u32();
+            c.g[A0][0] = sx(SYS);
+            c.g[A1][0] = sx(RIDER);
+            adopt_vbases(c, seed);
+        });
     }
 }

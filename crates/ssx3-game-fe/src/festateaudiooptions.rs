@@ -619,7 +619,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -701,7 +700,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -1254,10 +1253,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -1268,7 +1264,7 @@ mod tests {
     // down arrow/count/first position. Both virtual calls can unwind.
     #[test]
     fn scroll_arrows_boundary() {
-        fakes::boundary(ee::s02::f_00197db8__generated, scroll_a, 40, &|c, seed| {
+        fakes::boundary(scroll_a, 40, &|c, seed| {
             setup(c, seed, SCROLL_ARROWS);
             let (first, count) = [
                 (0, 0),
@@ -1290,24 +1286,18 @@ mod tests {
     // Four calls in order, preserving the original whole-register this after clobbers.
     #[test]
     fn refresh_list_boundary() {
-        fakes::boundary(ee::s02::f_00197b88__generated, refresh_a, 24, &|c, seed| {
+        fakes::boundary(refresh_a, 24, &|c, seed| {
             setup(c, seed, REFRESH_LIST);
             sometimes_unwind(c, seed, 4);
         });
     }
 
-    result_wrappers!(
-        old_notify,
-        new_notify,
-        ee::s02::f_00196b08__generated,
-        notify_a
-    );
+    result_wrappers!(new_notify, notify_a);
 
     // All channels, both busy flags, Back/OK, ignored events and noncanonical-wide ids.
     #[test]
     fn widget_notify_boundary() {
         fakes::boundary_mapped(
-            old_notify,
             new_notify,
             256,
             &|c, seed| {
@@ -1328,65 +1318,50 @@ mod tests {
     // arbitrary unwind sites (including the base shutdown).
     #[test]
     fn shutdown_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196e80__generated,
-            shutdown_a,
-            40,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6e80);
-                c.bus.write32(FLAGS, MUTATE_ENGINE);
-                if seed % 4 == 1 {
-                    c.bus.write64(FOUND_STATE, 0);
-                }
-                sometimes_unwind(c, seed, 4);
-            },
-        );
+        fakes::boundary(shutdown_a, 40, &|c, seed| {
+            setup(c, seed, 0x0019_6e80);
+            c.bus.write32(FLAGS, MUTATE_ENGINE);
+            if seed % 4 == 1 {
+                c.bus.write64(FOUND_STATE, 0);
+            }
+            sometimes_unwind(c, seed, 4);
+        });
     }
 
     // Base activation receives the whole incoming payload before the reset;
     // every following callback clobbers args.
     #[test]
     fn activate_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196f00__generated,
-            activate_a,
-            32,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6f00);
-                c.g[A1][0] = [0, 7, 0x0000_0001_0000_0000, 0x1234_5678_8123_abcd, u64::MAX]
-                    [seed as usize % 5];
-                c.bus.write32(SELF + REQUEST_FIRST, 0x1234_5678);
-                sometimes_unwind(c, seed, 5);
-            },
-        );
+        fakes::boundary(activate_a, 32, &|c, seed| {
+            setup(c, seed, 0x0019_6f00);
+            c.g[A1][0] =
+                [0, 7, 0x0000_0001_0000_0000, 0x1234_5678_8123_abcd, u64::MAX][seed as usize % 5];
+            c.bus.write32(SELF + REQUEST_FIRST, 0x1234_5678);
+            sometimes_unwind(c, seed, 5);
+        });
     }
 
     // Every hash arm, the duplicate lookup reached with scripted hash answers,
     // selected/normal icons, no match, cached pre-callback name and a wide nonmatch.
     #[test]
     fn widget_created_boundary() {
-        fakes::boundary(
-            ee::s02::f_00196540__generated,
-            created_a,
-            100,
-            &|c, seed| {
-                setup(c, seed, 0x0019_6540);
-                c.bus.write32(
-                    FLAGS,
-                    SCRIPT_HASH | if seed % 13 == 12 { WIDE_HASH } else { 0 },
-                );
-                c.bus.write32(HASH_MATCH, seed % 11);
-                c.bus.write32(WIDGET + WIDGET_NAME, 0x8123_4000);
-                c.bus.write32(SELF + AUDIO_MODE, (seed / 11) % 4);
-                c.bus.write32(SELF + AUDIO_SELECTED_TEXT, 0x8123_abcd);
-                c.bus.write32(SELF + AUDIO_NORMAL_TEXT, 0xfedc_ba98);
-                if seed % 17 == 16 {
-                    c.g[A1][0] = wide(seed + 1, SELF);
-                    c.bus.write32(SELF + WIDGET_NAME, 0x8123_4000);
-                }
-                sometimes_unwind(c, seed, 10);
-            },
-        );
+        fakes::boundary(created_a, 100, &|c, seed| {
+            setup(c, seed, 0x0019_6540);
+            c.bus.write32(
+                FLAGS,
+                SCRIPT_HASH | if seed % 13 == 12 { WIDE_HASH } else { 0 },
+            );
+            c.bus.write32(HASH_MATCH, seed % 11);
+            c.bus.write32(WIDGET + WIDGET_NAME, 0x8123_4000);
+            c.bus.write32(SELF + AUDIO_MODE, (seed / 11) % 4);
+            c.bus.write32(SELF + AUDIO_SELECTED_TEXT, 0x8123_abcd);
+            c.bus.write32(SELF + AUDIO_NORMAL_TEXT, 0xfedc_ba98);
+            if seed % 17 == 16 {
+                c.g[A1][0] = wide(seed + 1, SELF);
+                c.bus.write32(SELF + WIDGET_NAME, 0x8123_4000);
+            }
+            sometimes_unwind(c, seed, 10);
+        });
     }
 
     // Null/ignored events, every option and description arm, unavailable playlists,
@@ -1394,7 +1369,7 @@ mod tests {
     // of live fields and volatile registers, and unwind at each call depth.
     #[test]
     fn widget_action_boundary() {
-        fakes::boundary(ee::s02::f_001966e0__generated, action_a, 288, &|c, seed| {
+        fakes::boundary(action_a, 288, &|c, seed| {
             setup(c, seed, 0x0019_66e0);
             let case = seed % 144;
             c.g[A2][0] = if case < 64 {
@@ -1444,14 +1419,14 @@ mod tests {
         });
     }
 
-    result_wrappers!(old_ctor, new_ctor, ee::s02::f_00196b90__generated, ctor_a);
+    result_wrappers!(new_ctor, ctor_a);
 
     // Optional custom module, signed-byte player, full-width this/engine/in-store,
     // 64-bit song lists, cached engines during hash callbacks, live identity reloads,
     // complete field initialization and every external-call unwind depth.
     #[test]
     fn request_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 120, &|c, seed| {
+        fakes::boundary(new_ctor, 120, &|c, seed| {
             setup(c, seed, REQUEST_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
             c.g[A2][0] = wide(seed + 2, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
@@ -1470,7 +1445,7 @@ mod tests {
     // cached engines before hashing, and menu/count mutations by both UI callbacks.
     #[test]
     fn request_init_boundary() {
-        fakes::boundary(ee::s02::f_00196db0__generated, init_a, 64, &|c, seed| {
+        fakes::boundary(init_a, 64, &|c, seed| {
             setup(c, seed, 0x0019_6db0);
             c.bus.write32(FLAGS, MUTATE_ENGINE);
             if seed % 4 == 1 {
@@ -1483,17 +1458,12 @@ mod tests {
         });
     }
 
-    result_wrappers!(
-        old_transition,
-        new_transition,
-        ee::s02::f_00196f50__generated,
-        transition_a
-    );
+    result_wrappers!(new_transition, transition_a);
 
     // Zero and whole-register nonzero first-time flags; the three callbacks can unwind.
     #[test]
     fn transition_in_boundary() {
-        fakes::boundary(old_transition, new_transition, 32, &|c, seed| {
+        fakes::boundary(new_transition, 32, &|c, seed| {
             setup(c, seed, 0x0019_6f50);
             c.g[A1][0] = [0, 1, 0x1_0000_0000, u64::MAX][seed as usize % 4];
             sometimes_unwind(c, seed, 3);

@@ -385,7 +385,6 @@ mod tests {
     }
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{GAME_GP, Rng};
-    use ssx3_ee::s12;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -410,7 +409,7 @@ mod tests {
 
     fn measure_with_lanes(c: &mut Cpu) {
         log_lanes(c);
-        fall_back(c, prev_cell(measure_with_lanes), s12::f_00391fb0__generated);
+        fall_back(c, prev_cell(measure_with_lanes));
     }
 
     fn arm_with_lanes() {
@@ -460,19 +459,9 @@ mod tests {
         }
     }
 
-    fn old_draw(c: &mut Cpu) {
-        old_draw_body(c);
-        forget_t0(c);
-    }
-
     fn new_draw(c: &mut Cpu) {
         new_draw_body(c);
         forget_t0(c);
-    }
-
-    fn old_measure(c: &mut Cpu) {
-        old_measure_v0(c);
-        journal(c, Answer::F0);
     }
 
     fn new_measure(c: &mut Cpu) {
@@ -494,7 +483,7 @@ mod tests {
     /// the draw state, the table and the font's own numbers.
     #[test]
     fn draw_text_boundary() {
-        compare(old_draw, new_draw, 512, (2, 0), &[], &|c, seed| {
+        compare(new_draw, 512, (2, 0), &[], &|c, seed| {
             let mut r = machine(c, GATE, seed, DRAW_TEXT, 2);
             c.hooks.miss = logs_floats;
             for at in (0..font::TEXTURE + 4).step_by(4) {
@@ -540,7 +529,7 @@ mod tests {
 
     #[test]
     fn draw_text_centered_boundary() {
-        compare(old_centered, new_centered, 96, (2, 0), &[], &|c, seed| {
+        compare(new_centered, 96, (2, 0), &[], &|c, seed| {
             let mut r = machine(c, GATE, seed, 0x0039_2908, 2);
             arm_with_lanes();
             for i in 0..2 {
@@ -636,47 +625,40 @@ mod tests {
             b"\xb0",
         ];
         let heads = [0x0039_1ff0, 0x0039_2048];
-        compare(
-            old_measure,
-            new_measure,
-            1024,
-            (0, 0),
-            &heads,
-            &|c, seed| {
-                let mut r = machine(c, GATE, seed, MEASURE_TEXT, 0);
-                font_fixture(c, &mut r);
-                let text = texts[r.next_u32() as usize % 6];
-                for i in 0..0x20 {
-                    let b = text.get(i as usize).copied().unwrap_or(0);
-                    c.bus.write8(TEXT + i, b);
-                }
-                let rectangles = [
-                    0,
-                    0,
-                    RECTANGLE,
-                    RECTANGLE,
-                    TEXT,
-                    TEXT + 4,
-                    FONT + font::SHADOW,
-                    FONT + font::SHADOW - 8,
-                    FONT + font::SHADOW + 4,
-                    FONT + font::GLYPHS,
-                    GLYPHS - 8,
-                    GLYPHS + 8,
-                ];
-                c.g[A0][0] = (r.next_u32() as u64) << 32 | FONT as u64;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | TEXT as u64;
-                // The original tests all 64 bits of the rectangle's address.
-                let above = (r.next_u32() as u64 % 3) << 32;
-                c.g[A2][0] = above | rectangles[r.next_u32() as usize % 12] as u64;
-                c.g[A3][0] = [0, 1, 1 << 32][r.next_u32() as usize % 3];
-                let scales = [0x3f80_0000, 0x3f00_0001, 0xbf80_0000, 0, 1, 0x7f7f_ffff];
-                c.f[12] = scales[r.next_u32() as usize % 6];
-                c.f[13] = scales[r.next_u32() as usize % 6];
-                if r.next_u32() % 4 == 0 {
-                    store_in_event(c, r.next_u32() % 3, TEXT, 0x2190_b070);
-                }
-            },
-        );
+        compare(new_measure, 1024, (0, 0), &heads, &|c, seed| {
+            let mut r = machine(c, GATE, seed, MEASURE_TEXT, 0);
+            font_fixture(c, &mut r);
+            let text = texts[r.next_u32() as usize % 6];
+            for i in 0..0x20 {
+                let b = text.get(i as usize).copied().unwrap_or(0);
+                c.bus.write8(TEXT + i, b);
+            }
+            let rectangles = [
+                0,
+                0,
+                RECTANGLE,
+                RECTANGLE,
+                TEXT,
+                TEXT + 4,
+                FONT + font::SHADOW,
+                FONT + font::SHADOW - 8,
+                FONT + font::SHADOW + 4,
+                FONT + font::GLYPHS,
+                GLYPHS - 8,
+                GLYPHS + 8,
+            ];
+            c.g[A0][0] = (r.next_u32() as u64) << 32 | FONT as u64;
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | TEXT as u64;
+            // The original tests all 64 bits of the rectangle's address.
+            let above = (r.next_u32() as u64 % 3) << 32;
+            c.g[A2][0] = above | rectangles[r.next_u32() as usize % 12] as u64;
+            c.g[A3][0] = [0, 1, 1 << 32][r.next_u32() as usize % 3];
+            let scales = [0x3f80_0000, 0x3f00_0001, 0xbf80_0000, 0, 1, 0x7f7f_ffff];
+            c.f[12] = scales[r.next_u32() as usize % 6];
+            c.f[13] = scales[r.next_u32() as usize % 6];
+            if r.next_u32() % 4 == 0 {
+                store_in_event(c, r.next_u32() % 3, TEXT, 0x2190_b070);
+            }
+        });
     }
 }

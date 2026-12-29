@@ -331,7 +331,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -455,11 +454,7 @@ mod tests {
 
     fn fake_get_state_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_state_data),
-                ssx3_ee::s13::f_0039ff50__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_state_data));
         }
         if maybe_unwind(c) {
             return;
@@ -470,11 +465,7 @@ mod tests {
 
     fn fake_get_event_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_event_thread),
-                ssx3_ee::s13::f_0039ff78__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_event_thread));
         }
         if maybe_unwind(c) {
             return;
@@ -485,11 +476,7 @@ mod tests {
 
     fn fake_start_thread(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_start_thread),
-                ssx3_ee::s13::f_0039c870__generated,
-            );
+            return fall_back(c, prev_cell(fake_start_thread));
         }
         if maybe_unwind(c) {
             return;
@@ -499,11 +486,7 @@ mod tests {
 
     fn fake_get_user_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_user_data),
-                ssx3_ee::s13::f_003a0318__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_user_data));
         }
         if maybe_unwind(c) {
             return;
@@ -595,15 +578,6 @@ mod tests {
     // next input slot, signed deltas, and unwind at GetStateData, GetEventThread, StartThread
     // and GetUserData.
 
-    fn old_ui_list_box_handle_input(c: &mut Cpu) {
-        ssx3_ee::s13::f_00399970__generated(c);
-        if c.pc < 0xdead_0000 {
-            let v = c.g[V0][0];
-            c.bus.write64(RESULT, v);
-            c.bus.write64(RESULT + 8, c.pc as u64);
-        }
-    }
-
     fn new_ui_list_box_handle_input(c: &mut Cpu) {
         a_ui_list_box_handle_input(c);
         if c.pc < 0xdead_0000 {
@@ -616,7 +590,6 @@ mod tests {
     #[test]
     fn ui_list_box_handle_input_boundary() {
         fakes::boundary_mapped(
-            old_ui_list_box_handle_input,
             new_ui_list_box_handle_input,
             128,
             &|c, seed| {

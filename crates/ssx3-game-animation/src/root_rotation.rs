@@ -97,11 +97,7 @@ mod tests {
     /// Keep a copy of the transform, which is on the stack and so out of the comparison.
     fn transform_roots(c: &mut Cpu) {
         if !gated(c, GATE) {
-            return fall_back(
-                c,
-                prev_cell(transform_roots),
-                ssx3_ee::s10::f_00311bf0__generated,
-            );
+            return fall_back(c, prev_cell(transform_roots));
         }
         let from = c.g[A1][0] as u32;
         for i in 0..8 {
@@ -136,7 +132,7 @@ mod tests {
 
     #[test]
     fn layer_anim_entry_boundary() {
-        compare(old_entry, new_entry, 160, (1, 0), &[], &|c, seed| {
+        compare(new_entry, 160, (1, 0), &[], &|c, seed| {
             arm();
             let mut r = machine(c, GATE, seed, 0x0031_1ae8, 1);
             let layer = r.next_u32() % 6;
@@ -191,6 +187,6 @@ mod tests {
                 _ => r.f32(7.0),
             };
         };
-        compare_mapped(old_rotate, new_rotate, 400, (1, 0), &[], &setup, folded);
+        compare_mapped(new_rotate, 400, (1, 0), &[], &setup, folded);
     }
 }

@@ -864,9 +864,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::driver_fakes::{self, BASE, LOCK, Returns, Row, Script, UNLOCK};
+    use crate::driver_fakes::{self, BASE, LOCK, Row, Script, UNLOCK};
     use crate::path_fakes::{self, TRACK};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -919,7 +918,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1004,14 +1003,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[ssx3_ee_rt::cpu::reg::RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1022,14 +1015,12 @@ mod tests {
     }
 
     fn run_leaf(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1076,9 +1067,7 @@ mod tests {
 
     const BEAT_POS: Row = Row {
         entry: 0x003d_32b8,
-        old: ssx3_ee::s14::f_003d32b8__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 1800,
         unwind_seeds: 27,
         fixture: beat_pos_fixture,
@@ -1144,7 +1133,6 @@ mod tests {
     fn path_track_get_beat_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_4900,
-            old: ssx3_ee::s14::f_003d4900__generated,
             ..BEAT_POS
         });
     }
@@ -1168,9 +1156,7 @@ mod tests {
     fn path_find_playing_track_id_boundary() {
         driver_fakes::check(Row {
             entry: 0x003d_53b8,
-            old: ssx3_ee::s14::f_003d53b8__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 1800,
             unwind_seeds: 45,
             fixture: find_playing_fixture,
@@ -1211,9 +1197,7 @@ mod tests {
         const POSTED: [u32; 3] = [PATH_QUEUE_APPEND, PATH_COPY_EVENT, PATH_ADD_EVENT_TO_MAPS];
         driver_fakes::check(Row {
             entry: 0x003d_4050,
-            old: ssx3_ee::s14::f_003d4050__generated,
             table: TYPED,
-            returns: Returns::Word,
             seeds: 1800,
             unwind_seeds: 45,
             fixture: post_events_fixture,
@@ -1280,78 +1264,71 @@ mod tests {
     // no track and track with +0x30 zero; call passes track/count and reads the count words the
     // callee wrote (the count pointer is a caller argument, not private stack scratch).
 
-    wrapped!(old_calc_repeat, ssx3_ee::s14::f_003d3658__generated);
     wrapped!(new_calc_repeat, a_path_calc_node_repeat_count);
 
     #[test]
     fn path_calc_node_repeat_count_boundary() {
-        run(
-            old_calc_repeat,
-            new_calc_repeat,
-            0x003d_3658,
-            96,
-            &|c, r, seed| {
-                fill(c, r, MAP_OBJ, 0x80 / 4);
-                fill(c, r, NODE_OBJ, 0x20 / 4);
-                fill(c, r, COUNT_OBJ, 0x20 / 4);
-                fill(c, r, NODE_TABLE, 0x100 / 4);
-                fill(c, r, PATTERN_TABLE, 0x40 / 4);
-                put32(c, MAP_OBJ + 0x34, NODE_TABLE);
-                put32(c, MAP_OBJ + 0x38, INDEX_TABLE);
-                put32(c, MAP_OBJ + 0x50, PATTERN_TABLE);
-                put32(c, PATH_CURRENT_MAP, MAP_OBJ);
-                let idx = 1 + (seed % 7);
-                let entry = seed % 8;
-                c.bus
-                    .write16(INDEX_TABLE + 2 * idx, (entry & 0x7fff) as u16);
-                c.bus.write16(NODE_OBJ, 0);
-                let mode = match seed % 8 {
-                    0 => 0,
-                    1 => 0x100,
-                    2 => 0x200,
-                    3 => 0x300,
-                    4 => 0x100,
-                    5 => 0x200,
-                    6 => 0x300,
-                    _ => 0x40,
-                };
+        run(new_calc_repeat, 0x003d_3658, 96, &|c, r, seed| {
+            fill(c, r, MAP_OBJ, 0x80 / 4);
+            fill(c, r, NODE_OBJ, 0x20 / 4);
+            fill(c, r, COUNT_OBJ, 0x20 / 4);
+            fill(c, r, NODE_TABLE, 0x100 / 4);
+            fill(c, r, PATTERN_TABLE, 0x40 / 4);
+            put32(c, MAP_OBJ + 0x34, NODE_TABLE);
+            put32(c, MAP_OBJ + 0x38, INDEX_TABLE);
+            put32(c, MAP_OBJ + 0x50, PATTERN_TABLE);
+            put32(c, PATH_CURRENT_MAP, MAP_OBJ);
+            let idx = 1 + (seed % 7);
+            let entry = seed % 8;
+            c.bus
+                .write16(INDEX_TABLE + 2 * idx, (entry & 0x7fff) as u16);
+            c.bus.write16(NODE_OBJ, 0);
+            let mode = match seed % 8 {
+                0 => 0,
+                1 => 0x100,
+                2 => 0x200,
+                3 => 0x300,
+                4 => 0x100,
+                5 => 0x200,
+                6 => 0x300,
+                _ => 0x40,
+            };
+            put32(
+                c,
+                NODE_TABLE + 4 * entry + 8,
+                mode | (r.next_u32() & !0x300),
+            );
+            // No track is no track, whatever is in low memory.
+            put32(c, TRACK_PRESENCE, 1);
+            put32(c, NODE_OBJ + 4, r.next_u32());
+            put32(c, NODE_OBJ + 8, (idx << 20) | (r.next_u32() & 0xf_ffff));
+            let track = if seed % 6 == 0 { 0 } else { TRACK_OBJ };
+            if track != 0 {
+                fill(c, r, track, 0x40 / 4);
                 put32(
                     c,
-                    NODE_TABLE + 4 * entry + 8,
-                    mode | (r.next_u32() & !0x300),
+                    track + 0x30,
+                    if seed % 6 == 1 { 0 } else { 1 + r.next_u32() },
                 );
-                // No track is no track, whatever is in low memory.
-                put32(c, TRACK_PRESENCE, 1);
-                put32(c, NODE_OBJ + 4, r.next_u32());
-                put32(c, NODE_OBJ + 8, (idx << 20) | (r.next_u32() & 0xf_ffff));
-                let track = if seed % 6 == 0 { 0 } else { TRACK_OBJ };
-                if track != 0 {
-                    fill(c, r, track, 0x40 / 4);
-                    put32(
-                        c,
-                        track + 0x30,
-                        if seed % 6 == 1 { 0 } else { 1 + r.next_u32() },
-                    );
-                }
-                let rand_beat = r.next_u32();
-                put32(
-                    c,
-                    CFG + CFG_BEAT,
-                    pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000, rand_beat]),
-                );
-                put32(c, CFG + CFG_W0, r.next_u32());
-                let rand_div = r.next_u32();
-                put32(
-                    c,
-                    CFG + CFG_W1,
-                    pick(r, &[0, 1, 2, 5, 0xffff_ffff, rand_div]),
-                );
-                put32(c, CFG + CFG_W6, r.next_u32());
-                c.g[A0][0] = sx(NODE_OBJ);
-                c.g[A1][0] = sx(track);
-                c.g[A2][0] = sx(COUNT_OBJ);
-            },
-        );
+            }
+            let rand_beat = r.next_u32();
+            put32(
+                c,
+                CFG + CFG_BEAT,
+                pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000, rand_beat]),
+            );
+            put32(c, CFG + CFG_W0, r.next_u32());
+            let rand_div = r.next_u32();
+            put32(
+                c,
+                CFG + CFG_W1,
+                pick(r, &[0, 1, 2, 5, 0xffff_ffff, rand_div]),
+            );
+            put32(c, CFG + CFG_W6, r.next_u32());
+            c.g[A0][0] = sx(NODE_OBJ);
+            c.g[A1][0] = sx(track);
+            c.g[A2][0] = sx(COUNT_OBJ);
+        });
     }
 
     // --- PATH_FindTrackInfo. -------------------------------------------------------------------
@@ -1359,74 +1336,67 @@ mod tests {
     // nibble (T1), low 24 bits zero (scan to 24), lowest set bit at 0..23, found and no match;
     // noncanonical key high words covered by the 64-bit mask AND; no calls (leaf).
 
-    wrapped!(old_find_info, ssx3_ee::s14::f_003d4a50__generated);
     wrapped!(new_find_info, a_path_find_track_info);
 
     #[test]
     fn path_find_track_info_boundary() {
-        run_leaf(
-            old_find_info,
-            new_find_info,
-            0x003d_4a50,
-            140,
-            &|c, r, seed| {
-                let nibbles = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0x1100_0000,
-                    2 => 0x0f00_0000,
-                    3 => 0x1100_0000,
-                    _ => 0x1000_0000,
-                };
-                let high = match seed % 4 {
-                    1 => 0x0000_0001_0000_0000u64,
-                    2 => (r.next_u32() as u64) << 32,
-                    3 => 0x0000_0002_0000_0000u64,
-                    _ => 0,
-                };
-                let low24 = match seed % 7 {
-                    0 => 0u32,
-                    1 => 1u32 << ((seed / 7) % 24),
-                    2 => 0x0080_0000u32,
-                    3 => 1u32 << (r.next_u32() % 24),
-                    _ => r.next_u32() & 0x00ff_ffff,
-                };
-                let key = high | nibbles as u64 | low24 as u64;
-                for i in 0..4u32 {
-                    let rec = 0x0051_7644 + i * 0x928;
-                    let tbl = INFO_TABLES + i * 0x80;
-                    for k in 0..24u32 {
-                        put32(c, tbl + 4 * k, r.next_u32());
-                    }
-                    let force = i == 3 && seed % 3 == 0;
-                    let table_ptr = if force || (seed / (2 + i)) % 5 != 0 {
-                        tbl
-                    } else {
-                        0
-                    };
-                    let loaded = if force || (seed / (3 + i)) % 7 != 0 {
-                        1
-                    } else {
-                        0
-                    };
-                    let mask = if force {
-                        0xffff_ffff
-                    } else {
-                        match (seed + i) % 6 {
-                            0 => 0,
-                            1 => nibbles & 0x0f00_0000,
-                            2 => nibbles ^ 0x1000_0000,
-                            3 => 0xffff_ffff,
-                            4 => 0x8000_0000,
-                            _ => r.next_u32(),
-                        }
-                    };
-                    put32(c, rec - 4, mask);
-                    put32(c, rec, loaded);
-                    put32(c, rec + 0x8f0, table_ptr);
+        run_leaf(new_find_info, 0x003d_4a50, 140, &|c, r, seed| {
+            let nibbles = match seed % 5 {
+                0 => 0u32,
+                1 => 0x1100_0000,
+                2 => 0x0f00_0000,
+                3 => 0x1100_0000,
+                _ => 0x1000_0000,
+            };
+            let high = match seed % 4 {
+                1 => 0x0000_0001_0000_0000u64,
+                2 => (r.next_u32() as u64) << 32,
+                3 => 0x0000_0002_0000_0000u64,
+                _ => 0,
+            };
+            let low24 = match seed % 7 {
+                0 => 0u32,
+                1 => 1u32 << ((seed / 7) % 24),
+                2 => 0x0080_0000u32,
+                3 => 1u32 << (r.next_u32() % 24),
+                _ => r.next_u32() & 0x00ff_ffff,
+            };
+            let key = high | nibbles as u64 | low24 as u64;
+            for i in 0..4u32 {
+                let rec = 0x0051_7644 + i * 0x928;
+                let tbl = INFO_TABLES + i * 0x80;
+                for k in 0..24u32 {
+                    put32(c, tbl + 4 * k, r.next_u32());
                 }
-                c.g[A0][0] = key;
-            },
-        );
+                let force = i == 3 && seed % 3 == 0;
+                let table_ptr = if force || (seed / (2 + i)) % 5 != 0 {
+                    tbl
+                } else {
+                    0
+                };
+                let loaded = if force || (seed / (3 + i)) % 7 != 0 {
+                    1
+                } else {
+                    0
+                };
+                let mask = if force {
+                    0xffff_ffff
+                } else {
+                    match (seed + i) % 6 {
+                        0 => 0,
+                        1 => nibbles & 0x0f00_0000,
+                        2 => nibbles ^ 0x1000_0000,
+                        3 => 0xffff_ffff,
+                        4 => 0x8000_0000,
+                        _ => r.next_u32(),
+                    }
+                };
+                put32(c, rec - 4, mask);
+                put32(c, rec, loaded);
+                put32(c, rec + 0x8f0, table_ptr);
+            }
+            c.g[A0][0] = key;
+        });
     }
 
     // --- PATH_SetFadeTime / PATH_SetFadeCurve. -------------------------------------------------
@@ -1480,24 +1450,16 @@ mod tests {
 
     #[test]
     fn path_set_fade_time_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6108__generated,
-            a_path_set_fade_time,
-            0x003d_6108,
-            120,
-            &|c, r, seed| set_fade_fixture(c, r, seed),
-        );
+        run(a_path_set_fade_time, 0x003d_6108, 120, &|c, r, seed| {
+            set_fade_fixture(c, r, seed)
+        });
     }
 
     #[test]
     fn path_set_fade_curve_boundary() {
-        run(
-            ssx3_ee::s14::f_003d61e8__generated,
-            a_path_set_fade_curve,
-            0x003d_61e8,
-            120,
-            &|c, r, seed| set_fade_fixture(c, r, seed),
-        );
+        run(a_path_set_fade_curve, 0x003d_61e8, 120, &|c, r, seed| {
+            set_fade_fixture(c, r, seed)
+        });
     }
 
     // --- PATH_TrackFadeVolume. -----------------------------------------------------------------
@@ -1507,49 +1469,43 @@ mod tests {
 
     #[test]
     fn path_track_fade_volume_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6318__generated,
-            a_path_track_fade_volume,
-            0x003d_6318,
-            100,
-            &|c, r, seed| {
-                fill(c, r, TRACK_OBJ, 0x60 / 4);
-                let self4 = match seed % 8 {
-                    0 => 0u8,
-                    1 => 1,
-                    2 => 0x7f,
-                    3 => 0x80,
-                    4 => 0xff,
-                    5 => 0x7e,
-                    _ => r.next_u32() as u8,
-                };
-                c.bus.write8(TRACK_OBJ + 4, self4);
-                let handle = match seed % 4 {
-                    0 => 0u32,
-                    1 => r.next_u32(),
-                    2 => 0x8000_0000u32 | (r.next_u32() & 0xffff),
-                    _ => r.next_u32(),
-                };
-                put32(c, TRACK_OBJ + 0x54, handle);
-                let level = match seed % 5 {
-                    0 => 0u32,
-                    1 => 0x7fff_ffff,
-                    2 => 0x8000_0000,
-                    3 => 0xffff_ffff,
-                    _ => r.next_u32(),
-                };
-                let lo = r.next_u32();
-                let w = if seed % 3 == 0 {
-                    ((r.next_u32() as u64) << 32) | lo as u64
-                } else {
-                    sx(lo) as u64
-                };
-                put32(c, CFG + CFG_FADE_ANS, 0);
-                c.g[A0][0] = sx(TRACK_OBJ);
-                c.g[A1][0] = sx(level);
-                c.g[A2][0] = w;
-            },
-        );
+        run(a_path_track_fade_volume, 0x003d_6318, 100, &|c, r, seed| {
+            fill(c, r, TRACK_OBJ, 0x60 / 4);
+            let self4 = match seed % 8 {
+                0 => 0u8,
+                1 => 1,
+                2 => 0x7f,
+                3 => 0x80,
+                4 => 0xff,
+                5 => 0x7e,
+                _ => r.next_u32() as u8,
+            };
+            c.bus.write8(TRACK_OBJ + 4, self4);
+            let handle = match seed % 4 {
+                0 => 0u32,
+                1 => r.next_u32(),
+                2 => 0x8000_0000u32 | (r.next_u32() & 0xffff),
+                _ => r.next_u32(),
+            };
+            put32(c, TRACK_OBJ + 0x54, handle);
+            let level = match seed % 5 {
+                0 => 0u32,
+                1 => 0x7fff_ffff,
+                2 => 0x8000_0000,
+                3 => 0xffff_ffff,
+                _ => r.next_u32(),
+            };
+            let lo = r.next_u32();
+            let w = if seed % 3 == 0 {
+                ((r.next_u32() as u64) << 32) | lo as u64
+            } else {
+                sx(lo) as u64
+            };
+            put32(c, CFG + CFG_FADE_ANS, 0);
+            c.g[A0][0] = sx(TRACK_OBJ);
+            c.g[A1][0] = sx(level);
+            c.g[A2][0] = w;
+        });
     }
 
     // --- PATH_TrackSetAuxSendFade. -------------------------------------------------------------
@@ -1560,7 +1516,6 @@ mod tests {
     #[test]
     fn path_track_set_aux_send_fade_boundary() {
         run_leaf(
-            ssx3_ee::s14::f_003d6360__generated,
             a_path_track_set_aux_send_fade,
             0x003d_6360,
             80,
@@ -1588,7 +1543,6 @@ mod tests {
     #[test]
     fn path_track_start_volume_fade_boundary() {
         run(
-            ssx3_ee::s14::f_003d6378__generated,
             a_path_track_start_volume_fade,
             0x003d_6378,
             80,
@@ -1628,7 +1582,6 @@ mod tests {
     #[test]
     fn path_track_start_aux_send_fade_boundary() {
         run(
-            ssx3_ee::s14::f_003d63f8__generated,
             a_path_track_start_aux_send_fade,
             0x003d_63f8,
             60,
@@ -1656,28 +1609,22 @@ mod tests {
 
     #[test]
     fn path_track_start_fade3_boundary() {
-        run(
-            ssx3_ee::s14::f_003d6448__generated,
-            a_path_track_start_fade3,
-            0x003d_6448,
-            60,
-            &|c, r, seed| {
-                fill(c, r, TRACK_OBJ, 0x60 / 4);
-                put32(c, PATH_TICK_NOW, r.next_u32());
-                put32(c, TRACK_OBJ + 0x54, r.next_u32());
-                let ans = match seed % 5 {
-                    0 => 0u32,
-                    1 => 1,
-                    2 => 0xffff_ffff,
-                    3 => 0x8000_0000,
-                    _ => r.next_u32(),
-                };
-                put32(c, CFG + CFG_AUX_ANS, ans);
-                c.g[A0][0] = sx(TRACK_OBJ);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-            },
-        );
+        run(a_path_track_start_fade3, 0x003d_6448, 60, &|c, r, seed| {
+            fill(c, r, TRACK_OBJ, 0x60 / 4);
+            put32(c, PATH_TICK_NOW, r.next_u32());
+            put32(c, TRACK_OBJ + 0x54, r.next_u32());
+            let ans = match seed % 5 {
+                0 => 0u32,
+                1 => 1,
+                2 => 0xffff_ffff,
+                3 => 0x8000_0000,
+                _ => r.next_u32(),
+            };
+            put32(c, CFG + CFG_AUX_ANS, ans);
+            c.g[A0][0] = sx(TRACK_OBJ);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+        });
     }
 
     // --- PATH_SkipRemainingActions. ------------------------------------------------------------
@@ -1689,7 +1636,6 @@ mod tests {
     #[test]
     fn path_skip_remaining_actions_boundary() {
         run_leaf(
-            ssx3_ee::s14::f_003d0c20__generated,
             a_path_skip_remaining_actions,
             0x003d_0c20,
             96,

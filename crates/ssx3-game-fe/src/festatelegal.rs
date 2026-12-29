@@ -149,7 +149,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -213,7 +212,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -357,10 +356,7 @@ mod tests {
     }
 
     macro_rules! result_wrappers {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                save_result(c, $generated);
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 save_result(c, $adapter);
             }
@@ -371,7 +367,7 @@ mod tests {
     // frames (including wide 0xffff), live screen/engine changes, and every call unwind.
     #[test]
     fn autosave_popup_update_boundary() {
-        fakes::boundary(ee::s02::f_00187cb8__generated, update_a, 96, &|c, seed| {
+        fakes::boundary(update_a, 96, &|c, seed| {
             setup(c, seed, 0x0018_7cb8);
             let elapsed = [0, 238, 239, 240, u32::MAX, 0x7fff_ffff][seed as usize % 6];
             c.bus.write32(SELF + POPUP_ELAPSED, elapsed);
@@ -387,12 +383,12 @@ mod tests {
         });
     }
 
-    result_wrappers!(old_ctor, new_ctor, ee::s04::f_001de990__generated, ctor_a);
+    result_wrappers!(new_ctor, ctor_a);
 
     // Wide this/result, base fields overwritten before the derived vtable, and unwind.
     #[test]
     fn autosave_popup_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 24, &|c, seed| {
+        fakes::boundary(new_ctor, 24, &|c, seed| {
             setup(c, seed, 0x001d_e990);
             c.bus.write32(SELF + STATE_VTABLE, 0xfeed_beef);
             sometimes_unwind(c, seed, 1);
@@ -402,7 +398,7 @@ mod tests {
     // Full-width deletion flags, vtable visible to the base destructor, and unwind.
     #[test]
     fn autosave_popup_dtor_boundary() {
-        fakes::boundary(ee::s04::f_001de9c8__generated, dtor_a, 24, &|c, seed| {
+        fakes::boundary(dtor_a, 24, &|c, seed| {
             setup(c, seed, 0x001d_e9c8);
             c.g[A1][0] = wide(seed + 1, [0, 1, 2, u32::MAX][seed as usize % 4]);
             c.bus.write32(SELF + STATE_VTABLE, 0xfeed_beef);
@@ -414,7 +410,7 @@ mod tests {
     // engine. Creation changes the counter before it is cleared. Every call can unwind.
     #[test]
     fn autosave_popup_init_boundary() {
-        fakes::boundary(ee::s02::f_00187c50__generated, init_a, 48, &|c, seed| {
+        fakes::boundary(init_a, 48, &|c, seed| {
             setup(c, seed, 0x0018_7c50);
             let answer = match seed % 4 {
                 0 => 0,
@@ -428,17 +424,11 @@ mod tests {
         });
     }
 
-    result_wrappers!(
-        old_transition_in,
-        new_transition_in,
-        ee::s04::f_001de9f0__generated,
-        transition_in_a
-    );
+    result_wrappers!(new_transition_in, transition_in_a);
 
     #[test]
     fn autosave_popup_transition_in_boundary() {
         fakes::boundary_mapped(
-            old_transition_in,
             new_transition_in,
             12,
             &|c, seed| setup(c, seed, 0x001d_e9f0),

@@ -279,7 +279,6 @@ fn init_a(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -363,7 +362,7 @@ mod tests {
             static $previous: AtomicUsize = AtomicUsize::new(0);
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $generated);
+                    return fakes::fall_back(c, &$previous);
                 }
                 ($body)(c);
             }
@@ -573,7 +572,7 @@ mod tests {
     // preservation of one authored scroll step per 60 Hz frame at 120 Hz.
     #[test]
     fn update_boundary() {
-        fakes::boundary(ee::s02::f_001863b8__generated, update_a, 36, &|c, seed| {
+        fakes::boundary(update_a, 36, &|c, seed| {
             base(c, seed, 0x0018_63b8);
             fakes::hook(0x0039_e510, update, &PREV_UPDATE);
             c.bus.write32(ssx3_game_base::tick::APPMAN_PTR, 0);
@@ -610,11 +609,6 @@ mod tests {
         }
     }
 
-    fn input_old(c: &mut Cpu) {
-        ee::s02::f_001863e8__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn input_native(c: &mut Cpu) {
         input_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -624,7 +618,7 @@ mod tests {
     // wide truthy results; negative this deltas; speed/table changes during callbacks.
     #[test]
     fn input_boundary() {
-        fakes::boundary(input_old, input_native, 48, &|c, seed| {
+        fakes::boundary(input_native, 48, &|c, seed| {
             base(c, seed, 0x0018_63e8);
             fakes::hook(0x0018_0040, up, &PREV_UP);
             fakes::hook(0x0018_0060, down, &PREV_DOWN);
@@ -650,11 +644,6 @@ mod tests {
         });
     }
 
-    fn notify_old(c: &mut Cpu) {
-        ee::s02::f_00186478__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn notify_native(c: &mut Cpu) {
         notify_a(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -664,7 +653,6 @@ mod tests {
     #[test]
     fn notify_boundary() {
         fakes::boundary_mapped(
-            notify_old,
             notify_native,
             32,
             &|c, seed| {
@@ -681,7 +669,7 @@ mod tests {
     // item/result checks, real virtual-slot targets/deltas, and a live engine reload.
     #[test]
     fn action_boundary() {
-        fakes::boundary(ee::s02::f_001864b0__generated, action_a, 40, &|c, seed| {
+        fakes::boundary(action_a, 40, &|c, seed| {
             base(c, seed, 0x0018_64b0);
             fakes::hook(0x001a_16c0, next_state, &PREV_NEXT_STATE);
             fakes::hook(0x0039_f400, switch, &PREV_SWITCH);
@@ -719,49 +707,39 @@ mod tests {
     // The lookup mutates both fields to require their post-call reload.
     #[test]
     fn deactivate_boundary() {
-        fakes::boundary(
-            ee::s02::f_001865a8__generated,
-            deactivate_a,
-            36,
-            &|c, seed| {
-                base(c, seed, 0x0018_65a8);
-                fakes::hook(0x0039_7840, first, &PREV_FIRST);
-                fakes::hook(0x0031_7670, hash, &PREV_HASH);
-                fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
-                fakes::hook(0x001a_0708, selection, &PREV_SELECTION);
-                c.bus.write64(
-                    FIRST_ANSWER,
-                    if seed % 3 == 0 {
-                        0
-                    } else {
-                        wide(seed + 1, SCREEN)
-                    },
-                );
-                c.bus.write64(
-                    LOOKUP_ANSWERS,
-                    if seed % 3 == 1 {
-                        0
-                    } else {
-                        wide(seed + 2, WIDGET)
-                    },
-                );
-                c.bus
-                    .write8(STATE + STATE_KIND, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
-                c.bus.write8(
-                    WIDGET + WIDGET_SELECTION,
-                    [0xff, 0x80, 0x7f, 0][seed as usize / 4 % 4],
-                );
-                c.bus.write32(MUTATE, (seed / 3) % 2);
-                if seed >= 30 {
-                    c.bus.write32(UNWIND_AT, seed % 4);
-                }
-            },
-        );
-    }
-
-    fn event_ctor_old(c: &mut Cpu) {
-        ee::s02::f_00186610__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
+        fakes::boundary(deactivate_a, 36, &|c, seed| {
+            base(c, seed, 0x0018_65a8);
+            fakes::hook(0x0039_7840, first, &PREV_FIRST);
+            fakes::hook(0x0031_7670, hash, &PREV_HASH);
+            fakes::hook(0x0039_d860, lookup, &PREV_LOOKUP);
+            fakes::hook(0x001a_0708, selection, &PREV_SELECTION);
+            c.bus.write64(
+                FIRST_ANSWER,
+                if seed % 3 == 0 {
+                    0
+                } else {
+                    wide(seed + 1, SCREEN)
+                },
+            );
+            c.bus.write64(
+                LOOKUP_ANSWERS,
+                if seed % 3 == 1 {
+                    0
+                } else {
+                    wide(seed + 2, WIDGET)
+                },
+            );
+            c.bus
+                .write8(STATE + STATE_KIND, [0, 0x7f, 0x80, 0xff][seed as usize % 4]);
+            c.bus.write8(
+                WIDGET + WIDGET_SELECTION,
+                [0xff, 0x80, 0x7f, 0][seed as usize / 4 % 4],
+            );
+            c.bus.write32(MUTATE, (seed / 3) % 2);
+            if seed >= 30 {
+                c.bus.write32(UNWIND_AT, seed % 4);
+            }
+        });
     }
 
     fn event_ctor_native(c: &mut Cpu) {
@@ -773,7 +751,7 @@ mod tests {
     // embedded construction observes both installed compatibility fields.
     #[test]
     fn event_ctor_boundary() {
-        fakes::boundary(event_ctor_old, event_ctor_native, 24, &|c, seed| {
+        fakes::boundary(event_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x0018_6610);
             fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
             fakes::hook(0x0020_06b8, embedded_ctor, &PREV_EMBEDDED_CTOR);
@@ -782,11 +760,6 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed % 2);
             }
         });
-    }
-
-    fn credits_ctor_old(c: &mut Cpu) {
-        ee::s04::f_001de4b0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn credits_ctor_native(c: &mut Cpu) {
@@ -798,7 +771,7 @@ mod tests {
     // whole receiver as the result, regardless of the base constructor's return value.
     #[test]
     fn credits_ctor_boundary() {
-        fakes::boundary(credits_ctor_old, credits_ctor_native, 24, &|c, seed| {
+        fakes::boundary(credits_ctor_native, 24, &|c, seed| {
             base(c, seed, 0x001d_e4b0);
             fakes::hook(0x0039_e2a0, base_ctor, &PREV_BASE_CTOR);
             c.g[A1][0] = wide(seed + 1, ENGINE);
@@ -813,7 +786,7 @@ mod tests {
     // A flags word aliases STATE_SCREEN, requiring the next lookup's live reload.
     #[test]
     fn init_boundary() {
-        fakes::boundary(ee::s02::f_00185a98__generated, init_a, 64, &|c, seed| {
+        fakes::boundary(init_a, 64, &|c, seed| {
             base(c, seed, 0x0018_5a98);
             fakes::hook(0x0031_7670, hash, &PREV_HASH);
             fakes::hook(0x0039_7cc0, create, &PREV_CREATE);

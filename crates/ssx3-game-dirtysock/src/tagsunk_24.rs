@@ -773,7 +773,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -871,7 +870,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -945,7 +944,7 @@ mod tests {
         };
         fake_cbxstring_dtor s10 OVERRIDE_00318260 f_00318260__generated |c| {
             if cfg32(c, CFG_REAL_STR) != 0 {
-                return fall_back(c, prev_cell(fake_cbxstring_dtor), ssx3_ee::s10::f_00318260__generated);
+                return fall_back(c, prev_cell(fake_cbxstring_dtor));
             }
             let v = cfg64(c, CFG_DTOR_RET);
             answer(c, v)
@@ -1003,12 +1002,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1018,13 +1012,12 @@ mod tests {
     }
 
     fn run_case(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = prepare(c, seed, entry);
             fix(c, &mut r, seed);
             arm(c);
@@ -1051,7 +1044,6 @@ mod tests {
     #[test]
     fn buddy_man_remove_temp_entry_at_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s07::f_00262ec0__generated,
             a_buddy_man_remove_temp_entry_at,
             192,
             &|c, seed| {
@@ -1134,83 +1126,72 @@ mod tests {
     // passed to GetRosterEntry and whole-64 pointer lanes to strcmp. The event back-edge
     // delivery in the loop is not exercised by the 60 Hz fixtures.
 
-    pair!(
-        old_count_messages,
-        new_count_messages,
-        ssx3_ee::s07::f_00262950__generated,
-        a_buddy_man_count_messages_from_at
-    );
+    pair!(new_count_messages, a_buddy_man_count_messages_from_at);
 
     #[test]
     fn buddy_man_count_messages_from_at_boundary() {
-        run_case(
-            old_count_messages,
-            new_count_messages,
-            0x0026_2950,
-            64,
-            &|c, r, seed| {
-                const OBJ: u32 = DATA + 0x20000;
-                const MSGS: u32 = DATA + 0x20100;
-                const MSG_BASE: u32 = DATA + 0x20200;
-                const ROSTER: u32 = DATA + 0x20800;
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, MSGS, 0x40 / 4);
-                fill(c, r, MSG_BASE, 0x100 / 4);
-                let count = seed % 4;
-                put32(c, OBJ + BUDDY_MESSAGES_BEGIN, MSGS);
-                put32(c, OBJ + BUDDY_MESSAGES_END, MSGS + 4 * count);
-                for i in 0..4u32 {
-                    let addr = MSG_BASE as u64 + 0x40 * i as u64;
-                    let ans = match ((seed / 4) + i) % 4 {
-                        0 => 0u64,
-                        1 => addr,
-                        2 => 0x0000_0001_0000_0000u64 | addr,
-                        _ => addr,
-                    };
-                    put64(c, CFG + CFG_GETMSG + 8 * i, ans);
-                    let sender = match ((seed / 3) + i) % 4 {
-                        0 => 0x8000_1234u32,
-                        1 => ROSTER.wrapping_add(4 * i),
-                        2 => 0u32,
-                        _ => 0x7fff_fffc,
-                    };
-                    put32(c, MSG_BASE + 0x40 * i, sender);
-                }
-                for i in 0..4u32 {
-                    let res = match (seed + i) % 4 {
-                        0 => 0u64,
-                        1 => 1u64,
-                        2 => 0x0000_0001_0000_0000u64,
-                        _ => 0xffff_ffff_ffff_ffffu64,
-                    };
-                    put64(c, CFG + CFG_STRCMP_RES + 8 * i, res);
-                }
-                put32(c, CFG + CFG_STRCMP_CNT, 0);
-                let roster = match seed % 6 {
+        run_case(new_count_messages, 0x0026_2950, 64, &|c, r, seed| {
+            const OBJ: u32 = DATA + 0x20000;
+            const MSGS: u32 = DATA + 0x20100;
+            const MSG_BASE: u32 = DATA + 0x20200;
+            const ROSTER: u32 = DATA + 0x20800;
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, MSGS, 0x40 / 4);
+            fill(c, r, MSG_BASE, 0x100 / 4);
+            let count = seed % 4;
+            put32(c, OBJ + BUDDY_MESSAGES_BEGIN, MSGS);
+            put32(c, OBJ + BUDDY_MESSAGES_END, MSGS + 4 * count);
+            for i in 0..4u32 {
+                let addr = MSG_BASE as u64 + 0x40 * i as u64;
+                let ans = match ((seed / 4) + i) % 4 {
                     0 => 0u64,
-                    1 => ROSTER as u64,
-                    2 => 0x0000_0002_0000_0000u64 | ROSTER as u64,
-                    3 => sx(ROSTER),
-                    _ => ((r.next_u32() as u64) << 32) | ROSTER as u64,
+                    1 => addr,
+                    2 => 0x0000_0001_0000_0000u64 | addr,
+                    _ => addr,
                 };
-                put64(c, CFG + CFG_ROSTER_RET, roster);
-                let this_full = match seed % 4 {
-                    0 => OBJ as u64,
-                    1 => 0x1234_5678_0000_0000u64 | OBJ as u64,
-                    2 => sx(OBJ),
-                    _ => full_word(r) & !0xffff_ffff | OBJ as u64,
+                put64(c, CFG + CFG_GETMSG + 8 * i, ans);
+                let sender = match ((seed / 3) + i) % 4 {
+                    0 => 0x8000_1234u32,
+                    1 => ROSTER.wrapping_add(4 * i),
+                    2 => 0u32,
+                    _ => 0x7fff_fffc,
                 };
-                let idx_full = match seed % 3 {
-                    0 => seed as u64,
-                    1 => ((r.next_u32() as u64) << 32) | seed as u64,
-                    _ => sx(seed.wrapping_mul(0x0101_0101) | 0x8000_0000),
+                put32(c, MSG_BASE + 0x40 * i, sender);
+            }
+            for i in 0..4u32 {
+                let res = match (seed + i) % 4 {
+                    0 => 0u64,
+                    1 => 1u64,
+                    2 => 0x0000_0001_0000_0000u64,
+                    _ => 0xffff_ffff_ffff_ffffu64,
                 };
-                c.g[A0][0] = this_full;
-                c.g[A1][0] = idx_full;
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+                put64(c, CFG + CFG_STRCMP_RES + 8 * i, res);
+            }
+            put32(c, CFG + CFG_STRCMP_CNT, 0);
+            let roster = match seed % 6 {
+                0 => 0u64,
+                1 => ROSTER as u64,
+                2 => 0x0000_0002_0000_0000u64 | ROSTER as u64,
+                3 => sx(ROSTER),
+                _ => ((r.next_u32() as u64) << 32) | ROSTER as u64,
+            };
+            put64(c, CFG + CFG_ROSTER_RET, roster);
+            let this_full = match seed % 4 {
+                0 => OBJ as u64,
+                1 => 0x1234_5678_0000_0000u64 | OBJ as u64,
+                2 => sx(OBJ),
+                _ => full_word(r) & !0xffff_ffff | OBJ as u64,
+            };
+            let idx_full = match seed % 3 {
+                0 => seed as u64,
+                1 => ((r.next_u32() as u64) << 32) | seed as u64,
+                _ => sx(seed.wrapping_mul(0x0101_0101) | 0x8000_0000),
+            };
+            c.g[A0][0] = this_full;
+            c.g[A1][0] = idx_full;
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- BuddyMan_HasPendingChallengeFrom. ----------------------------------------------------
@@ -1220,80 +1201,72 @@ mod tests {
     // this/namePtr lanes.
 
     pair!(
-        old_pending_challenge,
         new_pending_challenge,
-        ssx3_ee::s07::f_00262ab0__generated,
         a_buddy_man_has_pending_challenge_from
     );
 
     #[test]
     fn buddy_man_has_pending_challenge_from_boundary() {
-        run_case(
-            old_pending_challenge,
-            new_pending_challenge,
-            0x0026_2ab0,
-            32,
-            &|c, r, seed| {
-                const OBJ: u32 = DATA + 0x20000;
-                const MSGS: u32 = DATA + 0x20100;
-                const MSG_OBJ: u32 = DATA + 0x20200;
-                const NAMEPTR: u32 = DATA + 0x20300;
-                fill(c, r, OBJ, 0x120 / 4);
-                fill(c, r, MSGS, 0x40 / 4);
-                fill(c, r, MSG_OBJ, 0x40 / 4);
-                let empty = seed % 2 == 0;
-                let (begin, end) = if empty {
-                    if seed % 4 == 0 {
-                        (0u32, 0u32)
-                    } else {
-                        (MSGS, MSGS)
-                    }
+        run_case(new_pending_challenge, 0x0026_2ab0, 32, &|c, r, seed| {
+            const OBJ: u32 = DATA + 0x20000;
+            const MSGS: u32 = DATA + 0x20100;
+            const MSG_OBJ: u32 = DATA + 0x20200;
+            const NAMEPTR: u32 = DATA + 0x20300;
+            fill(c, r, OBJ, 0x120 / 4);
+            fill(c, r, MSGS, 0x40 / 4);
+            fill(c, r, MSG_OBJ, 0x40 / 4);
+            let empty = seed % 2 == 0;
+            let (begin, end) = if empty {
+                if seed % 4 == 0 {
+                    (0u32, 0u32)
                 } else {
-                    (MSGS, MSGS + 4)
-                };
-                put32(c, OBJ + BUDDY_MESSAGES_BEGIN, begin);
-                put32(c, OBJ + BUDDY_MESSAGES_END, end);
-                put32(c, MSGS, MSG_OBJ);
-                let sender = match seed % 4 {
-                    0 => 0x8000_1234u32,
-                    1 => MSG_OBJ,
-                    2 => 0u32,
-                    _ => 0x7fff_fffc,
-                };
-                put32(c, MSG_OBJ, sender);
-                let name = match (seed / 2) % 4 {
-                    0 => 0x8000_5678u32,
-                    1 => NAMEPTR + 0x10,
-                    2 => 0u32,
-                    _ => 0x7fff_fff8,
-                };
-                put32(c, NAMEPTR, name);
-                let cmp_ret = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1u64,
-                    2 => 0x0000_0001_0000_0000u64,
-                    _ => 0xffff_ffff_ffff_ffffu64,
-                };
-                for i in 0..4u32 {
-                    put64(c, CFG + CFG_STRCMP_RES + 8 * i, cmp_ret);
+                    (MSGS, MSGS)
                 }
-                put32(c, CFG + CFG_STRCMP_CNT, 0);
-                let this_full = match seed % 3 {
-                    0 => OBJ as u64,
-                    1 => 0x1234_5678_0000_0000u64 | OBJ as u64,
-                    _ => sx(OBJ),
-                };
-                let name_ptr_full = match seed % 3 {
-                    0 => NAMEPTR as u64,
-                    1 => 0x5678_1234_0000_0000u64 | NAMEPTR as u64,
-                    _ => sx(NAMEPTR),
-                };
-                c.g[A0][0] = this_full;
-                c.g[A1][0] = name_ptr_full;
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+            } else {
+                (MSGS, MSGS + 4)
+            };
+            put32(c, OBJ + BUDDY_MESSAGES_BEGIN, begin);
+            put32(c, OBJ + BUDDY_MESSAGES_END, end);
+            put32(c, MSGS, MSG_OBJ);
+            let sender = match seed % 4 {
+                0 => 0x8000_1234u32,
+                1 => MSG_OBJ,
+                2 => 0u32,
+                _ => 0x7fff_fffc,
+            };
+            put32(c, MSG_OBJ, sender);
+            let name = match (seed / 2) % 4 {
+                0 => 0x8000_5678u32,
+                1 => NAMEPTR + 0x10,
+                2 => 0u32,
+                _ => 0x7fff_fff8,
+            };
+            put32(c, NAMEPTR, name);
+            let cmp_ret = match seed % 4 {
+                0 => 0u64,
+                1 => 1u64,
+                2 => 0x0000_0001_0000_0000u64,
+                _ => 0xffff_ffff_ffff_ffffu64,
+            };
+            for i in 0..4u32 {
+                put64(c, CFG + CFG_STRCMP_RES + 8 * i, cmp_ret);
+            }
+            put32(c, CFG + CFG_STRCMP_CNT, 0);
+            let this_full = match seed % 3 {
+                0 => OBJ as u64,
+                1 => 0x1234_5678_0000_0000u64 | OBJ as u64,
+                _ => sx(OBJ),
+            };
+            let name_ptr_full = match seed % 3 {
+                0 => NAMEPTR as u64,
+                1 => 0x5678_1234_0000_0000u64 | NAMEPTR as u64,
+                _ => sx(NAMEPTR),
+            };
+            c.g[A0][0] = this_full;
+            c.g[A1][0] = name_ptr_full;
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- LobbyMan_SetupNetRace. ---------------------------------------------------------------
@@ -1304,109 +1277,98 @@ mod tests {
     // deltas (noncanonical interface pointer); final cGameConnMan_connect with noncanonical
     // incoming peer/ctrl/cancel lanes, the selected race id, and cancelFlag journaled from t0.
 
-    pair!(
-        old_setup_net_race,
-        new_setup_net_race,
-        ssx3_ee::s06::f_00259098__generated,
-        a_lobby_man_setup_net_race
-    );
+    pair!(new_setup_net_race, a_lobby_man_setup_net_race);
 
     #[test]
     fn lobby_man_setup_net_race_boundary() {
-        run_case(
-            old_setup_net_race,
-            new_setup_net_race,
-            0x0025_9098,
-            24,
-            &|c, r, seed| {
-                const LOBBY: u32 = DATA + 0x20000;
-                const APP: u32 = DATA + 0x20400;
-                const IFACE1: u32 = DATA + 0x20800;
-                const IFACE7: u32 = DATA + 0x20c00;
-                const VT: u32 = DATA + 0x21000;
-                fill(c, r, LOBBY, 0x100 / 4);
-                fill(c, r, APP, 0x100 / 4);
-                fill(c, r, IFACE1, 0x40 / 4);
-                fill(c, r, IFACE7, 0x40 / 4);
-                fill(c, r, VT, 0x20 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN_NEG), LOBBY);
-                put32(c, GAME_GP.wrapping_sub(GP_APP_NEG), APP);
-                put32(c, APP + APP_BE, DATA + 0x21400);
-                let active = match (seed / 2) % 4 {
-                    0 => 1u32,
-                    1 => 0x8000_0000u32,
-                    2 => 0xdead_beefu32,
-                    _ => 0xffff_ffffu32,
-                };
-                put32(
-                    c,
-                    LOBBY + LOBBY_ACTIVE,
-                    if seed % 2 == 0 { 0 } else { active },
-                );
-                let current = match seed % 5 {
-                    0 => 0u32,
-                    1 => 1u32,
-                    2 => 0x8000_0000u32,
-                    3 => 0xffff_ffffu32,
-                    _ => r.next_u32(),
-                };
-                let pending = match (seed / 3) % 5 {
-                    0 => 0u32,
-                    1 => 7u32,
-                    2 => 0x8000_0001u32,
-                    3 => 0x7fff_ffffu32,
-                    _ => r.next_u32(),
-                };
-                put32(c, LOBBY + LOBBY_RACE_CURRENT, current);
-                put32(c, LOBBY + LOBBY_RACE_PENDING, pending);
-                put32(c, LOBBY + LOBBY_OPPONENT, DATA + 0x22000);
-                put32(c, LOBBY + LOBBY_PERSONA, DATA + 0x22100);
-                put32(c, IFACE7 + 0x0c, VT);
-                let delta: i16 = match seed % 3 {
-                    0 => -0x10,
-                    1 => 0,
-                    _ => 8,
-                };
-                put16(c, VT + 8, delta as u16);
-                put32(c, VT + 0x0c, 0x0014_e130);
-                put64(
-                    c,
-                    CFG + CFG_BE_RET,
-                    0x1234_5678_0000_00beu64 ^ ((seed as u64) << 40),
-                );
-                put64(
-                    c,
-                    CFG + CFG_IFACE_RET,
-                    0x2345_6789_0000_0000u64 | IFACE1 as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_IFACE_RET + 8,
-                    0x3456_789a_0000_0000u64 | IFACE7 as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_CHAR_RET,
-                    0x0000_0003_0000_005eu64 | ((seed as u64 & 0xff) << 8),
-                );
-                put64(
-                    c,
-                    CFG + CFG_SUBMIT_RET,
-                    0x0000_0004_0000_0000u64 | seed as u64,
-                );
-                put64(
-                    c,
-                    CFG + CFG_CONNECT_RET,
-                    0xfeed_beef_1234_5678u64 ^ ((seed as u64) << 16),
-                );
-                put32(c, CFG + CFG_IFACE_CNT, 0);
-                put32(c, BE_NETWORK_OPT_CHAR_ID, 0xdead_beef);
-                c.g[A0][0] = ((r.next_u32() as u64) << 32) | 0x0000_1100u64 | (seed as u64 & 0x3f);
-                c.g[A1][0] = ((r.next_u32() as u64) << 32) | 0x0000_2200u64 | (seed as u64 & 0x3f);
-                c.g[A2][0] = ((r.next_u32() as u64) << 32) | 0x0000_3300u64 | (seed as u64 & 0x3f);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+        run_case(new_setup_net_race, 0x0025_9098, 24, &|c, r, seed| {
+            const LOBBY: u32 = DATA + 0x20000;
+            const APP: u32 = DATA + 0x20400;
+            const IFACE1: u32 = DATA + 0x20800;
+            const IFACE7: u32 = DATA + 0x20c00;
+            const VT: u32 = DATA + 0x21000;
+            fill(c, r, LOBBY, 0x100 / 4);
+            fill(c, r, APP, 0x100 / 4);
+            fill(c, r, IFACE1, 0x40 / 4);
+            fill(c, r, IFACE7, 0x40 / 4);
+            fill(c, r, VT, 0x20 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_LOBBY_MAN_NEG), LOBBY);
+            put32(c, GAME_GP.wrapping_sub(GP_APP_NEG), APP);
+            put32(c, APP + APP_BE, DATA + 0x21400);
+            let active = match (seed / 2) % 4 {
+                0 => 1u32,
+                1 => 0x8000_0000u32,
+                2 => 0xdead_beefu32,
+                _ => 0xffff_ffffu32,
+            };
+            put32(
+                c,
+                LOBBY + LOBBY_ACTIVE,
+                if seed % 2 == 0 { 0 } else { active },
+            );
+            let current = match seed % 5 {
+                0 => 0u32,
+                1 => 1u32,
+                2 => 0x8000_0000u32,
+                3 => 0xffff_ffffu32,
+                _ => r.next_u32(),
+            };
+            let pending = match (seed / 3) % 5 {
+                0 => 0u32,
+                1 => 7u32,
+                2 => 0x8000_0001u32,
+                3 => 0x7fff_ffffu32,
+                _ => r.next_u32(),
+            };
+            put32(c, LOBBY + LOBBY_RACE_CURRENT, current);
+            put32(c, LOBBY + LOBBY_RACE_PENDING, pending);
+            put32(c, LOBBY + LOBBY_OPPONENT, DATA + 0x22000);
+            put32(c, LOBBY + LOBBY_PERSONA, DATA + 0x22100);
+            put32(c, IFACE7 + 0x0c, VT);
+            let delta: i16 = match seed % 3 {
+                0 => -0x10,
+                1 => 0,
+                _ => 8,
+            };
+            put16(c, VT + 8, delta as u16);
+            put32(c, VT + 0x0c, 0x0014_e130);
+            put64(
+                c,
+                CFG + CFG_BE_RET,
+                0x1234_5678_0000_00beu64 ^ ((seed as u64) << 40),
+            );
+            put64(
+                c,
+                CFG + CFG_IFACE_RET,
+                0x2345_6789_0000_0000u64 | IFACE1 as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_IFACE_RET + 8,
+                0x3456_789a_0000_0000u64 | IFACE7 as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_CHAR_RET,
+                0x0000_0003_0000_005eu64 | ((seed as u64 & 0xff) << 8),
+            );
+            put64(
+                c,
+                CFG + CFG_SUBMIT_RET,
+                0x0000_0004_0000_0000u64 | seed as u64,
+            );
+            put64(
+                c,
+                CFG + CFG_CONNECT_RET,
+                0xfeed_beef_1234_5678u64 ^ ((seed as u64) << 16),
+            );
+            put32(c, CFG + CFG_IFACE_CNT, 0);
+            put32(c, BE_NETWORK_OPT_CHAR_ID, 0xdead_beef);
+            c.g[A0][0] = ((r.next_u32() as u64) << 32) | 0x0000_1100u64 | (seed as u64 & 0x3f);
+            c.g[A1][0] = ((r.next_u32() as u64) << 32) | 0x0000_2200u64 | (seed as u64 & 0x3f);
+            c.g[A2][0] = ((r.next_u32() as u64) << 32) | 0x0000_3300u64 | (seed as u64 & 0x3f);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- LobbyMan_ForwardEventToUI. -----------------------------------------------------------
@@ -1415,91 +1377,74 @@ mod tests {
     // event type word with the sign bit set, whole event pointer and the function pointer left
     // in a3; positive/zero/negative vtable deltas.
 
-    pair!(
-        old_forward_event,
-        new_forward_event,
-        ssx3_ee::s06::f_00259230__generated,
-        a_lobby_man_forward_event_to_ui
-    );
+    pair!(new_forward_event, a_lobby_man_forward_event_to_ui);
 
     #[test]
     fn lobby_man_forward_event_to_ui_boundary() {
-        run_case(
-            old_forward_event,
-            new_forward_event,
-            0x0025_9230,
-            32,
-            &|c, r, seed| {
-                const APP: u32 = DATA + 0x20000;
-                const UI: u32 = DATA + 0x20200;
-                const HOLDER: u32 = DATA + 0x20400;
-                const TOP: u32 = DATA + 0x20800;
-                const VT: u32 = DATA + 0x20c00;
-                const EVENT: u32 = DATA + 0x21000;
-                fill(c, r, APP, 0x100 / 4);
-                fill(c, r, UI, 0x40 / 4);
-                fill(c, r, HOLDER, 0x40 / 4);
-                fill(c, r, TOP, 0x40 / 4);
-                fill(c, r, VT, 0x100 / 4);
-                fill(c, r, EVENT, 0x40 / 4);
-                put32(c, GAME_GP.wrapping_sub(GP_APP_NEG), APP);
-                put32(c, APP + APP_REAL_FE, if seed % 4 == 0 { 0 } else { UI });
-                put32(c, UI + 0x0c, HOLDER);
-                put32(c, TOP + UI_STATE_VTABLE, VT);
-                let delta: i16 = match seed % 3 {
-                    0 => -0x10,
-                    1 => 0,
-                    _ => 8,
-                };
-                put16(c, VT + UI_STATE_HANDLE_EVENT_DELTA, delta as u16);
-                put32(c, VT + UI_STATE_HANDLE_EVENT_FN, 0x003a_5b40);
-                let event_type = match seed % 4 {
-                    0 => 0u32,
-                    1 => 0x8000_0001u32,
-                    2 => 0xffff_ffffu32,
-                    _ => r.next_u32(),
-                };
-                put32(c, EVENT, event_type);
-                let top_full = match seed % 4 {
-                    0 => TOP as u64,
-                    1 => 0x1234_5678_0000_0000u64 | TOP as u64,
-                    2 => 0xffff_ffff_0000_0000u64 | TOP as u64,
-                    _ => full_word(r) & !0xffff_ffff | TOP as u64,
-                };
-                put64(c, CFG + CFG_TOP_RET, top_full);
-                put64(
-                    c,
-                    CFG + CFG_HANDLE_EVENT_RET,
-                    0xabcd_ef01_2345_6789u64 ^ ((seed as u64) << 12),
-                );
-                let event_full = match seed % 3 {
-                    0 => EVENT as u64,
-                    1 => 0x5678_1234_0000_0000u64 | EVENT as u64,
-                    _ => sx(EVENT),
-                };
-                c.g[A0][0] = event_full;
-                c.g[A1][0] = full_word(r);
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+        run_case(new_forward_event, 0x0025_9230, 32, &|c, r, seed| {
+            const APP: u32 = DATA + 0x20000;
+            const UI: u32 = DATA + 0x20200;
+            const HOLDER: u32 = DATA + 0x20400;
+            const TOP: u32 = DATA + 0x20800;
+            const VT: u32 = DATA + 0x20c00;
+            const EVENT: u32 = DATA + 0x21000;
+            fill(c, r, APP, 0x100 / 4);
+            fill(c, r, UI, 0x40 / 4);
+            fill(c, r, HOLDER, 0x40 / 4);
+            fill(c, r, TOP, 0x40 / 4);
+            fill(c, r, VT, 0x100 / 4);
+            fill(c, r, EVENT, 0x40 / 4);
+            put32(c, GAME_GP.wrapping_sub(GP_APP_NEG), APP);
+            put32(c, APP + APP_REAL_FE, if seed % 4 == 0 { 0 } else { UI });
+            put32(c, UI + 0x0c, HOLDER);
+            put32(c, TOP + UI_STATE_VTABLE, VT);
+            let delta: i16 = match seed % 3 {
+                0 => -0x10,
+                1 => 0,
+                _ => 8,
+            };
+            put16(c, VT + UI_STATE_HANDLE_EVENT_DELTA, delta as u16);
+            put32(c, VT + UI_STATE_HANDLE_EVENT_FN, 0x003a_5b40);
+            let event_type = match seed % 4 {
+                0 => 0u32,
+                1 => 0x8000_0001u32,
+                2 => 0xffff_ffffu32,
+                _ => r.next_u32(),
+            };
+            put32(c, EVENT, event_type);
+            let top_full = match seed % 4 {
+                0 => TOP as u64,
+                1 => 0x1234_5678_0000_0000u64 | TOP as u64,
+                2 => 0xffff_ffff_0000_0000u64 | TOP as u64,
+                _ => full_word(r) & !0xffff_ffff | TOP as u64,
+            };
+            put64(c, CFG + CFG_TOP_RET, top_full);
+            put64(
+                c,
+                CFG + CFG_HANDLE_EVENT_RET,
+                0xabcd_ef01_2345_6789u64 ^ ((seed as u64) << 12),
+            );
+            let event_full = match seed % 3 {
+                0 => EVENT as u64,
+                1 => 0x5678_1234_0000_0000u64 | EVENT as u64,
+                _ => sx(EVENT),
+            };
+            c.g[A0][0] = event_full;
+            c.g[A1][0] = full_word(r);
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- LobbyMan_NullLobbyCallback. ----------------------------------------------------------
     // Branches: straight-line return; leaves v0 (noncanonical incoming) untouched and makes no
     // calls.
 
-    pair!(
-        old_null_callback,
-        new_null_callback,
-        ssx3_ee::s06::f_00259390__generated,
-        a_lobby_man_null_lobby_callback
-    );
+    pair!(new_null_callback, a_lobby_man_null_lobby_callback);
 
     #[test]
     fn lobby_man_null_lobby_callback_boundary() {
         fakes::boundary_mapped(
-            old_null_callback,
             new_null_callback,
             8,
             &|c, seed| {
@@ -1523,17 +1468,11 @@ mod tests {
     // table word zero, sign-bit set, all ones and random; noncanonical incoming object pointer
     // returned whole in v0; remaining object words untouched. No calls.
 
-    pair!(
-        old_init_string_fields,
-        new_init_string_fields,
-        ssx3_ee::s07::f_00268890__generated,
-        a_lobby_man_init_string_fields
-    );
+    pair!(new_init_string_fields, a_lobby_man_init_string_fields);
 
     #[test]
     fn lobby_man_init_string_fields_boundary() {
         fakes::boundary_mapped(
-            old_init_string_fields,
             new_init_string_fields,
             12,
             &|c, seed| {
@@ -1571,16 +1510,11 @@ mod tests {
     // (returns 0) and set (deletes self and returns the delete answer whole); noncanonical self
     // lane passed to the final delete.
 
-    pair!(
-        old_dtor,
-        new_dtor,
-        ssx3_ee::s07::f_002689b8__generated,
-        a_buddy_man_dtor
-    );
+    pair!(new_dtor, a_buddy_man_dtor);
 
     #[test]
     fn buddy_man_dtor_boundary() {
-        run_case(old_dtor, new_dtor, 0x0026_89b8, 80, &|c, r, seed| {
+        run_case(new_dtor, 0x0026_89b8, 80, &|c, r, seed| {
             const SELF: u32 = DATA + 0x20000;
             fill(c, r, SELF, 0x100 / 4);
             let range = |case: u32| -> (u32, u32) {
@@ -1632,77 +1566,55 @@ mod tests {
     // noncanonical), lobbyMan adjusted in low word and sign-extended in a0 (zero, sign-bit-set
     // wraparound, noncanonical high word discarded); returns the handler answer whole.
 
-    pair!(
-        old_reply_thunk,
-        new_reply_thunk,
-        ssx3_ee::s07::f_00268e50__generated,
-        a_lobby_man_on_user_stats_reply_thunk
-    );
+    pair!(new_reply_thunk, a_lobby_man_on_user_stats_reply_thunk);
 
     #[test]
     fn lobby_man_on_user_stats_reply_thunk_boundary() {
-        run_case(
-            old_reply_thunk,
-            new_reply_thunk,
-            0x0026_8e50,
-            16,
-            &|c, r, seed| {
-                put16(c, 0x004a_31d0, 0);
-                put64(
-                    c,
-                    CFG + CFG_REPLY_RET,
-                    0x7777_8888_9999_aaaau64 ^ ((seed as u64) << 8),
-                );
-                let message = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0003_0000_1000u64,
-                    2 => sx(0x8000_2000),
-                    _ => full_word(r),
-                };
-                let lobby = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0002_0000_3000u64,
-                    2 => 0xffff_ffff_ffff_fff0u64,
-                    _ => full_word(r),
-                };
-                c.g[A0][0] = full_word(r);
-                c.g[A1][0] = message;
-                c.g[A2][0] = lobby;
-                c.g[A3][0] = full_word(r);
-            },
-        );
+        run_case(new_reply_thunk, 0x0026_8e50, 16, &|c, r, seed| {
+            put16(c, 0x004a_31d0, 0);
+            put64(
+                c,
+                CFG + CFG_REPLY_RET,
+                0x7777_8888_9999_aaaau64 ^ ((seed as u64) << 8),
+            );
+            let message = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0003_0000_1000u64,
+                2 => sx(0x8000_2000),
+                _ => full_word(r),
+            };
+            let lobby = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0002_0000_3000u64,
+                2 => 0xffff_ffff_ffff_fff0u64,
+                _ => full_word(r),
+            };
+            c.g[A0][0] = full_word(r);
+            c.g[A1][0] = message;
+            c.g[A2][0] = lobby;
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- LobbyMan_GlobalCtors. ----------------------------------------------------------------
     // Branches: straight-line static initializer call with a0=1, a1=0xffff; returns the callee's
     // whole v0.
 
-    pair!(
-        old_global_ctors,
-        new_global_ctors,
-        ssx3_ee::s07::f_00269ea0__generated,
-        a_lobby_man_global_ctors
-    );
+    pair!(new_global_ctors, a_lobby_man_global_ctors);
 
     #[test]
     fn lobby_man_global_ctors_boundary() {
-        run_case(
-            old_global_ctors,
-            new_global_ctors,
-            0x0026_9ea0,
-            12,
-            &|c, r, seed| {
-                put64(
-                    c,
-                    CFG + CFG_CTOR_RET,
-                    0x1234_abcd_5678_ef01u64 ^ ((seed as u64) << 4),
-                );
-                c.g[A0][0] = full_word(r);
-                c.g[A1][0] = full_word(r);
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+        run_case(new_global_ctors, 0x0026_9ea0, 12, &|c, r, seed| {
+            put64(
+                c,
+                CFG + CFG_CTOR_RET,
+                0x1234_abcd_5678_ef01u64 ^ ((seed as u64) << 4),
+            );
+            c.g[A0][0] = full_word(r);
+            c.g[A1][0] = full_word(r);
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- Net_RpcAlloc. ------------------------------------------------------------------------
@@ -1710,38 +1622,27 @@ mod tests {
     // sign-extended, noncanonical), tag 0x480478 in a1, flags 0x20000000 in a2, a3 zero; returns
     // the allocator's whole v0.
 
-    pair!(
-        old_rpc_alloc,
-        new_rpc_alloc,
-        ssx3_ee::s06::f_00256bb0__generated,
-        a_net_rpc_alloc
-    );
+    pair!(new_rpc_alloc, a_net_rpc_alloc);
 
     #[test]
     fn net_rpc_alloc_boundary() {
-        run_case(
-            old_rpc_alloc,
-            new_rpc_alloc,
-            0x0025_6bb0,
-            12,
-            &|c, r, seed| {
-                put64(
-                    c,
-                    CFG + CFG_ALLOC_RET,
-                    0xbeef_1234_dead_5678u64 ^ ((seed as u64) << 8),
-                );
-                let size = match seed % 4 {
-                    0 => 0u64,
-                    1 => 0x0000_0001_0000_0100u64,
-                    2 => sx(0xffff_ff00),
-                    _ => full_word(r),
-                };
-                c.g[A0][0] = size;
-                c.g[A1][0] = full_word(r);
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-            },
-        );
+        run_case(new_rpc_alloc, 0x0025_6bb0, 12, &|c, r, seed| {
+            put64(
+                c,
+                CFG + CFG_ALLOC_RET,
+                0xbeef_1234_dead_5678u64 ^ ((seed as u64) << 8),
+            );
+            let size = match seed % 4 {
+                0 => 0u64,
+                1 => 0x0000_0001_0000_0100u64,
+                2 => sx(0xffff_ff00),
+                _ => full_word(r),
+            };
+            c.g[A0][0] = size;
+            c.g[A1][0] = full_word(r);
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+        });
     }
 
     // --- Net_RpcFree. -------------------------------------------------------------------------
@@ -1749,63 +1650,42 @@ mod tests {
     // preserved; nonzero pointer (including high-word-only nonzero) -> cMemMan_free with the
     // whole pointer lane and the callee's whole v0 returned.
 
-    pair!(
-        old_rpc_free,
-        new_rpc_free,
-        ssx3_ee::s06::f_00256bd8__generated,
-        a_net_rpc_free
-    );
+    pair!(new_rpc_free, a_net_rpc_free);
 
     #[test]
     fn net_rpc_free_boundary() {
-        run_case(
-            old_rpc_free,
-            new_rpc_free,
-            0x0025_6bd8,
-            32,
-            &|c, r, seed| {
-                put64(
-                    c,
-                    CFG + CFG_FREE_RET,
-                    0x9999_aaaa_bbbb_ccccu64 ^ ((seed as u64) << 8),
-                );
-                let block = if seed % 2 == 0 {
-                    0u64
-                } else {
-                    match (seed / 2) % 5 {
-                        0 => 1u64,
-                        1 => 0x0000_0001_0000_0000u64,
-                        2 => sx(0x8000_1000),
-                        3 => 0x0040_0000u64,
-                        _ => full_word(r),
-                    }
-                };
-                c.g[A0][0] = block;
-                c.g[A1][0] = full_word(r);
-                c.g[A2][0] = full_word(r);
-                c.g[A3][0] = full_word(r);
-                c.g[V0][0] = 0xfeed_beef_1234_5678u64 ^ ((seed as u64) << 4);
-            },
-        );
+        run_case(new_rpc_free, 0x0025_6bd8, 32, &|c, r, seed| {
+            put64(
+                c,
+                CFG + CFG_FREE_RET,
+                0x9999_aaaa_bbbb_ccccu64 ^ ((seed as u64) << 8),
+            );
+            let block = if seed % 2 == 0 {
+                0u64
+            } else {
+                match (seed / 2) % 5 {
+                    0 => 1u64,
+                    1 => 0x0000_0001_0000_0000u64,
+                    2 => sx(0x8000_1000),
+                    3 => 0x0040_0000u64,
+                    _ => full_word(r),
+                }
+            };
+            c.g[A0][0] = block;
+            c.g[A1][0] = full_word(r);
+            c.g[A2][0] = full_word(r);
+            c.g[A3][0] = full_word(r);
+            c.g[V0][0] = 0xfeed_beef_1234_5678u64 ^ ((seed as u64) << 4);
+        });
     }
 
     // --- Net_GetConnManager / Net_GetGameSetup. -----------------------------------------------
     // Branches: straight-line leaf; app pointer from gp-0x848, RealFE from app+0x7c (zero,
     // sign-bit-set, wraparound values) plus +0xb5ab0 / +0xb5abc sign-extended into v0. No calls.
 
-    pair!(
-        old_conn_manager,
-        new_conn_manager,
-        ssx3_ee::s06::f_002591b8__generated,
-        a_net_get_conn_manager
-    );
+    pair!(new_conn_manager, a_net_get_conn_manager);
 
-    pair!(
-        old_game_setup,
-        new_game_setup,
-        ssx3_ee::s06::f_002591d0__generated,
-        a_net_get_game_setup
-    );
+    pair!(new_game_setup, a_net_get_game_setup);
 
     fn accessor_fixture(c: &mut Cpu, seed: u32, salt: u32) {
         const APP: u32 = DATA + 0x20000;
@@ -1831,7 +1711,6 @@ mod tests {
     #[test]
     fn net_get_conn_manager_boundary() {
         fakes::boundary_mapped(
-            old_conn_manager,
             new_conn_manager,
             12,
             &|c, seed| accessor_fixture(c, seed, 0x0025_91b8),
@@ -1843,7 +1722,6 @@ mod tests {
     #[test]
     fn net_get_game_setup_boundary() {
         fakes::boundary_mapped(
-            old_game_setup,
             new_game_setup,
             12,
             &|c, seed| accessor_fixture(c, seed, 0x0025_91d0),
@@ -1858,7 +1736,6 @@ mod challenge_tests {
     use super::*;
     use crate::buddy_fakes::*;
     use crate::difftest::Rng;
-    use crate::ssx3_ee::s07;
 
     const MAN: u32 = OBJECT;
     const CHALLENGER: u32 = OTHER;
@@ -1928,7 +1805,6 @@ mod challenge_tests {
     fn buddy_man_on_challenge_received_boundary() {
         check(Row {
             entry: 0x0026_2af0,
-            old: s07::f_00262af0__generated,
             table: TYPED,
             seeds: 72,
             fixture: challenge,

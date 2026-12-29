@@ -1461,7 +1461,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     fake(c, $target);
                 }
@@ -1999,7 +1999,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($name), ee::$module::$old);
+                        return fakes::fall_back(c, fakes::prev_cell($name));
                     }
                     ee::$module::$old(c);
                 }
@@ -2040,11 +2040,7 @@ mod tests {
 
     fn vfprintf_f(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(
-                c,
-                fakes::prev_cell(vfprintf_f),
-                ee::s15::f_0041b658__generated,
-            );
+            return fakes::fall_back(c, fakes::prev_cell(vfprintf_f));
         }
         let file = c.g[A0][0] as u32;
         let format = c.g[A1][0] as u32;
@@ -2450,10 +2446,9 @@ mod tests {
         c.bus.write8(RACE_OPTIONS + 0x49, 2);
     }
 
-    fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32, fixture: fn(&mut Cpu, u32)) {
+    fn boundary(new: GuestFn, entry: u32, seeds: u32, fixture: fn(&mut Cpu, u32)) {
         install_fakes();
         fakes::boundary_mapped(
-            old,
             new,
             seeds,
             &|c, seed| {
@@ -2466,13 +2461,7 @@ mod tests {
     }
 
     macro_rules! result_oracle {
-        ($old:ident, $new:ident, $module:ident, $generated:ident, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ee::$module::$generated(c);
-                if c.pc == difftest::RA {
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
-            }
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 if c.pc == difftest::RA {
@@ -2482,68 +2471,32 @@ mod tests {
         };
     }
 
-    result_oracle!(
-        notify_old,
-        notify_new,
-        s02,
-        f_0018eeb8__generated,
-        profile_load_on_widget_notify_adapter
-    );
-    result_oracle!(
-        bio_old,
-        bio_new,
-        s02,
-        f_00190858__generated,
-        rider_bio_ctor_adapter
-    );
-    result_oracle!(
-        select_ctor_old,
-        select_ctor_new,
-        s04,
-        f_001de1b8__generated,
-        select_profile_ctor_2_adapter
-    );
-    result_oracle!(
-        profile_ctor_old,
-        profile_ctor_new,
-        s02,
-        f_0018eca0__generated,
-        profile_load_ctor_adapter
-    );
-    result_oracle!(
-        profile_ctor2_old,
-        profile_ctor2_new,
-        s04,
-        f_001de240__generated,
-        profile_load_ctor_2_adapter
-    );
+    result_oracle!(notify_new, profile_load_on_widget_notify_adapter);
+    result_oracle!(bio_new, rider_bio_ctor_adapter);
+    result_oracle!(select_ctor_new, select_profile_ctor_2_adapter);
+    result_oracle!(profile_ctor_new, profile_load_ctor_adapter);
+    result_oracle!(profile_ctor2_new, profile_load_ctor_2_adapter);
 
     #[test]
     fn select_profile_init_boundary() {
         // Screen failure/success, wide handles, owner captured before hash,
         // callback mutations and early unwind at every call.
-        boundary(
-            ee::s02::f_0018ead8__generated,
-            select_profile_init_adapter,
-            0x0018_ead8,
-            24,
-            |c, seed| {
-                if seed % 3 == 0 {
-                    c.bus.write64(SCREEN_ANSWER, 0);
-                }
-                c.bus.write32(MUTATE, MOVE_SCREEN | MOVE_ENGINE);
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, seed % 3);
-                }
-            },
-        );
+        boundary(select_profile_init_adapter, 0x0018_ead8, 24, |c, seed| {
+            if seed % 3 == 0 {
+                c.bus.write64(SCREEN_ANSWER, 0);
+            }
+            c.bus.write32(MUTATE, MOVE_SCREEN | MOVE_ENGINE);
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, seed % 3);
+            }
+        });
     }
 
     #[test]
     fn profile_load_on_widget_notify_boundary() {
         // 6: usable/unusable (including noncanonical wide truth); 8: mode2,
         // delete off/on; 9; other messages, including high-word-only variants.
-        boundary(notify_old, notify_new, 0x0018_eeb8, 96, |c, seed| {
+        boundary(notify_new, 0x0018_eeb8, 96, |c, seed| {
             let messages = [0, 6, 8, 9, 0x8000_0000_0000_0006, 0xffff_ffff_0000_0008];
             c.g[A2][0] = messages[seed as usize % messages.len()];
             c.bus.write32(
@@ -2565,104 +2518,80 @@ mod tests {
     fn profile_load_v37_boundary() {
         // Equal/no-write, both mode families, wide XOR/comparison, callbacks
         // changing mode/screen/table and all call frontiers.
-        boundary(
-            ee::s02::f_0018ef70__generated,
-            profile_load_v37_adapter,
-            0x0018_ef70,
-            96,
-            |c, seed| {
-                c.g[A1][0] = [0, 1, 0x1234_0000_0000_0000, u64::MAX][seed as usize % 4];
-                c.bus.write32(THIS + state::HIDDEN, (seed / 4) % 2);
-                c.bus.write32(
-                    difftest::GAME_GP - PROFILE_MODE_GP,
-                    if seed / 8 % 2 == 0 { 2 } else { 3 },
-                );
-                c.bus.write32(
-                    MUTATE,
-                    MOVE_SCREEN | CHANGE_TABLE | if seed / 16 % 2 == 0 { CHANGE_MODE } else { 0 },
-                );
-                if seed >= 64 {
-                    c.bus.write32(UNWIND_AT, seed % 12);
-                }
-            },
-        );
+        boundary(profile_load_v37_adapter, 0x0018_ef70, 96, |c, seed| {
+            c.g[A1][0] = [0, 1, 0x1234_0000_0000_0000, u64::MAX][seed as usize % 4];
+            c.bus.write32(THIS + state::HIDDEN, (seed / 4) % 2);
+            c.bus.write32(
+                difftest::GAME_GP - PROFILE_MODE_GP,
+                if seed / 8 % 2 == 0 { 2 } else { 3 },
+            );
+            c.bus.write32(
+                MUTATE,
+                MOVE_SCREEN | CHANGE_TABLE | if seed / 16 % 2 == 0 { CHANGE_MODE } else { 0 },
+            );
+            if seed >= 64 {
+                c.bus.write32(UNWIND_AT, seed % 12);
+            }
+        });
     }
 
     #[test]
     fn profile_load_v38_boundary() {
         // Mode2 still stores; non-boolean, wide and negative values stay XOR,
         // not !bool. Mode mutation after entry must not re-decide the branch.
-        boundary(
-            ee::s02::f_0018f0b8__generated,
-            profile_load_v38_adapter,
-            0x0018_f0b8,
-            48,
-            |c, seed| {
-                c.g[A1][0] = [0, 1, 2, u64::MAX, 0x1234_5678_0000_0000][seed as usize % 5];
-                c.bus.write32(
-                    difftest::GAME_GP - PROFILE_MODE_GP,
-                    if seed / 5 % 2 == 0 { 2 } else { 1 },
-                );
-                c.bus.write32(MUTATE, MOVE_SCREEN | CHANGE_MODE);
-                if seed >= 30 {
-                    c.bus.write32(UNWIND_AT, seed % 6);
-                }
-            },
-        );
+        boundary(profile_load_v38_adapter, 0x0018_f0b8, 48, |c, seed| {
+            c.g[A1][0] = [0, 1, 2, u64::MAX, 0x1234_5678_0000_0000][seed as usize % 5];
+            c.bus.write32(
+                difftest::GAME_GP - PROFILE_MODE_GP,
+                if seed / 5 % 2 == 0 { 2 } else { 1 },
+            );
+            c.bus.write32(MUTATE, MOVE_SCREEN | CHANGE_MODE);
+            if seed >= 30 {
+                c.bus.write32(UNWIND_AT, seed % 6);
+            }
+        });
     }
 
     #[test]
     fn profile_load_v26_boundary() {
         // Both targets; signed loaded state, and unwind propagation.
-        boundary(
-            ee::s02::f_0018f278__generated,
-            profile_load_v26_adapter,
-            0x0018_f278,
-            18,
-            |c, seed| {
-                c.bus.write32(
-                    THIS + state::DISPLAY_STATE,
-                    [0, 3, u32::MAX][seed as usize % 3],
-                );
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(profile_load_v26_adapter, 0x0018_f278, 18, |c, seed| {
+            c.bus.write32(
+                THIS + state::DISPLAY_STATE,
+                [0, 3, u32::MAX][seed as usize % 3],
+            );
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
     fn profile_load_v33_boundary() {
         // Already done; exit0 with null/wide next state and engine mutation;
         // exit1 all backend/race/allocation calls; exit2 and unknown modes.
-        boundary(
-            ee::s02::f_0018faf0__generated,
-            profile_load_v33_adapter,
-            0x0018_faf0,
-            144,
-            |c, seed| {
-                c.bus
-                    .write32(THIS + state::DONE, if seed % 12 == 0 { 9 } else { 0 });
-                c.bus.write32(
-                    THIS + state::EXIT_MODE,
-                    [0, 1, 2, 3, u32::MAX][seed as usize % 5],
-                );
-                c.bus.write32(THIS + state::PREVIOUS_SELECTION, 0x8765_4321);
-                if seed / 5 % 2 == 0 {
-                    c.bus.write64(NEXT_ANSWER, 0);
-                }
-                if seed >= 80 {
-                    c.bus.write32(UNWIND_AT, seed % 13);
-                }
-            },
-        );
+        boundary(profile_load_v33_adapter, 0x0018_faf0, 144, |c, seed| {
+            c.bus
+                .write32(THIS + state::DONE, if seed % 12 == 0 { 9 } else { 0 });
+            c.bus.write32(
+                THIS + state::EXIT_MODE,
+                [0, 1, 2, 3, u32::MAX][seed as usize % 5],
+            );
+            c.bus.write32(THIS + state::PREVIOUS_SELECTION, 0x8765_4321);
+            if seed / 5 % 2 == 0 {
+                c.bus.write64(NEXT_ANSWER, 0);
+            }
+            if seed >= 80 {
+                c.bus.write32(UNWIND_AT, seed % 13);
+            }
+        });
     }
 
     #[test]
     fn rider_bio_ctor_boundary() {
         // Byte sign extension, full this result, base callback changes engine,
         // truncating only the returned pad-mask byte, and both unwind sites.
-        boundary(bio_old, bio_new, 0x0019_0858, 40, |c, seed| {
+        boundary(bio_new, 0x0019_0858, 40, |c, seed| {
             c.g[A2][0] = [0, 1, 0x7f, 0x80, 0xff, 0x1234_5678_0000_0180][seed as usize % 6];
             if seed >= 24 {
                 c.bus.write32(UNWIND_AT, seed % 2);
@@ -2673,51 +2602,33 @@ mod tests {
     #[test]
     fn select_profile_ctor_2_boundary() {
         // Whole-register this return, zero engine argument, callback and unwind.
-        boundary(
-            select_ctor_old,
-            select_ctor_new,
-            0x001d_e1b8,
-            16,
-            |c, seed| {
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(select_ctor_new, 0x001d_e1b8, 16, |c, seed| {
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
     fn select_profile_dtor_boundary() {
         // Table store precedes the base destructor; flags keep all 64 bits.
-        boundary(
-            ee::s04::f_001de1f0__generated,
-            select_profile_dtor_adapter,
-            0x001d_e1f0,
-            20,
-            |c, seed| {
-                c.g[A1][0] = [0, 1, 3, 0x1234_5678_8000_0003][seed as usize % 4];
-                if seed >= 16 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(select_profile_dtor_adapter, 0x001d_e1f0, 20, |c, seed| {
+            c.g[A1][0] = [0, 1, 3, 0x1234_5678_8000_0003][seed as usize % 4];
+            if seed >= 16 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
     fn profile_load_dtor_boundary() {
         // Same destructor-flag and table-before-call coverage for MemCardStateBase.
-        boundary(
-            ee::s04::f_001de218__generated,
-            profile_load_dtor_adapter,
-            0x001d_e218,
-            20,
-            |c, seed| {
-                c.g[A1][0] = [0, 1, 3, 0xfedc_ba98_0000_0003][seed as usize % 4];
-                if seed >= 16 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(profile_load_dtor_adapter, 0x001d_e218, 20, |c, seed| {
+            c.g[A1][0] = [0, 1, 3, 0xfedc_ba98_0000_0003][seed as usize % 4];
+            if seed >= 16 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
@@ -2726,7 +2637,6 @@ mod tests {
         // actions, high-word mismatches and engine reread after the owner call.
         // The real old colour setter is composed, not replaced by a no-op fake.
         boundary(
-            ee::s02::f_0018eb40__generated,
             select_profile_on_widget_action_adapter,
             0x0018_eb40,
             96,
@@ -2752,76 +2662,58 @@ mod tests {
         // Trailing clear-bit counts0..3, one/two pads, no match/first/second,
         // wide false matches, pad callback mutation, full flags/base argument
         // and full this return; every external failure frontier.
-        boundary(
-            profile_ctor_old,
-            profile_ctor_new,
-            0x0018_eca0,
-            160,
-            |c, seed| {
-                let flags = [0u64, 1, 2, 4, 8, 0x8000_0000_0000_0080];
-                c.g[A2][0] = [1, 2, 3, 0xffff_ffff_8000_0001][seed as usize % 4];
-                c.g[A3][0] = flags[seed as usize % flags.len()];
-                c.bus
-                    .write8(RACE_OPTIONS + 0x49, if seed / 6 % 2 == 0 { 2 } else { 1 });
-                let pad = [0, 1, 2, 3][seed as usize / 12 % 4];
-                c.bus.write64(
-                    PAD_ANSWER_0,
-                    if seed / 48 % 2 == 0 {
-                        pad
-                    } else {
-                        0x1234_0000_0000_0000 | pad
-                    },
-                );
-                c.bus.write64(PAD_ANSWER_1, pad);
-                if seed / 24 % 2 != 0 {
-                    c.bus.write32(MUTATE, CHANGE_PAD);
-                }
-                if seed >= 112 {
-                    c.bus.write32(UNWIND_AT, seed % 7);
-                }
-            },
-        );
+        boundary(profile_ctor_new, 0x0018_eca0, 160, |c, seed| {
+            let flags = [0u64, 1, 2, 4, 8, 0x8000_0000_0000_0080];
+            c.g[A2][0] = [1, 2, 3, 0xffff_ffff_8000_0001][seed as usize % 4];
+            c.g[A3][0] = flags[seed as usize % flags.len()];
+            c.bus
+                .write8(RACE_OPTIONS + 0x49, if seed / 6 % 2 == 0 { 2 } else { 1 });
+            let pad = [0, 1, 2, 3][seed as usize / 12 % 4];
+            c.bus.write64(
+                PAD_ANSWER_0,
+                if seed / 48 % 2 == 0 {
+                    pad
+                } else {
+                    0x1234_0000_0000_0000 | pad
+                },
+            );
+            c.bus.write64(PAD_ANSWER_1, pad);
+            if seed / 24 % 2 != 0 {
+                c.bus.write32(MUTATE, CHANGE_PAD);
+            }
+            if seed >= 112 {
+                c.bus.write32(UNWIND_AT, seed % 7);
+            }
+        });
     }
 
     #[test]
     fn profile_load_init_boundary() {
         // Missing/present screen, all three titles and unmatched modes;
         // cached engine across hash, mode reread after SetupTitles, failures.
-        boundary(
-            ee::s02::f_0018edc8__generated,
-            profile_load_init_adapter,
-            0x0018_edc8,
-            80,
-            |c, seed| {
-                c.bus.write32(
-                    difftest::GAME_GP - PROFILE_MODE_GP,
-                    [0, 1, 2, 3, u32::MAX][seed as usize % 5],
-                );
-                if seed / 5 % 2 == 0 {
-                    c.bus.write64(SCREEN_ANSWER, 0);
-                }
-                c.bus.write32(MUTATE, MOVE_SCREEN | MOVE_ENGINE);
-                if seed >= 50 {
-                    c.bus.write32(UNWIND_AT, seed % 5);
-                }
-            },
-        );
+        boundary(profile_load_init_adapter, 0x0018_edc8, 80, |c, seed| {
+            c.bus.write32(
+                difftest::GAME_GP - PROFILE_MODE_GP,
+                [0, 1, 2, 3, u32::MAX][seed as usize % 5],
+            );
+            if seed / 5 % 2 == 0 {
+                c.bus.write64(SCREEN_ANSWER, 0);
+            }
+            c.bus.write32(MUTATE, MOVE_SCREEN | MOVE_ENGINE);
+            if seed >= 50 {
+                c.bus.write32(UNWIND_AT, seed % 5);
+            }
+        });
     }
 
     #[test]
     fn profile_load_render_boundary() {
         // Wide self forwarding and unwind.
-        boundary(
-            ee::s02::f_0018ee98__generated,
-            profile_load_render_adapter,
-            0x0018_ee98,
-            12,
-            |c, seed| {
-                if seed >= 9 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(profile_load_render_adapter, 0x0018_ee98, 12, |c, seed| {
+            if seed >= 9 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
@@ -2829,27 +2721,21 @@ mod tests {
         // Mode chosen after first lookup; selection from a1 versus a2;
         // non-boolean/wide XOR, confirm retained across callbacks, store
         // before second virtual lookup and a changed table/this delta.
-        boundary(
-            ee::s02::f_0018f168__generated,
-            profile_load_v39_adapter,
-            0x0018_f168,
-            96,
-            |c, seed| {
-                c.g[A1][0] = [0, 1, 0x1234_5678_0000_0001][seed as usize % 3];
-                c.g[A2][0] = [1, 0, u64::MAX][seed as usize / 3 % 3];
-                c.bus.write32(
-                    difftest::GAME_GP - PROFILE_MODE_GP,
-                    if seed / 9 % 2 == 0 { 2 } else { 1 },
-                );
-                c.bus.write32(
-                    MUTATE,
-                    MOVE_SCREEN | CHANGE_TABLE | if seed / 18 % 2 == 0 { CHANGE_MODE } else { 0 },
-                );
-                if seed >= 72 {
-                    c.bus.write32(UNWIND_AT, seed % 6);
-                }
-            },
-        );
+        boundary(profile_load_v39_adapter, 0x0018_f168, 96, |c, seed| {
+            c.g[A1][0] = [0, 1, 0x1234_5678_0000_0001][seed as usize % 3];
+            c.g[A2][0] = [1, 0, u64::MAX][seed as usize / 3 % 3];
+            c.bus.write32(
+                difftest::GAME_GP - PROFILE_MODE_GP,
+                if seed / 9 % 2 == 0 { 2 } else { 1 },
+            );
+            c.bus.write32(
+                MUTATE,
+                MOVE_SCREEN | CHANGE_TABLE | if seed / 18 % 2 == 0 { CHANGE_MODE } else { 0 },
+            );
+            if seed >= 72 {
+                c.bus.write32(UNWIND_AT, seed % 6);
+            }
+        });
     }
 
     #[test]
@@ -2897,7 +2783,6 @@ mod tests {
         // Otherwise all six player-name hashes, text/static order, live
         // screen rereads, wide predicate answers and unwind points.
         boundary(
-            ee::s02::f_0018f9d8__generated,
             profile_load_refresh_slots_adapter,
             0x0018_f9d8,
             96,
@@ -2919,18 +2804,12 @@ mod tests {
     #[test]
     fn profile_load_shutdown_boundary() {
         // Clear follows (and must not happen on unwind from) base shutdown.
-        boundary(
-            ee::s02::f_0018fc70__generated,
-            profile_load_shutdown_adapter,
-            0x0018_fc70,
-            16,
-            |c, seed| {
-                c.bus.write32(THIS + state::KEYBOARD, 0x8765_4321);
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(profile_load_shutdown_adapter, 0x0018_fc70, 16, |c, seed| {
+            c.bus.write32(THIS + state::KEYBOARD, 0x8765_4321);
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     #[test]
@@ -2940,7 +2819,6 @@ mod tests {
         // and callback mutations; all seven ShowMessage arguments including
         // t0-t2, free/nonfree paths and every failure frontier.
         boundary(
-            ee::s02::f_0018fc98__generated,
             profile_load_begin_card_op_adapter,
             0x0018_fc98,
             120,
@@ -2979,7 +2857,6 @@ mod tests {
         // Compose the real old sprintf/ASCII/conversion/length/copy chain,
         // retaining all external callbacks, allocations and persistent text.
         boundary(
-            ee::s02::f_001902c0__generated,
             profile_load_setup_titles_adapter,
             0x0019_02c0,
             128,
@@ -2998,7 +2875,6 @@ mod tests {
         // Both text ids, all visible flags, final field stores, changed
         // screen/table and every call frontier.
         boundary(
-            ee::s02::f_00190540__generated,
             profile_load_show_new_title_adapter,
             0x0019_0540,
             54,
@@ -3016,7 +2892,6 @@ mod tests {
         // Four visible flags and post-callback manager/full-card stores;
         // screen mutation and every call frontier.
         boundary(
-            ee::s02::f_00190670__generated,
             profile_load_show_load_title_adapter,
             0x0019_0670,
             42,
@@ -3034,7 +2909,6 @@ mod tests {
         // Four visible calls, exact final store order, table/screen mutation,
         // and every call frontier.
         boundary(
-            ee::s02::f_00190768__generated,
             profile_load_show_save_title_adapter,
             0x0019_0768,
             42,
@@ -3051,17 +2925,11 @@ mod tests {
     fn profile_load_ctor_2_boundary() {
         // Both base arguments zero; table follows the call, full-width this
         // result and no table store after unwind.
-        boundary(
-            profile_ctor2_old,
-            profile_ctor2_new,
-            0x001d_e240,
-            16,
-            |c, seed| {
-                if seed >= 12 {
-                    c.bus.write32(UNWIND_AT, 0);
-                }
-            },
-        );
+        boundary(profile_ctor2_new, 0x001d_e240, 16, |c, seed| {
+            if seed >= 12 {
+                c.bus.write32(UNWIND_AT, 0);
+            }
+        });
     }
 
     /// The FAKE-address table entries (the locale lookup, the manager's second table) land here.
@@ -3146,7 +3014,6 @@ mod tests {
         // Not reproduced: the uninitialised stack words the old body would read when the device
         // text callee writes nothing (both frames read zero in the fixture).
         boundary(
-            ee::s02::f_0018f2b8__generated,
             profile_load_refresh_profiles_adapter,
             0x0018_f2b8,
             5200,
@@ -3210,7 +3077,6 @@ mod tests {
         // every call. The empty-name frame lent to SetNameBySlot/UStr_FromAscii is compared by
         // the text hash the fakes record.
         boundary(
-            ee::s02::f_0018fd90__generated,
             profile_load_on_widget_action_adapter,
             0x0018_fd90,
             400,

@@ -836,7 +836,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::flagset_3::group_compute_verts;
     use crate::flagstate::{FlagGroup, FlagManager, FlagVerts};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
@@ -905,7 +904,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     let ra = c.g[RA][0] as u32;
                     fakes::fake(c, $addr, ra);
@@ -946,12 +945,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -961,10 +955,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -979,16 +970,11 @@ mod tests {
     // high bits in a0..a3/t0; edge/random VU vector lanes and gp scale floats; both
     // PropagateToNeighbour calls carry flag 1 (left) and 0 (right).
 
-    pair!(
-        old_fence_ctor_3,
-        new_fence_ctor_3,
-        ssx3_ee::s11::f_0034c8e8__generated,
-        a_fence_ctor_3
-    );
+    pair!(new_fence_ctor_3, a_fence_ctor_3);
 
     #[test]
     fn fence_ctor_3_boundary() {
-        fakes::boundary(old_fence_ctor_3, new_fence_ctor_3, 96, &|c, seed| {
+        fakes::boundary(new_fence_ctor_3, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_c8e8);
             let fence = FENCE;
             let board = BOARD;
@@ -1095,16 +1081,11 @@ mod tests {
     // Fence_AddImpulse calls (the incoming f12 force is restored after the constructors), the
     // two neighbour timers set to 4, and the whole incoming self returned.
 
-    pair!(
-        old_fence_ctor,
-        new_fence_ctor,
-        ssx3_ee::s11::f_0034cab8__generated,
-        a_fence_ctor
-    );
+    pair!(new_fence_ctor, a_fence_ctor);
 
     #[test]
     fn fence_ctor_boundary() {
-        fakes::boundary(old_fence_ctor, new_fence_ctor, 96, &|c, seed| {
+        fakes::boundary(new_fence_ctor, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_cab8);
             let fence = FENCE;
             fill(c, &mut r, fence, 0x120 / 4);
@@ -1132,16 +1113,11 @@ mod tests {
     // -4, 0x7ffc, i16::MIN, random aligned) receives `a1 = self+0x1c` and `a2 = 0x24`; the
     // Fence_BuildMesh call; the whole incoming self returned.
 
-    pair!(
-        old_fence_ctor_2,
-        new_fence_ctor_2,
-        ssx3_ee::s11::f_0034cbe8__generated,
-        a_fence_ctor_2
-    );
+    pair!(new_fence_ctor_2, a_fence_ctor_2);
 
     #[test]
     fn fence_ctor_2_boundary() {
-        fakes::boundary(old_fence_ctor_2, new_fence_ctor_2, 64, &|c, seed| {
+        fakes::boundary(new_fence_ctor_2, 64, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_cbe8);
             let fence = FENCE;
             let stream = STREAM;
@@ -1181,16 +1157,11 @@ mod tests {
     // null, and Fence_KickFromNeighbour with the sign-extended child pointer and the whole flag
     // word. The force in f12 is compared on each KickFromNeighbour and Fence_ctor call.
 
-    pair_void!(
-        old_fence_propagate,
-        new_fence_propagate,
-        ssx3_ee::s11::f_0034cc80__generated,
-        a_fence_propagate_to_neighbour
-    );
+    pair_void!(new_fence_propagate, a_fence_propagate_to_neighbour);
 
     #[test]
     fn fence_propagate_to_neighbour_boundary() {
-        fakes::boundary(old_fence_propagate, new_fence_propagate, 96, &|c, seed| {
+        fakes::boundary(new_fence_propagate, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0034_cc80);
             let fence = FENCE;
             fill(c, &mut r, fence, 0x120 / 4);
@@ -1322,7 +1293,7 @@ mod tests {
         ($name:ident $shard:ident $gen:ident |$c:ident| $body:expr) => {
             fn $name($c: &mut Cpu) {
                 if $c.bus.read32(GATE2) != MAGIC2 {
-                    return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                    return fall_back($c, prev_cell($name));
                 }
                 $body;
             }
@@ -1424,10 +1395,6 @@ mod tests {
         c.bus.write32(GATE2, MAGIC2);
     }
 
-    fn old_group_build_mesh(c: &mut Cpu) {
-        ssx3_ee::s11::f_0034b228__generated(c);
-    }
-
     fn new_group_build_mesh(c: &mut Cpu) {
         a_c_flag_manager_group_build_mesh(c);
     }
@@ -1446,69 +1413,64 @@ mod tests {
 
     #[test]
     fn c_flag_manager_group_build_mesh_boundary() {
-        fakes::boundary(
-            old_group_build_mesh,
-            new_group_build_mesh,
-            120,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0034_b228);
-                arm2(c);
-                fill(c, &mut r, G_GROUP, 0x100 / 4);
-                fill(c, &mut r, G_HEAP, 0x400 / 4);
-                put32(c, GAME_GP + GP_RENDER_CTX, G_CTX);
-                put32(c, G_CTX + CTX_VTABLE, G_CVT);
-                put16(c, G_CVT + CTX_SLOT_GET_QUAD, delta_for(seed, &mut r) as u16);
-                put32(c, G_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE);
-                put16(
-                    c,
-                    G_CVT + CTX_SLOT_CREATE_MESH,
-                    delta_for(seed / 2, &mut r) as u16,
-                );
-                put32(c, G_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_FN);
-                put32(c, G_MESH + MESH_VTABLE, G_MVT);
-                put16(
-                    c,
-                    G_MVT + MESH_FILL_SLOT,
-                    delta_for(seed / 3, &mut r) as u16,
-                );
-                put32(c, G_MVT + MESH_FILL_SLOT + 4, FILL_FN);
-                c.bus
-                    .write64(G_CFG_MESH, if seed % 7 == 3 { 0 } else { sx(G_MESH) });
-                c.bus.write64(G_CFG_NEW_RET, sx(G_HEAP));
-                put32(c, GAME_GP - GP_CALM_WIND, 0.01f32.to_bits());
-                let wind = |k: u32, r: &mut Rng| match k % 5 {
-                    0 => 0.0f32.to_bits(),
-                    1 => 0.005f32.to_bits(),
-                    2 => 0.01f32.to_bits(),
-                    3 => 0.5f32.to_bits(),
-                    _ => r.edge_f32(),
-                };
-                let wx = wind(seed / 5, &mut r);
-                let wy = wind(seed / 25 + seed, &mut r);
-                put32(c, G_GROUP + GROUP_WIND_X, wx);
-                put32(c, G_GROUP + GROUP_WIND_Y, wy);
+        fakes::boundary(new_group_build_mesh, 120, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0034_b228);
+            arm2(c);
+            fill(c, &mut r, G_GROUP, 0x100 / 4);
+            fill(c, &mut r, G_HEAP, 0x400 / 4);
+            put32(c, GAME_GP + GP_RENDER_CTX, G_CTX);
+            put32(c, G_CTX + CTX_VTABLE, G_CVT);
+            put16(c, G_CVT + CTX_SLOT_GET_QUAD, delta_for(seed, &mut r) as u16);
+            put32(c, G_CVT + CTX_SLOT_GET_QUAD + 4, fakes::FAKE);
+            put16(
+                c,
+                G_CVT + CTX_SLOT_CREATE_MESH,
+                delta_for(seed / 2, &mut r) as u16,
+            );
+            put32(c, G_CVT + CTX_SLOT_CREATE_MESH + 4, CREATE_FN);
+            put32(c, G_MESH + MESH_VTABLE, G_MVT);
+            put16(
+                c,
+                G_MVT + MESH_FILL_SLOT,
+                delta_for(seed / 3, &mut r) as u16,
+            );
+            put32(c, G_MVT + MESH_FILL_SLOT + 4, FILL_FN);
+            c.bus
+                .write64(G_CFG_MESH, if seed % 7 == 3 { 0 } else { sx(G_MESH) });
+            c.bus.write64(G_CFG_NEW_RET, sx(G_HEAP));
+            put32(c, GAME_GP - GP_CALM_WIND, 0.01f32.to_bits());
+            let wind = |k: u32, r: &mut Rng| match k % 5 {
+                0 => 0.0f32.to_bits(),
+                1 => 0.005f32.to_bits(),
+                2 => 0.01f32.to_bits(),
+                3 => 0.5f32.to_bits(),
+                _ => r.edge_f32(),
+            };
+            let wx = wind(seed / 5, &mut r);
+            let wy = wind(seed / 25 + seed, &mut r);
+            put32(c, G_GROUP + GROUP_WIND_X, wx);
+            put32(c, G_GROUP + GROUP_WIND_Y, wy);
 
-                // What GetQuad would have written: quv[4], qcol[4], pos[4] (0x90 bytes), at the
-                // old body's frame (`sp - 0x900`) and in the quad the typed side lends
-                // (`sp - QUAD_BYTES`, aligned).
-                let sp = c.g[SP][0] as u32;
-                let frame = sp.wrapping_sub(0x900);
-                let lent = sp.wrapping_sub(QUAD_BYTES) & !0xf;
-                for i in 0..QUAD_BYTES / 4 {
-                    let v = if seed % 3 == 0 {
-                        r.edge_f32()
-                    } else {
-                        r.f32(200.0)
-                    };
-                    put32(c, frame + 4 * i, v);
-                    put32(c, lent + 4 * i, v);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | G_GROUP as u64;
-                c.g[A1][0] = high_bits(&mut r, seed / 2) | G_ITEM as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+            // What GetQuad would have written: quv[4], qcol[4], pos[4] (0x90 bytes), at the
+            // old body's frame (`sp - 0x900`) and in the quad the typed side lends
+            // (`sp - QUAD_BYTES`, aligned).
+            let sp = c.g[SP][0] as u32;
+            let frame = sp.wrapping_sub(0x900);
+            let lent = sp.wrapping_sub(QUAD_BYTES) & !0xf;
+            for i in 0..QUAD_BYTES / 4 {
+                let v = if seed % 3 == 0 {
+                    r.edge_f32()
+                } else {
+                    r.f32(200.0)
+                };
+                put32(c, frame + 4 * i, v);
+                put32(c, lent + 4 * i, v);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | G_GROUP as u64;
+            c.g[A1][0] = high_bits(&mut r, seed / 2) | G_ITEM as u64;
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     /// A machine with the mesh builder's fakes armed, a context whose `GetQuad` and

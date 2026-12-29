@@ -764,7 +764,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     fake_body(c, $idx);
                 }
@@ -794,15 +794,8 @@ mod tests {
 
     /// Boundary run: a scrambled machine at `entry` with the game image (the special tables, the
     /// `.lit4` constants), the fakes armed, then `fix`.
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -915,38 +908,31 @@ mod tests {
     // in any of the up to 45 calls.
     #[test]
     fn init_hudfx_boundary() {
-        run(
-            ssx3_ee::s00::f_001172e0__generated,
-            a_init_hudfx,
-            0x0011_72e0,
-            SEEDS,
-            &|c, r, seed| {
-                base(c, r);
-                seta(c, 1, RIDER);
-                let slot = match seed % 4 {
-                    0 => pick(r, &[-1, i32::MIN, -300]),
-                    1 => 0,
-                    _ => r.next_u32() % 100,
-                };
-                put32(c, RIDER + R_HUD_SLOT, slot);
-                if seed % 5 == 1 {
-                    put32(c, CNTSET_ON, 1);
-                    put32(c, CNTSET_VAL, pick(r, &[0, -3, 5, 60]));
-                }
-                unwinds(c, r, seed, 6, 46);
-            },
-        );
+        run(a_init_hudfx, 0x0011_72e0, SEEDS, &|c, r, seed| {
+            base(c, r);
+            seta(c, 1, RIDER);
+            let slot = match seed % 4 {
+                0 => pick(r, &[-1, i32::MIN, -300]),
+                1 => 0,
+                _ => r.next_u32() % 100,
+            };
+            put32(c, RIDER + R_HUD_SLOT, slot);
+            if seed % 5 == 1 {
+                put32(c, CNTSET_ON, 1);
+                put32(c, CNTSET_VAL, pick(r, &[0, -3, 5, 60]));
+            }
+            unwinds(c, r, seed, 6, 46);
+        });
     }
 
     // `AwardBonusPoints`: points around zero, at the cash steps (499, 500, 10000, 10500) and large
     // ones; the scale 1.0, a random value in (-4, 4) or an edge float; the game settings of the
     // career (kind 4, type 0), the other kinds and types (including negative bytes); unwind in
     // any of the up to four calls.
-    store_f0!(award_old, ssx3_ee::s00::f_00119608__generated);
     store_f0!(award_new, a_award_bonus_points);
     #[test]
     fn award_bonus_points_boundary() {
-        run(award_old, award_new, 0x0011_9608, 400, &|c, r, seed| {
+        run(award_new, 0x0011_9608, 400, &|c, r, seed| {
             base(c, r);
             let pts = [
                 -100000,
@@ -992,11 +978,10 @@ mod tests {
     }
 
     // `ShowHUDMsg2A` and `2B`: a random value; unwind in the call.
-    store_f0!(msg2a_old, ssx3_ee::s00::f_001195a8__generated);
     store_f0!(msg2a_new, a_show_hud_msg_2a);
     #[test]
     fn show_hud_msg_2a_boundary() {
-        run(msg2a_old, msg2a_new, 0x0011_95a8, SEEDS, &|c, r, seed| {
+        run(msg2a_new, 0x0011_95a8, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             c.f[12] = r.edge_f32();
@@ -1005,11 +990,10 @@ mod tests {
         });
     }
 
-    store_f0!(msg2b_old, ssx3_ee::s00::f_001195d8__generated);
     store_f0!(msg2b_new, a_show_hud_msg_2b);
     #[test]
     fn show_hud_msg_2b_boundary() {
-        run(msg2b_old, msg2b_new, 0x0011_95d8, SEEDS, &|c, r, seed| {
+        run(msg2b_new, 0x0011_95d8, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             c.f[12] = r.edge_f32();
@@ -1019,11 +1003,10 @@ mod tests {
     }
 
     // `SetGrindOrientation`: a random orientation; unwind in the call.
-    store_v0!(grind_old, ssx3_ee::s00::f_00119918__generated);
     store_v0!(grind_new, a_set_grind_orientation);
     #[test]
     fn set_grind_orientation_boundary() {
-        run(grind_old, grind_new, 0x0011_9918, SEEDS, &|c, r, seed| {
+        run(grind_new, 0x0011_9918, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             put32(c, RES, 0);
@@ -1032,11 +1015,10 @@ mod tests {
     }
 
     // `StartUberGrind`: random object words and arguments (no calls); the result 1 and 0.0.
-    store_both!(uber_old, ssx3_ee::s00::f_00119938__generated);
     store_both!(uber_new, a_start_uber_grind);
     #[test]
     fn start_uber_grind_boundary() {
-        run(uber_old, uber_new, 0x0011_9938, SEEDS, &|c, r, _seed| {
+        run(uber_new, 0x0011_9938, SEEDS, &|c, r, _seed| {
             base(c, r);
             seta(c, 1, r.next_u32());
             seta(c, 2, r.next_u32());
@@ -1046,11 +1028,10 @@ mod tests {
     }
 
     // `Rider_LoadListCompare`: random string pointers; unwind in the call.
-    store_v0!(cmp_old, ssx3_ee::s00::f_0011b678__generated);
     store_v0!(cmp_new, a_load_list_compare);
     #[test]
     fn load_list_compare_boundary() {
-        run(cmp_old, cmp_new, 0x0011_b678, SEEDS, &|c, r, seed| {
+        run(cmp_new, 0x0011_b678, SEEDS, &|c, r, seed| {
             base(c, r);
             seta(c, 0, r.next_u32());
             seta(c, 1, r.next_u32());
@@ -1078,11 +1059,10 @@ mod tests {
     // and wider words); the name memory starts random (the fake `EA_MemSet` leaves it); unwind
     // in either call. Which special codes the real tables hold decides how often the orient,
     // spin and flip branches run; the 2400 seeds cover the angle list densely.
-    store_v0!(build_old, ssx3_ee::s00::f_0011a8c8__generated);
     store_v0!(build_new, a_build_trick_desc);
     #[test]
     fn build_trick_desc_boundary() {
-        run(build_old, build_new, 0x0011_a8c8, 2400, &|c, r, seed| {
+        run(build_new, 0x0011_a8c8, 2400, &|c, r, seed| {
             base(c, r);
             let degs = [
                 -4000, -2500, -1000, -361, -181, -91, -90, -45, -1, 0, 1, 45, 90, 91, 135, 179,

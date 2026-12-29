@@ -581,7 +581,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `graphicsman_5`).
@@ -623,11 +622,7 @@ mod tests {
 
     fn fake_begin(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_begin),
-                ssx3_ee::s12::f_0038f460__generated,
-            );
+            return fall_back(c, prev_cell(fake_begin));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_BEGIN_BLOCK, ra);
@@ -639,7 +634,7 @@ mod tests {
 
     fn fake_end(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_end), ssx3_ee::s12::f_0038f598__generated);
+            return fall_back(c, prev_cell(fake_end));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SPR_STREAM_END_BLOCK, ra);
@@ -793,13 +788,10 @@ mod tests {
     #[test]
     fn ps2_graphics_man_build_depth_fog_clut_boundary() {
         install_clut_fakes();
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0036a428__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_ps2_graphics_man_build_depth_fog_clut(c);
         }
-        fakes::boundary(old, new, 360, &|c, seed| setup_clut(c, seed));
+        fakes::boundary(new, 360, &|c, seed| setup_clut(c, seed));
     }
 
     // --- EmitDepthFogZCopy. ---------------------------------------------------------------------
@@ -916,12 +908,9 @@ mod tests {
     /// (first and second `*pp` reads). The old event back edge is not reached at 60 Hz.
     #[test]
     fn ps2_graphics_man_emit_depth_fog_z_copy_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s12::f_0036ae20__generated(c);
-        }
         fn new(c: &mut Cpu) {
             a_ps2_graphics_man_emit_depth_fog_z_copy(c);
         }
-        fakes::boundary(old, new, 208, &|c, seed| setup_zcopy(c, seed));
+        fakes::boundary(new, 208, &|c, seed| setup_zcopy(c, seed));
     }
 }

@@ -979,7 +979,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1019,11 +1018,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                c.bus.write64(RESULT, c.g[V0][0]);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 c.bus.write64(RESULT, c.g[V0][0]);
@@ -1035,39 +1030,25 @@ mod tests {
     // Straight line, no branches; nine Rand_NextMain draws with random state at 0x4ff018 and
     // random incoming f20 (restored by the old body); the masked last result is compared via v0.
 
-    pair!(
-        old_randomize_desc_seeds,
-        new_randomize_desc_seeds,
-        ssx3_ee::s12::f_0036ccb8__generated,
-        a_emitter_randomize_desc_seeds
-    );
+    pair!(new_randomize_desc_seeds, a_emitter_randomize_desc_seeds);
 
     #[test]
     fn emitter_randomize_desc_seeds_boundary() {
         const ENTRY: u32 = 0x0036_ccb8;
         const DESC: u32 = BASE + 0x1000;
-        fakes::boundary(
-            old_randomize_desc_seeds,
-            new_randomize_desc_seeds,
-            64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY);
-                fill(c, &mut r, DESC, 0x70 / 4);
-                fill(c, &mut r, 0x004f_f018, 6);
-                c.f[20] = r.edge_f32();
-                c.g[A0][0] = hi_word(&mut r, seed) | DESC as u64;
-            },
-        );
+        fakes::boundary(new_randomize_desc_seeds, 64, &|c, seed| {
+            let mut r = prepare(c, seed, ENTRY);
+            fill(c, &mut r, DESC, 0x70 / 4);
+            fill(c, &mut r, 0x004f_f018, 6);
+            c.f[20] = r.edge_f32();
+            c.g[A0][0] = hi_word(&mut r, seed) | DESC as u64;
+        });
     }
 
     // --- Emitter_InitDescriptor (0x0036cbf8). -------------------------------------------------
     // Leaf, straight line: width/height raw stores (zero, negative and random), FPU u-step and
     // v-span, VU0 velocity divided twice by scale, `1/height`, default GS state quad, uv scale;
     // velocity aliasing the descriptor on some seeds exercises the early descriptor stores.
-
-    fn old_init_descriptor(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036cbf8__generated(c);
-    }
 
     fn new_init_descriptor(c: &mut Cpu) {
         a_emitter_init_descriptor(c);
@@ -1079,7 +1060,6 @@ mod tests {
         const DESC: u32 = BASE + 0x2000;
         const VELOCITY: u32 = BASE + 0x2100;
         fakes::boundary_mapped(
-            old_init_descriptor,
             new_init_descriptor,
             64,
             &|c, seed| {
@@ -1121,10 +1101,6 @@ mod tests {
     // point stores; random vectors, edge floats, zero lifetime/t; aliases where `a` points at the
     // base field and where `c`/`d` point at the base/rate fields exercise the store/read order.
 
-    fn old_velocity_curve(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036d318__generated(c);
-    }
-
     fn new_velocity_curve(c: &mut Cpu) {
         a_emitter_set_desc_velocity_curve(c);
     }
@@ -1135,7 +1111,6 @@ mod tests {
         const DESC: u32 = BASE + 0x3000;
         const VECS: u32 = BASE + 0x3100;
         fakes::boundary_mapped(
-            old_velocity_curve,
             new_velocity_curve,
             96,
             &|c, seed| {
@@ -1191,7 +1166,6 @@ mod tests {
         const MATRIX: u32 = BASE + 0x6000;
         const RAND_STATE: u32 = 0x0050_0000 - 0xfe8;
         fakes::boundary_mapped(
-            old_setup,
             new_setup,
             72,
             &|c, seed| {
@@ -1246,10 +1220,6 @@ mod tests {
         );
     }
 
-    fn old_setup(c: &mut Cpu) {
-        ssx3_ee::s12::f_003705e0__generated(c);
-    }
-
     fn new_setup(c: &mut Cpu) {
         a_emitter_setup(c);
     }
@@ -1257,18 +1227,12 @@ mod tests {
     // --- Morton_Spread8 (0x0036a3b0). ---------------------------------------------------------
     // Leaf, no branches; random full 64-bit incoming a0 (only low 8 bits used); v0 compared.
 
-    pair!(
-        old_morton_spread8,
-        new_morton_spread8,
-        ssx3_ee::s12::f_0036a3b0__generated,
-        a_morton_spread8
-    );
+    pair!(new_morton_spread8, a_morton_spread8);
 
     #[test]
     fn morton_spread8_boundary() {
         const ENTRY: u32 = 0x0036_a3b0;
         fakes::boundary_mapped(
-            old_morton_spread8,
             new_morton_spread8,
             64,
             &|c, seed| {
@@ -1284,18 +1248,13 @@ mod tests {
     // Straight line: vtable store, base constructor call at self+0x10, two zero stores; whole
     // incoming self (including high bits) returned.
 
-    pair!(
-        old_emitter_ctor,
-        new_emitter_ctor,
-        ssx3_ee::s12::f_00370018__generated,
-        a_emitter_ctor
-    );
+    pair!(new_emitter_ctor, a_emitter_ctor);
 
     #[test]
     fn emitter_ctor_boundary() {
         const ENTRY: u32 = 0x0037_0018;
         const EMITTER: u32 = BASE + 0x7000;
-        fakes::boundary(old_emitter_ctor, new_emitter_ctor, 48, &|c, seed| {
+        fakes::boundary(new_emitter_ctor, 48, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             fill(c, &mut r, EMITTER, 0x190 / 4);
             c.g[A0][0] = hi_word(&mut r, seed) | EMITTER as u64;
@@ -1309,19 +1268,13 @@ mod tests {
     // Straight line plus the two-iteration id loop (both id halfwords set to -1) and the real
     // generated memset of the 0x10-byte block at self+0x1e4; whole incoming self returned.
 
-    pair!(
-        old_dynamic_emitter_ctor,
-        new_dynamic_emitter_ctor,
-        ssx3_ee::s12::f_00370b60__generated,
-        a_dynamic_emitter_ctor
-    );
+    pair!(new_dynamic_emitter_ctor, a_dynamic_emitter_ctor);
 
     #[test]
     fn dynamic_emitter_ctor_boundary() {
         const ENTRY: u32 = 0x0037_0b60;
         const EMITTER: u32 = BASE + 0x8000;
         fakes::boundary_mapped(
-            old_dynamic_emitter_ctor,
             new_dynamic_emitter_ctor,
             48,
             &|c, seed| {
@@ -1373,11 +1326,7 @@ mod tests {
 
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let ptr = c.bus.read32(ALLOC_PTR);
         c.g[V0][0] = sx(ptr) as u64;
@@ -1386,11 +1335,7 @@ mod tests {
 
     fn fake_match_blended_matrix(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_match_blended_matrix),
-                ssx3_ee::s12::f_00369a78__generated,
-            );
+            return fall_back(c, prev_cell(fake_match_blended_matrix));
         }
         let idx = c.bus.read32(SCRIPT_IDX);
         let answer = c.bus.read32(SCRIPT.wrapping_add(4 * idx));
@@ -1422,10 +1367,6 @@ mod tests {
         });
     }
 
-    fn old_alloc_history(c: &mut Cpu) {
-        ssx3_ee::s12::f_003698e0__generated(c);
-    }
-
     fn new_alloc_history(c: &mut Cpu) {
         a_ps2_graphics_man_alloc_blended_matrix_history(c);
     }
@@ -1433,7 +1374,7 @@ mod tests {
     #[test]
     fn ps2_graphics_man_alloc_blended_matrix_history_boundary() {
         const ENTRY: u32 = 0x0036_98e0;
-        fakes::boundary(old_alloc_history, new_alloc_history, 96, &|c, seed| {
+        fakes::boundary(new_alloc_history, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             install_alloc_fakes();
             fill(c, &mut r, SELF, 0x40 / 4);
@@ -1506,10 +1447,6 @@ mod tests {
     // Four calls to DeferredDelete_AdvanceFrame on a random bucket index -6..5 (both C remainder
     // forms) with empty buckets; the real generated AdvanceFrame runs on both sides.
 
-    fn old_flush_all(c: &mut Cpu) {
-        ssx3_ee::s12::f_0036a290__generated(c);
-    }
-
     fn new_flush_all(c: &mut Cpu) {
         a_deferred_delete_flush_all(c);
     }
@@ -1517,7 +1454,7 @@ mod tests {
     #[test]
     fn deferred_delete_flush_all_boundary() {
         const ENTRY: u32 = 0x0036_a290;
-        fakes::boundary(old_flush_all, new_flush_all, 48, &|c, seed| {
+        fakes::boundary(new_flush_all, 48, &|c, seed| {
             let _ = prepare(c, seed, ENTRY);
             c.g[ssx3_ee_rt::cpu::reg::GP][0] = sx(GAME_GP);
             let index = (seed % 12) as i32 - 6;
@@ -1547,11 +1484,7 @@ mod tests {
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_draw_tri_strip),
-                ssx3_ee::s12::f_00379860__generated,
-            );
+            return fall_back(c, prev_cell(fake_draw_tri_strip));
         }
         let verts = c.g[A2][0] as u32;
         let n = c.bus.read32(DRAW_JCOUNT);
@@ -1583,10 +1516,6 @@ mod tests {
         });
     }
 
-    fn old_draw_tris(c: &mut Cpu) {
-        ssx3_ee::s12::f_00369cf8__generated(c);
-    }
-
     fn new_draw_tris(c: &mut Cpu) {
         a_graphics_man_draw_indexed_triangles(c);
     }
@@ -1594,7 +1523,7 @@ mod tests {
     #[test]
     fn graphics_man_draw_indexed_triangles_boundary() {
         const ENTRY: u32 = 0x0036_9cf8;
-        fakes::boundary(old_draw_tris, new_draw_tris, 96, &|c, seed| {
+        fakes::boundary(new_draw_tris, 96, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY);
             install_draw_fake();
             fill(c, &mut r, DRAW_MANAGER, 0x10e0 / 4);
@@ -1683,11 +1612,6 @@ mod tests {
     // --- GraphicsMan_EmptyHook (0x00369ff0). --------------------------------------------------
     // Leaf, straight line: no calls, no RAM writes; the wrapper checks the return pc is RA.
 
-    fn old_empty_hook(c: &mut Cpu) {
-        ssx3_ee::s12::f_00369ff0__generated(c);
-        c.bus.write32(RESULT, c.pc);
-    }
-
     fn new_empty_hook(c: &mut Cpu) {
         a_graphics_man_empty_hook(c);
         c.bus.write32(RESULT, c.pc);
@@ -1697,7 +1621,6 @@ mod tests {
     fn graphics_man_empty_hook_boundary() {
         const ENTRY: u32 = 0x0036_9ff0;
         fakes::boundary_mapped(
-            old_empty_hook,
             new_empty_hook,
             16,
             &|c, seed| {

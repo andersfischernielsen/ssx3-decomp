@@ -1285,7 +1285,7 @@ mod tests {
                 static $prev: AtomicUsize = AtomicUsize::new(0);
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE6) != MAGIC {
-                        return fall_back(c, &$prev, $generated);
+                        return fall_back(c, &$prev);
                     }
                     fake_answer6(c, $addr);
                 }
@@ -1390,15 +1390,8 @@ mod tests {
         put32(c, GAME_GP + GP_HEAP_HEADER, pick(r, &[0, 8, 0x10]));
     }
 
-    fn run(
-        old: fn(&mut Cpu),
-        typed: fn(&mut Cpu),
-        entry: u32,
-        seeds: u32,
-        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
-    ) {
+    fn run(typed: fn(&mut Cpu), entry: u32, seeds: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -1426,8 +1419,7 @@ mod tests {
     #[test]
     fn in_seq_heap_new_boundary() {
         store_v0!(t, a_heap_new);
-        store_v0!(o, ssx3_ee::s07::f_00272488__generated);
-        run(o, t, 0x0027_2488, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2488, SEEDS, &|c, r, _| {
             let (base, heap) = (r.next_u32(), r.next_u32() & !3);
             args(c, &[base, heap]);
         });
@@ -1435,27 +1427,20 @@ mod tests {
 
     #[test]
     fn in_seq_heap_delete_boundary() {
-        run(
-            ssx3_ee::s07::f_002724e8__generated,
-            a_heap_delete,
-            0x0027_24e8,
-            SEEDS,
-            &|c, r, _| {
-                let header = c.bus.read32(GAME_GP + GP_HEAP_HEADER);
-                let p = DATA + 0x65000 + 0x10 * (r.next_u32() & 0xff) + header;
-                let heap = r.next_u32();
-                put32(c, p - header, heap);
-                args(c, &[p]);
-            },
-        );
+        run(a_heap_delete, 0x0027_24e8, SEEDS, &|c, r, _| {
+            let header = c.bus.read32(GAME_GP + GP_HEAP_HEADER);
+            let p = DATA + 0x65000 + 0x10 * (r.next_u32() & 0xff) + header;
+            let heap = r.next_u32();
+            put32(c, p - header, heap);
+            args(c, &[p]);
+        });
     }
 
     /// The four argument registers all random (a tail call passes them on).
     #[test]
     fn in_seq_heap_new_array_boundary() {
         store_v0!(t, a_heap_new_array);
-        store_v0!(o, ssx3_ee::s07::f_002724c8__generated);
-        run(o, t, 0x0027_24c8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_24c8, SEEDS, &|c, r, _| {
             let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
             args(c, &a);
         });
@@ -1464,8 +1449,7 @@ mod tests {
     #[test]
     fn in_seq_heap_delete_array_boundary() {
         store_v0!(t, a_heap_delete_array);
-        store_v0!(o, ssx3_ee::s07::f_00272510__generated);
-        run(o, t, 0x0027_2510, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2510, SEEDS, &|c, r, _| {
             let a = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
             args(c, &a);
         });
@@ -1474,8 +1458,7 @@ mod tests {
     #[test]
     fn in_seq_channel_get_header_field4_boundary() {
         store_v0!(t, a_channel_get_header_field4);
-        store_v0!(o, ssx3_ee::s07::f_00274388__generated);
-        run(o, t, 0x0027_4388, 40, &|c, r, _| {
+        run(t, 0x0027_4388, 40, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             put32(c, THIS + 0x10, HDR);
             fill(c, r, HDR, 8);
@@ -1487,8 +1470,7 @@ mod tests {
     #[test]
     fn in_seq_instance_set_user_data_boundary() {
         store_v0!(t, a_instance_set_user_data);
-        store_v0!(o, ssx3_ee::s07::f_00274c10__generated);
-        run(o, t, 0x0027_4c10, 40, &|c, r, _| {
+        run(t, 0x0027_4c10, 40, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             let data = r.next_u32();
             maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
@@ -1498,52 +1480,33 @@ mod tests {
 
     #[test]
     fn replay_end_save_boundary() {
-        run(
-            ssx3_ee::s07::f_00270ed8__generated,
-            a_end_save,
-            0x0027_0ed8,
-            40,
-            &|c, r, _| {
-                let a = [THIS, r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_end_save, 0x0027_0ed8, 40, &|c, r, _| {
+            let a = [THIS, r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn replay_reset_on_load_boundary() {
-        run(
-            ssx3_ee::s07::f_00270ef8__generated,
-            a_reset_on_load,
-            0x0027_0ef8,
-            40,
-            &|c, r, _| {
-                let a = [THIS, r.next_u32(), r.next_u32(), r.next_u32()];
-                args(c, &a);
-            },
-        );
+        run(a_reset_on_load, 0x0027_0ef8, 40, &|c, r, _| {
+            let a = [THIS, r.next_u32(), r.next_u32(), r.next_u32()];
+            args(c, &a);
+        });
     }
 
     #[test]
     fn replay_empty_load_hook_boundary() {
-        run(
-            ssx3_ee::s07::f_00270f18__generated,
-            a_empty_load_hook,
-            0x0027_0f18,
-            8,
-            &|c, r, _| {
-                fill(c, r, THIS, 8);
-                args(c, &[THIS, r.next_u32()]);
-            },
-        );
+        run(a_empty_load_hook, 0x0027_0f18, 8, &|c, r, _| {
+            fill(c, r, THIS, 8);
+            args(c, &[THIS, r.next_u32()]);
+        });
     }
 
     /// The state word at its extremes (the increment wraps).
     #[test]
     fn replay_next_save_block_boundary() {
         store_v0!(t, a_next_save_block);
-        store_v0!(o, ssx3_ee::s07::f_002716f0__generated);
-        run(o, t, 0x0027_16f0, 60, &|c, r, _| {
+        run(t, 0x0027_16f0, 60, &|c, r, _| {
             fill(c, r, THIS, 0x1a0);
             let state = pick(r, &[0, 3, 0xb, 0xffff_ffff, 0x7fff_ffff]);
             put32(c, THIS + R_SAVE_STATE, state);
@@ -1556,8 +1519,7 @@ mod tests {
     #[test]
     fn replay_debug_printf_stub_boundary() {
         store_v0!(t, a_debug_printf_stub);
-        store_v0!(o, ssx3_ee::s07::f_002718a8__generated);
-        run(o, t, 0x0027_18a8, 40, &|c, r, _| {
+        run(t, 0x0027_18a8, 40, &|c, r, _| {
             let a = [
                 r.next_u32(),
                 r.next_u32(),
@@ -1577,35 +1539,29 @@ mod tests {
     /// cache in the slot; negative index and limit.
     #[test]
     fn replay_save_write_cache_boundary() {
-        run(
-            ssx3_ee::s07::f_00271510__generated,
-            a_save_write_cache,
-            0x0027_1510,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x1a0);
-                put32(c, THIS + R_SAVE_TMP, BUF);
-                let setup = zero_or_word(r);
-                put32(c, THIS + R_CACHE_SETUP, setup);
-                let block = zero_or_word(r);
-                put32(c, THIS + R_CACHE_BLOCK, block);
-                let index = pick(r, &[0, 1, 2, 3, 5, 0xffff_ffff]);
-                let limit = pick(r, &[0, 2, 4, 0xffff_fffe]);
-                put32(c, THIS + R_SAVE_INDEX, index);
-                put32(c, THIS + R_SAVE_LIMIT, limit);
-                for i in 0..8u32 {
-                    let cache = pick(r, &[0, CACHE]);
-                    put32(c, THIS + R_CACHES - 4 + 4 * i, cache);
-                }
-                fill(c, r, CACHE, 8);
-                // A slot past the two input caches is never reached by the game and stays a raw
-                // word read: adopt only when no such slot is read (index >= limit, or 0 / 1).
-                if (index as i32) >= (limit as i32) || index < 2 {
-                    maybe_adopt_replay(c, r, THIS);
-                }
-                args(c, &[THIS]);
-            },
-        );
+        run(a_save_write_cache, 0x0027_1510, SEEDS, &|c, r, _| {
+            fill(c, r, THIS, 0x1a0);
+            put32(c, THIS + R_SAVE_TMP, BUF);
+            let setup = zero_or_word(r);
+            put32(c, THIS + R_CACHE_SETUP, setup);
+            let block = zero_or_word(r);
+            put32(c, THIS + R_CACHE_BLOCK, block);
+            let index = pick(r, &[0, 1, 2, 3, 5, 0xffff_ffff]);
+            let limit = pick(r, &[0, 2, 4, 0xffff_fffe]);
+            put32(c, THIS + R_SAVE_INDEX, index);
+            put32(c, THIS + R_SAVE_LIMIT, limit);
+            for i in 0..8u32 {
+                let cache = pick(r, &[0, CACHE]);
+                put32(c, THIS + R_CACHES - 4 + 4 * i, cache);
+            }
+            fill(c, r, CACHE, 8);
+            // A slot past the two input caches is never reached by the game and stays a raw
+            // word read: adopt only when no such slot is read (index >= limit, or 0 / 1).
+            if (index as i32) >= (limit as i32) || index < 2 {
+                maybe_adopt_replay(c, r, THIS);
+            }
+            args(c, &[THIS]);
+        });
     }
 
     /// Branches: a pending block (Huffman, emit); no pending block and no frame (the state
@@ -1613,30 +1569,24 @@ mod tests {
     /// (`+0x3d0`); with a next frame that is it (skipped).
     #[test]
     fn replay_save_write_snapshot_boundary() {
-        run(
-            ssx3_ee::s07::f_00271380__generated,
-            a_save_write_snapshot,
-            0x0027_1380,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x1a0);
-                put32(c, THIS + R_SAVE_TMP, BUF);
-                let block = zero_or_word(r);
-                put32(c, THIS + R_SNAP_BLOCK, block);
-                let frame = pick(r, &[0, FRAME, FRAME]);
-                put32(c, THIS + R_SAVE_FRAME, frame);
-                fill(c, r, FRAME, 0x10);
-                let next = pick(r, &[0, NEXT, NEXT]);
-                put32(c, FRAME + 0x14, next);
-                fill(c, r, NEXT, 0x10);
-                let end = pick(r, &[0, NEXT, 0x1234_5678]);
-                put32(c, THIS + R_SAVE_FRAME_END, end);
-                maybe_adopt_replay(c, r, THIS);
-                maybe_adopt_frame(c, r, FRAME);
-                maybe_adopt_frame(c, r, NEXT);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_save_write_snapshot, 0x0027_1380, SEEDS, &|c, r, _| {
+            fill(c, r, THIS, 0x1a0);
+            put32(c, THIS + R_SAVE_TMP, BUF);
+            let block = zero_or_word(r);
+            put32(c, THIS + R_SNAP_BLOCK, block);
+            let frame = pick(r, &[0, FRAME, FRAME]);
+            put32(c, THIS + R_SAVE_FRAME, frame);
+            fill(c, r, FRAME, 0x10);
+            let next = pick(r, &[0, NEXT, NEXT]);
+            put32(c, FRAME + 0x14, next);
+            fill(c, r, NEXT, 0x10);
+            let end = pick(r, &[0, NEXT, 0x1234_5678]);
+            put32(c, THIS + R_SAVE_FRAME_END, end);
+            maybe_adopt_replay(c, r, THIS);
+            maybe_adopt_frame(c, r, FRAME);
+            maybe_adopt_frame(c, r, NEXT);
+            args(c, &[THIS]);
+        });
     }
 
     /// Every state 0 to 9 (the step, with growing sizes and the state advancing every third
@@ -1645,8 +1595,7 @@ mod tests {
     #[test]
     fn replay_write_save_block_boundary() {
         store_v0!(t, a_write_save_block);
-        store_v0!(o, ssx3_ee::s07::f_002710a8__generated);
-        run(o, t, 0x0027_10a8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_10a8, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x1a0);
             let state = pick(
                 r,
@@ -1693,8 +1642,7 @@ mod tests {
     #[test]
     fn in_seq_ramp_track_start_boundary() {
         store_v0!(t, a_ramp_track_start);
-        store_v0!(o, ssx3_ee::s07::f_00273530__generated);
-        run(o, t, 0x0027_3530, SEEDS, &|c, r, _| {
+        run(t, 0x0027_3530, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             let count = pick(r, &[0, 1, 2, 3, 4]);
             c.bus.write16(KEYS, count as u16);
@@ -1726,8 +1674,7 @@ mod tests {
     #[test]
     fn in_seq_channel_start_boundary() {
         store_v0!(t, a_channel_start);
-        store_v0!(o, ssx3_ee::s07::f_00273aa8__generated);
-        run(o, t, 0x0027_3aa8, SEEDS, &|c, r, _| {
+        run(t, 0x0027_3aa8, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             put32(c, THIS + CH_HEADER, HDR);
             put32(c, THIS + CH_OWNER, OWNER);
@@ -1757,33 +1704,26 @@ mod tests {
     /// listener (the notice) and without.
     #[test]
     fn in_seq_instance_stop_boundary() {
-        run(
-            ssx3_ee::s07::f_00274918__generated,
-            a_instance_stop,
-            0x0027_4918,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x20);
-                let state = pick(r, &[0, 1, 2]);
-                put32(c, THIS + IS_STATE, state);
-                let updating = pick(r, &[0, 0, 1]);
-                put32(c, THIS + IS_UPDATING, updating);
-                put32(c, THIS + IS_HEADER, HDR);
-                let count = pick(r, &[0, 1, 2, 3]);
-                set_bytes(c, HDR, 0, count);
-                put32(c, THIS + IS_CHANNELS, ARR);
-                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_instance_stop, 0x0027_4918, SEEDS, &|c, r, _| {
+            fill(c, r, THIS, 0x20);
+            let state = pick(r, &[0, 1, 2]);
+            put32(c, THIS + IS_STATE, state);
+            let updating = pick(r, &[0, 0, 1]);
+            put32(c, THIS + IS_UPDATING, updating);
+            put32(c, THIS + IS_HEADER, HDR);
+            let count = pick(r, &[0, 1, 2, 3]);
+            set_bytes(c, HDR, 0, count);
+            put32(c, THIS + IS_CHANNELS, ARR);
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
+            args(c, &[THIS]);
+        });
     }
 
     /// No channels, one to three; a header below and at 13 bytes; the return value.
     #[test]
     fn in_seq_instance_setup_boundary() {
         store_v0!(t, a_instance_setup);
-        store_v0!(o, ssx3_ee::s07::f_002745c0__generated);
-        run(o, t, 0x0027_45c0, SEEDS, &|c, r, _| {
+        run(t, 0x0027_45c0, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             let count = pick(r, &[0, 1, 2, 3]);
             set_bytes(c, HDR, 0, count);
@@ -1802,34 +1742,27 @@ mod tests {
     /// array (released, destroyed backwards, deleted); an empty array.
     #[test]
     fn in_seq_instance_release_boundary() {
-        run(
-            ssx3_ee::s07::f_002746f8__generated,
-            a_instance_release,
-            0x0027_46f8,
-            SEEDS,
-            &|c, r, _| {
-                fill(c, r, THIS, 0x20);
-                let data = zero_or_word(r);
-                put32(c, THIS + IS_DATA, data);
-                put32(c, THIS + IS_HEADER, HDR);
-                let count = pick(r, &[0, 1, 2, 3]);
-                set_bytes(c, HDR, 0, count);
-                let array = pick(r, &[0, ARR]);
-                put32(c, THIS + IS_CHANNELS, array);
-                let items = pick(r, &[0, 1, 2, 3]);
-                put32(c, ARR - 0x10, items);
-                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
-                args(c, &[THIS]);
-            },
-        );
+        run(a_instance_release, 0x0027_46f8, SEEDS, &|c, r, _| {
+            fill(c, r, THIS, 0x20);
+            let data = zero_or_word(r);
+            put32(c, THIS + IS_DATA, data);
+            put32(c, THIS + IS_HEADER, HDR);
+            let count = pick(r, &[0, 1, 2, 3]);
+            set_bytes(c, HDR, 0, count);
+            let array = pick(r, &[0, ARR]);
+            put32(c, THIS + IS_CHANNELS, array);
+            let items = pick(r, &[0, 1, 2, 3]);
+            put32(c, ARR - 0x10, items);
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
+            args(c, &[THIS]);
+        });
     }
 
     /// Item counts 0, 1, 2 and 5; the heap data and size words and the tag random.
     #[test]
     fn in_seq_ctor_boundary() {
         store_v0!(t, a_ctor);
-        store_v0!(o, ssx3_ee::s07::f_00272788__generated);
-        run(o, t, 0x0027_2788, SEEDS, &|c, r, _| {
+        run(t, 0x0027_2788, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
             let count = pick(r, &[0, 1, 2, 5]);
             let a = [THIS, r.next_u32(), r.next_u32(), count, r.next_u32()];

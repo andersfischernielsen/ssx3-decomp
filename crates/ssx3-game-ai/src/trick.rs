@@ -39,12 +39,6 @@ mod tests {
     /// word is needed at `DATA+0x6090`; the magic `0x5e07_0009` marks the data).
     const RES: u32 = DATA + 0x6090;
 
-    fn old(c: &mut Cpu) {
-        ssx3_ee::s00::f_00116938__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
-    }
-
     fn typed(c: &mut Cpu) {
         a_trick_get_grab_name(c);
         let v = c.g[V0][0];
@@ -56,7 +50,6 @@ mod tests {
     #[test]
     fn trick_get_grab_name_boundary() {
         fakes::boundary_mapped(
-            old,
             typed,
             200,
             &|c, seed| {

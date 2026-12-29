@@ -882,7 +882,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     record($addr, $c.g[A1][0] as u32);
                     $body
@@ -1205,7 +1205,6 @@ mod tests {
     fn rider_air_state_post_update_boundary() {
         HITS.with(|h| h.borrow_mut().clear());
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00139c88__generated,
             a_rider_air_state_post_update,
             SEEDS,
             &setup,
@@ -1261,7 +1260,6 @@ mod tests {
         const IFACE: u32 = DATA + 0x1_5000;
         const IVT: u32 = DATA + 0x1_5100;
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_001399a8__generated,
             a_rider_handplant_state_load_state,
             60,
             &|c, seed| {
@@ -1286,7 +1284,6 @@ mod tests {
     #[test]
     fn rider_air_state_exit_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s01::f_00139a18__generated,
             a_rider_air_state_exit,
             20,
             &|c, seed| {

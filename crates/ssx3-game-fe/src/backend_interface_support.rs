@@ -440,7 +440,7 @@ mod tests {
 
     fn fake_allocate(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_allocate), ee::s10::f_00317d70__generated);
+            return fall_back(c, prev_cell(fake_allocate));
         }
         // The registered native owner consumes size, flags and extra, not name.
         record(c, ALLOCATE, &[0, 2, 3]);
@@ -471,7 +471,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     fake_initializer(c, $target);
                 }
@@ -514,10 +514,10 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     fake_getter(c, $target, &|c| {
-                        fall_back(c, prev_cell($fake), ee::s01::$generated)
+                        fall_back(c, prev_cell($fake))
                     });
                 }
             )*
@@ -550,7 +550,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($fake), ee::s01::$generated);
+                        return fall_back(c, prev_cell($fake));
                     }
                     if c.bus.read32(QUERY_NATIVE) == 0 {
                         ee::s01::$generated(c);
@@ -720,11 +720,6 @@ mod tests {
         }
     }
 
-    fn old_query(c: &mut Cpu) {
-        ee::s01::f_0014dd58__generated(c);
-        observe_query(c);
-    }
-
     fn new_query(c: &mut Cpu) {
         c.bus.write32(QUERY_NATIVE, 1);
         // The library's port (its slot, without the wrapper's call record): the typed
@@ -747,11 +742,7 @@ mod tests {
     }
 
     macro_rules! singleton_pair {
-        ($old:ident $new:ident $generated:ident $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                ee::s01::$generated(c);
-                observe(c);
-            }
+        ($new:ident $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 $adapter(c);
                 observe(c);
@@ -759,18 +750,10 @@ mod tests {
         };
     }
 
-    singleton_pair! {
-        old_post_state new_post_state f_00156338__generated post_race_get_state_adapter
-    }
-    singleton_pair! {
-        old_pre_state new_pre_state f_00156570__generated pre_race_get_state_adapter
-    }
-    singleton_pair! {
-        old_race_state new_race_state f_00153088__generated race_get_state_adapter
-    }
-    singleton_pair! {
-        old_new_race new_new_race f_001448d8__generated new_race_get_interface_adapter
-    }
+    singleton_pair! { new_post_state post_race_get_state_adapter }
+    singleton_pair! { new_pre_state pre_race_get_state_adapter }
+    singleton_pair! { new_race_state race_get_state_adapter }
+    singleton_pair! { new_new_race new_race_get_interface_adapter }
 
     fn keep(_c: &mut Cpu, _call: &[u64; 7]) -> Map {
         Map::Keep
@@ -781,7 +764,6 @@ mod tests {
     #[test]
     fn post_race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_post_state,
             new_post_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_6338, POST_STATE_GP, seed),
@@ -793,7 +775,6 @@ mod tests {
     #[test]
     fn pre_race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_pre_state,
             new_pre_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_6570, PRE_STATE_GP, seed),
@@ -811,7 +792,6 @@ mod tests {
     #[test]
     fn pre_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_65c8, seed),
@@ -823,7 +803,6 @@ mod tests {
     #[test]
     fn post_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_6390, seed),
@@ -835,7 +814,6 @@ mod tests {
     #[test]
     fn race_get_state_boundary() {
         fakes::boundary_mapped(
-            old_race_state,
             new_race_state,
             24,
             &|c, seed| setup_singleton(c, 0x0015_3088, RACE_STATE_GP, seed),
@@ -847,7 +825,6 @@ mod tests {
     #[test]
     fn race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_query,
             new_query,
             80,
             &|c, seed| setup_query(c, 0x0015_30e0, seed),
@@ -859,7 +836,6 @@ mod tests {
     #[test]
     fn new_race_get_interface_boundary() {
         fakes::boundary_mapped(
-            old_new_race,
             new_new_race,
             24,
             &|c, seed| setup_singleton(c, 0x0014_48d8, NEW_RACE_GP, seed),

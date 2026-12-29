@@ -6,7 +6,6 @@
 
 use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
 use crate::difftest::{self, DATA, GAME_GP};
-use crate::ssx3_ee;
 use crate::{slogin, slogin_2, slogin_3, slogin_6, slogin_7, slogin_8};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -117,7 +116,7 @@ macro_rules! switched {
             if running() && TYPED.get() {
                 return typed(c, $target);
             }
-            fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
+            fall_back(c, prev_cell($name));
         })*
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
@@ -148,7 +147,7 @@ switched! {
 
 fn alloc(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(alloc), ssx3_ee::s07::f_00266728__generated);
+        return fall_back(c, prev_cell(alloc));
     }
     let size = (c.g[A1][0] as u32).next_multiple_of(16);
     let at = HEAP + HEAP_USED.get();
@@ -161,7 +160,7 @@ fn alloc(c: &mut Cpu) {
 /// Freed memory changes at once, so a transfer from a freed buffer shows.
 fn free(c: &mut Cpu) {
     if !running() {
-        return fall_back(c, prev_cell(free), ssx3_ee::s07::f_00266760__generated);
+        return fall_back(c, prev_cell(free));
     }
     let [at, size] = [A1, A2].map(|r| c.g[r][0] as u32);
     if at != 0 {

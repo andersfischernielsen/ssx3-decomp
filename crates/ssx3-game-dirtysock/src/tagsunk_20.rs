@@ -571,7 +571,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -638,11 +637,7 @@ mod tests {
 
     fn fake_ea_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_alloc));
         }
         let n = c.bus.read32(CFG + CFG_ALLOC_CNT);
         c.bus.write32(CFG + CFG_ALLOC_CNT, n.wrapping_add(1));
@@ -652,22 +647,14 @@ mod tests {
 
     fn fake_tag_find(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_find),
-                ssx3_ee::s14::f_003eb6d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_find));
         }
         answer(c, sx(TAG_TOKEN));
     }
 
     fn fake_tag_get_number(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_tag_get_number),
-                ssx3_ee::s14::f_003ecf30__generated,
-            );
+            return fall_back(c, prev_cell(fake_tag_get_number));
         }
         let n = c.bus.read32(CFG + CFG_NUM_CNT);
         c.bus.write32(CFG + CFG_NUM_CNT, n.wrapping_add(1));
@@ -677,11 +664,7 @@ mod tests {
 
     fn fake_lobby_api_status(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_api_status),
-                ssx3_ee::s14::f_003e8f08__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_api_status));
         }
         let v = c.bus.read32(CFG + CFG_STATUS_RET);
         answer(c, sx(v));
@@ -689,22 +672,14 @@ mod tests {
 
     fn fake_lobby_api_destroy_list(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_api_destroy_list),
-                ssx3_ee::s14::f_003e8688__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_api_destroy_list));
         }
         answer(c, 0);
     }
 
     fn fake_lobby_man_get_rank_list_count(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_man_get_rank_list_count),
-                ssx3_ee::s06::f_0025f338__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_man_get_rank_list_count));
         }
         let v = c.bus.read64(CFG + CFG_RANK_COUNT);
         answer(c, v);
@@ -712,11 +687,7 @@ mod tests {
 
     fn fake_lobby_man_on_rank_list_changed(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_man_on_rank_list_changed),
-                ssx3_ee::s06::f_00259a60__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_man_on_rank_list_changed));
         }
         let v = c.bus.read64(CFG + CFG_RANKCHG_RET);
         answer(c, v);
@@ -724,11 +695,7 @@ mod tests {
 
     fn fake_lobby_man_send_snapshot(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_lobby_man_send_snapshot),
-                ssx3_ee::s06::f_0025e420__generated,
-            );
+            return fall_back(c, prev_cell(fake_lobby_man_send_snapshot));
         }
         let v = c.bus.read64(CFG + CFG_SNAPSHOT_RET);
         answer(c, v);
@@ -782,52 +749,47 @@ mod tests {
 
     #[test]
     fn lobby_man_request_stats_page_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0025e348__generated,
-            a_lobby_man_request_stats_page,
-            96,
-            &|c, seed| {
-                begin(c, seed, E_STATS_PAGE);
-                let inactive = seed % 8 == 0;
-                let variant = seed / 8;
-                let slot = (seed / 4) % 3;
-                let prev_slot = (seed / 2) % 3;
-                let below = variant % 2 == 0;
-                let has_handle = (variant / 2) % 2 == 1;
-                put32(c, SELF + L_STATE, if inactive { 0 } else { 1 });
-                put32(c, SELF + L_LOBBY_API, LOBBY_API_OBJ);
-                put32(c, SELF + L_CURRENT_SLOT, prev_slot);
-                put32(c, SELF + L_STATUS, 0xabcd_ef01);
-                let (count, limit) = if below {
-                    (1u64, 0x100 + variant as u32)
-                } else {
-                    match (variant / 4) % 3 {
-                        0 => (0x0000_0001_0000_0005u64, 0x100u32),
-                        1 => (0x10u64, 0x10u32),
-                        _ => (u64::MAX, 0x100u32),
-                    }
-                };
-                put64(c, CFG + CFG_RANK_COUNT, count);
-                put32(c, SELF + L_SLOT_LIMIT + 4 * slot, limit);
-                for i in 0..4u32 {
-                    put32(c, SELF + L_LIST_HANDLES + 4 * i, 0);
-                    put32(c, SELF + L_REQUEST_HANDLES + 4 * i, 0x100 + i);
+        fakes::boundary(a_lobby_man_request_stats_page, 96, &|c, seed| {
+            begin(c, seed, E_STATS_PAGE);
+            let inactive = seed % 8 == 0;
+            let variant = seed / 8;
+            let slot = (seed / 4) % 3;
+            let prev_slot = (seed / 2) % 3;
+            let below = variant % 2 == 0;
+            let has_handle = (variant / 2) % 2 == 1;
+            put32(c, SELF + L_STATE, if inactive { 0 } else { 1 });
+            put32(c, SELF + L_LOBBY_API, LOBBY_API_OBJ);
+            put32(c, SELF + L_CURRENT_SLOT, prev_slot);
+            put32(c, SELF + L_STATUS, 0xabcd_ef01);
+            let (count, limit) = if below {
+                (1u64, 0x100 + variant as u32)
+            } else {
+                match (variant / 4) % 3 {
+                    0 => (0x0000_0001_0000_0005u64, 0x100u32),
+                    1 => (0x10u64, 0x10u32),
+                    _ => (u64::MAX, 0x100u32),
                 }
-                if has_handle {
-                    put32(c, SELF + L_LIST_HANDLES + 4 * slot, DATA + 0x16200);
-                }
-                put32(c, CFG + CFG_STATUS_RET, 0x1234_0000 + seed);
-                put64(c, CFG + CFG_SNAPSHOT_RET, variant as u64 + 0x2000);
-                put64(c, CFG + CFG_RANKCHG_RET, variant as u64 + 0x3000);
-                let hi = if seed % 2 == 0 {
-                    0u64
-                } else {
-                    0x8000_0000_0000_0000u64
-                };
-                c.g[A0][0] = hi | SELF as u64;
-                c.g[A1][0] = slot as u64;
-            },
-        );
+            };
+            put64(c, CFG + CFG_RANK_COUNT, count);
+            put32(c, SELF + L_SLOT_LIMIT + 4 * slot, limit);
+            for i in 0..4u32 {
+                put32(c, SELF + L_LIST_HANDLES + 4 * i, 0);
+                put32(c, SELF + L_REQUEST_HANDLES + 4 * i, 0x100 + i);
+            }
+            if has_handle {
+                put32(c, SELF + L_LIST_HANDLES + 4 * slot, DATA + 0x16200);
+            }
+            put32(c, CFG + CFG_STATUS_RET, 0x1234_0000 + seed);
+            put64(c, CFG + CFG_SNAPSHOT_RET, variant as u64 + 0x2000);
+            put64(c, CFG + CFG_RANKCHG_RET, variant as u64 + 0x3000);
+            let hi = if seed % 2 == 0 {
+                0u64
+            } else {
+                0x8000_0000_0000_0000u64
+            };
+            c.g[A0][0] = hi | SELF as u64;
+            c.g[A1][0] = slot as u64;
+        });
     }
 
     // --- LobbyMan_OnSnapshotReply boundary. ----------------------------------------------------
@@ -839,48 +801,43 @@ mod tests {
 
     #[test]
     fn lobby_man_on_snapshot_reply_boundary() {
-        fakes::boundary(
-            ssx3_ee::s06::f_0025e590__generated,
-            a_lobby_man_on_snapshot_reply,
-            48,
-            &|c, seed| {
-                begin(c, seed, E_SNAPSHOT_REPLY);
-                let is_error = seed % 2 == 1;
-                let variant = seed / 2;
-                put32(c, SELF + L_STATE, 0);
-                put32(c, SELF + L_EVENT_HEAD, HEAD);
-                put32(c, HEAD, 0);
-                put32(c, HEAD + 4, HEAD);
-                put32(c, MSG + 0xc, RECORD);
-                put32(c, CFG + CFG_ALLOC_SCRIPT, OUT_MSG);
-                put32(c, CFG + CFG_ALLOC_SCRIPT + 4, NODE);
-                if is_error {
-                    put32(c, MSG + 8, 1 + (variant % 7) * 0x1000);
+        fakes::boundary(a_lobby_man_on_snapshot_reply, 48, &|c, seed| {
+            begin(c, seed, E_SNAPSHOT_REPLY);
+            let is_error = seed % 2 == 1;
+            let variant = seed / 2;
+            put32(c, SELF + L_STATE, 0);
+            put32(c, SELF + L_EVENT_HEAD, HEAD);
+            put32(c, HEAD, 0);
+            put32(c, HEAD + 4, HEAD);
+            put32(c, MSG + 0xc, RECORD);
+            put32(c, CFG + CFG_ALLOC_SCRIPT, OUT_MSG);
+            put32(c, CFG + CFG_ALLOC_SCRIPT + 4, NODE);
+            if is_error {
+                put32(c, MSG + 8, 1 + (variant % 7) * 0x1000);
+            } else {
+                put32(c, MSG + 8, 0);
+                let hi = if variant % 2 == 0 {
+                    0u64
                 } else {
-                    put32(c, MSG + 8, 0);
-                    let hi = if variant % 2 == 0 {
-                        0u64
-                    } else {
-                        0xdead_beef_0000_0000u64
-                    };
-                    let start = hi | (10 + (variant % 9) as u64);
-                    let seqn = hi | (variant % 4) as u64;
-                    let range = if variant % 3 == 0 {
-                        0xffff_ffff_0000_0000u64 | (20 + (variant % 7) as u64)
-                    } else {
-                        20 + (variant % 7) as u64
-                    };
-                    put64(c, CFG + CFG_NUM_SCRIPT, start);
-                    put64(c, CFG + CFG_NUM_SCRIPT + 8, seqn);
-                    put64(c, CFG + CFG_NUM_SCRIPT + 0x10, range);
-                    for i in 0..4u32 {
-                        put32(c, SELF + L_SLOT_LIMIT + 4 * i, 0x5a5a_0000 + i + seed);
-                    }
+                    0xdead_beef_0000_0000u64
+                };
+                let start = hi | (10 + (variant % 9) as u64);
+                let seqn = hi | (variant % 4) as u64;
+                let range = if variant % 3 == 0 {
+                    0xffff_ffff_0000_0000u64 | (20 + (variant % 7) as u64)
+                } else {
+                    20 + (variant % 7) as u64
+                };
+                put64(c, CFG + CFG_NUM_SCRIPT, start);
+                put64(c, CFG + CFG_NUM_SCRIPT + 8, seqn);
+                put64(c, CFG + CFG_NUM_SCRIPT + 0x10, range);
+                for i in 0..4u32 {
+                    put32(c, SELF + L_SLOT_LIMIT + 4 * i, 0x5a5a_0000 + i + seed);
                 }
-                c.g[A0][0] = sx(SELF);
-                c.g[A1][0] = sx(MSG);
-            },
-        );
+            }
+            c.g[A0][0] = sx(SELF);
+            c.g[A1][0] = sx(MSG);
+        });
     }
 }
 

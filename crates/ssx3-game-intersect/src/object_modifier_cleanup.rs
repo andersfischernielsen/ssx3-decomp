@@ -485,7 +485,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fall_back(c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back(c, prev_cell($name));
                     }
                     method_effect(c, $tag);
                 }
@@ -572,7 +572,6 @@ mod tests {
     // A scrambled machine at `entry`, the fakes armed, the game's image loaded (the v-tables of
     // the closed families), the world set up, then `fix`.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -580,7 +579,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -739,10 +737,6 @@ mod tests {
     // --- ModifierBlock_SetTransformBounds. -------------------------------------------------------
 
     wrapped!(
-        old_set_transform_bounds,
-        ssx3_ee::s11::f_00352bc0__generated
-    );
-    wrapped!(
         typed_set_transform_bounds,
         a_modifier_block_set_transform_bounds
     );
@@ -759,35 +753,27 @@ mod tests {
     // seed in seven. Not reached: a destructor-less path (this function only reads and forwards).
     #[test]
     fn modifier_block_set_transform_bounds_boundary() {
-        run(
-            old_set_transform_bounds,
-            typed_set_transform_bounds,
-            0x0035_2bc0,
-            300,
-            1,
-            &|c, r| {
-                fill(c, r, BLOCK, 0x10);
-                put_vtables(c, r, VT_SET_BOUND_BOX, &SET_BOUND_BOXES);
-                for node in NODES {
-                    let vt = vtable_of(r, &ROOT_VTS);
-                    put_node(c, r, node, vt);
-                }
-                let node = match r.next_u32() % 8 {
-                    0 => 0,
-                    k => NODES[(k % 2) as usize],
-                };
-                put32(c, BLOCK + BLOCK_NODE, node);
-                let bound_box = wide(r);
-                let block = junk(r, BLOCK);
-                args64(c, &[block, bound_box]);
-                maybe_stale::<ModifierBlock>(c, r, BLOCK);
-            },
-        );
+        run(typed_set_transform_bounds, 0x0035_2bc0, 300, 1, &|c, r| {
+            fill(c, r, BLOCK, 0x10);
+            put_vtables(c, r, VT_SET_BOUND_BOX, &SET_BOUND_BOXES);
+            for node in NODES {
+                let vt = vtable_of(r, &ROOT_VTS);
+                put_node(c, r, node, vt);
+            }
+            let node = match r.next_u32() % 8 {
+                0 => 0,
+                k => NODES[(k % 2) as usize],
+            };
+            put32(c, BLOCK + BLOCK_NODE, node);
+            let bound_box = wide(r);
+            let block = junk(r, BLOCK);
+            args64(c, &[block, bound_box]);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
+        });
     }
 
     // --- ModifierBlock_FreeTransform. ------------------------------------------------------------
 
-    wrapped!(old_free_transform, ssx3_ee::s11::f_003530d0__generated);
     wrapped!(typed_free_transform, a_modifier_block_free_transform);
 
     // Branches: the node null (nothing called, nothing stored) or a root node with a root v-table
@@ -801,40 +787,32 @@ mod tests {
     // is. `a0` a block pointer with a random upper half on one seed in four.
     #[test]
     fn modifier_block_free_transform_boundary() {
-        run(
-            old_free_transform,
-            typed_free_transform,
-            0x0035_30d0,
-            300,
-            1,
-            &|c, r| {
-                fill(c, r, BLOCK, 0x10);
-                put_vtables(c, r, VT_DELETE, &ROOT_DELETES);
-                for node in NODES {
-                    let vt = vtable_of(r, &ROOT_VTS);
-                    put_node(c, r, node, vt);
-                }
-                let node = match r.next_u32() % 8 {
-                    0 => 0,
-                    k => NODES[(k % 2) as usize],
-                };
-                put32(c, BLOCK + BLOCK_NODE, node);
-                match r.next_u32() % 4 {
-                    1 => mutation(c, 0, BLOCK + BLOCK_NODE, NODES[1], 0),
-                    2 => mutation(c, 0, BLOCK + BLOCK_NODE, 0, 0),
-                    3 => mutation(c, 0, BLOCK + BLOCK_BOOST, NODES[0], 0),
-                    _ => {}
-                }
-                let block = junk(r, BLOCK);
-                args64(c, &[block]);
-                maybe_stale::<ModifierBlock>(c, r, BLOCK);
-            },
-        );
+        run(typed_free_transform, 0x0035_30d0, 300, 1, &|c, r| {
+            fill(c, r, BLOCK, 0x10);
+            put_vtables(c, r, VT_DELETE, &ROOT_DELETES);
+            for node in NODES {
+                let vt = vtable_of(r, &ROOT_VTS);
+                put_node(c, r, node, vt);
+            }
+            let node = match r.next_u32() % 8 {
+                0 => 0,
+                k => NODES[(k % 2) as usize],
+            };
+            put32(c, BLOCK + BLOCK_NODE, node);
+            match r.next_u32() % 4 {
+                1 => mutation(c, 0, BLOCK + BLOCK_NODE, NODES[1], 0),
+                2 => mutation(c, 0, BLOCK + BLOCK_NODE, 0, 0),
+                3 => mutation(c, 0, BLOCK + BLOCK_BOOST, NODES[0], 0),
+                _ => {}
+            }
+            let block = junk(r, BLOCK);
+            args64(c, &[block]);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
+        });
     }
 
     // --- ModifierBlock_FreeBoost. ----------------------------------------------------------------
 
-    wrapped!(old_free_boost, ssx3_ee::s11::f_00353188__generated);
     wrapped!(typed_free_boost, a_modifier_block_free_boost);
 
     // Branches: the boost null (nothing called, nothing stored) or one of two boost objects whose
@@ -845,40 +823,32 @@ mod tests {
     // or changes the node word, which stays); the unwinding callee leaves the word as it is.
     #[test]
     fn modifier_block_free_boost_boundary() {
-        run(
-            old_free_boost,
-            typed_free_boost,
-            0x0035_3188,
-            300,
-            1,
-            &|c, r| {
-                fill(c, r, BLOCK, 0x10);
-                put_vtables(c, r, VT_DELETE, &BOOST_DELETES);
-                for boost in BOOSTS {
-                    let vt = vtable_of(r, &BOOST_VTS);
-                    put_boost(c, r, boost, vt);
-                }
-                let boost = match r.next_u32() % 8 {
-                    0 => 0,
-                    k => BOOSTS[(k % 2) as usize],
-                };
-                put32(c, BLOCK + BLOCK_BOOST, boost);
-                match r.next_u32() % 4 {
-                    1 => mutation(c, 0, BLOCK + BLOCK_BOOST, BOOSTS[1], 0),
-                    2 => mutation(c, 0, BLOCK + BLOCK_BOOST, 0, 0),
-                    3 => mutation(c, 0, BLOCK + BLOCK_NODE, BOOSTS[0], 0),
-                    _ => {}
-                }
-                let block = junk(r, BLOCK);
-                args64(c, &[block]);
-                maybe_stale::<ModifierBlock>(c, r, BLOCK);
-            },
-        );
+        run(typed_free_boost, 0x0035_3188, 300, 1, &|c, r| {
+            fill(c, r, BLOCK, 0x10);
+            put_vtables(c, r, VT_DELETE, &BOOST_DELETES);
+            for boost in BOOSTS {
+                let vt = vtable_of(r, &BOOST_VTS);
+                put_boost(c, r, boost, vt);
+            }
+            let boost = match r.next_u32() % 8 {
+                0 => 0,
+                k => BOOSTS[(k % 2) as usize],
+            };
+            put32(c, BLOCK + BLOCK_BOOST, boost);
+            match r.next_u32() % 4 {
+                1 => mutation(c, 0, BLOCK + BLOCK_BOOST, BOOSTS[1], 0),
+                2 => mutation(c, 0, BLOCK + BLOCK_BOOST, 0, 0),
+                3 => mutation(c, 0, BLOCK + BLOCK_NODE, BOOSTS[0], 0),
+                _ => {}
+            }
+            let block = junk(r, BLOCK);
+            args64(c, &[block]);
+            maybe_stale::<ModifierBlock>(c, r, BLOCK);
+        });
     }
 
     // --- ModifierBlock_FreeParticles. ------------------------------------------------------------
 
-    wrapped!(old_free_particles, ssx3_ee::s11::f_003531d0__generated);
     wrapped!(typed_free_particles, a_modifier_block_free_particles);
 
     // Branches: the list empty (the head null: no call) or one to five links (the five `LINKS`,
@@ -893,24 +863,16 @@ mod tests {
     // (the walk stops). `a0` a block pointer with a random upper half on one seed in four.
     #[test]
     fn modifier_block_free_particles_boundary() {
-        run(
-            old_free_particles,
-            typed_free_particles,
-            0x0035_31d0,
-            600,
-            5,
-            &|c, r| {
-                let order = list_fixture(c, r, BLOCK_EFFECTS, &PARTICLE_VTS, &PARTICLE_DELETES);
-                let block = junk(r, BLOCK);
-                args64(c, &[block]);
-                maybe_typed_links(c, r, BLOCK_EFFECTS, &order);
-            },
-        );
+        run(typed_free_particles, 0x0035_31d0, 600, 5, &|c, r| {
+            let order = list_fixture(c, r, BLOCK_EFFECTS, &PARTICLE_VTS, &PARTICLE_DELETES);
+            let block = junk(r, BLOCK);
+            args64(c, &[block]);
+            maybe_typed_links(c, r, BLOCK_EFFECTS, &order);
+        });
     }
 
     // --- ModifierBlock_FreeRailModifiers. --------------------------------------------------------
 
-    wrapped!(old_free_rail_modifiers, ssx3_ee::s11::f_00353300__generated);
     wrapped!(
         typed_free_rail_modifiers,
         a_modifier_block_free_rail_modifiers
@@ -951,19 +913,12 @@ mod tests {
     // random upper half on one seed in four.
     #[test]
     fn modifier_block_free_rail_modifiers_boundary() {
-        run(
-            old_free_rail_modifiers,
-            typed_free_rail_modifiers,
-            0x0035_3300,
-            600,
-            5,
-            &|c, r| {
-                let order = list_fixture(c, r, BLOCK_RAILS, &RAIL_VTS, &RAIL_DELETES);
-                let id = rail_id(c, r, &order);
-                let block = junk(r, BLOCK);
-                args64(c, &[block, id]);
-                maybe_typed_links(c, r, BLOCK_RAILS, &order);
-            },
-        );
+        run(typed_free_rail_modifiers, 0x0035_3300, 600, 5, &|c, r| {
+            let order = list_fixture(c, r, BLOCK_RAILS, &RAIL_VTS, &RAIL_DELETES);
+            let id = rail_id(c, r, &order);
+            let block = junk(r, BLOCK);
+            args64(c, &[block, id]);
+            maybe_typed_links(c, r, BLOCK_RAILS, &order);
+        });
     }
 }

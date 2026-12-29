@@ -310,7 +310,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -400,7 +399,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = 0;
                 finish(c);
@@ -412,7 +411,7 @@ mod tests {
         ($name:ident, $addr:expr, $gen:path, $cfg:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), $gen);
+                    return fall_back(c, prev_cell($name));
                 }
                 c.g[V0][0] = c.bus.read64($cfg);
                 finish(c);
@@ -424,11 +423,7 @@ mod tests {
     /// (the key's address is a stack cell and is not compared), answers 0.
     fn fake_hash_remove(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_hash_remove),
-                ssx3_ee::s10::f_003284b8__generated,
-            );
+            return fall_back(c, prev_cell(fake_hash_remove));
         }
         let n = c.bus.read32(F + 0x80);
         c.bus.write32(F + 0x80, n.wrapping_add(1));
@@ -805,15 +800,6 @@ mod tests {
         r
     }
 
-    fn old_release(c: &mut Cpu) {
-        // The generated body reads the blocks: the live modules are written back first.
-        c.release_object(MODULE_OBJ);
-        c.release_object(WORLD_WRAP);
-        ssx3_ee::s13::f_003ab498__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RESULT, v);
-    }
-
     fn new_release(c: &mut Cpu) {
         a_cps2_chunk_resolve_release(c);
         let v = c.g[V0][0];
@@ -846,7 +832,6 @@ mod tests {
     #[test]
     fn cps2_chunk_resolve_release_boundary() {
         fakes::boundary_mapped(
-            old_release,
             new_release,
             720,
             &|c, seed| {

@@ -581,7 +581,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
 
     /// Gate word and magic for this module (`target/gate/native/n23/gates.tsv` row
     /// `beintaggression`).
@@ -650,11 +649,7 @@ mod tests {
 
     fn fake_get_profile(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_profile),
-                ssx3_ee::s01::f_0014a0e0__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_profile));
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -666,11 +661,7 @@ mod tests {
 
     fn fake_get_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_character),
-                ssx3_ee::s01::f_0014a080__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_character));
         }
         let a0 = c.g[A0][0];
         let idx = (a0 as u32) & 7;
@@ -682,11 +673,7 @@ mod tests {
 
     fn fake_new_race_get_instance(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_new_race_get_instance),
-                ssx3_ee::s01::f_001448d8__generated,
-            );
+            return fall_back(c, prev_cell(fake_new_race_get_instance));
         }
         c.g[V0][0] = c.bus.read64(CFG_NR_INSTANCE);
         c.pc = c.g[RA][0] as u32;
@@ -694,11 +681,7 @@ mod tests {
 
     fn fake_get_peak_rival_character(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_peak_rival_character),
-                ssx3_ee::s01::f_00145750__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_peak_rival_character));
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_PEAK, a0);
@@ -708,11 +691,7 @@ mod tests {
 
     fn fake_message_center(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_message_center),
-                ssx3_ee::s04::f_001e2a08__generated,
-            );
+            return fall_back(c, prev_cell(fake_message_center));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -725,11 +704,7 @@ mod tests {
 
     fn fake_operator_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_delete));
         }
         let a0 = c.g[A0][0];
         c.bus.write64(JOURNAL_DELETE, a0);
@@ -775,12 +750,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -837,16 +807,11 @@ mod tests {
     // carrying nonzero upper garbage; the no-argument instance call and the whole instance
     // forwarded to the peak-rival call.
 
-    pair!(
-        old_get_rival_state,
-        new_get_rival_state,
-        ssx3_ee::s01::f_00155ab0__generated,
-        a_be_aggression_int_get_rival_state
-    );
+    pair!(new_get_rival_state, a_be_aggression_int_get_rival_state);
 
     #[test]
     fn be_aggression_int_get_rival_state_boundary() {
-        fakes::boundary(old_get_rival_state, new_get_rival_state, 120, &|c, seed| {
+        fakes::boundary(new_get_rival_state, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_5ab0, true);
             seed_tables(c, seed);
             seed_records(c, &mut r);
@@ -891,31 +856,21 @@ mod tests {
     // low word (whole 64-bit lane forwarded to delete), and -1/random; the pointer global is
     // cleared after the call; the delete answer is the function's whole `v0`.
 
-    pair!(
-        old_destroy_instance,
-        new_destroy_instance,
-        ssx3_ee::s01::f_0015c7e0__generated,
-        a_be_aggression_int_destroy_instance
-    );
+    pair!(new_destroy_instance, a_be_aggression_int_destroy_instance);
 
     #[test]
     fn be_aggression_int_destroy_instance_boundary() {
-        fakes::boundary(
-            old_destroy_instance,
-            new_destroy_instance,
-            80,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0015_c7e0, true);
-                let word = match seed % 5 {
-                    0 => 0,
-                    1 => FIX + 0x1234,
-                    2 => 0x8000_1234,
-                    3 => u32::MAX,
-                    _ => r.next_u32(),
-                };
-                put32(c, GAME_GP.wrapping_sub(GP_AGGRESSION_INSTANCE_OFFSET), word);
-            },
-        );
+        fakes::boundary(new_destroy_instance, 80, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0015_c7e0, true);
+            let word = match seed % 5 {
+                0 => 0,
+                1 => FIX + 0x1234,
+                2 => 0x8000_1234,
+                3 => u32::MAX,
+                _ => r.next_u32(),
+            };
+            put32(c, GAME_GP.wrapping_sub(GP_AGGRESSION_INSTANCE_OFFSET), word);
+        });
     }
 
     // --- BEAggressionInt_AddAggression. ------------------------------------------------------
@@ -925,16 +880,11 @@ mod tests {
     // clamps; signed-byte points and levels (negative points, truncating division); message call
     // arguments (whole rival character, sign-extended points).
 
-    pair!(
-        old_add_aggression,
-        new_add_aggression,
-        ssx3_ee::s01::f_00155bf0__generated,
-        a_be_aggression_int_add_aggression
-    );
+    pair!(new_add_aggression, a_be_aggression_int_add_aggression);
 
     #[test]
     fn be_aggression_int_add_aggression_boundary() {
-        fakes::boundary(old_add_aggression, new_add_aggression, 240, &|c, seed| {
+        fakes::boundary(new_add_aggression, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_5bf0, true);
             seed_tables(c, seed);
             seed_records(c, &mut r);
@@ -971,16 +921,11 @@ mod tests {
     // tables rotating through every id. The stream Write vtable target is the synthetic FAKE
     // (miss hook), which logs the arguments and never writes through the source pointer.
 
-    pair!(
-        old_save_state,
-        new_save_state,
-        ssx3_ee::s01::f_001560a0__generated,
-        a_be_aggression_int_save_state
-    );
+    pair!(new_save_state, a_be_aggression_int_save_state);
 
     #[test]
     fn be_aggression_int_save_state_boundary() {
-        fakes::boundary(old_save_state, new_save_state, 160, &|c, seed| {
+        fakes::boundary(new_save_state, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_60a0, true);
             seed_tables(c, seed);
             put32(c, STREAM, STREAM_VT);
@@ -1013,16 +958,11 @@ mod tests {
     // residue, so counts of 1.. are reached by seeding the stack word), profile/character lookups
     // per rider and slot, event back-edges are not due at 60 Hz fixtures.
 
-    pair!(
-        old_load_state,
-        new_load_state,
-        ssx3_ee::s01::f_001561b0__generated,
-        a_be_aggression_int_load_state
-    );
+    pair!(new_load_state, a_be_aggression_int_load_state);
 
     #[test]
     fn be_aggression_int_load_state_boundary() {
-        fakes::boundary(old_load_state, new_load_state, 160, &|c, seed| {
+        fakes::boundary(new_load_state, 160, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_61b0, true);
             seed_tables(c, seed);
             put32(c, STREAM, STREAM_VT);
@@ -1060,12 +1000,7 @@ mod tests {
     // 3/4/5, level <= 0), points after the -3 floor; outer and inner loops; profile/character
     // lookup ids rotated through the tables.
 
-    pair!(
-        old_decay_all,
-        new_decay_all,
-        ssx3_ee::s01::f_00155e58__generated,
-        a_be_aggression_int_decay_all
-    );
+    pair!(new_decay_all, a_be_aggression_int_decay_all);
 
     /// The state machine against a plain restatement of the C++ switch, over every state and
     /// level (and states outside).
@@ -1094,7 +1029,7 @@ mod tests {
 
     #[test]
     fn be_aggression_int_decay_all_boundary() {
-        fakes::boundary(old_decay_all, new_decay_all, 240, &|c, seed| {
+        fakes::boundary(new_decay_all, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_5e58, true);
             seed_tables(c, seed);
             seed_records(c, &mut r);
@@ -1119,16 +1054,11 @@ mod tests {
     // the next phase re-read from *next after the exit call and stored in the GP-relative word,
     // and the enter call's whole answer left in v0.
 
-    pair!(
-        old_switch_phase,
-        new_switch_phase,
-        ssx3_ee::s01::f_001562b8__generated,
-        a_be_library_switch_phase
-    );
+    pair!(new_switch_phase, a_be_library_switch_phase);
 
     #[test]
     fn be_library_switch_phase_boundary() {
-        fakes::boundary(old_switch_phase, new_switch_phase, 120, &|c, seed| {
+        fakes::boundary(new_switch_phase, 120, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_62b8, false);
             for k in 0..4u32 {
                 let obj = OBJ_BASE + 0x40 * k;
@@ -1157,17 +1087,11 @@ mod tests {
     // Straight-line leaves: no calls, only the return to ra (pc = ra low word) and the untouched
     // v0; checked through boundary_mapped (no fake calls) with a fresh RA and scrambled v0.
 
-    pair!(
-        old_commit,
-        new_commit,
-        ssx3_ee::s01::f_00155aa0__generated,
-        a_be_aggression_int_commit_00155aa0
-    );
+    pair!(new_commit, a_be_aggression_int_commit_00155aa0);
 
     #[test]
     fn be_aggression_int_commit_00155aa0_boundary() {
         fakes::boundary_mapped(
-            old_commit,
             new_commit,
             40,
             &|c, seed| {
@@ -1179,17 +1103,11 @@ mod tests {
         );
     }
 
-    pair!(
-        old_reset,
-        new_reset,
-        ssx3_ee::s01::f_00155aa8__generated,
-        a_be_aggression_int_reset_00155aa8
-    );
+    pair!(new_reset, a_be_aggression_int_reset_00155aa8);
 
     #[test]
     fn be_aggression_int_reset_00155aa8_boundary() {
         fakes::boundary_mapped(
-            old_reset,
             new_reset,
             40,
             &|c, seed| {

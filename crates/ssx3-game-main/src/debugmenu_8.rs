@@ -761,7 +761,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::V0;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `debugmenu_8`).
@@ -834,11 +833,7 @@ mod tests {
 
     fn fake_page_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_page_ctor),
-                ssx3_ee::s09::f_002caa58__generated,
-            );
+            return fall_back(c, prev_cell(fake_page_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0])]);
@@ -850,11 +845,7 @@ mod tests {
 
     fn fake_label_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_label_ctor),
-                ssx3_ee::s09::f_002cd2a0__generated,
-            );
+            return fall_back(c, prev_cell(fake_label_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -866,11 +857,7 @@ mod tests {
 
     fn fake_spacer_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_spacer_ctor),
-                ssx3_ee::s09::f_002cd350__generated,
-            );
+            return fall_back(c, prev_cell(fake_spacer_ctor));
         }
         let n = next_call(c);
         record(c, n, &[(REC_A0, c.g[A0][0]), (REC_A1, c.g[A1][0])]);
@@ -882,11 +869,7 @@ mod tests {
 
     fn fake_int_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_int_ctor),
-                ssx3_ee::s09::f_002cd8f8__generated,
-            );
+            return fall_back(c, prev_cell(fake_int_ctor));
         }
         let n = next_call(c);
         record(
@@ -909,11 +892,7 @@ mod tests {
 
     fn fake_float_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_float_ctor),
-                ssx3_ee::s09::f_002cdce8__generated,
-            );
+            return fall_back(c, prev_cell(fake_float_ctor));
         }
         let n = next_call(c);
         record(
@@ -936,11 +915,7 @@ mod tests {
 
     fn fake_add_item(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_add_item),
-                ssx3_ee::s09::f_002cbcc8__generated,
-            );
+            return fall_back(c, prev_cell(fake_add_item));
         }
         let n = next_call(c);
         record(
@@ -972,12 +947,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -989,7 +959,6 @@ mod tests {
     /// Run the boundary over `seeds` base fixtures, each once for the normal path and once
     /// unwinding at every one of the `calls` call sites in turn.
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         calls: u32,
@@ -997,7 +966,7 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         let total = seeds * (calls + 1);
-        fakes::boundary(old, typed, total, &|c, n| {
+        fakes::boundary(typed, total, &|c, n| {
             let (seed, unwind_at) = (n / (calls + 1), n % (calls + 1));
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
@@ -1028,26 +997,14 @@ mod tests {
     // the page constructor and every addItem and returned in v0; the length float item's
     // bounds come from the seeded gp-relative `.lit4` pair.
 
-    pair!(
-        old_shadow_menu_ctor,
-        new_shadow_menu_ctor,
-        ssx3_ee::s06::f_0024abb8__generated,
-        a_shadow_menu_ctor
-    );
+    pair!(new_shadow_menu_ctor, a_shadow_menu_ctor);
 
     #[test]
     fn shadow_menu_ctor_boundary() {
-        run(
-            old_shadow_menu_ctor,
-            new_shadow_menu_ctor,
-            0x0024_abb8,
-            23,
-            8,
-            &|c, r, _| {
-                put32(c, GAME_GP.wrapping_sub(LIT_SHADOW_LENGTH_MIN), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(LIT_SHADOW_LENGTH_MAX), r.edge_f32());
-            },
-        );
+        run(new_shadow_menu_ctor, 0x0024_abb8, 23, 8, &|c, r, _| {
+            put32(c, GAME_GP.wrapping_sub(LIT_SHADOW_LENGTH_MIN), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(LIT_SHADOW_LENGTH_MAX), r.edge_f32());
+        });
     }
 
     // --- SnowSurfaceMenu_ctor. ----------------------------------------------------------------
@@ -1057,17 +1014,11 @@ mod tests {
     // in the old body. Whole incoming `this` (with noncanonical upper words) is forwarded to
     // the page constructor and every addItem and returned in v0.
 
-    pair!(
-        old_snow_surface_menu_ctor,
-        new_snow_surface_menu_ctor,
-        ssx3_ee::s06::f_0024ae90__generated,
-        a_snow_surface_menu_ctor
-    );
+    pair!(new_snow_surface_menu_ctor, a_snow_surface_menu_ctor);
 
     #[test]
     fn snow_surface_menu_ctor_boundary() {
         run(
-            old_snow_surface_menu_ctor,
             new_snow_surface_menu_ctor,
             0x0024_ae90,
             19,
@@ -1084,25 +1035,13 @@ mod tests {
     // the page constructor and every addItem and returned in v0; the top-bias-clear float
     // item's bounds come from the seeded gp-relative `.lit4` pair.
 
-    pair!(
-        old_board_trail_menu_ctor,
-        new_board_trail_menu_ctor,
-        ssx3_ee::s06::f_0024b0e8__generated,
-        a_board_trail_menu_ctor
-    );
+    pair!(new_board_trail_menu_ctor, a_board_trail_menu_ctor);
 
     #[test]
     fn board_trail_menu_ctor_boundary() {
-        run(
-            old_board_trail_menu_ctor,
-            new_board_trail_menu_ctor,
-            0x0024_b0e8,
-            49,
-            8,
-            &|c, r, _| {
-                put32(c, GAME_GP.wrapping_sub(LIT_BOARD_HALF_MIN), r.edge_f32());
-                put32(c, GAME_GP.wrapping_sub(LIT_BOARD_HALF_MAX), r.edge_f32());
-            },
-        );
+        run(new_board_trail_menu_ctor, 0x0024_b0e8, 49, 8, &|c, r, _| {
+            put32(c, GAME_GP.wrapping_sub(LIT_BOARD_HALF_MIN), r.edge_f32());
+            put32(c, GAME_GP.wrapping_sub(LIT_BOARD_HALF_MAX), r.edge_f32());
+        });
     }
 }

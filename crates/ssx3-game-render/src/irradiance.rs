@@ -117,7 +117,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -161,11 +160,7 @@ mod tests {
     /// `FILE_load(path, flags)`: answers the configured file pointer (zero for the no-file path).
     fn fake_file_load(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_file_load),
-                ssx3_ee::s14::f_003e18c8__generated,
-            );
+            return fall_back(c, prev_cell(fake_file_load));
         }
         let idx = next_call(c);
         let file = c.bus.read32(FILE_RESULT);
@@ -175,11 +170,7 @@ mod tests {
     /// `operator_new__FUi(size, tag, flags, d)`: answers the configured index/sample buffers.
     fn fake_operator_new(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_operator_new),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_operator_new));
         }
         let idx = next_call(c);
         let which = c.bus.read32(ALLOC_COUNT);
@@ -195,11 +186,7 @@ mod tests {
     /// `func_0041605C(dst, src, n)`: copies `min(n, COPY_LIMIT)` bytes and answers `dst`.
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_memcpy),
-                ssx3_ee::s15::f_0041605c__generated,
-            );
+            return fall_back(c, prev_cell(fake_memcpy));
         }
         let idx = next_call(c);
         let dst = c.g[A0][0] as u32;
@@ -215,11 +202,7 @@ mod tests {
     /// `cMemMan_free(ptr)`: answers `ptr` (the old body leaves the last callee's `v0`).
     fn fake_ea_mem_free(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_ea_mem_free),
-                ssx3_ee::s10::f_00317e98__generated,
-            );
+            return fall_back(c, prev_cell(fake_ea_mem_free));
         }
         let idx = next_call(c);
         let ptr = c.g[A0][0] as u32;
@@ -234,11 +217,6 @@ mod tests {
             hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
             hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
         });
-    }
-
-    fn old_entry(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038acd0__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
     }
 
     fn new_entry(c: &mut Cpu) {
@@ -260,7 +238,7 @@ mod tests {
     #[test]
     fn irradiance_load_boundary() {
         install_fakes();
-        fakes::boundary(old_entry, new_entry, 112, &|c, seed| {
+        fakes::boundary(new_entry, 112, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
             c.pc = ENTRY;
             c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));

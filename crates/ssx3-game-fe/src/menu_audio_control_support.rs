@@ -331,7 +331,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -489,7 +488,7 @@ mod tests {
 
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fakes::fall_back(c, &$previous, $old);
+                    return fakes::fall_back(c, &$previous);
                 }
                 let (first, index) = record(c, $target, $arguments, $float);
                 mutate(c, $target, first, index);
@@ -732,13 +731,7 @@ mod tests {
     }
 
     macro_rules! oracle {
-        ($old:ident, $new:ident, $generated:path, $adapter:ident) => {
-            fn $old(c: &mut Cpu) {
-                let return_address = c.g[RA][0] as u32;
-                $generated(c);
-                finish(c, return_address);
-            }
-
+        ($new:ident, $adapter:ident) => {
             fn $new(c: &mut Cpu) {
                 let return_address = c.g[RA][0] as u32;
                 $adapter(c);
@@ -747,18 +740,13 @@ mod tests {
         };
     }
 
-    oracle!(
-        old_unload,
-        new_unload,
-        ee::s07::f_0028bce8__generated,
-        unload_bank_adapter
-    );
+    oracle!(new_unload, unload_bank_adapter);
 
     #[test]
     fn unload_bank_boundary() {
         // Signed/wrapping indices, noncanonical upper words, callback mutation
         // of the array root, and the sole unwind site.
-        fakes::boundary(old_unload, new_unload, 36, &|c, seed| {
+        fakes::boundary(new_unload, 36, &|c, seed| {
             setup(c, seed, 0x0028_bce8, MANAGER);
             let bank = [0, 1, 7, u32::MAX, 0x8000_0001, 0x4000_0000][(seed % 6) as usize];
             c.g[A1][0] = wide(seed / 6, bank);
@@ -769,18 +757,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_pause_sfx,
-        new_pause_sfx,
-        ee::s08::f_0029ce28__generated,
-        pause_sfx_adapter
-    );
+    oracle!(new_pause_sfx, pause_sfx_adapter);
 
     #[test]
     fn pause_sfx_boundary() {
         // Already paused, first pause, an embedded self-root, callback
         // flag/root mutations, and unwind after committing the flags.
-        fakes::boundary(old_pause_sfx, new_pause_sfx, 48, &|c, seed| {
+        fakes::boundary(new_pause_sfx, 48, &|c, seed| {
             setup(c, seed, 0x0029_ce28, AUDIO);
             let paused = seed % 4 == 0;
             let flag = if paused {
@@ -804,18 +787,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_resume_all,
-        new_resume_all,
-        ee::s08::f_002ad300__generated,
-        resume_all_adapter
-    );
+    oracle!(new_resume_all, resume_all_adapter);
 
     #[test]
     fn resume_all_boundary() {
         // All 64 callbacks, live instance-array replacement on every call,
         // pending-count callback writes, and early/middle/final unwinds.
-        fakes::boundary(old_resume_all, new_resume_all, 24, &|c, seed| {
+        fakes::boundary(new_resume_all, 24, &|c, seed| {
             setup(c, seed, 0x002a_d300, MONITOR);
             let unwind = [u32::MAX, 0, 31, 63][(seed % 4) as usize];
             c.bus.write32(UNWIND_AT, unwind);
@@ -823,17 +801,6 @@ mod tests {
         });
     }
 
-    fn old_distances(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        // The generated side releases any live instance the fixture adopted.
-        let monitor = c.g[A0][0] as u32;
-        let voices = c.bus.read32(monitor + MONITOR_INSTANCES);
-        for i in 0..64u32 {
-            c.release_object(voices.wrapping_add(i * INSTANCE_SIZE));
-        }
-        ee::s08::f_002ad810__generated(c);
-        finish(c, return_address);
-    }
     fn new_distances(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         reset_distances_adapter(c);
@@ -845,7 +812,6 @@ mod tests {
         // Both arrays, every distance, and a final distance store aliasing
         // the array-root word (without an invalid subsequent dereference).
         fakes::boundary_mapped(
-            old_distances,
             new_distances,
             12,
             &|c, seed| {
@@ -881,15 +847,6 @@ mod tests {
         );
     }
 
-    fn old_mode(c: &mut Cpu) {
-        let return_address = c.g[RA][0] as u32;
-        ee::s08::f_002adf80__generated(c);
-        if c.pc == return_address {
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
-        finish(c, return_address);
-    }
-
     fn new_mode(c: &mut Cpu) {
         let return_address = c.g[RA][0] as u32;
         sound_manager_ref_adapter(c);
@@ -903,7 +860,7 @@ mod tests {
     fn sound_manager_ref_stop_all_boundary() {
         // The actual SetOutputMode slot, signed this deltas, genuine a1
         // output modes, full callee results, table/ref mutations, unwind.
-        fakes::boundary(old_mode, new_mode, 36, &|c, seed| {
+        fakes::boundary(new_mode, 36, &|c, seed| {
             setup(c, seed, 0x002a_df80, REFERENCE);
             let delta = [0, 0x20, -0x20i16][(seed % 3) as usize];
             if delta != 0 {
@@ -918,18 +875,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_stop_stream,
-        new_stop_stream,
-        ee::s08::f_002b0320__generated,
-        stop_stream_adapter
-    );
+    oracle!(new_stop_stream, stop_stream_adapter);
 
     #[test]
     fn stop_stream_boundary() {
         // Stream ids including negative words, both singleton links, upper
         // input words, callback replacement of the links/id, and unwind.
-        fakes::boundary(old_stop_stream, new_stop_stream, 24, &|c, seed| {
+        fakes::boundary(new_stop_stream, 24, &|c, seed| {
             setup(c, seed, 0x002b_0320, SONG);
             c.bus.write32(
                 SONG + SPEECH_STREAM,
@@ -965,51 +917,36 @@ mod tests {
         expect(c, total);
     }
 
-    oracle!(
-        old_pause_song,
-        new_pause_song,
-        ee::s08::f_002b2018__generated,
-        pause_song_adapter
-    );
+    oracle!(new_pause_song, pause_song_adapter);
 
     #[test]
     fn pause_song_boundary() {
         // Negative/positive full-width stream handles, zero pitch, lock and
         // unlock ordering, PATH notification, every unwind site.
-        fakes::boundary(old_pause_song, new_pause_song, 36, &|c, seed| {
+        fakes::boundary(new_pause_song, 36, &|c, seed| {
             setup_song(c, seed, 0x002b_2018);
         });
     }
 
-    oracle!(
-        old_resume_song,
-        new_resume_song,
-        ee::s08::f_002b2070__generated,
-        resume_song_adapter
-    );
+    oracle!(new_resume_song, resume_song_adapter);
 
     #[test]
     fn resume_song_boundary() {
         // Independent resume entry: the same signed-wide branch and unwind
         // coverage, restored pitch 0x1000, and cleared PATH pause flag.
-        fakes::boundary(old_resume_song, new_resume_song, 36, &|c, seed| {
+        fakes::boundary(new_resume_song, 36, &|c, seed| {
             setup_song(c, seed, 0x002b_2070);
         });
     }
 
-    oracle!(
-        old_stop_song,
-        new_stop_song,
-        ee::s08::f_002b3ac0__generated,
-        stop_song_adapter
-    );
+    oracle!(new_stop_song, stop_song_adapter);
 
     #[test]
     fn stop_song_boundary() {
         // Null/present bank and post-resume song independently; callbacks
         // replace roots, future 64-bit callback keys, banks, song/sequence;
         // all seven possible call sites unwind.
-        fakes::boundary(old_stop_song, new_stop_song, 128, &|c, seed| {
+        fakes::boundary(new_stop_song, 128, &|c, seed| {
             setup(c, seed, 0x002b_3ac0, PLAYER);
             let has_song = seed & 1 != 0;
             let after_resume = seed & 2 != 0;
@@ -1032,18 +969,13 @@ mod tests {
         });
     }
 
-    oracle!(
-        old_fade,
-        new_fade,
-        ee::s08::f_002b3d48__generated,
-        fade_out_adapter
-    );
+    oracle!(new_fade, fade_out_adapter);
 
     #[test]
     fn fade_out_boundary() {
         // Missing sequence, missing song, real durations including signed
         // zero/infinity, callback mutation, and the sole unwind.
-        fakes::boundary(old_fade, new_fade, 48, &|c, seed| {
+        fakes::boundary(new_fade, 48, &|c, seed| {
             setup(c, seed, 0x002b_3d48, PLAYER);
             let active = seed % 3 == 2;
             c.bus

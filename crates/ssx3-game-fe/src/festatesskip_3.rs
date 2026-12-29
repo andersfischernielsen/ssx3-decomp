@@ -1237,7 +1237,7 @@ mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(GATE) != MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), $old);
+                        return fakes::fall_back(c, fakes::prev_cell($fake));
                     }
                     fake(c, $address);
                 }
@@ -1552,31 +1552,20 @@ mod tests {
 
     type Setup = fn(&mut Cpu, u32, u32);
 
-    fn run(entry: u32, old: GuestFn, typed: GuestFn, seeds: u32, setup: Setup) {
+    fn run(entry: u32, typed: GuestFn, seeds: u32, setup: Setup) {
         let skip = [difftest::SP - 0x4000..difftest::SP - 0x1000];
-        fakes::boundary_mapped(
-            old,
-            typed,
-            seeds,
-            &|c, seed| setup(c, seed, entry),
-            map,
-            &skip,
-        );
+        fakes::boundary_mapped(typed, seeds, &|c, seed| setup(c, seed, entry), map, &skip);
     }
 
     macro_rules! boundary_test {
         ($name:ident, $entry:expr, $old:path, $adapter:path, $seeds:expr, $setup:path) => {
             #[test]
             fn $name() {
-                fn old(c: &mut Cpu) {
-                    $old(c);
-                    c.bus.write64(RESULT, c.g[V0][0]);
-                }
                 fn typed(c: &mut Cpu) {
                     $adapter(c);
                     c.bus.write64(RESULT, c.g[V0][0]);
                 }
-                run($entry, old, typed, $seeds, $setup);
+                run($entry, typed, $seeds, $setup);
             }
         };
     }

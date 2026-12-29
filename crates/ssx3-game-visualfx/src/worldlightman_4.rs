@@ -681,7 +681,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -758,11 +757,7 @@ mod tests {
 
     fn fake_update_view_matrices(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_update_view_matrices),
-                ssx3_ee::s12::f_0037d968__generated,
-            );
+            return fall_back(c, prev_cell(fake_update_view_matrices));
         }
         let gfx = c.g[A0][0] as u32;
         for i in 0..16u32 {
@@ -776,11 +771,7 @@ mod tests {
 
     fn fake_rider_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_rider_ctor),
-                ssx3_ee::s00::f_0011b698__generated,
-            );
+            return fall_back(c, prev_cell(fake_rider_ctor));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -788,11 +779,7 @@ mod tests {
 
     fn fake_clear_cheat_code(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_clear_cheat_code),
-                ssx3_ee::s09::f_002f64f0__generated,
-            );
+            return fall_back(c, prev_cell(fake_clear_cheat_code));
         }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
@@ -991,7 +978,6 @@ mod tests {
     #[test]
     fn ps2_fog_particle_man_v02_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002dc190__generated,
             a_ps2_fog_particle_man_v02,
             256,
             &|c, seed| fog_fixture(c, seed),
@@ -1015,7 +1001,6 @@ mod tests {
     #[test]
     fn rider_base_reset_attack_fx_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7ba8__generated,
             a_rider_base_reset_attack_fx_thunk,
             32,
             &|c, seed| thunk_fixture(c, seed, ENTRY_RESET_ATTACK),
@@ -1027,7 +1012,6 @@ mod tests {
     #[test]
     fn rider_base_reset_power_up_trail_thunk_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f7ed0__generated,
             a_rider_base_reset_power_up_trail_thunk,
             32,
             &|c, seed| thunk_fixture(c, seed, ENTRY_RESET_TRAIL),
@@ -1046,11 +1030,6 @@ mod tests {
     // - seeded template tables at the real `0x4886e0`/`0x488728` addresses.
     // Callee unwind is not reached (the fakes do not unwind).
 
-    fn old_ctor_cheat(c: &mut Cpu) {
-        ssx3_ee::s09::f_002f6238__generated(c);
-        c.bus.write64(RESULT, c.g[V0][0]);
-    }
-
     fn new_ctor_cheat(c: &mut Cpu) {
         a_rider_base_ctor_cheat_code(c);
         c.bus.write64(RESULT, c.g[V0][0]);
@@ -1060,7 +1039,6 @@ mod tests {
     fn rider_base_ctor_cheat_code_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            old_ctor_cheat,
             new_ctor_cheat,
             64,
             &|c, seed| {
@@ -1095,7 +1073,6 @@ mod tests {
     #[test]
     fn rider_base_reset_cheat_code_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f64e8__generated,
             a_rider_base_reset_cheat_code,
             16,
             &|c, seed| {
@@ -1115,7 +1092,6 @@ mod tests {
     #[test]
     fn rider_base_clear_cheat_code_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f64f0__generated,
             a_rider_base_clear_cheat_code,
             48,
             &|c, seed| {
@@ -1154,7 +1130,6 @@ mod tests {
     fn world_light_man_add_point_lights_boundary() {
         install_fakes();
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5af0__generated,
             a_world_light_man_add_point_lights,
             128,
             &|c, seed| {

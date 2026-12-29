@@ -205,7 +205,6 @@ mod tests {
     #[test]
     fn collision_static_init_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s11::f_003400d8__generated,
             a_collision_static_init,
             SEEDS,
             &|c, seed| static_init_machine(c, seed, None),
@@ -220,11 +219,7 @@ mod tests {
     // old body: it checks the typed one the same way.
     #[test]
     fn collision_static_init_old_body_writes_the_tables() {
-        let body: fn(&mut Cpu) = if crate::difftest::vectors::replay() {
-            a_collision_static_init
-        } else {
-            ssx3_ee::s11::f_003400d8__generated
-        };
+        let body: fn(&mut Cpu) = { a_collision_static_init };
         let mut c = fresh();
         static_init_machine(&mut c, 1, Some((1, 0xffff)));
         body(&mut c);

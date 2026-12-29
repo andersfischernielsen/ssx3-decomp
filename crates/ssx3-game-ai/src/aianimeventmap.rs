@@ -238,29 +238,21 @@ mod tests {
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc));
         }
         answer(c, NEWMEM);
     }
 
     fn fake_delete(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_delete),
-                ssx3_ee::s10::f_00317e50__generated,
-            );
+            return fall_back(c, prev_cell(fake_delete));
         }
         answer(c, 0);
     }
 
     fn fake_ctor(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s10::f_003115e0__generated);
+            return fall_back(c, prev_cell(fake_ctor));
         }
         answer(c, 0);
     }
@@ -273,7 +265,6 @@ mod tests {
     }
 
     fn run(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
@@ -281,7 +272,6 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
-            old,
             typed,
             seeds,
             &|c, seed| {
@@ -305,7 +295,6 @@ mod tests {
     #[test]
     fn ai_anim_event_map_ctor_boundary() {
         run(
-            ssx3_ee::s10::f_003115e0__generated,
             a_ai_anim_event_map_ctor,
             0x0031_15e0,
             SEEDS,
@@ -330,7 +319,6 @@ mod tests {
     #[test]
     fn ai_anim_event_map_create_boundary() {
         run(
-            ssx3_ee::s10::f_00311870__generated,
             a_ai_anim_event_map_create,
             0x0031_1870,
             SEEDS,
@@ -346,7 +334,6 @@ mod tests {
     #[test]
     fn ai_anim_event_map_destroy_boundary() {
         run(
-            ssx3_ee::s10::f_003118a8__generated,
             a_ai_anim_event_map_destroy,
             0x0031_18a8,
             SEEDS,
@@ -357,12 +344,6 @@ mod tests {
                     .write32(gp.wrapping_add(GP_MAP), if seed % 4 == 0 { 0 } else { OBJ });
             },
         );
-    }
-
-    fn pick_old(c: &mut Cpu) {
-        ssx3_ee::s10::f_00311710__generated(c);
-        let v = c.g[V0][0];
-        c.bus.write64(RES, v);
     }
 
     fn pick_typed(c: &mut Cpu) {
@@ -378,68 +359,61 @@ mod tests {
     /// masks carry junk in the upper half of `a2` (the compare is 64-bit).
     #[test]
     fn ai_anim_event_map_pick_anim_boundary() {
-        run(
-            pick_old,
-            pick_typed,
-            0x0031_1710,
-            400,
-            false,
-            &|c, r, seed| {
-                fill(c, r, 0x004f_f030, 8);
-                let mask = [0u32, 1, 3, 4][(seed % 4) as usize];
-                for i in 0..64u32 {
-                    let e = ENTRIES + 12 * i;
-                    let w = match r.next_u32() % 6 {
-                        0 => 0,
-                        1 => (r.next_u32() % 5).wrapping_neg(),
-                        _ => r.next_u32() % 20,
-                    };
-                    c.bus.write32(e + ENTRY_WEIGHT, w);
-                    let flags = if r.next_u32() % 3 == 0 {
-                        r.next_u32() & 7
-                    } else {
-                        mask | (r.next_u32() & 8)
-                    };
-                    c.bus.write32(e + ENTRY_FLAGS, flags);
-                    c.bus.write32(e + ENTRY_ANIM, r.next_u32());
-                }
-                let t = RANGES + (r.next_u32() & 0xff0);
-                let idx = r.next_u32() % 4;
-                let start = r.next_u32() % 48;
-                let count = match seed % 7 {
-                    0 => 1,
-                    1 => 0,
-                    2 => 0xffff,
-                    _ => 2 + r.next_u32() % 12,
+        run(pick_typed, 0x0031_1710, 400, false, &|c, r, seed| {
+            fill(c, r, 0x004f_f030, 8);
+            let mask = [0u32, 1, 3, 4][(seed % 4) as usize];
+            for i in 0..64u32 {
+                let e = ENTRIES + 12 * i;
+                let w = match r.next_u32() % 6 {
+                    0 => 0,
+                    1 => (r.next_u32() % 5).wrapping_neg(),
+                    _ => r.next_u32() % 20,
                 };
-                let mask64 = if seed % 5 == 4 {
-                    mask as u64 | 0x1_0000_0000
+                c.bus.write32(e + ENTRY_WEIGHT, w);
+                let flags = if r.next_u32() % 3 == 0 {
+                    r.next_u32() & 7
                 } else {
-                    sx(mask)
+                    mask | (r.next_u32() & 8)
                 };
-                // A zero total weight over matching entries traps on the PS2 (`break` after the
-                // divide: never reached in the game), and the generated twin's divide leaves a stale
-                // HI there: keep the fixture away from it by raising the first matching weight.
-                let end = start as i32 + count as u16 as i16 as i32;
-                let matching: Vec<u32> = (start as i32..end.max(start as i32))
-                    .map(|i| ENTRIES + 12 * i as u32)
-                    .filter(|&e| sx(c.bus.read32(e + ENTRY_FLAGS)) & mask64 == mask64)
-                    .collect();
-                if count as u16 as i16 != 1 && !matching.is_empty() {
-                    let total = matching
-                        .iter()
-                        .fold(0u32, |a, &e| a.wrapping_add(c.bus.read32(e + ENTRY_WEIGHT)));
-                    if total == 0 {
-                        let w = c.bus.read32(matching[0] + ENTRY_WEIGHT);
-                        c.bus.write32(matching[0] + ENTRY_WEIGHT, w.wrapping_add(1));
-                    }
+                c.bus.write32(e + ENTRY_FLAGS, flags);
+                c.bus.write32(e + ENTRY_ANIM, r.next_u32());
+            }
+            let t = RANGES + (r.next_u32() & 0xff0);
+            let idx = r.next_u32() % 4;
+            let start = r.next_u32() % 48;
+            let count = match seed % 7 {
+                0 => 1,
+                1 => 0,
+                2 => 0xffff,
+                _ => 2 + r.next_u32() % 12,
+            };
+            let mask64 = if seed % 5 == 4 {
+                mask as u64 | 0x1_0000_0000
+            } else {
+                sx(mask)
+            };
+            // A zero total weight over matching entries traps on the PS2 (`break` after the
+            // divide: never reached in the game), and the generated twin's divide leaves a stale
+            // HI there: keep the fixture away from it by raising the first matching weight.
+            let end = start as i32 + count as u16 as i16 as i32;
+            let matching: Vec<u32> = (start as i32..end.max(start as i32))
+                .map(|i| ENTRIES + 12 * i as u32)
+                .filter(|&e| sx(c.bus.read32(e + ENTRY_FLAGS)) & mask64 == mask64)
+                .collect();
+            if count as u16 as i16 != 1 && !matching.is_empty() {
+                let total = matching
+                    .iter()
+                    .fold(0u32, |a, &e| a.wrapping_add(c.bus.read32(e + ENTRY_WEIGHT)));
+                if total == 0 {
+                    let w = c.bus.read32(matching[0] + ENTRY_WEIGHT);
+                    c.bus.write32(matching[0] + ENTRY_WEIGHT, w.wrapping_add(1));
                 }
-                c.bus.write16(t + 4 * idx, start as u16);
-                c.bus.write16(t + 4 * idx + 2, count as u16);
-                c.g[A0][0] = t as u64;
-                c.g[A1][0] = idx as u64;
-                c.g[A2][0] = mask64;
-            },
-        );
+            }
+            c.bus.write16(t + 4 * idx, start as u16);
+            c.bus.write16(t + 4 * idx + 2, count as u16);
+            c.g[A0][0] = t as u64;
+            c.g[A1][0] = idx as u64;
+            c.g[A2][0] = mask64;
+        });
     }
 }

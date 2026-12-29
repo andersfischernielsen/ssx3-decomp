@@ -897,7 +897,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_game_base::script_engine::ScriptEngine;
 
@@ -960,7 +959,7 @@ mod tests {
         ($fake:ident, $target:expr, $shard:ident, $generated:ident) => {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($fake), ssx3_ee::$shard::$generated);
+                    return fall_back(c, prev_cell($fake));
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -972,11 +971,7 @@ mod tests {
     /// deterministic pattern derived from the sync pointer so both sides have the same bytes.
     fn fake_unpack_sample(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_unpack_sample),
-                ssx3_ee::s06::f_00237be8__generated,
-            );
+            return fall_back(c, prev_cell(fake_unpack_sample));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, UNPACK_SAMPLE, ra);
@@ -994,11 +989,7 @@ mod tests {
     /// it), then 0, so the old while loop terminates on every fixture.
     fn fake_pop_packet(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_pop_packet),
-                ssx3_ee::s06::f_00257bd8__generated,
-            );
+            return fall_back(c, prev_cell(fake_pop_packet));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, POP_PACKET, ra);
@@ -1016,11 +1007,7 @@ mod tests {
     /// `cGameComm_GetInputDelay`: the delay is returned in `f0`.
     fn fake_get_input_delay(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_input_delay),
-                ssx3_ee::s06::f_00258360__generated,
-            );
+            return fall_back(c, prev_cell(fake_get_input_delay));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, GET_INPUT_DELAY, ra);
@@ -1031,11 +1018,7 @@ mod tests {
 
     fn fake_alloc_many(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_many),
-                ssx3_ee::s10::f_00317e30__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_many));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW_SAMPLES, ra);
@@ -1046,11 +1029,7 @@ mod tests {
 
     fn fake_alloc_one(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_alloc_one),
-                ssx3_ee::s10::f_00317d70__generated,
-            );
+            return fall_back(c, prev_cell(fake_alloc_one));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, OPERATOR_NEW, ra);
@@ -1067,11 +1046,7 @@ mod tests {
 
     fn fake_be_get(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_get),
-                ssx3_ee::s01::f_0014dc80__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_get));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_GET, ra);
@@ -1082,11 +1057,7 @@ mod tests {
 
     fn fake_be_interface(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_be_interface),
-                ssx3_ee::s01::f_0014dd58__generated,
-            );
+            return fall_back(c, prev_cell(fake_be_interface));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, BE_IFACE, ra);
@@ -1103,11 +1074,7 @@ mod tests {
 
     fn fake_reset_flag_query(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_reset_flag_query),
-                ssx3_ee::s07::f_0027aa80__generated,
-            );
+            return fall_back(c, prev_cell(fake_reset_flag_query));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RESET_FLAG_QUERY, ra);
@@ -1118,11 +1085,7 @@ mod tests {
 
     fn fake_race_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_race_state),
-                ssx3_ee::s01::f_00144be0__generated,
-            );
+            return fall_back(c, prev_cell(fake_race_state));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_STATE, ra);
@@ -1133,11 +1096,7 @@ mod tests {
 
     fn fake_race_check(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_race_check),
-                ssx3_ee::s01::f_00144cc0__generated,
-            );
+            return fall_back(c, prev_cell(fake_race_check));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_CHECK, ra);
@@ -1150,11 +1109,7 @@ mod tests {
     /// reloaded `isMode2` check sees the new value.
     fn fake_script_flag(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_script_flag),
-                ssx3_ee::s07::f_00278f68__generated,
-            );
+            return fall_back(c, prev_cell(fake_script_flag));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, SCRIPT_FLAG, ra);
@@ -1171,11 +1126,7 @@ mod tests {
     /// re-read sees it.
     fn fake_race_player_a(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_race_player_a),
-                ssx3_ee::s00::f_0012ab20__generated,
-            );
+            return fall_back(c, prev_cell(fake_race_player_a));
         }
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RACE_PLAYER_A, ra);
@@ -1365,12 +1316,7 @@ mod tests {
     }
 
     macro_rules! pair_u64 {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-                let v = c.g[V0][0];
-                put64(c, RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1380,10 +1326,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                $oldf(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1399,160 +1342,144 @@ mod tests {
     // pad count 0 and 1..3, sendlimit clamp vs latency, delay float producing n <= 1 and > 1
     // (with negative n). Events are never due in the fixture.
 
-    pair_void!(
-        old_input_sync_update,
-        new_input_sync_update,
-        ssx3_ee::s06::f_002373b8__generated,
-        a_input_sync_update
-    );
+    pair_void!(new_input_sync_update, a_input_sync_update);
 
     #[test]
     fn input_sync_update_boundary() {
-        fakes::boundary(
-            old_input_sync_update,
-            new_input_sync_update,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_73b8);
-                // Zero the stack window: a local sample's words past its buttons are the old
-                // frame's stale stack words (the typed side writes zeros there).
-                let sp = crate::difftest::SP;
-                for a in (sp - 0x400..sp).step_by(4) {
-                    c.bus.write32(a, 0);
+        fakes::boundary(new_input_sync_update, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_73b8);
+            // Zero the stack window: a local sample's words past its buttons are the old
+            // frame's stale stack words (the typed side writes zeros there).
+            let sp = crate::difftest::SP;
+            for a in (sp - 0x400..sp).step_by(4) {
+                c.bus.write32(a, 0);
+            }
+            let gp = GAME_GP;
+            let this = FIX + 0x1000;
+            let gc = FIX + 0x2000;
+            let app = FIX + 0x3000;
+            let rings = FIX + 0x4000;
+            let pads = FIX + 0x8000;
+            put32(c, gp.wrapping_sub(GP_GAME_COMM), gc);
+            put32(c, gp.wrapping_sub(GP_SSXAPP), app);
+            put32(
+                c,
+                app.wrapping_add(APP_TIMER_PERIOD),
+                (1.0f32 / 60.0).to_bits(),
+            );
+            // Prologue state gate.
+            let state = if seed % 11 == 0 { 13 } else { 14 + seed % 3 };
+            put32(c, gc.wrapping_add(GC_STATE), state);
+            // Comm net conditions across seeds.
+            let net_case = (seed / 7) % 6;
+            match net_case {
+                0 => {
+                    put32(c, gc + GC_SYNC_INPUT, 1);
+                    put32(c, gc + GC_ERROR, 0);
+                    put32(c, gc + GC_CONNECTED, 1);
                 }
-                let gp = GAME_GP;
-                let this = FIX + 0x1000;
-                let gc = FIX + 0x2000;
-                let app = FIX + 0x3000;
-                let rings = FIX + 0x4000;
-                let pads = FIX + 0x8000;
-                put32(c, gp.wrapping_sub(GP_GAME_COMM), gc);
-                put32(c, gp.wrapping_sub(GP_SSXAPP), app);
-                put32(
-                    c,
-                    app.wrapping_add(APP_TIMER_PERIOD),
-                    (1.0f32 / 60.0).to_bits(),
-                );
-                // Prologue state gate.
-                let state = if seed % 11 == 0 { 13 } else { 14 + seed % 3 };
-                put32(c, gc.wrapping_add(GC_STATE), state);
-                // Comm net conditions across seeds.
-                let net_case = (seed / 7) % 6;
-                match net_case {
-                    0 => {
-                        put32(c, gc + GC_SYNC_INPUT, 1);
-                        put32(c, gc + GC_ERROR, 0);
-                        put32(c, gc + GC_CONNECTED, 1);
-                    }
-                    1 => {
-                        put32(c, gc + GC_SYNC_INPUT, 0);
-                        put32(c, gc + GC_ERROR, 0);
-                        put32(c, gc + GC_CONNECTED, 1);
-                    }
-                    2 => {
-                        put32(c, gc + GC_SYNC_INPUT, 1);
-                        put32(c, gc + GC_ERROR, 1);
-                        put32(c, gc + GC_CONNECTED, 1);
-                    }
-                    3 => {
-                        put32(c, gc + GC_SYNC_INPUT, 1);
-                        put32(c, gc + GC_ERROR, 0);
-                        put32(c, gc + GC_CONNECTED, 0);
-                    }
-                    4 => {
-                        put32(c, gc + GC_SYNC_INPUT, 1);
-                        put32(c, gc + GC_ERROR, 0);
-                        put32(c, gc + GC_CONNECTED, 0x8000_0000);
-                    }
-                    _ => {
-                        put32(c, gc + GC_SYNC_INPUT, 2);
-                        put32(c, gc + GC_ERROR, 0);
-                        put32(c, gc + GC_CONNECTED, 5);
-                    }
+                1 => {
+                    put32(c, gc + GC_SYNC_INPUT, 0);
+                    put32(c, gc + GC_ERROR, 0);
+                    put32(c, gc + GC_CONNECTED, 1);
                 }
-                // InputSync fields.
-                let pad_count = match seed % 17 {
-                    0 => 0xffff_ffff,
-                    1 => 0,
-                    _ => 1 + (seed / 13) % 3,
-                };
-                let latency = [1u32, 2, 3, 4][((seed / 3) % 4) as usize];
-                let numsamples = if net_case == 0 && seed % 9 == 0 {
-                    0
+                2 => {
+                    put32(c, gc + GC_SYNC_INPUT, 1);
+                    put32(c, gc + GC_ERROR, 1);
+                    put32(c, gc + GC_CONNECTED, 1);
+                }
+                3 => {
+                    put32(c, gc + GC_SYNC_INPUT, 1);
+                    put32(c, gc + GC_ERROR, 0);
+                    put32(c, gc + GC_CONNECTED, 0);
+                }
+                4 => {
+                    put32(c, gc + GC_SYNC_INPUT, 1);
+                    put32(c, gc + GC_ERROR, 0);
+                    put32(c, gc + GC_CONNECTED, 0x8000_0000);
+                }
+                _ => {
+                    put32(c, gc + GC_SYNC_INPUT, 2);
+                    put32(c, gc + GC_ERROR, 0);
+                    put32(c, gc + GC_CONNECTED, 5);
+                }
+            }
+            // InputSync fields.
+            let pad_count = match seed % 17 {
+                0 => 0xffff_ffff,
+                1 => 0,
+                _ => 1 + (seed / 13) % 3,
+            };
+            let latency = [1u32, 2, 3, 4][((seed / 3) % 4) as usize];
+            let numsamples = if net_case == 0 && seed % 9 == 0 {
+                0
+            } else {
+                1 + (seed / 5) % 2
+            };
+            let tick = r.next_u32() % 7;
+            put32(c, this + IS_SENDLIMIT, 1 + (seed / 2) % 4);
+            put32(c, this + IS_LATENCY, latency);
+            put32(c, this + IS_NUMSAMPLES, numsamples);
+            put32(c, this + IS_TICK, tick);
+            put32(c, this + IS_NUMPADS, pad_count);
+            let real_count = if pad_count > 3 { 0 } else { pad_count };
+            for i in 0..real_count {
+                let pad = this + IS_PADS + PAD_STRIDE * i;
+                let ring = rings + 0x800 * i;
+                let source = pads + 0x100 * i;
+                let local = ((seed >> (4 + i)) & 1) != 0;
+                put32(c, pad + PAD_SAMPLES, ring);
+                if local {
+                    let read = (seed / 3 + i) % 4;
+                    let write = read + (seed / 5 + i) % 5;
+                    put32(c, pad + PAD_READPOS, read);
+                    put32(c, pad + PAD_WRITEPOS, write);
+                    put32(c, pad + PAD_SOURCEPAD, source);
+                    let count = (seed / 11 + i) % 4;
+                    put32(c, source, count);
+                    for j in 0..4u32 {
+                        put32(c, source + 4 + BUTTON_STRIDE * j, r.next_u32());
+                    }
                 } else {
-                    1 + (seed / 5) % 2
-                };
-                let tick = r.next_u32() % 7;
-                put32(c, this + IS_SENDLIMIT, 1 + (seed / 2) % 4);
-                put32(c, this + IS_LATENCY, latency);
-                put32(c, this + IS_NUMSAMPLES, numsamples);
-                put32(c, this + IS_TICK, tick);
-                put32(c, this + IS_NUMPADS, pad_count);
-                let real_count = if pad_count > 3 { 0 } else { pad_count };
-                for i in 0..real_count {
-                    let pad = this + IS_PADS + PAD_STRIDE * i;
-                    let ring = rings + 0x800 * i;
-                    let source = pads + 0x100 * i;
-                    let local = ((seed >> (4 + i)) & 1) != 0;
-                    put32(c, pad + PAD_SAMPLES, ring);
-                    if local {
-                        let read = (seed / 3 + i) % 4;
-                        let write = read + (seed / 5 + i) % 5;
-                        put32(c, pad + PAD_READPOS, read);
-                        put32(c, pad + PAD_WRITEPOS, write);
-                        put32(c, pad + PAD_SOURCEPAD, source);
-                        let count = (seed / 11 + i) % 4;
-                        put32(c, source, count);
-                        for j in 0..4u32 {
-                            put32(c, source + 4 + BUTTON_STRIDE * j, r.next_u32());
-                        }
-                    } else {
-                        // Vary the ring deficit so both the "not short" and "short" cases occur.
-                        let mut write = (seed / 3 + i) % 5;
-                        let read = (seed / 5 + i) % 3;
-                        if net_case == 0 && seed % 6 == 0 {
-                            write = read + latency + 2;
-                        }
-                        put32(c, pad + PAD_READPOS, read);
-                        put32(c, pad + PAD_WRITEPOS, write);
-                        put32(c, pad + PAD_SOURCEPAD, 0);
-                        for k in 0..0x200u32 {
-                            put32(c, ring + 4 * k, r.next_u32());
-                        }
+                    // Vary the ring deficit so both the "not short" and "short" cases occur.
+                    let mut write = (seed / 3 + i) % 5;
+                    let read = (seed / 5 + i) % 3;
+                    if net_case == 0 && seed % 6 == 0 {
+                        write = read + latency + 2;
+                    }
+                    put32(c, pad + PAD_READPOS, read);
+                    put32(c, pad + PAD_WRITEPOS, write);
+                    put32(c, pad + PAD_SOURCEPAD, 0);
+                    for k in 0..0x200u32 {
+                        put32(c, ring + 4 * k, r.next_u32());
                     }
                 }
-                // Network packets script: 0 (immediate exit), 1..3 (then 0).
-                put32(c, CTRL_POP_PACKETS, (seed / 23) % 4);
-                // Delay float: 0.005 (n=0 -> clamp 2), 0.02 (n=1 -> clamp 2), 0.05 (n=3), 1.0
-                // (n=60), negative (n<0 -> clamp 2).
-                let delay = match (seed / 29) % 5 {
-                    0 => 0.005f32,
-                    1 => 0.02,
-                    2 => 0.05,
-                    3 => 1.0,
-                    _ => -3.0,
-                };
-                put32(c, CTRL_DELAY_FLOAT, delay.to_bits());
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.next_event = u64::MAX;
-            },
-        );
+            }
+            // Network packets script: 0 (immediate exit), 1..3 (then 0).
+            put32(c, CTRL_POP_PACKETS, (seed / 23) % 4);
+            // Delay float: 0.005 (n=0 -> clamp 2), 0.02 (n=1 -> clamp 2), 0.05 (n=3), 1.0
+            // (n=60), negative (n<0 -> clamp 2).
+            let delay = match (seed / 29) % 5 {
+                0 => 0.005f32,
+                1 => 0.02,
+                2 => 0.05,
+                3 => 1.0,
+                _ => -3.0,
+            };
+            put32(c, CTRL_DELAY_FLOAT, delay.to_bits());
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.next_event = u64::MAX;
+        });
     }
 
     // --- InputSync_EmptyHook. -----------------------------------------------------------------
     // Leaf, no branches and no guest state: both sides only return to `ra`.
 
-    pair_void!(
-        old_input_sync_empty_hook,
-        new_input_sync_empty_hook,
-        ssx3_ee::s06::f_00237948__generated,
-        a_input_sync_empty_hook
-    );
+    pair_void!(new_input_sync_empty_hook, a_input_sync_empty_hook);
 
     #[test]
     fn input_sync_empty_hook_boundary() {
         fakes::boundary_mapped(
-            old_input_sync_empty_hook,
             new_input_sync_empty_hook,
             32,
             &|c, seed| {
@@ -1569,52 +1496,42 @@ mod tests {
     // pointers (whole forwarded to MEM_fill and ValuePair setters, whole object returned; target
     // reloaded sign-extended from the record and its low word zeroed).
 
-    pair_u64!(
-        old_input_sync_add_local_pad,
-        new_input_sync_add_local_pad,
-        ssx3_ee::s06::f_00237140__generated,
-        a_input_sync_add_local_pad
-    );
+    pair_u64!(new_input_sync_add_local_pad, a_input_sync_add_local_pad);
 
     #[test]
     fn input_sync_add_local_pad_boundary() {
-        fakes::boundary(
-            old_input_sync_add_local_pad,
-            new_input_sync_add_local_pad,
-            160,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_7140);
-                let this = FIX + 0x1000;
-                let src = FIX + 0x2000;
-                let latency = [0u32, 1, 2, 3][(seed % 4) as usize];
-                let count = (seed / 4) % 3;
-                put32(c, this, r.next_u32());
-                put32(c, this + IS_LATENCY, latency);
-                put32(c, this + IS_NUMPADS, count);
+        fakes::boundary(new_input_sync_add_local_pad, 160, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_7140);
+            let this = FIX + 0x1000;
+            let src = FIX + 0x2000;
+            let latency = [0u32, 1, 2, 3][(seed % 4) as usize];
+            let count = (seed / 4) % 3;
+            put32(c, this, r.next_u32());
+            put32(c, this + IS_LATENCY, latency);
+            put32(c, this + IS_NUMPADS, count);
+            put32(c, src, r.next_u32());
+            put32(c, src + 4, r.next_u32());
+            if seed % 2 == 1 {
+                // The source input is a live typed object; its guest words are stale.
+                c.object::<Input>(src);
                 put32(c, src, r.next_u32());
                 put32(c, src + 4, r.next_u32());
-                if seed % 2 == 1 {
-                    // The source input is a live typed object; its guest words are stale.
-                    c.object::<Input>(src);
-                    put32(c, src, r.next_u32());
-                    put32(c, src + 4, r.next_u32());
-                }
-                let buf = FIX + 0x1_0000;
-                let target = FIX + 0x1_8000;
-                let object = FIX + 0x2_8000;
-                put64(c, CTRL_BUF_RET, ptr_hi(buf, high_bits(&mut r, seed)));
-                put64(
-                    c,
-                    CTRL_TARGET_RET,
-                    ptr_hi(target, high_bits(&mut r, seed ^ 1)),
-                );
-                put64(c, CTRL_OBJ_RET, ptr_hi(object, high_bits(&mut r, seed ^ 2)));
-                fill(c, &mut r, buf, 0x400);
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed >> 1));
-                c.next_event = u64::MAX;
-            },
-        );
+            }
+            let buf = FIX + 0x1_0000;
+            let target = FIX + 0x1_8000;
+            let object = FIX + 0x2_8000;
+            put64(c, CTRL_BUF_RET, ptr_hi(buf, high_bits(&mut r, seed)));
+            put64(
+                c,
+                CTRL_TARGET_RET,
+                ptr_hi(target, high_bits(&mut r, seed ^ 1)),
+            );
+            put64(c, CTRL_OBJ_RET, ptr_hi(object, high_bits(&mut r, seed ^ 2)));
+            fill(c, &mut r, buf, 0x400);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.g[A1][0] = ptr_hi(src, high_bits(&mut r, seed >> 1));
+            c.next_event = u64::MAX;
+        });
     }
 
     // --- GameStateReset_Enter. ----------------------------------------------------------------
@@ -1624,102 +1541,92 @@ mod tests {
     // nonzero; script mode 2 vs other, with and without mid-call rewrite between the two mode-2
     // queries; unwinds are not reached (fake_det always returns).
 
-    pair_void!(
-        old_game_state_reset_enter,
-        new_game_state_reset_enter,
-        ssx3_ee::s06::f_002355c0__generated,
-        a_game_state_reset_enter
-    );
+    pair_void!(new_game_state_reset_enter, a_game_state_reset_enter);
 
     #[test]
     fn game_state_reset_enter_boundary() {
-        fakes::boundary(
-            old_game_state_reset_enter,
-            new_game_state_reset_enter,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_55c0);
-                let this = FIX + 0x1000;
-                let script = FIX + 0x2000;
-                let world = FIX + 0x3000;
-                let game = FIX + 0x4000;
-                let section_ptr = FIX + 0x5000;
-                let state_man = FIX + 0x6000;
-                let race = FIX + 0x7000;
-                let wscript = FIX + 0x8000;
-                let iface0 = FIX + 0x10000;
-                let iface1 = FIX + 0x11000;
-                let vt = FIX + 0x12000;
-                put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
-                put32(c, GAME_GP.wrapping_sub(GP_SSXAPP), world);
-                put32(c, GAME_GP.wrapping_sub(GP_STATE_MANAGER), state_man);
-                put32(c, GAME_GP.wrapping_add(GP_WSCRIPT), wscript);
-                put32(c, world + APP_GAME, game);
-                put32(c, game + GAME_F78, section_ptr);
-                let sections = [0xdu32, 0xe, 0xf, 0x10, 0x20, 0xffff_ffff];
-                put32(
-                    c,
-                    section_ptr + SECTION_FIELD,
-                    sections[((seed / 7) % 6) as usize],
-                );
-                put32(c, state_man + STATE_MAN_RACE, race);
-                put32(c, race + RACE_F14, r.next_u32());
-                let flag = if seed % 3 == 0 { 1u8 } else { 0 };
-                let modes = [0u8, 4, 5, 6, 7];
-                let mode = modes[((seed / 3) % 5) as usize];
-                c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_FLAG, flag);
-                c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_MODE, mode);
-                put32(
-                    c,
-                    this + GS_RESET_F14,
-                    [0u32, 1, 0xdead_beef][((seed / 11) % 3) as usize],
-                );
-                let script_550 = if seed % 2 == 0 { 2u32 } else { 3 };
-                put32(c, script + SCRIPT_F550, script_550);
-                put32(
-                    c,
-                    CTRL_MUTATE_550,
-                    if flag != 0 && seed % 5 == 0 { 3 } else { 0 },
-                );
-                put32(c, CTRL_SCRIPT_OBJ, script);
-                put64(
-                    c,
-                    CTRL_RESET_FLAG_RET,
-                    if seed % 2 == 0 { 0 } else { 1u64 << 32 },
-                );
-                put64(
-                    c,
-                    CTRL_BE_RET,
-                    ptr_hi(FIX + 0x1_0000, high_bits(&mut r, seed)),
-                );
-                put64(
-                    c,
-                    CTRL_IFACE0_RET,
-                    ptr_hi(iface0, high_bits(&mut r, seed ^ 3)),
-                );
-                put64(
-                    c,
-                    CTRL_IFACE1_RET,
-                    ptr_hi(iface1, high_bits(&mut r, seed ^ 5)),
-                );
-                put64(
-                    c,
-                    CTRL_STATE_QUERY_RET,
-                    ptr_hi(0x1234_5678, high_bits(&mut r, seed ^ 7)),
-                );
-                let checks = [1u64, 1, 0, 2, 0x0000_0001_0000_0001];
-                put64(c, CTRL_STATE_RESULT_RET, checks[((seed / 4) % 5) as usize]);
-                put32(c, iface1 + VTABLE_FIELD, vt);
-                let delta = (r.next_u32() % 0x80) as i16 - 0x40;
-                c.bus.write16(vt + VSLOT_DELTA, delta as u16);
-                put32(c, vt + VSLOT_FN, fakes::FAKE);
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.next_event = u64::MAX;
-                if (seed / 2) % 2 == 1 {
-                    adopt_stale::<ScriptEngine>(c, script);
-                }
-            },
-        );
+        fakes::boundary(new_game_state_reset_enter, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_55c0);
+            let this = FIX + 0x1000;
+            let script = FIX + 0x2000;
+            let world = FIX + 0x3000;
+            let game = FIX + 0x4000;
+            let section_ptr = FIX + 0x5000;
+            let state_man = FIX + 0x6000;
+            let race = FIX + 0x7000;
+            let wscript = FIX + 0x8000;
+            let iface0 = FIX + 0x10000;
+            let iface1 = FIX + 0x11000;
+            let vt = FIX + 0x12000;
+            put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
+            put32(c, GAME_GP.wrapping_sub(GP_SSXAPP), world);
+            put32(c, GAME_GP.wrapping_sub(GP_STATE_MANAGER), state_man);
+            put32(c, GAME_GP.wrapping_add(GP_WSCRIPT), wscript);
+            put32(c, world + APP_GAME, game);
+            put32(c, game + GAME_F78, section_ptr);
+            let sections = [0xdu32, 0xe, 0xf, 0x10, 0x20, 0xffff_ffff];
+            put32(
+                c,
+                section_ptr + SECTION_FIELD,
+                sections[((seed / 7) % 6) as usize],
+            );
+            put32(c, state_man + STATE_MAN_RACE, race);
+            put32(c, race + RACE_F14, r.next_u32());
+            let flag = if seed % 3 == 0 { 1u8 } else { 0 };
+            let modes = [0u8, 4, 5, 6, 7];
+            let mode = modes[((seed / 3) % 5) as usize];
+            c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_FLAG, flag);
+            c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_MODE, mode);
+            put32(
+                c,
+                this + GS_RESET_F14,
+                [0u32, 1, 0xdead_beef][((seed / 11) % 3) as usize],
+            );
+            let script_550 = if seed % 2 == 0 { 2u32 } else { 3 };
+            put32(c, script + SCRIPT_F550, script_550);
+            put32(
+                c,
+                CTRL_MUTATE_550,
+                if flag != 0 && seed % 5 == 0 { 3 } else { 0 },
+            );
+            put32(c, CTRL_SCRIPT_OBJ, script);
+            put64(
+                c,
+                CTRL_RESET_FLAG_RET,
+                if seed % 2 == 0 { 0 } else { 1u64 << 32 },
+            );
+            put64(
+                c,
+                CTRL_BE_RET,
+                ptr_hi(FIX + 0x1_0000, high_bits(&mut r, seed)),
+            );
+            put64(
+                c,
+                CTRL_IFACE0_RET,
+                ptr_hi(iface0, high_bits(&mut r, seed ^ 3)),
+            );
+            put64(
+                c,
+                CTRL_IFACE1_RET,
+                ptr_hi(iface1, high_bits(&mut r, seed ^ 5)),
+            );
+            put64(
+                c,
+                CTRL_STATE_QUERY_RET,
+                ptr_hi(0x1234_5678, high_bits(&mut r, seed ^ 7)),
+            );
+            let checks = [1u64, 1, 0, 2, 0x0000_0001_0000_0001];
+            put64(c, CTRL_STATE_RESULT_RET, checks[((seed / 4) % 5) as usize]);
+            put32(c, iface1 + VTABLE_FIELD, vt);
+            let delta = (r.next_u32() % 0x80) as i16 - 0x40;
+            c.bus.write16(vt + VSLOT_DELTA, delta as u16);
+            put32(c, vt + VSLOT_FN, fakes::FAKE);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.next_event = u64::MAX;
+            if (seed / 2) % 2 == 1 {
+                adopt_stale::<ScriptEngine>(c, script);
+            }
+        });
     }
 
     // --- GameStateRestartRace_Enter. ----------------------------------------------------------
@@ -1730,91 +1637,84 @@ mod tests {
     // unwinds are not reached (fake_det always returns).
 
     pair_void!(
-        old_game_state_restart_race_enter,
         new_game_state_restart_race_enter,
-        ssx3_ee::s06::f_00235aa0__generated,
         a_game_state_restart_race_enter
     );
 
     #[test]
     fn game_state_restart_race_enter_boundary() {
-        fakes::boundary(
-            old_game_state_restart_race_enter,
-            new_game_state_restart_race_enter,
-            240,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0023_5aa0);
-                let this = FIX + 0x1000;
-                let script = FIX + 0x2000;
-                let world = FIX + 0x3000;
-                let game = FIX + 0x4000;
-                let race_obj = FIX + 0x5000;
-                let gm = FIX + 0x6000;
-                let state_man = FIX + 0x8000;
-                let state_race = FIX + 0x9000;
-                let wscript = FIX + 0xa000;
-                let race = FIX + 0x10000;
-                let player = FIX + 0x11000;
-                let race_vt = FIX + 0x12000;
-                let player_vt = FIX + 0x13000;
-                put32(c, GAME_GP.wrapping_sub(GP_SSXAPP), world);
-                put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
-                put32(c, GAME_GP.wrapping_sub(GP_STATE_MANAGER), state_man);
-                put32(c, GAME_GP.wrapping_add(GP_WSCRIPT), wscript);
-                put32(c, world + APP_GAME, game);
-                put32(c, world + APP_MODE_MAN, gm);
-                put32(c, game + GAME_RACE, race_obj);
-                put32(c, game + GAME_F94, FIX + 0x30000);
-                put32(c, state_man + STATE_MAN_RACE, state_race);
-                let base = (seed % 3) as u32;
-                put32(c, state_race + RACE_NUM_PLAYERS, base);
-                let n_options = [0i32, 1, 2, 4, -3];
-                let n = n_options[((seed / 5) % 5) as usize];
-                let total = if n < 0 { 2u32 } else { n as u32 + 5 };
-                let f14 = 5u32;
-                put32(c, gm + MODE_MAN_COUNT, total);
-                put32(c, gm + MODE_MAN_F14, f14);
-                put32(c, gm + MODE_MAN_F98, r.next_u32() % 2);
-                for i in 0..8u32 {
-                    put32(c, gm + MODE_MAN_CHARS + 4 * i, r.next_u32());
-                    put32(c, gm + MODE_MAN_ALT_CHARS + 4 * i, r.next_u32());
-                }
-                let modes = [5u8, 6, 0, 3];
-                let mode = modes[(seed % 4) as usize];
-                let flag = ((seed >> 2) & 1) as u8;
-                c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_MODE, mode);
-                c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_FLAG, flag);
-                put32(
-                    c,
-                    CTRL_MUTATE_MODE,
-                    if mode == 0 && seed % 7 == 0 { 3 } else { 0 },
-                );
-                put64(
-                    c,
-                    CTRL_BE_RET,
-                    ptr_hi(FIX + 0x1_0000, high_bits(&mut r, seed)),
-                );
-                put64(
-                    c,
-                    CTRL_IFACE0_RET,
-                    ptr_hi(race, high_bits(&mut r, seed ^ 2)),
-                );
-                put64(
-                    c,
-                    CTRL_IFACE1_RET,
-                    ptr_hi(player, high_bits(&mut r, seed ^ 4)),
-                );
-                put32(c, race + VTABLE_FIELD, race_vt);
-                let delta_r = (r.next_u32() % 0x80) as i16 - 0x40;
-                c.bus.write16(race_vt + VSLOT_DELTA, delta_r as u16);
-                put32(c, race_vt + VSLOT_FN, fakes::FAKE);
-                put32(c, player + VTABLE_FIELD, player_vt);
-                let delta_p = (r.next_u32() % 0x80) as i16 - 0x40;
-                c.bus.write16(player_vt + VSLOT_DELTA, delta_p as u16);
-                put32(c, player_vt + VSLOT_FN, fakes::FAKE + 0x10);
-                c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
-                c.next_event = u64::MAX;
-            },
-        );
+        fakes::boundary(new_game_state_restart_race_enter, 240, &|c, seed| {
+            let mut r = prepare(c, seed, 0x0023_5aa0);
+            let this = FIX + 0x1000;
+            let script = FIX + 0x2000;
+            let world = FIX + 0x3000;
+            let game = FIX + 0x4000;
+            let race_obj = FIX + 0x5000;
+            let gm = FIX + 0x6000;
+            let state_man = FIX + 0x8000;
+            let state_race = FIX + 0x9000;
+            let wscript = FIX + 0xa000;
+            let race = FIX + 0x10000;
+            let player = FIX + 0x11000;
+            let race_vt = FIX + 0x12000;
+            let player_vt = FIX + 0x13000;
+            put32(c, GAME_GP.wrapping_sub(GP_SSXAPP), world);
+            put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), script);
+            put32(c, GAME_GP.wrapping_sub(GP_STATE_MANAGER), state_man);
+            put32(c, GAME_GP.wrapping_add(GP_WSCRIPT), wscript);
+            put32(c, world + APP_GAME, game);
+            put32(c, world + APP_MODE_MAN, gm);
+            put32(c, game + GAME_RACE, race_obj);
+            put32(c, game + GAME_F94, FIX + 0x30000);
+            put32(c, state_man + STATE_MAN_RACE, state_race);
+            let base = (seed % 3) as u32;
+            put32(c, state_race + RACE_NUM_PLAYERS, base);
+            let n_options = [0i32, 1, 2, 4, -3];
+            let n = n_options[((seed / 5) % 5) as usize];
+            let total = if n < 0 { 2u32 } else { n as u32 + 5 };
+            let f14 = 5u32;
+            put32(c, gm + MODE_MAN_COUNT, total);
+            put32(c, gm + MODE_MAN_F14, f14);
+            put32(c, gm + MODE_MAN_F98, r.next_u32() % 2);
+            for i in 0..8u32 {
+                put32(c, gm + MODE_MAN_CHARS + 4 * i, r.next_u32());
+                put32(c, gm + MODE_MAN_ALT_CHARS + 4 * i, r.next_u32());
+            }
+            let modes = [5u8, 6, 0, 3];
+            let mode = modes[(seed % 4) as usize];
+            let flag = ((seed >> 2) & 1) as u8;
+            c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_MODE, mode);
+            c.bus.write8(RACE_SETTINGS + RACE_SETTINGS_FLAG, flag);
+            put32(
+                c,
+                CTRL_MUTATE_MODE,
+                if mode == 0 && seed % 7 == 0 { 3 } else { 0 },
+            );
+            put64(
+                c,
+                CTRL_BE_RET,
+                ptr_hi(FIX + 0x1_0000, high_bits(&mut r, seed)),
+            );
+            put64(
+                c,
+                CTRL_IFACE0_RET,
+                ptr_hi(race, high_bits(&mut r, seed ^ 2)),
+            );
+            put64(
+                c,
+                CTRL_IFACE1_RET,
+                ptr_hi(player, high_bits(&mut r, seed ^ 4)),
+            );
+            put32(c, race + VTABLE_FIELD, race_vt);
+            let delta_r = (r.next_u32() % 0x80) as i16 - 0x40;
+            c.bus.write16(race_vt + VSLOT_DELTA, delta_r as u16);
+            put32(c, race_vt + VSLOT_FN, fakes::FAKE);
+            put32(c, player + VTABLE_FIELD, player_vt);
+            let delta_p = (r.next_u32() % 0x80) as i16 - 0x40;
+            c.bus.write16(player_vt + VSLOT_DELTA, delta_p as u16);
+            put32(c, player_vt + VSLOT_FN, fakes::FAKE + 0x10);
+            c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            c.next_event = u64::MAX;
+        });
     }
 }

@@ -959,9 +959,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Returns, Row, Script, UNLOCK};
+    use crate::driver_fakes::{self, BASE, LOCK, OBJECT, Row, Script, UNLOCK};
     use crate::path_fakes;
-    use crate::ssx3_ee;
 
     const GATE: u32 = DATA + 0x2260;
     const MAGIC: u32 = 0x5e20_0017;
@@ -1033,7 +1032,7 @@ mod tests {
             $(
                 fn $name($c: &mut Cpu) {
                     if $c.bus.read32(GATE) != MAGIC {
-                        return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
+                        return fall_back($c, prev_cell($name));
                     }
                     $body
                 }
@@ -1102,9 +1101,8 @@ mod tests {
         };
     }
 
-    fn run_leaf(old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
+    fn run_leaf(typed: fn(&mut Cpu), fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) {
         fakes::boundary_mapped(
-            old,
             typed,
             LEAF_SEEDS,
             &|c, seed| {
@@ -1119,13 +1117,12 @@ mod tests {
     }
 
     fn run_calls(
-        old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
-        fakes::boundary(old, typed, seeds, &|c, seed| {
+        fakes::boundary(typed, seeds, &|c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1138,12 +1135,11 @@ mod tests {
     // --- PATH_PlatGetTrackHandle. --------------------------------------------------------------
     // Branches: empty slot (-8), or a player record whose +0x14 word is read.
 
-    wrapped!(old_get_track_handle, ssx3_ee::s08::f_002af480__generated);
     wrapped!(new_get_track_handle, a_path_plat_get_track_handle);
 
     #[test]
     fn path_plat_get_track_handle_boundary() {
-        run_leaf(old_get_track_handle, new_get_track_handle, &|c, r, seed| {
+        run_leaf(new_get_track_handle, &|c, r, seed| {
             c.pc = 0x002a_f480;
             for i in 0..24u32 {
                 put32(c, PLAT_PLAYERS + 4 * i, 0);
@@ -1163,44 +1159,37 @@ mod tests {
     // and bank player (nonzero -> SND_setFxLevel); send level stored at +0x10; the callee's
     // return value is returned; sound lock enter/leave around the send.
 
-    wrapped!(old_aux_send, ssx3_ee::s08::f_002af4e0__generated);
     wrapped!(new_aux_send, a_path_plat_set_aux_send_2);
 
     #[test]
     fn path_plat_set_aux_send_2_boundary() {
-        run_calls(
-            old_aux_send,
-            new_aux_send,
-            0x002a_f4e0,
-            160,
-            &|c, r, seed| {
-                for i in 0..24u32 {
-                    put32(c, PLAT_PLAYERS + 4 * i, 0);
-                }
-                let idx = (seed % 24) as u32;
-                let player = FIX + 0x100 * (seed % 4);
-                fill(c, r, player, 0x70 / 4);
-                put32(c, player + PL_HANDLE, r.next_u32());
-                put32(c, player + PL_FX_LEVEL, r.next_u32());
-                let bank = match seed % 4 {
-                    0 => 0u8,
-                    1 => 1u8,
-                    2 => 0x80u8,
-                    _ => 0xffu8,
-                };
-                c.bus.write8(player + PL_IS_BANK_PLAYER, bank);
-                if seed % 7 != 0 {
-                    put32(c, PLAT_PLAYERS + 4 * idx, player);
-                }
-                let fx = r.next_u32() as i32;
-                let fx2 = (r.next_u32() | 1) as i32;
-                put32(c, CFG + CFG_FX_RET, fx as u32);
-                put32(c, CFG + CFG_FX_RET2, fx2 as u32);
-                c.g[A0][0] = sx(idx);
-                c.g[A1][0] = sx(r.next_u32());
-                c.g[A2][0] = sx(r.next_u32());
-            },
-        );
+        run_calls(new_aux_send, 0x002a_f4e0, 160, &|c, r, seed| {
+            for i in 0..24u32 {
+                put32(c, PLAT_PLAYERS + 4 * i, 0);
+            }
+            let idx = (seed % 24) as u32;
+            let player = FIX + 0x100 * (seed % 4);
+            fill(c, r, player, 0x70 / 4);
+            put32(c, player + PL_HANDLE, r.next_u32());
+            put32(c, player + PL_FX_LEVEL, r.next_u32());
+            let bank = match seed % 4 {
+                0 => 0u8,
+                1 => 1u8,
+                2 => 0x80u8,
+                _ => 0xffu8,
+            };
+            c.bus.write8(player + PL_IS_BANK_PLAYER, bank);
+            if seed % 7 != 0 {
+                put32(c, PLAT_PLAYERS + 4 * idx, player);
+            }
+            let fx = r.next_u32() as i32;
+            let fx2 = (r.next_u32() | 1) as i32;
+            put32(c, CFG + CFG_FX_RET, fx as u32);
+            put32(c, CFG + CFG_FX_RET2, fx2 as u32);
+            c.g[A0][0] = sx(idx);
+            c.g[A1][0] = sx(r.next_u32());
+            c.g[A2][0] = sx(r.next_u32());
+        });
     }
 
     // --- PATH_PlatGetTrackStatus. ------------------------------------------------------------
@@ -1232,9 +1221,7 @@ mod tests {
 
     const TRACK_STATUS: Row = Row {
         entry: 0x002a_ec58,
-        old: ssx3_ee::s08::f_002aec58__generated,
         table: TYPED,
-        returns: Returns::Word,
         seeds: 900,
         unwind_seeds: 45,
         fixture: track_status_fixture,
@@ -1304,104 +1291,91 @@ mod tests {
 
     #[test]
     fn speech_instance_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002afb38__generated,
-            a_speech_instance_dtor,
-            0x002a_fb38,
-            120,
-            &|c, r, seed| {
-                let this = FIX;
-                fill(c, r, this, 0x900 / 4);
-                let banks = match seed % 6 {
-                    0 => 0i32,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    _ => (r.next_u32() % 4) as i32,
+        run_calls(a_speech_instance_dtor, 0x002a_fb38, 120, &|c, r, seed| {
+            let this = FIX;
+            fill(c, r, this, 0x900 / 4);
+            let banks = match seed % 6 {
+                0 => 0i32,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                4 => 3,
+                _ => (r.next_u32() % 4) as i32,
+            };
+            put32(c, this + SPEECH_INST_BANK_COUNT, banks as u32);
+            for i in 0..4u32 {
+                let bank = if (seed.wrapping_add(i) % 3) == 0 {
+                    0
+                } else {
+                    FIX + 0x2000 + 0x40 * (i & 3)
                 };
-                put32(c, this + SPEECH_INST_BANK_COUNT, banks as u32);
-                for i in 0..4u32 {
-                    let bank = if (seed.wrapping_add(i) % 3) == 0 {
-                        0
-                    } else {
-                        FIX + 0x2000 + 0x40 * (i & 3)
-                    };
-                    put32(c, this + SPEECH_INST_BANKS + 4 * i, bank);
-                }
-                let entries = match seed % 5 {
-                    0 => 0i32,
-                    1 => -1,
-                    2 => 1,
-                    3 => 2,
-                    _ => (r.next_u32() % 4) as i32,
+                put32(c, this + SPEECH_INST_BANKS + 4 * i, bank);
+            }
+            let entries = match seed % 5 {
+                0 => 0i32,
+                1 => -1,
+                2 => 1,
+                3 => 2,
+                _ => (r.next_u32() % 4) as i32,
+            };
+            put32(c, this + SPEECH_INST_ENTRY_COUNT, entries as u32);
+            for i in 0..3u32 {
+                let w0 = if (seed.wrapping_add(i) % 3) == 0 {
+                    0
+                } else {
+                    FIX + 0x2200 + 4 * i
                 };
-                put32(c, this + SPEECH_INST_ENTRY_COUNT, entries as u32);
-                for i in 0..3u32 {
-                    let w0 = if (seed.wrapping_add(i) % 3) == 0 {
-                        0
-                    } else {
-                        FIX + 0x2200 + 4 * i
-                    };
-                    let w1 = if (seed.wrapping_add(i) % 2) == 0 {
-                        0
-                    } else {
-                        FIX + 0x2300 + 4 * i
-                    };
-                    put32(c, this + SPEECH_INST_ENTRY_WORDS + 8 * i, w0);
-                    put32(c, this + SPEECH_INST_ENTRY_WORDS + 8 * i + 4, w1);
-                    let a = if (seed.wrapping_add(i) % 4) == 0 {
-                        0
-                    } else {
-                        FIX + 0x2400 + 8 * i
-                    };
-                    let b = if (seed.wrapping_add(i) % 3) == 0 {
-                        0
-                    } else {
-                        FIX + 0x2500 + 8 * i
-                    };
-                    put32(c, this + SPEECH_INST_ENTRY_A + 8 * i, a);
-                    put32(c, this + SPEECH_INST_ENTRY_B + 8 * i, b);
-                }
-                put32(c, this + SPEECH_INST_STREAM, r.next_u32());
-                put32(c, GAME_GP + GP_SPEECH_MONITOR, r.next_u32());
-                let speech = FIX + 0x3000;
-                let array = FIX + 0x3100;
-                put32(c, speech, array);
-                put32(c, GAME_GP + GP_SPEECH_SYSTEM, speech);
-                let flags = [0u32, 1, 2, 3][(seed % 4) as usize];
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(flags);
-            },
-        );
+                let w1 = if (seed.wrapping_add(i) % 2) == 0 {
+                    0
+                } else {
+                    FIX + 0x2300 + 4 * i
+                };
+                put32(c, this + SPEECH_INST_ENTRY_WORDS + 8 * i, w0);
+                put32(c, this + SPEECH_INST_ENTRY_WORDS + 8 * i + 4, w1);
+                let a = if (seed.wrapping_add(i) % 4) == 0 {
+                    0
+                } else {
+                    FIX + 0x2400 + 8 * i
+                };
+                let b = if (seed.wrapping_add(i) % 3) == 0 {
+                    0
+                } else {
+                    FIX + 0x2500 + 8 * i
+                };
+                put32(c, this + SPEECH_INST_ENTRY_A + 8 * i, a);
+                put32(c, this + SPEECH_INST_ENTRY_B + 8 * i, b);
+            }
+            put32(c, this + SPEECH_INST_STREAM, r.next_u32());
+            put32(c, GAME_GP + GP_SPEECH_MONITOR, r.next_u32());
+            let speech = FIX + 0x3000;
+            let array = FIX + 0x3100;
+            put32(c, speech, array);
+            put32(c, GAME_GP + GP_SPEECH_SYSTEM, speech);
+            let flags = [0u32, 1, 2, 3][(seed % 4) as usize];
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = sx(flags);
+        });
     }
 
     // --- SpeechInstance_IsPlaying. -------------------------------------------------------------
     // One branch: the stream array at `gp+0x6c4` -> first word answers for the instance's +4
     // stream; the callee's result is returned.
 
-    wrapped!(old_inst_playing, ssx3_ee::s08::f_002b07c0__generated);
     wrapped!(new_inst_playing, a_speech_instance_is_playing);
 
     #[test]
     fn speech_instance_is_playing_boundary() {
-        run_calls(
-            old_inst_playing,
-            new_inst_playing,
-            0x002b_07c0,
-            40,
-            &|c, r, _| {
-                let speech = FIX;
-                let array = FIX + 0x100;
-                let instance = FIX + 0x200;
-                fill(c, r, instance, 0x20 / 4);
-                put32(c, speech, array);
-                put32(c, GAME_GP + GP_SPEECH_SYSTEM, speech);
-                put32(c, instance + SPEECH_INST_STREAM, r.next_u32());
-                put32(c, CFG + CFG_PLAY_RET, r.next_u32());
-                c.g[A0][0] = sx(instance);
-            },
-        );
+        run_calls(new_inst_playing, 0x002b_07c0, 40, &|c, r, _| {
+            let speech = FIX;
+            let array = FIX + 0x100;
+            let instance = FIX + 0x200;
+            fill(c, r, instance, 0x20 / 4);
+            put32(c, speech, array);
+            put32(c, GAME_GP + GP_SPEECH_SYSTEM, speech);
+            put32(c, instance + SPEECH_INST_STREAM, r.next_u32());
+            put32(c, CFG + CFG_PLAY_RET, r.next_u32());
+            c.g[A0][0] = sx(instance);
+        });
     }
 
     // --- SpeechInstance_SetParam8c4 / 8c8. -----------------------------------------------------
@@ -1409,30 +1383,22 @@ mod tests {
 
     #[test]
     fn speech_instance_set_param8c4_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002b07e8__generated,
-            a_speech_instance_set_param8c4,
-            &|c, r, _| {
-                c.pc = 0x002b_07e8;
-                fill(c, r, FIX, 0x900 / 4);
-                c.g[A0][0] = sx(FIX);
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        run_leaf(a_speech_instance_set_param8c4, &|c, r, _| {
+            c.pc = 0x002b_07e8;
+            fill(c, r, FIX, 0x900 / 4);
+            c.g[A0][0] = sx(FIX);
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     #[test]
     fn speech_instance_set_param8c8_boundary() {
-        run_leaf(
-            ssx3_ee::s08::f_002b07f0__generated,
-            a_speech_instance_set_param8c8,
-            &|c, r, _| {
-                c.pc = 0x002b_07f0;
-                fill(c, r, FIX, 0x900 / 4);
-                c.g[A0][0] = sx(FIX);
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
-            },
-        );
+        run_leaf(a_speech_instance_set_param8c8, &|c, r, _| {
+            c.pc = 0x002b_07f0;
+            fill(c, r, FIX, 0x900 / 4);
+            c.g[A0][0] = sx(FIX);
+            c.g[A1][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+        });
     }
 
     // --- SpeechSystem_dtor. --------------------------------------------------------------------
@@ -1445,44 +1411,38 @@ mod tests {
 
     #[test]
     fn speech_system_dtor_boundary() {
-        run_calls(
-            ssx3_ee::s08::f_002b0ae8__generated,
-            a_speech_system_dtor,
-            0x002b_0ae8,
-            160,
-            &|c, r, seed| {
-                write_dtor_rodata(c);
-                fill(c, r, FIX, 0x3000 / 4);
-                let this = FIX;
-                let jitter = (seed % 4) * 0x10;
-                let stream = FIX + 0x1000 + jitter;
-                let bank = FIX + 0x1200 + (seed % 5) * 0x20;
-                let sound = FIX + 0x2000 + (seed % 6) * 0x20;
-                let instance = FIX + 0x2200;
-                put32(c, this, stream);
-                put32(c, stream, bank);
-                put32(c, bank + SOUNDSYS_SOUNDSYS_PTR, sound);
-                put32(
-                    c,
-                    this + SPEECH_SYS_INSTANCES,
-                    if seed % 4 == 0 { 0 } else { instance },
-                );
-                let flags: u64 = match seed % 10 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    4 => 0x0000_0001_0000_0000,
-                    5 => 0xffff_ffff_ffff_ffff,
-                    6 => 0x8000_0000_0000_0000,
-                    7 => 4,
-                    8 => 0x0000_0000_0000_0002,
-                    _ => 0,
-                };
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = flags;
-            },
-        );
+        run_calls(a_speech_system_dtor, 0x002b_0ae8, 160, &|c, r, seed| {
+            write_dtor_rodata(c);
+            fill(c, r, FIX, 0x3000 / 4);
+            let this = FIX;
+            let jitter = (seed % 4) * 0x10;
+            let stream = FIX + 0x1000 + jitter;
+            let bank = FIX + 0x1200 + (seed % 5) * 0x20;
+            let sound = FIX + 0x2000 + (seed % 6) * 0x20;
+            let instance = FIX + 0x2200;
+            put32(c, this, stream);
+            put32(c, stream, bank);
+            put32(c, bank + SOUNDSYS_SOUNDSYS_PTR, sound);
+            put32(
+                c,
+                this + SPEECH_SYS_INSTANCES,
+                if seed % 4 == 0 { 0 } else { instance },
+            );
+            let flags: u64 = match seed % 10 {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 3,
+                4 => 0x0000_0001_0000_0000,
+                5 => 0xffff_ffff_ffff_ffff,
+                6 => 0x8000_0000_0000_0000,
+                7 => 4,
+                8 => 0x0000_0000_0000_0002,
+                _ => 0,
+            };
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = flags;
+        });
     }
 
     // --- SpeechSystem_LoadSpeechInf. -----------------------------------------------------------
@@ -1492,7 +1452,6 @@ mod tests {
     #[test]
     fn speech_system_load_speech_inf_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b0f10__generated,
             a_speech_system_load_speech_inf,
             0x002b_0f10,
             120,
@@ -1525,7 +1484,6 @@ mod tests {
     #[test]
     fn speech_system_set_instance_param8c4_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b0fe8__generated,
             a_speech_system_set_instance_param8c4,
             0x002b_0fe8,
             120,
@@ -1551,7 +1509,6 @@ mod tests {
     #[test]
     fn speech_system_set_instance_param_8c8_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b1020__generated,
             a_speech_system_set_instance_param_8c8,
             0x002b_1020,
             120,
@@ -1586,7 +1543,6 @@ mod tests {
     #[test]
     fn speech_system_request_event_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b1058__generated,
             a_speech_system_request_event,
             0x002b_1058,
             200,
@@ -1653,7 +1609,6 @@ mod tests {
     #[test]
     fn speech_system_flush_instance_boundary() {
         run_calls(
-            ssx3_ee::s08::f_002b1128__generated,
             a_speech_system_flush_instance,
             0x002b_1128,
             120,
@@ -1680,32 +1635,25 @@ mod tests {
     // Branches: empty channel returns 0 without a call; occupied channel calls
     // SpeechInstance_IsPlaying(instance) and returns its result.
 
-    wrapped!(old_sys_playing, ssx3_ee::s08::f_002b11e8__generated);
     wrapped!(new_sys_playing, a_speech_system_is_instance_playing);
 
     #[test]
     fn speech_system_is_instance_playing_boundary() {
-        run_calls(
-            old_sys_playing,
-            new_sys_playing,
-            0x002b_11e8,
-            120,
-            &|c, r, seed| {
-                let this = FIX;
-                let array = FIX + 0x400;
-                fill(c, r, this, 0x20 / 4);
-                for i in 0..4u32 {
-                    put32(c, array + 4 * i, 0);
-                }
-                put32(c, this + SPEECH_SYS_INSTANCES, array);
-                let idx = (seed % 4) as u32;
-                if seed % 2 != 0 {
-                    put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
-                }
-                put32(c, CFG + CFG_PLAY_RET, r.next_u32());
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = sx(idx);
-            },
-        );
+        run_calls(new_sys_playing, 0x002b_11e8, 120, &|c, r, seed| {
+            let this = FIX;
+            let array = FIX + 0x400;
+            fill(c, r, this, 0x20 / 4);
+            for i in 0..4u32 {
+                put32(c, array + 4 * i, 0);
+            }
+            put32(c, this + SPEECH_SYS_INSTANCES, array);
+            let idx = (seed % 4) as u32;
+            if seed % 2 != 0 {
+                put32(c, array + 4 * idx, FIX + 0x800 + 0x40 * idx);
+            }
+            put32(c, CFG + CFG_PLAY_RET, r.next_u32());
+            c.g[A0][0] = sx(this);
+            c.g[A1][0] = sx(idx);
+        });
     }
 }

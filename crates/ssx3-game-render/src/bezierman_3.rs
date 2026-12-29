@@ -458,7 +458,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -520,17 +519,13 @@ mod tests {
     const GRID_POINTS: u32 = F + 0x4000;
     const GRID_UVS: u32 = F + 0x6000;
 
-    fn old_debug_draw_grid(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038c590__generated(c);
-    }
-
     fn new_debug_draw_grid(c: &mut Cpu) {
         a_debug_draw_grid(c);
     }
 
     #[test]
     fn ps2_bezier_man_debug_draw_grid_boundary() {
-        fakes::boundary(old_debug_draw_grid, new_debug_draw_grid, 96, &|c, seed| {
+        fakes::boundary(new_debug_draw_grid, 96, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_c590);
             let n: u64 = [
                 0,
@@ -582,10 +577,6 @@ mod tests {
     const EMIT_STATE: u32 = F + 0xa000;
     const EMIT_PACKET: u32 = F + 0xb000;
 
-    fn old_emit_patch_projector_passes(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038d448__generated(c);
-    }
-
     fn new_emit_patch_projector_passes(c: &mut Cpu) {
         a_emit_patch_projector_passes(c);
     }
@@ -593,7 +584,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_emit_patch_projector_passes_boundary() {
         fakes::boundary_mapped(
-            old_emit_patch_projector_passes,
             new_emit_patch_projector_passes,
             120,
             &|c, seed| {
@@ -666,10 +656,6 @@ mod tests {
 
     const CLEAR_BASE: u32 = F + 0x0000;
 
-    fn old_begin_pass(c: &mut Cpu) {
-        ssx3_ee::s12::f_0038b178__generated(c);
-    }
-
     fn new_begin_pass(c: &mut Cpu) {
         a_begin_pass(c);
     }
@@ -677,7 +663,6 @@ mod tests {
     #[test]
     fn ps2_bezier_man_begin_pass_0038b178_boundary() {
         fakes::boundary_mapped(
-            old_begin_pass,
             new_begin_pass,
             48,
             &|c, seed| {

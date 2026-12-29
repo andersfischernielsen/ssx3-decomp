@@ -999,7 +999,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::adopt_view_irradiance;
@@ -1046,12 +1045,7 @@ mod tests {
     }
 
     macro_rules! pair {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-                let v = c.g[V0][0];
-                c.bus.write64(RESULT, v);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
                 let v = c.g[V0][0];
@@ -1061,10 +1055,7 @@ mod tests {
     }
 
     macro_rules! pair_void {
-        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
-            fn $old(c: &mut Cpu) {
-                ($oldf)(c);
-            }
+        ($new:ident, $adm:ident) => {
             fn $new(c: &mut Cpu) {
                 $adm(c);
             }
@@ -1075,11 +1066,7 @@ mod tests {
 
     fn fake_create_emitter(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_create_emitter),
-                ssx3_ee::s09::f_002ecc28__generated,
-            );
+            return fall_back(c, prev_cell(fake_create_emitter));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1090,11 +1077,7 @@ mod tests {
 
     fn fake_attached_create(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_attached_create),
-                ssx3_ee::s09::f_002f2130__generated,
-            );
+            return fall_back(c, prev_cell(fake_attached_create));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1105,11 +1088,7 @@ mod tests {
 
     fn fake_find_index(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_find_index),
-                ssx3_ee::s12::f_0038ac50__generated,
-            );
+            return fall_back(c, prev_cell(fake_find_index));
         }
         let a0 = c.g[A0][0];
         let a1 = c.g[A1][0];
@@ -1145,17 +1124,11 @@ mod tests {
     // character low words multiplied with 32-bit wrapping arithmetic, high bits ignored, result
     // sign-extended.
 
-    pair!(
-        old_profile,
-        new_profile,
-        ssx3_ee::s01::f_0014ad28__generated,
-        a_be_get_char_profile_data
-    );
+    pair!(new_profile, a_be_get_char_profile_data);
 
     #[test]
     fn be_get_char_profile_data_boundary() {
         fakes::boundary_mapped(
-            old_profile,
             new_profile,
             64,
             &|c, seed| {
@@ -1192,17 +1165,11 @@ mod tests {
     // --- Bolts_GetDB. --------------------------------------------------------------------------
     // Leaf (boundary_mapped with kernel_map, no skipped ranges). Branches: none; constant result.
 
-    pair!(
-        old_db,
-        new_db,
-        ssx3_ee::s01::f_0014bdb8__generated,
-        a_bolts_get_db
-    );
+    pair!(new_db, a_bolts_get_db);
 
     #[test]
     fn bolts_get_db_boundary() {
         fakes::boundary_mapped(
-            old_db,
             new_db,
             16,
             &|c, seed| {
@@ -1223,17 +1190,11 @@ mod tests {
     // negative, sign bit set) returns 0; count > 0 returns base + index*0x38 (wrapping); high
     // bits of both arguments ignored; base/index words sign-extended.
 
-    pair!(
-        old_char_bolts,
-        new_char_bolts,
-        ssx3_ee::s01::f_0014d998__generated,
-        a_bolts_get_char_bolts
-    );
+    pair!(new_char_bolts, a_bolts_get_char_bolts);
 
     #[test]
     fn bolts_get_char_bolts_boundary() {
         fakes::boundary_mapped(
-            old_char_bolts,
             new_char_bolts,
             96,
             &|c, seed| {
@@ -1291,16 +1252,11 @@ mod tests {
     // self is returned and forwarded to ClearEmitters, a1/a2 low words stored at +4/+c or +8/+c
     // with the other zeroed, random surrounding bytes preserved.
 
-    pair!(
-        old_ctor,
-        new_ctor,
-        ssx3_ee::s09::f_002ec9e0__generated,
-        a_c_bolt_on_fx_interface_ctor
-    );
+    pair!(new_ctor, a_c_bolt_on_fx_interface_ctor);
 
     #[test]
     fn c_bolt_on_fx_interface_ctor_boundary() {
-        fakes::boundary(old_ctor, new_ctor, 32, &|c, seed| {
+        fakes::boundary(new_ctor, 32, &|c, seed| {
             c.pc = 0x002e_c9e0;
             let mut r = prepare(c, seed, 0x002ec9e0);
             let obj = F + 0x1000;
@@ -1312,16 +1268,11 @@ mod tests {
         });
     }
 
-    pair!(
-        old_ctor_2,
-        new_ctor_2,
-        ssx3_ee::s09::f_002eca68__generated,
-        a_c_bolt_on_fx_interface_ctor_2
-    );
+    pair!(new_ctor_2, a_c_bolt_on_fx_interface_ctor_2);
 
     #[test]
     fn c_bolt_on_fx_interface_ctor_2_boundary() {
-        fakes::boundary(old_ctor_2, new_ctor_2, 32, &|c, seed| {
+        fakes::boundary(new_ctor_2, 32, &|c, seed| {
             c.pc = 0x002e_ca68;
             let mut r = prepare(c, seed, 0x002eca68);
             let obj = F + 0x1000;
@@ -1337,17 +1288,11 @@ mod tests {
     // Leaf (boundary_mapped with kernel_map, no skipped ranges). Branches: the fixed fifteen-step
     // loop only; high bits of self ignored, surrounding bytes preserved, v0 left at -1.
 
-    pair!(
-        old_clear_emitters,
-        new_clear_emitters,
-        ssx3_ee::s09::f_002ecaf0__generated,
-        a_c_bolt_on_fx_interface_clear_emitters
-    );
+    pair!(new_clear_emitters, a_c_bolt_on_fx_interface_clear_emitters);
 
     #[test]
     fn c_bolt_on_fx_interface_clear_emitters_boundary() {
         fakes::boundary_mapped(
-            old_clear_emitters,
             new_clear_emitters,
             32,
             &|c, seed| {
@@ -1372,15 +1317,13 @@ mod tests {
     // both a2 and a1. CreateEmitter's fake answer hashes all three whole lanes into v0.
 
     pair!(
-        old_find_emitter,
         new_find_emitter,
-        ssx3_ee::s09::f_002ecbc0__generated,
         a_c_bolt_on_fx_interface_find_or_create_emitter
     );
 
     #[test]
     fn c_bolt_on_fx_interface_find_or_create_emitter_boundary() {
-        fakes::boundary(old_find_emitter, new_find_emitter, 96, &|c, seed| {
+        fakes::boundary(new_find_emitter, 96, &|c, seed| {
             c.pc = 0x002e_cbc0;
             let mut r = prepare(c, seed, 0x002ecbc0);
             arm_create_emitter(c);
@@ -1457,16 +1400,11 @@ mod tests {
     // is loaded sign-extended, x/y are forwarded whole and stored low; fake answer hashes all
     // three whole lanes so narrowing any lane changes the stored id and v0.
 
-    pair!(
-        old_create_emitter,
-        new_create_emitter,
-        ssx3_ee::s09::f_002ecc28__generated,
-        a_c_bolt_on_fx_interface_create_emitter
-    );
+    pair!(new_create_emitter, a_c_bolt_on_fx_interface_create_emitter);
 
     #[test]
     fn c_bolt_on_fx_interface_create_emitter_boundary() {
-        fakes::boundary(old_create_emitter, new_create_emitter, 96, &|c, seed| {
+        fakes::boundary(new_create_emitter, 96, &|c, seed| {
             c.pc = 0x002e_cc28;
             let mut r = prepare(c, seed, 0x002ecc28);
             arm_attached_create(c);
@@ -1532,16 +1470,11 @@ mod tests {
     // after a destructor call needs a real callee returning elsewhere and is not reached by
     // fake_det.
 
-    pair!(
-        old_free_queries,
-        new_free_queries,
-        ssx3_ee::s09::f_002ecfa0__generated,
-        a_world_painter_free_view_queries
-    );
+    pair!(new_free_queries, a_world_painter_free_view_queries);
 
     #[test]
     fn world_painter_free_view_queries_boundary() {
-        fakes::boundary(old_free_queries, new_free_queries, 64, &|c, seed| {
+        fakes::boundary(new_free_queries, 64, &|c, seed| {
             c.pc = 0x002e_cfa0;
             let mut r = prepare(c, seed, 0x002ecfa0);
             let flag = GAME_GP.wrapping_add(GP_PURGE_FLAG);
@@ -1597,17 +1530,11 @@ mod tests {
     // 4 mod 8, and input aliases (a == self, b == self+0x28 so the first quad's store changes the
     // second quad's input, b == F+0x2004) to check store ordering and unaligned pairs.
 
-    pair_void!(
-        old_lerp_colours,
-        new_lerp_colours,
-        ssx3_ee::s09::f_002ed338__generated,
-        a_world_painter_lerp_view_colours
-    );
+    pair_void!(new_lerp_colours, a_world_painter_lerp_view_colours);
 
     #[test]
     fn world_painter_lerp_view_colours_boundary() {
         fakes::boundary_mapped(
-            old_lerp_colours,
             new_lerp_colours,
             128,
             &|c, seed| {
@@ -1656,17 +1583,11 @@ mod tests {
     // Leaf (boundary_mapped with kernel_map, no skipped ranges). Branches: none; view low word
     // multiplied by 0xf0 with wrapping arithmetic, high bits ignored and result sign-extended.
 
-    pair!(
-        old_view_irradiance,
-        new_view_irradiance,
-        ssx3_ee::s09::f_002edfb8__generated,
-        a_world_painter_get_view_irradiance
-    );
+    pair!(new_view_irradiance, a_world_painter_get_view_irradiance);
 
     #[test]
     fn world_painter_get_view_irradiance_boundary() {
         fakes::boundary_mapped(
-            old_view_irradiance,
             new_view_irradiance,
             64,
             &|c, seed| {
@@ -1697,44 +1618,34 @@ mod tests {
     // with noncanonical high words, callee handle hash depends on the whole r; low 32 bits stored
     // at r+0, tag 0x123400 at r+4, callee's whole v0 returned; surrounding words preserved.
 
-    pair!(
-        old_irradiance_resolve,
-        new_irradiance_resolve,
-        ssx3_ee::s09::f_002edfd0__generated,
-        a_irradiance_ref_resolve
-    );
+    pair!(new_irradiance_resolve, a_irradiance_ref_resolve);
 
     // Branches: none. Half of the seeds place the field in a live `WpLighting` (each of its eight
     // name fields, the block at `F + 0x2000`): the typed side stores the resolved field typed (the
     // harness writes it back before comparing RAM).
     #[test]
     fn irradiance_ref_resolve_boundary() {
-        fakes::boundary(
-            old_irradiance_resolve,
-            new_irradiance_resolve,
-            64,
-            &|c, seed| {
-                c.pc = 0x002e_dfd0;
-                let mut r = prepare(c, seed, 0x002edfd0);
-                arm_find_index(c);
-                let lighting = F + 0x2000;
-                let typed = seed % 2 == 1;
-                let refp = if typed {
-                    lighting + 0x08 + 8 * ((seed / 2) % 8)
-                } else {
-                    lighting
-                };
-                fill(c, &mut r, refp - 0x20, 0x80 / 4);
-                if typed {
-                    c.note_block(lighting, WpLighting::SIZE);
-                    c.object::<WpLighting>(lighting);
-                }
-                c.g[A0][0] = high_bits(&mut r, seed) | refp as u64;
-                c.g[A1][0] = full64(&mut r);
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
-        );
+        fakes::boundary(new_irradiance_resolve, 64, &|c, seed| {
+            c.pc = 0x002e_dfd0;
+            let mut r = prepare(c, seed, 0x002edfd0);
+            arm_find_index(c);
+            let lighting = F + 0x2000;
+            let typed = seed % 2 == 1;
+            let refp = if typed {
+                lighting + 0x08 + 8 * ((seed / 2) % 8)
+            } else {
+                lighting
+            };
+            fill(c, &mut r, refp - 0x20, 0x80 / 4);
+            if typed {
+                c.note_block(lighting, WpLighting::SIZE);
+                c.object::<WpLighting>(lighting);
+            }
+            c.g[A0][0] = high_bits(&mut r, seed) | refp as u64;
+            c.g[A1][0] = full64(&mut r);
+            c.g[A2][0] = full64(&mut r);
+            c.g[A3][0] = full64(&mut r);
+        });
     }
 
     // --- WorldPainter_UpdateView. ---------------------------------------------------------------
@@ -1785,11 +1696,7 @@ mod tests {
 
     fn uv_fake_state(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(uv_fake_state),
-                ssx3_ee::s00::f_0011fe98__generated,
-            );
+            return fall_back(c, prev_cell(uv_fake_state));
         }
         let n = c.bus.read32(U);
         c.bus.write32(U, n + 1);
@@ -1800,11 +1707,7 @@ mod tests {
 
     fn uv_fake_section(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(uv_fake_section),
-                ssx3_ee::s05::f_0022e098__generated,
-            );
+            return fall_back(c, prev_cell(uv_fake_section));
         }
         c.g[V0][0] = sx(c.bus.read32(U + 0xc));
         uv_return(c);
@@ -1812,11 +1715,7 @@ mod tests {
 
     fn uv_fake_factor(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(uv_fake_factor),
-                ssx3_ee::s09::f_002edf00__generated,
-            );
+            return fall_back(c, prev_cell(uv_fake_factor));
         }
         c.f[0] = c.bus.read32(U + 0x10);
         uv_return(c);
@@ -1824,43 +1723,35 @@ mod tests {
 
     fn uv_fake_lighting(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(uv_fake_lighting),
-                ssx3_ee::s09::f_002eeff0__generated,
-            );
+            return fall_back(c, prev_cell(uv_fake_lighting));
         }
         c.f[0] = c.bus.read32(U + 0x14);
         uv_return(c);
     }
 
-    fn uv_fake_name(c: &mut Cpu, index: usize, generated: fn(&mut Cpu), fake: fn(&mut Cpu)) {
+    fn uv_fake_name(c: &mut Cpu, index: usize, fake: impl Fn(&mut Cpu) + Copy + 'static) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(c, prev_cell(fake), generated);
+            return fall_back(c, prev_cell(fake));
         }
         c.g[V0][0] = sx(UV_NAMES[index]);
         uv_return(c);
     }
 
     fn uv_fake_name0(c: &mut Cpu) {
-        uv_fake_name(c, 0, ssx3_ee::s09::f_002ef0e8__generated, uv_fake_name0);
+        uv_fake_name(c, 0, uv_fake_name0);
     }
 
     fn uv_fake_name1(c: &mut Cpu) {
-        uv_fake_name(c, 1, ssx3_ee::s09::f_002ef140__generated, uv_fake_name1);
+        uv_fake_name(c, 1, uv_fake_name1);
     }
 
     fn uv_fake_name2(c: &mut Cpu) {
-        uv_fake_name(c, 2, ssx3_ee::s09::f_002ef198__generated, uv_fake_name2);
+        uv_fake_name(c, 2, uv_fake_name2);
     }
 
     fn uv_fake_entry(c: &mut Cpu) {
         if c.bus.read32(UV_GATE) != UV_MAGIC {
-            return fall_back(
-                c,
-                prev_cell(uv_fake_entry),
-                ssx3_ee::s09::f_002ee010__generated,
-            );
+            return fall_back(c, prev_cell(uv_fake_entry));
         }
         let tag = c.g[A0][0] as u32;
         let k = UV_NAMES.iter().position(|n| *n == tag).unwrap_or(2) as u32;
@@ -2107,7 +1998,6 @@ mod tests {
     #[test]
     fn world_painter_update_view_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002ed490__generated,
             a_world_painter_update_view,
             240,
             &setup_update_view,
