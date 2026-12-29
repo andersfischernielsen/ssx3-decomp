@@ -997,7 +997,8 @@ mod tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::s13::$generated);
                     }
-                    ssx3_ee::s13::$generated(c);
+                    // The port, on both sides (a replay has no generated code).
+                    fall_back(c, prev_cell($name), ssx3_ee::s13::$generated);
                 }
             )*
             fn arm_value_leaves() {

@@ -609,7 +609,8 @@ mod tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
                     }
-                    ssx3_ee::$shard::$generated(c);
+                    // The port, on both sides (a replay has no generated code).
+                    fall_back(c, prev_cell($name), ssx3_ee::$shard::$generated);
                 }
             )*
 
@@ -641,7 +642,11 @@ mod tests {
         let at = record(c, LIST_DELETE_ALL, &[0, 3]);
         let state = (c.g[A0][0] as u32) - STATE_SCREENS;
         snapshot(c, at, state, &[NODE_VTABLE, STATE_SCREENS + LIST_VTABLE]);
-        ssx3_ee::s13::f_00397948__generated(c);
+        fall_back(
+            c,
+            prev_cell(real_delete_all),
+            ssx3_ee::s13::f_00397948__generated,
+        );
     }
 
     fn real_node_dtor(c: &mut Cpu) {
@@ -655,14 +660,18 @@ mod tests {
         let at = record(c, NODE_DTOR, &[0]);
         let node = c.g[A0][0] as u32;
         snapshot(c, at, node, &[NODE_PREV, NODE_NEXT, NODE_VTABLE]);
-        ssx3_ee::s13::f_003a4868__generated(c);
+        fall_back(
+            c,
+            prev_cell(real_node_dtor),
+            ssx3_ee::s13::f_003a4868__generated,
+        );
     }
 
     fn hash_elf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(hash_elf), ssx3_ee::s10::f_00317618__generated);
         }
-        ssx3_ee::s10::f_00317618__generated(c);
+        fall_back(c, prev_cell(hash_elf), ssx3_ee::s10::f_00317618__generated);
     }
 
     fn arm(c: &mut Cpu) {

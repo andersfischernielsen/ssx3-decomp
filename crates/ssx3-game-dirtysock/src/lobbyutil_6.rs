@@ -1642,10 +1642,11 @@ mod request_tests {
             0x7fff_ffff,
             r.next_u32() >> 1,
         ][(seed % 10) as usize];
+        // The record comes from the calendar port (`ds_secstotime`, 0x3eaeb8; its own boundary
+        // test holds it to the original), so the fixture runs without the generated code.
         args(c, &[OBJECT.into(), seconds.into()]);
         let next_event = std::mem::replace(&mut c.next_event, u64::MAX);
-        c.pc = 0x003e_aeb8;
-        s14::f_003eaeb8__generated(c);
+        crate::tags_4::ds_secstotime(c, OBJECT, seconds);
         (c.pc, c.next_event) = (0x003e_b090, next_event);
         // The seconds, minutes and hours, the day and the month, past their ends.
         let changes = [

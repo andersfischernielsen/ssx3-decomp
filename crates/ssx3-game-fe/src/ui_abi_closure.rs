@@ -496,7 +496,7 @@ mod tests {
     }
 
     fake!(visitor, ee::s13::f_003979f8__generated, |c: &mut Cpu| {
-        ee::s13::f_003979f8__generated(c);
+        fall_back(c, prev_cell(visitor), ee::s13::f_003979f8__generated);
     });
 
     fake!(dirty, ee::s13::f_003a4a08__generated, |c: &mut Cpu| {
@@ -593,7 +593,7 @@ mod tests {
     });
 
     fake!(internal, ee::s13::f_003a0eb0__generated, |c: &mut Cpu| {
-        ee::s13::f_003a0eb0__generated(c);
+        fall_back(c, prev_cell(internal), ee::s13::f_003a0eb0__generated);
     });
 
     fake!(free_text, ee::s13::f_003a0b38__generated, |c: &mut Cpu| {
@@ -608,7 +608,7 @@ mod tests {
         }
         // Both setters execute the real deletion chain. Persistent frees below
         // are observed by `free`; they are not mapped out with workspace free.
-        ee::s13::f_003a0b38__generated(c);
+        fall_back(c, prev_cell(free_text), ee::s13::f_003a0b38__generated);
     });
 
     fake!(free, ee::s10::f_00317e98__generated, |c: &mut Cpu| {
@@ -640,16 +640,16 @@ mod tests {
     );
 
     fake!(real_copy, ee::s14::f_003dbe20__generated, |c: &mut Cpu| {
-        ee::s14::f_003dbe20__generated(c);
+        fall_back(c, prev_cell(real_copy), ee::s14::f_003dbe20__generated);
     });
     fake!(real_ncopy, ee::s14::f_003dbe40__generated, |c: &mut Cpu| {
-        ee::s14::f_003dbe40__generated(c);
+        fall_back(c, prev_cell(real_ncopy), ee::s14::f_003dbe40__generated);
     });
     fake!(
         real_length,
         ee::s14::f_003dbca0__generated,
         |c: &mut Cpu| {
-            ee::s14::f_003dbca0__generated(c);
+            fall_back(c, prev_cell(real_length), ee::s14::f_003dbca0__generated);
         }
     );
 
@@ -824,31 +824,39 @@ mod tests {
         input_fake!(menu_input, 0x0039_b000, ee::s13::f_0039b000__generated);
 
         fake!(real_node, ee::s13::f_00397788__generated, |c: &mut Cpu| {
-            ee::s13::f_00397788__generated(c);
+            fall_back(c, prev_cell(real_node), ee::s13::f_00397788__generated);
         });
         fake!(
             real_flat_group,
             ee::s13::f_003a51a0__generated,
             |c: &mut Cpu| {
-                ee::s13::f_003a51a0__generated(c);
+                fall_back(
+                    c,
+                    prev_cell(real_flat_group),
+                    ee::s13::f_003a51a0__generated,
+                );
             }
         );
         fake!(
             real_flat_pair,
             ee::s13::f_0039bd38__generated,
             |c: &mut Cpu| {
-                ee::s13::f_0039bd38__generated(c);
+                fall_back(c, prev_cell(real_flat_pair), ee::s13::f_0039bd38__generated);
             }
         );
         fake!(
             real_input_visit,
             ee::s13::f_003a4d00__generated,
             |c: &mut Cpu| {
-                ee::s13::f_003a4d00__generated(c);
+                fall_back(
+                    c,
+                    prev_cell(real_input_visit),
+                    ee::s13::f_003a4d00__generated,
+                );
             }
         );
         fake!(real_group, ee::s13::f_00398798__generated, |c: &mut Cpu| {
-            ee::s13::f_00398798__generated(c);
+            fall_back(c, prev_cell(real_group), ee::s13::f_00398798__generated);
         });
 
         fn extension(c: &mut Cpu, target: u32) {

@@ -2193,20 +2193,22 @@ mod writer_tests {
                 hook(std::ptr::addr_of_mut!(s14::$slot), $name, prev_cell($name));
             }};
         }
+        // The setters run their ports (each held to the original by its own boundary test), so
+        // a replay, which has no generated code, takes the same path.
         intercept!(number, OVERRIDE_003EBE40, f_003ebe40__generated, |c| {
-            fakes::fold(c, s14::f_003ebe40__generated)
+            fakes::fold(c, installed(0x003e_be40))
         });
         intercept!(string, OVERRIDE_003EC180, f_003ec180__generated, |c| {
-            fakes::fold(c, s14::f_003ec180__generated)
+            fakes::fold(c, installed(0x003e_c180))
         });
         intercept!(structure, OVERRIDE_003EC3C0, f_003ec3c0__generated, |c| {
-            fakes::fold(c, s14::f_003ec3c0__generated)
+            fakes::fold(c, installed(0x003e_c3c0))
         });
         intercept!(flags, OVERRIDE_003EBF28, f_003ebf28__generated, |c| {
-            fakes::fold(c, s14::f_003ebf28__generated)
+            fakes::fold(c, installed(0x003e_bf28))
         });
         intercept!(binary, OVERRIDE_003ED678, f_003ed678__generated, |c| {
-            fakes::fold(c, installed_binary)
+            fakes::fold(c, installed(0x003e_d678))
         });
         intercept!(
             prefix,
@@ -2235,12 +2237,18 @@ mod writer_tests {
         c.bus.write32(GATE, BUILD);
     }
 
-    fn installed_binary(c: &mut Cpu) {
-        let entry = crate::tags_4::TYPED
-            .iter()
-            .find(|row| row.0 == 0x003e_d678)
-            .unwrap();
-        (entry.1)(c)
+    /// The port of the tag setter at `addr`, from the units' tables of replacements.
+    fn installed(addr: u32) -> GuestFn {
+        [
+            crate::tags::TYPED,
+            crate::tags_2::TYPED,
+            crate::tags_4::TYPED,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|row| row.0 == addr)
+        .expect("a tag setter with a port")
+        .1
     }
 
     /// `sp`, or an address on the stack, as the journal records it: anywhere in the stack window
@@ -2454,9 +2462,14 @@ mod writer_tests {
         use crate::difftest::events::{driven, take_resumes};
         driven!(reference, s14::f_003ebe40__generated);
         driven!(native, a_tag_field_set_number);
-        for head in [DIVIDE_DIGITS, COPY_DIGITS] {
+        use crate::difftest::vectors::{Digest, check_outcome, replay, value_or_stack};
+        // A replay has no reference: the typed run alone, its outcome folded into a digest.
+        let replay = replay();
+        let stack = crate::difftest::SP - 0x4000..crate::difftest::SP + 1;
+        for (i, head) in [DIVIDE_DIGITS, COPY_DIGITS].into_iter().enumerate() {
             let _ = take_resumes();
-            for run in [reference as GuestFn, native] {
+            let runs = [(reference as GuestFn, false), (native, true)];
+            for (run, typed) in runs.into_iter().filter(|&(_, typed)| typed || !replay) {
                 let mut c = fresh();
                 setup(&mut c, 0x003e_be40, 0);
                 c.g[RA][0] = sx(crate::difftest::RA);
@@ -2478,6 +2491,19 @@ mod writer_tests {
                     &c.bus.ram[SENT as usize..SENT as usize + 10],
                     b"TAG=12345\0"
                 );
+                if typed {
+                    // The journal's argument words, with stack addresses as one token.
+                    for at in [RESULT + 40, RESULT + 48, RESULT + 56] {
+                        let word = value_or_stack(c.ld(at), &stack);
+                        c.sd(at, word);
+                    }
+                    let mut d = Digest::default();
+                    d.u64(value_or_stack(c.g[V0][0], &stack));
+                    d.u64(c.pc.into());
+                    let sp = crate::difftest::SP;
+                    d.ram(&c, &[sp - 0x1000..sp]);
+                    check_outcome(i as u32, &d);
+                }
             }
         }
     }
@@ -3055,27 +3081,47 @@ mod writer_tests {
             });
             false
         };
+        use crate::difftest::vectors::{Digest, check_outcome, replay};
+        // A replay has no generated search: the pointer search is checked against the owned one,
+        // and what it finds (and the heads it passes) is folded into one digest per name.
+        let replay = replay();
         let mut found = 0;
-        for name in [&b"A"[..], b"BA", b"a~B", b"\x80"] {
+        for (i, name) in [&b"A"[..], b"BA", b"a~B", b"\x80"].into_iter().enumerate() {
+            let mut d = Digest::default();
             // The original looks at the byte before each buffer. A zero there ends both.
             c.sb(NAME - 1, 0);
             write_text(&mut c, NAME, name);
             words::<4>(|text| {
                 c.sb(RECORD - 1, 0);
                 write_text(&mut c, RECORD, text);
-                for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
-                    c.g[r][0] = sx(word);
-                }
-                c.pc = 0x003e_b6d8;
-                s14::f_003eb6d8__generated(&mut c);
-                let want = (c.g[V0][0] as u32, HEADS.take());
+                let want = (!replay).then(|| {
+                    for (r, word) in [(A0, RECORD), (A1, NAME), (RA, 0x0012_3450)] {
+                        c.g[r][0] = sx(word);
+                    }
+                    c.pc = 0x003e_b6d8;
+                    s14::f_003eb6d8__generated(&mut c);
+                    (c.g[V0][0] as u32, HEADS.take())
+                });
                 let pointer = tag_field_find(&mut c, RECORD, NAME);
-                assert_eq!((pointer, HEADS.take()), want, "{name:x?} in {text:x?}");
+                let pointer = (pointer, HEADS.take());
+                if let Some(want) = want {
+                    assert_eq!(pointer, want, "{name:x?} in {text:x?}");
+                }
                 let owned = find_in_text(&mut c, text, name);
                 let owned = owned.map_or(0, |at| RECORD + at as u32);
-                assert_eq!((owned, HEADS.take()), want, "{name:x?} in {text:x?}, owned");
+                assert_eq!(
+                    (owned, HEADS.take()),
+                    pointer,
+                    "{name:x?} in {text:x?}, owned"
+                );
+                d.u64(pointer.0.into());
+                d.u64(pointer.1.len() as u64);
+                for &head in &pointer.1 {
+                    d.u64(head.into());
+                }
                 found += u32::from(owned != 0);
             });
+            check_outcome(i as u32, &d);
         }
         assert!(found > 1000, "{found}");
     }
