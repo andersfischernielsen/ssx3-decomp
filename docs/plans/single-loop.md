@@ -24,9 +24,8 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
   the time (`Cpu::now`); only the frame driver and `ssx3_game_base::waits` (`pass(c, Time, at)`)
   move it, typed event checks compare `now` with the next event (`Cpu::event_due`), and nothing
   reads what register-level code charges: the stall watchdog counts early event checks, each
-  as the time to the next event. Charges count as time only without a clock: unit tests, and
-  `SSX3_CHARGES=1` in an `ee-reference` build (generated code waits by charging). `Cpu::cycles`
-  stays for the generated code (the oracle) and the test harness's cycle budget. The recompiled
+  as the time to the next event. Charges count as time only without a clock (unit tests). `Cpu::cycles`
+  stays for the test harness's cycle budget. The recompiled
   IOP (`ssx3-iop`, not started in the default build) keeps its own cycle counter.
 - **The gate is re-baselined per step**, old copies kept in `target/gate/base/` (`ds1-*.bin`),
   said in the PR. Equivalence is judged by the nine events, the eight scenarios, the replay

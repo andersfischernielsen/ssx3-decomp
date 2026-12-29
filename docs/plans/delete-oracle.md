@@ -32,18 +32,22 @@ changes them, and it changes nothing else.
 1. **Address-keyed ports facade.** `ssx3-game-base::ports` (`set`, `get`, `call`, `ranges`),
    forwarding to `ssx3_ee` for now. The 44 production sites and the difftest internals move to
    it. `fakes::hook(addr, fake, prev)` takes an address, and `fall_back(c, prev)` drops its
-   generated argument. Scripted.
+   generated argument. Scripted. **Done.**
 2. **Delete the old side and live mode** (needs stage 0). Harness calls lose their `old`
    argument, `OVERRIDE_X` becomes an address, macro lines lose their `sNN OVERRIDE_X
    f_x__generated` tokens, the `fn old_*` wrappers go (scripted, per crate). Writers take the
    macro definitions and live-only branches the script cannot rewrite. Also deleted: live and
    record modes, `shadow.rs`, `vectors.py record`, every `ee-reference` feature, the EE half of
    `ssx3-recomp`, `tools/ee_skeleton.py`, `overrides.txt` and `hookable.txt`. The recorded
-   vectors become the only oracle; replay is unchanged, so they stay valid.
+   vectors become the only oracle; replay is unchanged, so they stay valid. **Done**, except
+   for the macro tokens and the other `ssx3_ee::`/`__generated` references still in tests
+   (fakes' fallback slots, slot rows, `fakes::fold` producers, `store_v0!(o, …)`): they go
+   with `ssx3-ee` in stage 3. The phase-2 porting tools that read `generated/ee`
+   (`stage_wave.py`, `auto_port.py`, `pick_wave.py`, the `refdossier` tools, ...) go then too.
 3. **Delete `ssx3-ee`.** The ranges move to a data file in `ssx3-ee-rt`, and the slots become
    an indexed table whose default panics with "no port". `ports::call` keeps the skeleton's
    semantics (`prof::enter`, the census, the slot), so the digests are unchanged. `generated/ee`,
-   the crate, the `ee-threads` features and the `ssx3_ee` aliases go. **(a) done.**
+   the crate, the `ee-threads` features and the `ssx3_ee` aliases go.
 4. **Re-key, then direct calls.** (a) A replay that checks the current digest also writes a
    second one over `(start, the declared arguments, the result)`, with no unused lanes, from a
    `signatures.tsv` derived from the adapters. The run that matches the old digest certifies the
@@ -53,7 +57,7 @@ changes them, and it changes nothing else.
    go. A call into a crate that is not a dependency keeps address dispatch.
 5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
    address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
-   registers; an unwind becomes an error value. **(b) done.**
+   registers; an unwind becomes an error value.
 6. **The register file.** `g`, `hi`, `lo`, `sa`, `f`, `fcr31`, `cop0`, `pc`, `cycles` leave `Cpu`,
    and so do `mmi.rs`, `fpu.rs`, `cop2.rs`, `vu0.rs`, the `abi` helpers and the about 8,700
    adapters (15,450 production `c.g[` sites). Fakes take typed arguments. Writers, many waves.
