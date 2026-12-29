@@ -1293,20 +1293,34 @@ mod tests {
         );
     }
 
-    /// The calls of `Simulate`'s boundary, with the contact buffer the object's own collision
-    /// (the fake at `FAKE + 0x10`) gets compared by its offset from the caller's `sp`. The
-    /// buffer is lent below `sp` by the ports under the sweep (the closest-contact query's 64
-    /// hits, the object walk's context, `Collide_VolumeObject`'s contacts), the same on both
-    /// sides; only the frame above them differs: the old body's 0x280 bytes (with its saved
-    /// registers) against the typed side's lent 0x1a0, which moves the buffer 0xe0 bytes and,
-    /// at 0x4000 below the fixture's `sp`, out of the harness's stack window.
+    /// The calls of `Simulate`'s boundary, with the pointers into the deep stack compared as
+    /// stack values. The ports under the sweep lend their buffers below `sp` (the closest-contact
+    /// query's 64 hits, the object walk's context, `Collide_VolumeObject`'s contacts), laid out
+    /// the same on both sides; only the frame above them differs: the old body's 0x280 bytes
+    /// (with its saved registers) against the typed side's lent 0x1a0. That moves every such
+    /// buffer 0xe0 bytes and, more than 0x4000 below the fixture's `sp`, out of the harness's
+    /// own stack window.
+    /// - The object's own collision (the fake at `FAKE + 0x10`, mapped when it is called) gets
+    ///   its contact buffer (`a2`) compared by its offset from the caller's `sp`.
+    /// - The real callees the trace records (`Nash_CollideObjects` and the rest, mapped after the
+    ///   run, when `sp` is the fixture's again) get a pointer into that deeper stack
+    ///   (`STACK_TOP - 0x10000..STACK_TOP - 0x4000`, the scratch range `run` skips) as one token,
+    ///   as the harness does inside its window.
     fn simulate_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        if r[0] as u32 != fakes::FAKE + 0x10 {
+        const DEEP: std::ops::Range<u32> = STACK_TOP - 0x1_0000..STACK_TOP - 0x4000;
+        let mut rec = *r;
+        if r[0] as u32 == fakes::FAKE + 0x10 {
+            let sp = c.g[SP][0] as u32;
+            rec[3] = 0x5ac0_0000_0000_0000 | (r[3] as u32).wrapping_sub(sp) as u64;
+            return fakes::Map::As(rec);
+        }
+        let deep: Vec<usize> = (1..5).filter(|&i| DEEP.contains(&(r[i] as u32))).collect();
+        if deep.is_empty() {
             return fakes::kernel_map(c, r);
         }
-        let mut rec = *r;
-        let sp = c.g[SP][0] as u32;
-        rec[3] = 0x5ac0_0000_0000_0000 | (r[3] as u32).wrapping_sub(sp) as u64;
+        for i in deep {
+            rec[i] = 0x05ac_0000_0000_05ac;
+        }
         fakes::Map::As(rec)
     }
 

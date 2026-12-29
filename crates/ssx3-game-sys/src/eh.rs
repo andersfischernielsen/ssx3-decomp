@@ -3634,15 +3634,20 @@ mod tests {
         );
     }
 
+    /// The bare tail jump lands in the dispatcher's cleanup pad, set up as
+    /// `check_eh_spec_resume_b98_matches` sets it up: its `__throw` is the logging fake that
+    /// unwinds (the real unwinder would walk hash words of the image).
     #[test]
     fn eh_resume_412b98_matches() {
+        install_eh3_fakes();
         boundary(
             ssx3_ee::s15::f_00412cc4__generated,
             eh_resume_412b98_a,
             40,
             &|c, seed| {
                 fakes::may_not_return();
-                eh_machine(c, seed, 0x1071, 0x0041_2cc4);
+                let mut r = spec_fixture(c, seed, 0x1071, 0x0041_2cc4);
+                spec_landing(c, seed, &mut r);
             },
         );
     }

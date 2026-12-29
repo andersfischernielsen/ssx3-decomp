@@ -7727,12 +7727,17 @@ mod tests {
             unbounded_copy_size: Option<u32>,
         }
 
+        /// The real clear and copy (their ports, as the slot held them), except that a copy of
+        /// an unbounded size unwinds.
         fn real_memory<const A: u32>(c: &mut Cpu) {
+            let port = |c: &mut Cpu| {
+                fakes::fall_back(c, fakes::prev_cell(real_memory::<A>), nothing_behind)
+            };
             if c.bus.read32(SETTINGS_GATE) != SETTINGS_MAGIC {
-                return fakes::fall_back(c, fakes::prev_cell(real_memory::<A>), nothing_behind);
+                return port(c);
             }
             match A {
-                EA_MEM_ZERO => ssx3_ee::s14::f_003e6220__generated(c),
+                EA_MEM_ZERO => port(c),
                 EA_MEM_COPY => {
                     let unbounded_size = c.state::<SettingsMemoryFixture>().unbounded_copy_size;
                     if let Some(size) = unbounded_size {
@@ -7743,7 +7748,7 @@ mod tests {
                         fakes::fake(c, EA_MEM_COPY, ra);
                         c.pc = 0xdead_0000;
                     } else {
-                        ssx3_ee::s14::f_003e6574__generated(c);
+                        port(c);
                     }
                 }
                 _ => unreachable!(),
@@ -9531,7 +9536,8 @@ mod tests {
     }
 
     /// The normalised path both sides leave in the frame (the callees are fakes that do not
-    /// read it): equal, and for the first name `/AB/CD.X`.
+    /// read it): equal, and for the first name `/AB/CD.X`. In a replay the typed side's path is
+    /// its recorded outcome.
     #[test]
     fn cd_lookup_path_matches() {
         fn path(f: fn(&mut Cpu), seed: u32) -> Vec<u8> {
@@ -9541,9 +9547,18 @@ mod tests {
             (0..0x100).map(|i| c.bus.read8(SP - 0x160 + i)).collect()
         }
         for seed in 0..6 {
-            let old = path(ssx3_ee::s14::f_003e4508__generated, seed);
             let typed = path(adapt_cd_lookup, seed);
-            assert_eq!(old, typed, "name {seed}");
+            if crate::difftest::vectors::replay() {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut d = Digest::default();
+                for w in typed.chunks_exact(8) {
+                    d.u64(u64::from_le_bytes(w.try_into().unwrap()));
+                }
+                check_outcome(seed, &d);
+            } else {
+                let old = path(ssx3_ee::s14::f_003e4508__generated, seed);
+                assert_eq!(old, typed, "name {seed}");
+            }
             if seed == 0 {
                 assert_eq!(&typed[..9], b"/AB/CD.X\0");
             }

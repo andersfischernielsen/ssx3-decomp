@@ -828,7 +828,12 @@ mod tests {
             let base = get32(c, HEAP + HP_BASE);
             let table = get32(c, HEAP + HP_TABLE);
             let low = get32(c, HEAP + HP_LOW_WATER);
-            s13::f_003b5c60__generated(c);
+            // The typed body in a replay, which has no old one (both leave the same `v0` and RAM).
+            if crate::difftest::vectors::replay() {
+                a_mem_alloc(c);
+            } else {
+                s13::f_003b5c60__generated(c);
+            }
             let taken = c.g[V0][0] != 0;
             let start = (c.g[V0][0] as u32).wrapping_sub(base);
             let listed = lowest < 0 && taken;
@@ -942,7 +947,12 @@ mod tests {
             let start = arg(c, 0).wrapping_sub(get32(c, HEAP + HP_BASE));
             let at = (0..-(lowest.min(0) as i64))
                 .position(|i| get32(c, slot_addr(table, -(i as i32))) == start);
-            s13::f_003b5e98__generated(c);
+            // The typed body in a replay, which has no old one (both leave the same `v0` and RAM).
+            if crate::difftest::vectors::replay() {
+                a_mem_free(c);
+            } else {
+                s13::f_003b5e98__generated(c);
+            }
             let left = -(lowest.min(0)) as usize;
             vec![
                 Some(lowest < 0),

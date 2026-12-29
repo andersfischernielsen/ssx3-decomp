@@ -134,7 +134,8 @@ mod tests {
     ];
 
     /// Every function over every exponent and sign with each single fraction bit, the fractions
-    /// next to it, all ones and none, small whole numbers and halves, and random bits.
+    /// next to it, all ones and none, small whole numbers and halves, and random bits. In a
+    /// replay each function's answers are its recorded outcome.
     #[test]
     fn every_exponent_matches_the_original() {
         let mut inputs = vec![];
@@ -154,10 +155,12 @@ mod tests {
             inputs.extend([r.next_u32(), r.f32(1000.0)]);
         }
         let mut machines = [fresh(), fresh()];
+        let replay = crate::difftest::vectors::replay();
         for (n, (original, typed, answer)) in CASES.into_iter().enumerate() {
+            let mut digest = crate::difftest::vectors::Digest::default();
             for (i, &x) in inputs.iter().enumerate() {
                 let y = inputs[(i * 7 + 3) % inputs.len()];
-                let [a, b] = [0, 1].map(|side| {
+                let mut answer_of = |side: usize| {
                     let c = &mut machines[side];
                     c.f[0] = 0x1234_5678;
                     c.g[V0][0] = 0x1234_5678_9abc_def0;
@@ -168,8 +171,17 @@ mod tests {
                         Answer::Float => c.f[0] as u64,
                         Answer::Word => c.g[V0][0],
                     }
-                });
-                assert_eq!(a, b, "case {n}: f({x:#010x}, {y:#010x})");
+                };
+                let b = answer_of(1);
+                if replay {
+                    digest.u64(b);
+                } else {
+                    let a = answer_of(0);
+                    assert_eq!(a, b, "case {n}: f({x:#010x}, {y:#010x})");
+                }
+            }
+            if replay {
+                crate::difftest::vectors::check_outcome(n as u32, &digest);
             }
         }
     }

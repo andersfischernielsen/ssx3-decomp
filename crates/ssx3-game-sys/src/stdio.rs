@@ -3565,11 +3565,17 @@ mod tests {
     }
 
     /// A gated fake of a guest function: `$body` sets `v0` and may write memory.
+    ///
+    /// The generated body goes through `black_box`: `_close` and `_lseek` have the same
+    /// two-instruction body, which the compiler may inline into the gate-off path of their fakes
+    /// and then merge the two fakes into one function. `hook` knows fakes by address, so it would
+    /// skip the second one in builds with the oracle, and the `_lseek` stub would run its port.
     macro_rules! fake {
         ($name:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
-                    return fall_back(c, prev_cell($name), ssx3_ee::s15::$gen);
+                    let generated: fn(&mut Cpu) = std::hint::black_box(ssx3_ee::s15::$gen);
+                    return fall_back(c, prev_cell($name), generated);
                 }
                 ($body)(c);
                 c.pc = c.g[RA][0] as u32;

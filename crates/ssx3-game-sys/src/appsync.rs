@@ -586,7 +586,9 @@ mod tests {
     /// forced results and unwinding at each call index of [`UNWIND_AT`]: the same `pc`, calls
     /// and RAM; when they return, also `v0` (low word, while the fakes' results are forced),
     /// `ra` and the callee-saved registers. `a1_of` lists the targets whose `a1` is compared
-    /// (the old body leaves stale values in it elsewhere).
+    /// (the old body leaves stale values in it elsewhere). In a replay the typed side runs
+    /// alone, and what would be compared (`pc`, calls, RAM, and after a return `v0` and the
+    /// registers) is its recorded outcome.
     fn flow(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
@@ -599,7 +601,7 @@ mod tests {
             unwound: 0,
         };
         for seed in 0..seeds {
-            for unwind in UNWIND_AT {
+            for (k, unwind) in UNWIND_AT.into_iter().enumerate() {
                 let run = |f: fn(&mut Cpu)| {
                     let mut c = fresh();
                     setup(&mut c, seed);
@@ -611,16 +613,44 @@ mod tests {
                     f(&mut c);
                     (c, sp)
                 };
-                let (mut a, sp) = run(old);
-                let (mut b, _) = run(typed);
-                let what = format!("seed {seed}, unwind at {unwind}");
-                assert_eq!(a.pc, b.pc, "{what}: pc");
                 let calls = |c: &mut Cpu| -> Vec<(u32, u32, u64)> {
                     logged(c)
                         .into_iter()
                         .map(|(t, a0, a1)| (t, a0, if a1_of.contains(&t) { a1 } else { 0 }))
                         .collect()
                 };
+                if crate::difftest::vectors::replay() {
+                    use crate::difftest::vectors::{Digest, check_outcome};
+                    let (mut b, sp) = run(typed);
+                    let cb = calls(&mut *b);
+                    let mut d = Digest::default();
+                    d.u64(b.pc as u64);
+                    d.u64(cb.len() as u64);
+                    for &(t, a0, a1) in &cb {
+                        d.u64(t as u64);
+                        d.u64(a0 as u64);
+                        d.u64(a1);
+                    }
+                    d.ram(&b, &[sp.wrapping_sub(0x1000)..sp, LOG..LOG + 0x2000]);
+                    if b.pc == START_RA {
+                        seen.returned += 1;
+                        if cb.len() <= 8 {
+                            d.u64(b.g[V0][0] as u32 as u64);
+                        }
+                        for r in [16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31] {
+                            d.u64(b.g[r][0]);
+                            d.u64(b.g[r][1]);
+                        }
+                    } else {
+                        seen.unwound += 1;
+                    }
+                    check_outcome(seed * UNWIND_AT.len() as u32 + k as u32, &d);
+                    continue;
+                }
+                let (mut a, sp) = run(old);
+                let (mut b, _) = run(typed);
+                let what = format!("seed {seed}, unwind at {unwind}");
+                assert_eq!(a.pc, b.pc, "{what}: pc");
                 let (ca, cb) = (calls(&mut *a), calls(&mut *b));
                 assert_eq!(ca, cb, "{what}: calls (target, a0, a1)");
                 let skip = [sp.wrapping_sub(0x1000)..sp, LOG..LOG + 0x2000];
@@ -714,7 +744,8 @@ mod tests {
             keep,
             &[],
         );
-        // `v0`, `v1` and the return in full (the boundary oracle compares neither).
+        // `v0`, `v1` and the return in full (the boundary oracle compares neither); in a
+        // replay the typed side's are its recorded outcome.
         for seed in 0..SEEDS {
             let run = |f: fn(&mut Cpu)| {
                 let mut c = fresh();
@@ -722,6 +753,16 @@ mod tests {
                 f(&mut c);
                 c
             };
+            if crate::difftest::vectors::replay() {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let b = run(get_exec_man_adapter);
+                let mut d = Digest::default();
+                d.u64(b.g[V0][0]);
+                d.u64(b.g[V1][0]);
+                d.u64(b.pc as u64);
+                check_outcome(seed, &d);
+                continue;
+            }
             let a = run(ee::s10::f_00317520__generated);
             let b = run(get_exec_man_adapter);
             assert_eq!(a.g[V0][0], b.g[V0][0], "seed {seed}: v0");

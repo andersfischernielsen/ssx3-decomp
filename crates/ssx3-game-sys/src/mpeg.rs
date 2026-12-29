@@ -460,7 +460,8 @@ mod tests {
     }
 
     /// The handler against the old body: the chunk and the final piece, a negative count, none
-    /// left; the state (old: the struct in RAM), the DMA registers, `D_STAT` and the result.
+    /// left; the state (old: the struct in RAM), the DMA registers, `D_STAT` and the result. In a
+    /// replay the typed side's are its recorded outcome.
     #[test]
     fn ipu_to_dma_handler_matches_the_generated_body() {
         const XFER: u32 = DATA + 0x1000;
@@ -468,6 +469,23 @@ mod tests {
         for seed in 0..64u32 {
             let cnt = cnts[seed as usize % 8];
             let addr = SRC + (seed / 8) * 0x1230;
+
+            if crate::difftest::vectors::replay() {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut new = fresh();
+                *new.state::<IpuXfer>() = IpuXfer { cnt, addr };
+                let v_new = ipu_to_dma_handler(&mut new, 4, 0);
+                let st = *new.state::<IpuXfer>();
+                let mut d = Digest::default();
+                d.u64(v_new as u64);
+                d.u64(st.cnt as u64);
+                d.u64(st.addr as u64);
+                for reg in [D4_MADR, D4_QWC, D_STAT] {
+                    d.u64(new.lw(reg));
+                }
+                check_outcome(seed, &d);
+                continue;
+            }
 
             let mut old = fresh();
             old.bus.write32(XFER, cnt);

@@ -519,7 +519,8 @@ mod tests {
 
     /// The one call unwinds: `pc` is the unwind address, and `v0`, the journal and the fixture
     /// range are as the old body leaves them (`sp` is not compared: the old body leaves its frame
-    /// open, the typed one has none).
+    /// open, the typed one has none). In a replay the typed side's fixture range is its recorded
+    /// outcome.
     #[test]
     fn queue_unwinds() {
         for seed in 0..SEEDS / 8 {
@@ -534,7 +535,17 @@ mod tests {
                     .map(|i| c.bus.read32(BASE + 4 * i))
                     .collect::<Vec<u32>>()
             };
-            assert!(end(old_queue) == end(new_queue), "seed {seed}");
+            let typed = end(new_queue);
+            if crate::difftest::vectors::replay() {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut d = Digest::default();
+                for &w in &typed {
+                    d.u64(w.into());
+                }
+                check_outcome(seed, &d);
+            } else {
+                assert!(end(old_queue) == typed, "seed {seed}");
+            }
         }
     }
 

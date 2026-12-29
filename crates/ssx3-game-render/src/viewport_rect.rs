@@ -274,12 +274,9 @@ mod tests {
         seed / n
     }
 
-    /// The first shape is the game's table entry (adjustment 0 and `target`, written below over
+    /// The first shape is the game's table entry (adjustment 0 and `target`, written here over
     /// the synthetic image, which has hash words there). Other shapes change the adjustment.
     fn slot(c: &mut Cpu, slot: u32, target: u32, shape: u32) {
-        if shape == 0 {
-            elf_image(c);
-        }
         for (table, step) in [(TABLE, 0), (SECOND_TABLE, 0x10)] {
             let delta = [0, -8i16, 12][(shape % 3) as usize] + step;
             c.bus.write16(table + slot, delta as u16);
@@ -327,6 +324,10 @@ mod tests {
             8 * 6 * 18,
             &|c, seed| {
                 let shape = setup(c, 0x0037_6938, seed, 2);
+                // The image once, before both entries (a second load would undo the first).
+                if shape == 0 {
+                    elf_image(c);
+                }
                 slot(c, SCREEN_WIDTH, GET_WIDTH, shape);
                 slot(c, SCREEN_HEIGHT, GET_HEIGHT, shape);
                 c.bus.write32(SWAP, shape % 2);
@@ -357,6 +358,9 @@ mod tests {
             15,
             &|c, seed| {
                 let shape = setup(c, 0x0039_5370, seed, 1);
+                if shape == 0 {
+                    elf_image(c);
+                }
                 slot(c, SET_VIEWPORT, VIEWPORT, shape);
                 // Odd seeds: a plain rect. Even seeds: `m_ViewRect[0]` or `[1]` of a live view
                 // manager (its block stale), so the rect must come from the typed manager.
