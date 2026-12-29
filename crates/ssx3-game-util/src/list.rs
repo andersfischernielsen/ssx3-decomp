@@ -16,9 +16,10 @@
 //! frames and the scratch values the old bodies left in registers.
 
 use crate::abi::{arg, ret, set_ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Flow, JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
@@ -209,10 +210,18 @@ pub fn visit_all(c: &mut Cpu, list: u32, argument: u32) -> R<u32> {
 }
 
 /// `UIListNode_Accept(UIObject* self, UIObject* node)` (0x397788) and `UIListNode_v03`
-/// (0x3977b8, the same body): `node->vtable[2](node, self)`; its answer. `a2` holds the node and
-/// `a3` is the caller's.
-pub fn node_forward(c: &mut Cpu, this: u32, node: u32, a3: u32) -> R<u32> {
-    gvcall(c, node, 0, NODE_FORWARD_SLOT, &[this, node, a3])
+/// (0x3977b8, the same body): `node->vtable[2](node, self)`. The original moves `self` and
+/// `node` on whole (`a1`, `a2` are the caller's full registers) and leaves `a3`, `t0..t3` and the
+/// float registers as they are; the callee's `v0` is the answer, untouched.
+pub fn node_forward(c: &mut Cpu, this: u64, node: u64) -> Flow {
+    let table = c.lw(node as u32) as u32;
+    let at = table.wrapping_add(NODE_FORWARD_SLOT * 8);
+    let delta = c.lh(at) as u32;
+    let target = c.lw(at.wrapping_add(4)) as u32;
+    c.g[A0][0] = sx((node as u32).wrapping_add(delta));
+    c.g[A1][0] = this;
+    c.g[A2][0] = node;
+    call_ptr(c, target, JOB_RA)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -287,9 +296,11 @@ fn a_visit_all(c: &mut Cpu) {
 }
 
 fn a_node_forward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = node_forward(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    let (this, node, ra) = (c.g[A0][0], c.g[A1][0], c.g[RA][0]);
+    if node_forward(c, this, node).is_ok() {
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
+    }
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -547,6 +558,10 @@ mod tests {
         let this = DATA + 0x400;
         let a3 = r.next_u32();
         args(c, &[this, obj, 0, a3]);
+        // Whole registers: the original moves a0/a1 on and leaves a3 as it is, upper halves too.
+        for reg in [A0, A1, A3] {
+            c.g[reg][0] = (c.g[reg][0] & 0xffff_ffff) | (u64::from(r.next_u32()) << 32);
+        }
     }
 
     #[test]
