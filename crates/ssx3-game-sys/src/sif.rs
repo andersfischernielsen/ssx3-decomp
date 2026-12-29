@@ -17,8 +17,10 @@
 //!   a message: nothing can deliver it while this function holds the machine.
 //! * `sceSifGetOtherData` sends the same packet and no longer waits (the reply handler copies
 //!   the block and signals a semaphore that is not there).
-//! * `sceSifRpcLoop` is an IOP-style server loop; on the EE it can only run requests until the
-//!   queue is empty and then sleep. The sleep halts with a message.
+//! * `sceSifRpcLoop` is an IOP-style server loop: it runs the queued requests and sleeps while
+//!   the queue is empty. The sleep is time passing for a register-level caller (bounded: it
+//!   cannot give the machine to another job) and a yield for the job form
+//!   ([`sce_sif_rpc_loop_job`], [`rpc_loop_job`]), which serves the queue for ever.
 //! * `iEnableIntc`/`iDisableIntc`/`iEnableDmac`/`iDisableDmac` go through `Hooks::irq_enable`.
 //!
 //! Not rewritten (the scan attributed them to kernel services, but their old bodies use none):
@@ -26,12 +28,15 @@
 //! `__cmpsf2` (0x413860: the soft-float unpack and compare helpers).
 
 use ssx3_ee_rt::cpu::{SifRpc, reg::*, sx};
+use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::{Cpu, Firmware};
+use ssx3_ee_rt::{Cpu, Firmware, Time};
+use std::future::Future;
+use std::pin::Pin;
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
-use crate::waits::{At, pass_scanline};
+use crate::waits::{At, MAX_WAIT, SCANLINE, pass_scanline, pass_scanlines};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -438,24 +443,77 @@ fn sce_sif_mterm_rpc_a(c: &mut Cpu) {
 // =============================================================================================
 // sceSifRpcLoop.
 
+/// Where `sceSifRpcLoop` slept (its `SleepThread` call): the head of its waits.
+const RPC_LOOP_SLEEP: u32 = 0x0042_7428;
+
+/// A request has come into the queue (`sceSifRpc_RequestCall` set its head): what woke the old
+/// loop's thread (`iWakeupThread`).
+fn queue_has_request(c: &mut Cpu, queue: u32) -> bool {
+    rd32(c, queue + Q_HEAD) != 0
+}
+
 /// `void sceSifRpcLoop(queue)` (0x4273f8): an IOP-style RPC server loop: take the next request
 /// of the data queue (`sceSifGetNextRequest`), run it (`sceSifExecRequest`), and when the queue
-/// is empty sleep until something wakes the thread. On the EE nothing wakes it: the sleep halts
-/// with a message. (The old body entered at `GetNextRequest`; the first `ExecRequest` before it
-/// was never reached.)
+/// is empty sleep until a request comes in. The sleep lets time pass (a scanline a round,
+/// delivering what falls due: the SIF command handler queues the requests) until the queue has
+/// a request; this caller cannot give the machine to another job, so after about a second
+/// without one it halts with a message. The loop never returns. Typed job code (or a thread
+/// whose entry this is) runs [`sce_sif_rpc_loop_job`] instead. (The old body entered at
+/// `GetNextRequest`; the first `ExecRequest` before it was never reached.)
 pub fn sce_sif_rpc_loop(c: &mut Cpu, queue: u32) -> R<()> {
     loop {
         let req = gcall(c, GET_NEXT_REQUEST, [queue])?;
-        if req == 0 {
-            halt(
-                c,
-                0x0042_7428,
-                "sceSifRpcLoop: the request queue is empty and the loop could only sleep",
-            );
-            return Ok(());
+        if req != 0 {
+            gcall(c, EXEC_REQUEST, [req])?;
+            continue;
         }
-        gcall(c, EXEC_REQUEST, [req])?;
+        let mut round = 0;
+        loop {
+            if !wait_tick(
+                c,
+                &mut round,
+                RPC_LOOP_SLEEP,
+                "sceSifRpcLoop: no request comes (a register-level loop cannot sleep)",
+            ) {
+                return Err(Unwound);
+            }
+            if queue_has_request(c, queue) {
+                break;
+            }
+        }
     }
+}
+
+/// [`sce_sif_rpc_loop`] as a job's body: the sleep on an empty queue is a yield (the other jobs
+/// run, time passes as the frame driver moves it) until a request comes in. Serves for ever;
+/// ends only when a callee unwinds.
+pub async fn sce_sif_rpc_loop_job(cx: &mut Ctx, queue: u32) {
+    loop {
+        let Ok(req) = gcall(cx.cpu(), GET_NEXT_REQUEST, [queue]) else {
+            return;
+        };
+        if req != 0 {
+            if gcall(cx.cpu(), EXEC_REQUEST, [req]).is_err() {
+                return;
+            }
+            continue;
+        }
+        loop {
+            cx.yield_now().await;
+            if queue_has_request(cx.cpu(), queue) {
+                break;
+            }
+        }
+    }
+}
+
+/// A thread whose entry is `sceSifRpcLoop` (the queue in `a0`) as a job: what the kernel's
+/// thread table registers for that entry (`ssx3_ps2::kernel::register_thread_job`).
+pub fn rpc_loop_job(mut cx: Ctx) -> Pin<Box<dyn Future<Output = ()>>> {
+    Box::pin(async move {
+        let queue = cx.cpu().g[A0][0] as u32;
+        sce_sif_rpc_loop_job(&mut cx, queue).await;
+    })
 }
 
 fn sce_sif_rpc_loop_a(c: &mut Cpu) {
@@ -531,8 +589,9 @@ fn libmrpc_request_end_a(c: &mut Cpu) {
 // * The loader calls reach the IOP through `sceSifCallRpc` (a guest call by address, still
 //   register-level for the nine-argument convention: `t0..t3` and one word at `sp + 0`).
 // * `sceSifLoadFileInit`'s bind loop retried after a busy-wait of 0x100000 iterations when the
-//   IOP server was not there yet; nothing can make it appear while this function holds the
-//   machine, so the retry is bounded and then halts with a message.
+//   IOP server was not there yet: the busy-wait's time passes instead (`BIND_SPIN`, delivering
+//   what falls due, the IOP's answers among it) and the bind is asked again; the old loop had
+//   no bound, so after about a second of rounds it halts with a message.
 //
 // Not reproduced on purpose: cycle charges, the stack frames and saved registers, the event
 // checks inside loops, register garbage in the temporaries.
@@ -588,8 +647,13 @@ const ERR_NOINIT: u32 = 0xffff_0000;
 const ERR_REBIND: u32 = 0xfffe_fffc;
 const ERR_RPC: u32 = 0xfffe_ffff;
 
-/// How many times `sceSifLoadFileInit` asks again for a server that is not there.
-const BIND_ROUNDS: u32 = 16;
+/// The busy-wait between `sceSifLoadFileInit`'s binds: 0x100001 rounds of a 7-cycle loop, in
+/// scanlines (rounded up).
+const BIND_SPIN: Time = Time::from_cycles(0x10_0001 * 7);
+const BIND_SPIN_LINES: u32 = BIND_SPIN.cycles().div_ceil(SCANLINE.cycles()) as u32;
+/// How many times `sceSifLoadFileInit` asks again for a server that is not there: about a second
+/// of busy-waits ([`MAX_WAIT`]).
+const BIND_ROUNDS: u32 = MAX_WAIT.cycles().div_ceil(BIND_SPIN.cycles()) as u32;
 
 fn rd8(c: &mut Cpu, a: u32) -> u8 {
     c.bus.read8(a)
@@ -765,9 +829,10 @@ pub fn sce_sif_load_file_reset(c: &mut Cpu) -> R<u32> {
 adapter!(sce_sif_load_file_reset_a, |c| sce_sif_load_file_reset(c));
 
 /// `int sceSifLoadFileInit(void)` (0x42b068): 0 when the loader is bound already; otherwise
-/// binds the loader's RPC server (asking again while the server word is empty: bounded, then a
-/// halt), tells the module to initialise (function 0xff) and keeps the interface stamp it
-/// answers with. -1 when the bind fails, -0x10001 when the call does.
+/// binds the loader's RPC server (asking again while the server word is empty, after the old
+/// busy-wait's time has passed: [`BIND_ROUNDS`] times, then a halt), tells the module to
+/// initialise (function 0xff) and keeps the interface stamp it answers with. -1 when the bind
+/// fails, -0x10001 when the call does.
 pub fn sce_sif_load_file_init(c: &mut Cpu) -> R<u32> {
     if (rd32(c, LF_STATE) as i32) >= 0 {
         return Ok(0);
@@ -777,6 +842,7 @@ pub fn sce_sif_load_file_init(c: &mut Cpu) -> R<u32> {
             return Ok(NO_SEMA);
         }
         if rd32(c, LF_CLIENT + CL_SERVER) == 0 {
+            pass_scanlines(c, BIND_SPIN_LINES);
             continue;
         }
         wr32(c, LF_STATE, 0);
@@ -790,9 +856,9 @@ pub fn sce_sif_load_file_init(c: &mut Cpu) -> R<u32> {
     halt(
         c,
         0x0042_b090,
-        "sceSifLoadFileInit: the loader's RPC server does not appear (the old body waited for it)",
+        "sceSifLoadFileInit: the loader's RPC server does not appear",
     );
-    Ok(NO_SEMA)
+    Err(Unwound)
 }
 adapter!(sce_sif_load_file_init_a, |c| sce_sif_load_file_init(c));
 
@@ -1595,8 +1661,8 @@ adapter!(sce_sif_reboot_iop_a, |c| {
 // * `sceSifSetDChain`/`sceSifSetReg`/`sceSifGetReg`/`Deci2Call` are typed firmware calls
 //   (hardware settings), like the other SIF DMA calls (`firmware_stub`).
 // * `sceSifRpc_RequestCall` queued a request for the server thread and woke it with
-//   `iWakeupThread`. No EE thread serves a queue any more (`sceSifRpcLoop` runs the requests
-//   that are queued and halts on an empty queue), so the wake is dropped.
+//   `iWakeupThread`. The wake is dropped: `sceSifRpcLoop` sees the queue's head set instead
+//   (its job form at its next poll, a register-level caller after the scanline it waits).
 // * `DIntr`/`EIntr` pairs stay guest calls (the old bodies make them and the callers can still
 //   see them); the typed bodies make the same calls by address.
 // * The retry loops of `sceSifExecRequest` (`sceSifSendCmd`, `sceSifSetDma` until they start)
@@ -2946,7 +3012,8 @@ mod tests {
 
     /// k requests (seed % 4), then an empty queue: the old body runs the requests and sleeps
     /// (the map drops the sleep) until the event this fixture makes due unwinds it; the typed
-    /// loop runs the same requests and halts (recorded) where the old body slept. The same
+    /// loop runs the same requests and waits where the old body slept, for a request that never
+    /// comes into the queue (its head stays 0), until its bound halts it (recorded). The same
     /// calls: `GetNextRequest` k + 1 times, `ExecRequest` k times with each request.
     #[test]
     fn sce_sif_rpc_loop_matches() {
@@ -2968,28 +3035,111 @@ mod tests {
                 // The loop's one system call is `SleepThread`.
                 c.hooks.syscall = |c, _| c.pc = ASLEEP;
                 c.hooks.event = |_| true;
-                set_args(c, &[0x00a7_0000 + seed * 0x40]);
+                let queue = 0x00a7_0000 + seed * 0x40;
+                c.bus.write32(queue + Q_HEAD, 0);
+                set_args(c, &[queue]);
             },
             kernel_map,
             &[],
         );
     }
 
-    /// The typed loop alone: an empty queue halts once and returns.
+    /// Events delivered in [`rpc_loop_serves_requests_that_come_in`]; at the event numbered
+    /// `QUEUE_AT` a request comes into the queue at `0x00a7_0000`.
+    const QUEUE: u32 = 0x00a7_0000;
+    thread_local! {
+        static EVENTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static QUEUE_AT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Count the calls of the fake leaf `addr`: it answers 0 for its next `n` calls (n large),
+    /// [`zero_answers_used`] says how many it made.
+    fn count_calls(c: &mut Cpu, addr: u32) {
+        c.bus
+            .write32(0x00a5_0000 + ((addr >> 2) & 0xfff) * 4, 0x1000_0000);
+    }
+
+    fn zero_answers_used(c: &mut Cpu, addr: u32) -> u32 {
+        0x1000_0000 - c.bus.read32(0x00a5_0000 + ((addr >> 2) & 0xfff) * 4)
+    }
+
+    fn queueing_event(c: &mut Cpu) -> bool {
+        let n = EVENTS.with(|e| {
+            e.set(e.get() + 1);
+            e.get()
+        });
+        let at = QUEUE_AT.with(|q| q.get());
+        if n == at {
+            c.bus.write32(QUEUE + Q_HEAD, 0x00a7_8000);
+            // The fake `GetNextRequest` answers two more requests.
+            let next = c.bus.read32(NEXT_N);
+            c.bus.write32(NEXT_K, next + 2);
+        } else if n > at && c.bus.read32(NEXT_N) > c.bus.read32(NEXT_K) {
+            // Taken and the queue asked again (the fake does not clear the head as the real
+            // `GetNextRequest` does).
+            c.bus.write32(QUEUE + Q_HEAD, 0);
+        }
+        c.next_event = c.cycles + 1000;
+        false
+    }
+
+    /// The typed loop alone (the old body slept on a kernel the test machine does not have):
+    /// two requests run, the queue is empty, a request comes in at the third event of the wait
+    /// (the head is set, the fake answers two more), both run (`GetNextRequest` 3 + 3 times,
+    /// `ExecRequest` 4 times), then no request comes for the bound: a halt, no return.
     #[test]
-    fn rpc_loop_halts_on_an_empty_queue() {
+    fn rpc_loop_serves_requests_that_come_in() {
         install_fakes();
         let mut c = crate::difftest::fresh();
         st(&mut c, 2, 3, 0x4273f8);
         c.bus.write32(NEXT_N, 0);
         c.bus.write32(NEXT_K, 2);
-        set_args(&mut c, &[0x00a7_0000]);
+        c.bus.write32(QUEUE + Q_HEAD, 0);
+        count_calls(&mut c, EXEC_REQUEST);
+        EVENTS.with(|e| e.set(0));
+        QUEUE_AT.with(|q| q.set(3));
+        c.hooks.event = queueing_event;
+        c.next_event = c.cycles;
+        set_args(&mut c, &[QUEUE]);
         c.g[RA][0] = 0x1234;
         FATAL.with(|f| f.set(0));
         sce_sif_rpc_loop_a(&mut c);
         assert_eq!(FATAL.with(|f| f.get()), 1);
-        assert_eq!(c.bus.read32(NEXT_N), 3);
-        assert_eq!(c.pc, 0x1234);
+        assert_eq!(c.bus.read32(NEXT_N), 6);
+        assert_eq!(zero_answers_used(&mut c, EXEC_REQUEST), 4);
+        assert_ne!(c.pc, 0x1234);
+    }
+
+    /// The job form: it runs the queued requests, yields while the queue is empty (no calls
+    /// across polls), and runs the request that comes in at the next poll.
+    #[test]
+    fn rpc_loop_job_yields_on_an_empty_queue() {
+        use ssx3_ee_rt::exec::Executor;
+        install_fakes();
+        let mut c = crate::difftest::fresh();
+        st(&mut c, 2, 3, 0x4273f8);
+        c.bus.write32(NEXT_N, 0);
+        c.bus.write32(NEXT_K, 1);
+        c.bus.write32(QUEUE + Q_HEAD, 0);
+        // The empty answer makes an event due; nothing here delivers one.
+        c.hooks.event = |c| {
+            c.next_event = u64::MAX;
+            false
+        };
+        let mut jobs = Executor::new();
+        jobs.spawn(&mut c, 0x101, None, |mut cx| async move {
+            sce_sif_rpc_loop_job(&mut cx, QUEUE).await;
+        });
+        assert_eq!(c.bus.read32(NEXT_N), 2);
+        for _ in 0..3 {
+            jobs.poll(&mut c);
+        }
+        assert_eq!(c.bus.read32(NEXT_N), 2);
+        c.bus.write32(QUEUE + Q_HEAD, 0x00a7_8000);
+        c.bus.write32(NEXT_K, 3);
+        jobs.poll(&mut c);
+        assert_eq!(c.bus.read32(NEXT_N), 4);
+        assert_eq!(jobs.pending(), 1);
     }
 
     // =========================================================================================
@@ -3278,8 +3428,9 @@ mod tests {
         );
     }
 
-    /// The typed bind loop alone: a server that never appears halts once (after the bounded
-    /// retries) and the call answers -1.
+    /// The typed bind loop alone (the old body spun 0x100000 rounds per retry): a server that
+    /// never appears halts once after [`BIND_ROUNDS`] binds, each followed by the busy-wait's
+    /// time, and the call does not return.
     #[test]
     fn load_file_init_halts_when_the_server_does_not_appear() {
         install_fakes_n3();
@@ -3287,12 +3438,59 @@ mod tests {
         st(&mut c, 1, 5, 0x42b068);
         c.bus.write32(LF_STATE, NO_SEMA);
         c.bus.write32(LF_CLIENT + CL_SERVER, 0);
+        count_calls(&mut c, BIND_RPC);
+        c.next_event = u64::MAX;
         c.g[RA][0] = 0x1234;
+        let start = c.now().cycles();
         FATAL.with(|f| f.set(0));
         sce_sif_load_file_init_a(&mut c);
         assert_eq!(FATAL.with(|f| f.get()), 1);
-        assert_eq!(c.g[V0][0], u64::MAX);
-        assert_eq!(c.pc, 0x1234);
+        assert_ne!(c.pc, 0x1234);
+        assert_eq!(zero_answers_used(&mut c, BIND_RPC), BIND_ROUNDS);
+        assert_eq!(
+            c.now().cycles() - start,
+            SCANLINE
+                .times(BIND_SPIN_LINES as u64 * BIND_ROUNDS as u64)
+                .cycles()
+        );
+    }
+
+    /// The bounds: a busy-wait is 7340039 cycles, 393 scanlines (of 18707) rounded up; about a
+    /// second of them is 41.
+    #[test]
+    fn load_file_init_bind_bounds() {
+        assert_eq!(BIND_SPIN.cycles(), 7_340_039);
+        assert_eq!((BIND_SPIN_LINES, BIND_ROUNDS), (393, 41));
+    }
+
+    /// The server appears during the first busy-wait (an event delivered in it sets the server
+    /// word, as the IOP's bind answer would): the second bind sees it, the init call runs and
+    /// the stamp is kept; the call answers 0. Typed only (the old body's spin is not timed).
+    #[test]
+    fn load_file_init_binds_once_the_server_appears() {
+        install_fakes_n3();
+        let mut c = crate::difftest::fresh();
+        st(&mut c, 1, 5, 0x42b068);
+        c.bus.write32(LF_STATE, NO_SEMA);
+        c.bus.write32(LF_CLIENT + CL_SERVER, 0);
+        c.bus.write32(LF_DATA, 0x3031_3732);
+        count_calls(&mut c, BIND_RPC);
+        count_calls(&mut c, CALL_RPC);
+        c.hooks.event = |c| {
+            c.bus.write32(LF_CLIENT + CL_SERVER, 0x00a6_0000);
+            c.next_event = u64::MAX;
+            false
+        };
+        c.next_event = c.now().cycles() + SCANLINE.times(10).cycles();
+        c.g[RA][0] = 0x1234;
+        FATAL.with(|f| f.set(0));
+        sce_sif_load_file_init_a(&mut c);
+        assert_eq!(FATAL.with(|f| f.get()), 0);
+        assert_eq!((c.pc, c.g[V0][0]), (0x1234, 0));
+        assert_eq!(zero_answers_used(&mut c, BIND_RPC), 2);
+        assert_eq!(zero_answers_used(&mut c, CALL_RPC), 1);
+        assert_eq!(c.bus.read32(LF_STATE), 0);
+        assert_eq!(c.bus.read32(LF_STAMP), c.bus.read32(LF_DATA));
     }
 
     // --- The module calls. ---------------------------------------------------------------
