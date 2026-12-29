@@ -120,6 +120,29 @@ pub struct Sched {
     /// Inside `run_frame` (the frame driver). Outside it, a unit test drives one
     /// function and a ready frame unwinds it.
     pub driving: u32,
+    /// The periodic call `EATimer_Init` asked for ([`tick_timer`]) and when it is next due.
+    pub tick: Option<(ssx3_ee_rt::TickTimer, Time)>,
+}
+
+/// [`ssx3_ee_rt::Hooks::tick_timer`]: start (from now) or stop the periodic call.
+pub fn tick_timer(c: &mut Cpu, timer: Option<ssx3_ee_rt::TickTimer>) {
+    let now = c.settle();
+    m!(c).sched.tick = timer.map(|t| (t, now + t.period));
+}
+
+/// Make the periodic calls that are due, each at its own time: the handler runs as the timer
+/// interrupt's did (on the kernel's interrupt stack, cause 10, argument 0).
+fn service_tick(c: &mut Cpu, now: Time) {
+    for _ in 0..64 {
+        let Some((t, due)) = m!(c).sched.tick else {
+            return;
+        };
+        if due > now || m!(c).kernel.in_handler || !kernel::interrupts_enabled(c) {
+            return;
+        }
+        m!(c).sched.tick = Some((t, due + t.period));
+        kernel::run_handler(c, t.entry, 10, 0);
+    }
 }
 
 /// How long register-level code may run while time stands still before the machine halts: ten
@@ -271,6 +294,7 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         m!(c).hw.raise(crate::hw::int::VBOF);
     }
     m!(c).hw.timers_service();
+    service_tick(c, now);
     if m!(c).hw.gs.irq_pending() {
         m!(c).hw.raise(crate::hw::int::GS);
     }
@@ -286,6 +310,9 @@ fn service_events_inner(c: &mut Cpu) -> bool {
         next = next.min(m!(c).sched.next_vblank_end);
     }
     if let Some(t) = m!(c).hw.next_timer_event() {
+        next = next.min(t.max(now + Time::CYCLE));
+    }
+    if let Some((_, t)) = m!(c).sched.tick {
         next = next.min(t.max(now + Time::CYCLE));
     }
     if let Some(t) = snd_tick {

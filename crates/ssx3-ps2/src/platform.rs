@@ -66,6 +66,9 @@ pub const HOOKS: Hooks = Hooks {
     irq_enable: crate::kernel::irq_enable_hook,
     start_job: crate::kernel::start_job_hook,
     firmware: crate::kernel::firmware,
+    tick_timer: crate::machine::tick_timer,
+    end_job: crate::kernel::end_job_hook,
+    job_alive: crate::kernel::job_alive_hook,
 };
 
 /// A new EE attached to a fresh PS2 machine.

@@ -193,6 +193,16 @@ impl Executor {
         });
     }
 
+    /// The tags of the jobs not finished yet.
+    pub fn tags(&self) -> impl Iterator<Item = i32> + '_ {
+        self.jobs.iter().map(|j| j.tag)
+    }
+
+    /// Drop the jobs `end` names, unfinished: their futures are dropped and `done` does not run.
+    pub fn end_where(&mut self, end: impl Fn(i32) -> bool) {
+        self.jobs.retain(|j| !end(j.tag));
+    }
+
     /// Jobs not finished yet.
     pub fn pending(&self) -> usize {
         self.jobs.len()
