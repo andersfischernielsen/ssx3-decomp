@@ -228,41 +228,41 @@ fn spline_owner_call(c: &mut Cpu, this: u32) -> Flow {
     Ok(())
 }
 
-// Frame sizes are those of the original functions. The last callee's `v0` stays in place.
+// The last callee's `v0` stays in place.
 
 fn a_update_block(c: &mut Cpu) {
     let block = arg64(c, 0);
-    enter(c, 0x20, |c| update_block(c, block));
+    enter(c, |c| update_block(c, block));
 }
 
 fn a_post_update_block(c: &mut Cpu) {
     let block = arg64(c, 0) as u32;
-    enter(c, 0x30, |c| post_update_block(c, block));
+    enter(c, |c| post_update_block(c, block));
 }
 
 fn a_render_block(c: &mut Cpu) {
     let block = arg64(c, 0) as u32;
-    enter(c, 0x30, |c| render_block(c, block));
+    enter(c, |c| render_block(c, block));
 }
 
 fn a_update_modifiers(c: &mut Cpu) {
     let object = arg64(c, 0) as u32;
-    enter(c, 0x20, |c| update_modifiers(c, object));
+    enter(c, |c| update_modifiers(c, object));
 }
 
 fn a_post_update_modifiers(c: &mut Cpu) {
     let object = arg64(c, 0) as u32;
-    enter(c, 0x10, |c| post_update_modifiers(c, object));
+    enter(c, |c| post_update_modifiers(c, object));
 }
 
 fn a_update_object(c: &mut Cpu) {
     let object = arg64(c, 0);
-    enter(c, 0x20, |c| update_object(c, object));
+    enter(c, |c| update_object(c, object));
 }
 
 fn a_spline_owner_call(c: &mut Cpu) {
     let this = arg64(c, 0) as u32;
-    enter(c, 0x10, |c| spline_owner_call(c, this));
+    enter(c, |c| spline_owner_call(c, this));
 }
 
 #[cfg(test)]

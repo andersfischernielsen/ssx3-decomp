@@ -340,7 +340,7 @@ fn draw_text_centered(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -
 
 fn a_draw_text(c: &mut Cpu) {
     let (font, text, position) = (arg64(c, 0), arg64(c, 1), [farg(c, 0), farg(c, 1)]);
-    enter(c, 0x70, |c| draw_text(c, font, text, position));
+    enter(c, |c| draw_text(c, font, text, position));
 }
 
 fn a_measure_text(c: &mut Cpu) {
@@ -360,7 +360,7 @@ fn a_measure_text(c: &mut Cpu) {
 
 fn a_draw_text_centered(c: &mut Cpu) {
     let (font, text, x, y) = (arg64(c, 0), arg64(c, 1), farg(c, 0), farg(c, 1));
-    enter(c, 0x40, |c| draw_text_centered(c, font, text, x, y));
+    enter(c, |c| draw_text_centered(c, font, text, x, y));
 }
 
 #[cfg(test)]

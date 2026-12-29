@@ -62,8 +62,6 @@ const PATCHES: [(u32, u64); 2] = [(0x50a8, 0), (0x70ac, 1)];
 const MANAGER_TABLE: u32 = 4;
 const FLUSH: u32 = 0x28;
 const END_PASS: u32 = 0x90;
-/// The stack frame of `GameModule_EndBezierPass`.
-const END_FRAME: u32 = 0x30;
 
 /// The order process priorities draw in, six words in the executable.
 const RENDER_ORDER: u32 = 0x0044_28d8;
@@ -189,21 +187,21 @@ fn render_process_lists(c: &mut Cpu) -> Flow {
 
 fn a_render_models(c: &mut Cpu) {
     let (game, world) = (arg(c, 0), arg(c, 1));
-    enter(c, 0x50, |c| render_models(c, game, world));
+    enter(c, |c| render_models(c, game, world));
 }
 
 fn a_end_bezier_pass(c: &mut Cpu) {
     let (pass, flags) = (arg64(c, 0), arg64(c, 1));
-    enter(c, END_FRAME, |c| end_bezier_pass(c, pass, flags));
+    enter(c, |c| end_bezier_pass(c, pass, flags));
 }
 
 fn a_render_bezier_patches(c: &mut Cpu) {
     let (game, world) = (arg(c, 0), arg(c, 1));
-    enter(c, 0x80, |c| render_bezier_patches(c, game, world));
+    enter(c, |c| render_bezier_patches(c, game, world));
 }
 
 fn a_render_process_lists(c: &mut Cpu) {
-    enter(c, 0x40, render_process_lists);
+    enter(c, render_process_lists);
 }
 
 #[cfg(test)]

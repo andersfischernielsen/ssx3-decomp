@@ -4,10 +4,11 @@ use crate::abi::arg;
 use crate::call::{Flow, Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::read_anim;
 use ssx3_game_base::object_calls::{call, enter};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::sin_cos;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -46,24 +47,27 @@ fn layer_anim_entry(c: &mut Cpu, controller: u32, layer: u32) -> Result<u64, Unw
 }
 
 /// Turn every root bone by `-angle` about the root axis.
+///
+/// The transform (the pivot, then the rotation's vector part and its cosine) goes to the
+/// callee by address: it is lent guest memory, at the bottom of the original's 0x80-byte frame.
 fn rotate_roots(c: &mut Cpu, controller: u64, angle: FpuF32) -> Flow {
     let pivot = c.bus.read128(PIVOT);
     let (sine, cosine) = sin_cos(-angle * HALF);
-    let transform = c.g[SP][0];
-    let at = transform as u32;
-    c.bus.write128(at, pivot);
-    for lane in [0, 4, 8] {
-        let axis = FpuF32(c.bus.read32(AXIS + lane));
-        c.sw(at.wrapping_add(0x10 + lane), (sine * axis).0 as u64);
-    }
-    c.sw(at.wrapping_add(0x1c), cosine.0 as u64);
-    call(c, TRANSFORM_ROOTS, &[controller, transform])?;
-    Ok(())
+    let axis = [0, 4, 8].map(|lane| FpuF32(c.bus.read32(AXIS + lane)));
+    lend(c, 0x80, |c, at| {
+        c.bus.write128(at, pivot);
+        for (lane, axis) in (0..).step_by(4).zip(axis) {
+            c.sw(at.wrapping_add(0x10 + lane), (sine * axis).0 as u64);
+        }
+        c.sw(at.wrapping_add(0x1c), cosine.0 as u64);
+        call(c, TRANSFORM_ROOTS, &[controller, sx(at)])?;
+        Ok(())
+    })
 }
 
 fn a_layer_anim_entry(c: &mut Cpu) {
     let (controller, layer) = (arg(c, 0), arg(c, 1));
-    enter(c, 0x10, |c| {
+    enter(c, |c| {
         c.g[V0][0] = layer_anim_entry(c, controller, layer)?;
         Ok(())
     });
@@ -71,7 +75,7 @@ fn a_layer_anim_entry(c: &mut Cpu) {
 
 fn a_rotate_roots(c: &mut Cpu) {
     let (controller, angle) = (c.g[A0][0], FpuF32(c.f[12]));
-    enter(c, 0x80, |c| rotate_roots(c, controller, angle));
+    enter(c, |c| rotate_roots(c, controller, angle));
 }
 
 #[cfg(test)]

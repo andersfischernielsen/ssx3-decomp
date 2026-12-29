@@ -376,7 +376,7 @@ fn active_state(c: &mut Cpu, list: u64) -> Result<u64, Unwound> {
 /// Run a pass as a whole function. Nothing of it lives on the guest stack: no memory is lent.
 fn pass(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> Flow) {
     let object = arg64(c, 0);
-    enter(c, 0, |c| body(c, object));
+    enter(c, |c| body(c, object));
 }
 
 fn search(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> Result<u64, Unwound>) {
