@@ -1315,10 +1315,9 @@ pub fn replay_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// the stream's buffer, step `*pp` past the packed bytes, set the end after the decoded bytes and
 /// rewind the read cursor. Returns 1.
 pub fn replay_stream_decompress(c: &mut Cpu, stream: u32, pp: u32, src: u32) -> R<u32> {
-    // The tag and the packed size are copied into a lent header; the size is read back once.
-    // The header sits where the old `0x40`-byte frame put it (`sp - 0x40`): a copy that does not
-    // write (a faked `EA_MemCopy`) leaves the size the stack held there, as in the old body.
-    let packed_size = lend(c, 0x40, |c, header| -> R<u32> {
+    // The tag and the packed size are copied into a lent 8-byte header; the size is read back
+    // once.
+    let packed_size = lend(c, 8, |c, header| -> R<u32> {
         gcall(c, REPLAY_STREAM_WRITE, [header, src, 4])?;
         let packed = rd32(c, pp);
         gcall(c, REPLAY_STREAM_WRITE, [header + 4, packed, 4])?;
@@ -2854,6 +2853,17 @@ mod tests {
             (0x0027_03f0, s07, OVERRIDE_002703F0, f_002703f0),
             (0x0028_b180, s07, OVERRIDE_0028B180, f_0028b180),
             (0x0028_f200, s07, OVERRIDE_0028F200, f_0028f200),
+            // `EA_MemCopy(dst, src, n)`: copies the bytes, so what a caller reads back from
+            // `dst` is the source's, not whatever the stack held.
+            (0x003e_6574, s14, OVERRIDE_003E6574, f_003e6574 => |c| {
+                let [dst, src, n] = [A0, A1, A2].map(|r| c.g[r][0] as u32);
+                assert!(n <= 0x20, "copy of {n:#x} bytes");
+                for i in 0..n {
+                    let b = c.bus.read8(src.wrapping_add(i));
+                    c.bus.write8(dst.wrapping_add(i), b);
+                }
+                fakes::fake_call(c, 0x003e_6574);
+            }),
             real: (0x0026_db88, s07, f_0026db88)
         }
 
@@ -2872,7 +2882,8 @@ mod tests {
         const BLOCK: u32 = DATA + 0x20_9000;
         const PACKED: u32 = DATA + 0x20_9800;
 
-        /// Both copies, the decoder and the rewind are fakes; each of the four unwinds.
+        /// Both copies (which copy the tag and the packed size), the decoder and the rewind are
+        /// fakes; each of the four unwinds.
         #[test]
         fn replay_stream_decompress_unwinds() {
             fakes::in_child(module_path!(), "replay_stream_decompress_unwinds", || {
