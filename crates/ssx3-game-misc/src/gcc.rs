@@ -147,6 +147,52 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
     }
 
+    /// `start`'s slot at every `pc`, as the skeleton build's wrapper runs it. The generated
+    /// wrappers of `0x0041_2d08` / `0x0041_2d88` send entries other than the start (the throw
+    /// entries `0x0041_2d10` / `0x0041_2d90` the `0x0041_2d4c` / `0x0041_2dcc` tails jump to) to
+    /// the generated body, the skeleton's to the port: without this table a record (with the
+    /// oracle) and a replay would run different code after the tail jump.
+    fn throw_tail_via_slot(c: &mut Cpu, start: u32) {
+        ssx3_ee_rt::prof::enter(c, start);
+        let port = ssx3_ee::get_override(start).expect("the throw tail has a slot");
+        port(c);
+    }
+
+    fn bad_cast_tail_via_slot(c: &mut Cpu) {
+        throw_tail_via_slot(c, 0x0041_2d08);
+    }
+
+    fn bad_typeid_tail_via_slot(c: &mut Cpu) {
+        throw_tail_via_slot(c, 0x0041_2d88);
+    }
+
+    /// The game's function table with both throw tails' entries going through their slots
+    /// ([`throw_tail_via_slot`]). Registered by the fixture of a test run in its own process
+    /// (`fakes::in_child`): the function table is the process's.
+    fn throw_tail_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            for (start, entry, f) in [
+                (
+                    0x0041_2d08,
+                    0x0041_2d10,
+                    bad_cast_tail_via_slot as fn(&mut Cpu),
+                ),
+                (0x0041_2d88, 0x0041_2d90, bad_typeid_tail_via_slot),
+            ] {
+                let e = table
+                    .iter_mut()
+                    .find(|e| e.start == start)
+                    .expect("the throw tail is in the function table");
+                assert!(e.start < entry && entry < e.end);
+                e.f = f;
+            }
+            table
+        })
+    }
+
     macro_rules! pair {
         ($old:ident, $new:ident, $oldf:path, $adm:ident) => {
             fn $old(c: &mut Cpu) {
@@ -194,10 +240,15 @@ mod tests {
         a_eh_store_typeinfo_412d4c
     );
 
+    /// In its own process: the tail jump reaches the throw entry through its slot on both sides
+    /// and in both builds ([`throw_tail_table`]).
     #[test]
     fn eh_store_typeinfo_412d4c_boundary() {
-        fakes::boundary(old_412d4c, new_412d4c, 64, &|c, seed| {
-            typeinfo_setup(c, seed, ENTRY_412D4C);
+        fakes::in_child(module_path!(), "eh_store_typeinfo_412d4c_boundary", || {
+            fakes::boundary(old_412d4c, new_412d4c, 64, &|c, seed| {
+                ssx3_ee_rt::funcs::register_functions(throw_tail_table());
+                typeinfo_setup(c, seed, ENTRY_412D4C);
+            });
         });
     }
 
@@ -208,10 +259,14 @@ mod tests {
         a_eh_store_typeinfo_412dcc
     );
 
+    /// In its own process, as [`eh_store_typeinfo_412d4c_boundary`].
     #[test]
     fn eh_store_typeinfo_412dcc_boundary() {
-        fakes::boundary(old_412dcc, new_412dcc, 64, &|c, seed| {
-            typeinfo_setup(c, seed, ENTRY_412DCC);
+        fakes::in_child(module_path!(), "eh_store_typeinfo_412dcc_boundary", || {
+            fakes::boundary(old_412dcc, new_412dcc, 64, &|c, seed| {
+                ssx3_ee_rt::funcs::register_functions(throw_tail_table());
+                typeinfo_setup(c, seed, ENTRY_412DCC);
+            });
         });
     }
 }
