@@ -1343,7 +1343,9 @@ mod vu0_tests {
         for (i, v) in vf.iter_mut().enumerate() {
             *v = c.vu0().vf(i);
         }
-        (vf, c.vu0().acc(), c.vu0().read_ctrl(22), c.g[V0])
+        let acc = c.vu0().acc();
+        let q = c.vu0().read_ctrl(22);
+        (vf, acc, q, c.g[V0])
     }
 
     /// The old bodies' `vsub` of `vf4` from `vf3`, and its quadword in `v0`.

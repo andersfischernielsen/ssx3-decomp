@@ -849,7 +849,7 @@ mod tests {
                 let vf: Vec<_> = (0..32).map(|reg| c.vu0().vf(reg)).collect();
                 (results, vf, c.vu0().acc())
             };
-            let want = registers(&mut c, &|c| pose_on_vu0(c.vu0(), inputs));
+            let want = registers(&mut c, &|c| pose_on_vu0(&mut *c.vu0(), inputs));
             let got = registers(&mut c, &|c| {
                 let (rotation, pos, leftovers) = pose(q, local, scaled, origin, parent);
                 leftovers.publish(c);

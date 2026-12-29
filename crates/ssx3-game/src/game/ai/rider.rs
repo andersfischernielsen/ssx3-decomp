@@ -306,7 +306,7 @@ impl Ops for Cpu {
     }
     #[inline]
     fn vdot_regs(&mut self, rhs: u8) {
-        let v = self.vu0();
+        let mut v = self.vu0();
         v.add(0b1000, 6, 0, Src::Bc(0, W));
         v.mul(0b1111, 4, 3, Src::Vec(rhs));
         v.adda(0b1000, 4, Src::Bc(4, Y));
