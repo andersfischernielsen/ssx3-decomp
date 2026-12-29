@@ -555,6 +555,12 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
                 .collect::<Vec<_>>()
         );
     }
+    for (a, w, f, n) in ssx3_ps2::platform::mmio_callers() {
+        eprintln!(
+            "mmio caller\t{a:#010x}\t{}\t{n}\t{f}",
+            if w { "w" } else { "r" }
+        );
+    }
     eprintln!(
         "syscalls: {:?}",
         ssx3_ps2::m!(c)
