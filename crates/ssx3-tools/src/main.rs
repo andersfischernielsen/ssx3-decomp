@@ -11,7 +11,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 ssx3-tools <command>
 
-  setup [--iso PATH] [recomp-ee args...]   extract orig/, translate the game into generated/
+  setup [--iso PATH]                       extract orig/, translate VU microcode and IOP modules
   extract [--iso PATH]                     orig/SLUS_207.72 and orig/SYSTEM.CNF from the image
   pack [--iso PATH] [OUT]                  the data pack (default target/bundle/ssx3.pack)
   bundle [--iso PATH] [--out DIR]          the standalone game for this OS (default dist/)
@@ -61,7 +61,8 @@ fn run(mut args: Vec<String>) -> Res {
     match cmd.as_str() {
         "setup" => {
             let iso = take_iso(&mut args)?;
-            bundle::setup(&iso, &args)
+            no_more(&args)?;
+            bundle::setup(&iso)
         }
         "extract" => {
             let iso = take_iso(&mut args)?;

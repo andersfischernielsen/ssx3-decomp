@@ -5,7 +5,7 @@
 //! cargo run --release -p ssx3-recomp --bin recomp-iop [-- path/to.iso]
 //! ```
 //!
-//! `recomp-ee` runs this step too. Output is not checked in; `report.txt` next to
+//! `cargo setup` runs it. Output is not checked in; `report.txt` next to
 //! the crate lists the modules, imports, and suspicious load-delay uses.
 
 use std::path::{Path, PathBuf};
