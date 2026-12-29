@@ -34,10 +34,10 @@ use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Firmware};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -184,13 +184,13 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-/// One syscall trap: `v1 = code`, return address `ret`, trap at `at`. False when the hook
-/// unwound (the registers then belong to another job).
-fn syscall_trap(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
-    c.g[V1][0] = sx(code);
-    c.pc = ret;
-    c.syscall(at);
-    c.pc == ret
+/// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
+/// the machine.
+fn firmware_ret(c: &mut Cpu, r: Option<i64>) {
+    if let Some(v) = r {
+        c.g[V0][0] = v as u64;
+        ret(c);
+    }
 }
 
 /// Halt with a message for a removed kernel service; answers -1, as the old kernel's removed
@@ -434,26 +434,20 @@ pub fn delete_sema(c: &mut Cpu, _id: u32) -> u32 {
     )
 }
 
-/// `void GetOsdConfigParam(unsigned* out)` (0x423e50): syscall 0x4b, a firmware setting the
-/// machine kernel still serves. True when the trap returned to `ret`.
-pub fn get_osd_config_param(c: &mut Cpu, out: u32) -> bool {
-    c.g[A0][0] = sx(out);
-    syscall_trap(c, 0x4b, 0x0042_3e54, 0x0042_3e58)
+/// `void GetOsdConfigParam(unsigned* out)` (0x423e50): a firmware setting (syscall 0x4b).
+pub fn get_osd_config_param(c: &mut Cpu, out: u32) -> Option<i64> {
+    c.firmware(Firmware::GetOsdConfigParam { param: out })
 }
 
-/// `int GetOsdConfigParam2(unsigned* out, int size, int offset)` (0x4240b0): syscall 0x6f, a
-/// firmware setting the machine kernel still serves. True when the trap returned to `ret`.
-pub fn get_osd_config_param2(c: &mut Cpu, out: u32, size: u32, offset: u32) -> bool {
-    c.g[A0][0] = sx(out);
-    c.g[A1][0] = sx(size);
-    c.g[A2][0] = sx(offset);
-    syscall_trap(c, 0x6f, 0x0042_40b4, 0x0042_40b8)
+/// `int GetOsdConfigParam2(unsigned* out, int size, int offset)` (0x4240b0): a firmware
+/// setting (syscall 0x6f).
+pub fn get_osd_config_param2(c: &mut Cpu, out: u32, size: u32, offset: u32) -> Option<i64> {
+    c.firmware(Firmware::GetOsdConfigParam2 { out, size, offset })
 }
 
-/// `int GetMemorySize(void)` (0x424200): syscall 0x7f, a firmware setting the machine kernel
-/// still serves. True when the trap returned to `ret`.
-pub fn get_memory_size(c: &mut Cpu) -> bool {
-    syscall_trap(c, 0x7f, 0x0042_4204, 0x0042_4208)
+/// `int GetMemorySize(void)` (0x424200): a firmware setting (syscall 0x7f).
+pub fn get_memory_size(c: &mut Cpu) -> Option<i64> {
+    c.firmware(Firmware::MemorySize)
 }
 
 // --- scePrintf (0x00425c60). ------------------------------------------------------------------
@@ -985,22 +979,19 @@ fn a_delete_sema(c: &mut Cpu) {
 
 fn a_get_osd_config_param(c: &mut Cpu) {
     let out = arg(c, 0);
-    if get_osd_config_param(c, out) {
-        ret(c);
-    }
+    let r = get_osd_config_param(c, out);
+    firmware_ret(c, r);
 }
 
 fn a_get_osd_config_param2(c: &mut Cpu) {
     let (out, size, offset) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    if get_osd_config_param2(c, out, size, offset) {
-        ret(c);
-    }
+    let r = get_osd_config_param2(c, out, size, offset);
+    firmware_ret(c, r);
 }
 
 fn a_get_memory_size(c: &mut Cpu) {
-    if get_memory_size(c) {
-        ret(c);
-    }
+    let r = get_memory_size(c);
+    firmware_ret(c, r);
 }
 
 fn a_sce_printf(c: &mut Cpu) {

@@ -13,8 +13,8 @@
 //! and tail-calls `exit` (`0x0042_c6e8`) with the whole 64-bit `v0` in `a0`.
 //!
 //! Calls to guest code stay calls by address (`call_ptr` with whole 64-bit `a0`..`a3` lanes),
-//! so the call logs match the old bodies'. The two boot syscalls remain syscall traps because
-//! the machine kernel still owns the main thread stack and heap. Floats: the entry only clears
+//! so the call logs match the old bodies'. The two boot syscalls are firmware calls
+//! (`Cpu::firmware`): the machine owns the main thread stack and heap. Floats: the entry only clears
 //! the FPU state (no arithmetic). Not reproduced on purpose: cycle charges, stale argument
 //! registers of callees that ignore them, due-event delivery timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due), and the generated twin's
@@ -23,10 +23,10 @@
 
 use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
+use ssx3_ee_rt::{Cpu, Firmware};
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,30 +56,12 @@ const GP_INIT: u32 = 0x004a_30f0;
 const STACK_BASE: u32 = 0x01fe_0000;
 const STACK_SIZE: u32 = 0x0002_0000;
 const ARGS_BLOCK: u32 = 0x004a_5c00;
-const ROOT_RA: u32 = 0x0010_01d0;
 
 /// `InitHeap` arguments: `_end` and size `-1` (the heap runs up to the stack).
 const HEAP_START: u32 = 0x0053_f115;
 const HEAP_SIZE_UNBOUNDED: u32 = 0xffff_ffff;
 
-/// Boot syscalls and their instruction/return addresses.
-const SYSCALL_INIT_MAIN_THREAD: u32 = 0x3c;
-const SYSCALL_INIT_MAIN_THREAD_SITE: u32 = 0x0010_0178;
-const SYSCALL_INIT_MAIN_THREAD_RET: u32 = 0x0010_017c;
-const SYSCALL_INIT_HEAP: u32 = 0x3d;
-const SYSCALL_INIT_HEAP_SITE: u32 = 0x0010_0194;
-const SYSCALL_INIT_HEAP_RET: u32 = 0x0010_0198;
-
 // --- Helpers. ----------------------------------------------------------------------------------
-
-/// One syscall trap: `v1 = code`, return address `ret`, trap at `at`. False when the hook
-/// unwound (the registers then belong to another job).
-fn syscall_trap(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
-    c.g[V1][0] = sx(code);
-    c.pc = ret;
-    c.syscall(at);
-    c.pc == ret
-}
 
 /// Call `target` with whole 64-bit `a0`..`a3` (leaving `t0`..`t3` as the old body did), returning
 /// to `ret`, and answer its whole 64-bit `v0`. Ends the function on an unwind.
@@ -138,39 +120,26 @@ pub fn crt_entry(c: &mut Cpu) -> R<()> {
         }
     }
 
-    // InitMainThread(gp, stack, size, args, root ra): returns the main thread stack pointer.
-    c.g[A0][0] = sx(GP_INIT);
-    c.g[A1][0] = sx(STACK_BASE);
-    c.g[A2][0] = sx(STACK_SIZE);
-    c.g[A3][0] = sx(ARGS_BLOCK);
-    c.g[T0][0] = sx(ROOT_RA);
+    // InitMainThread(gp, stack, size, args): the main thread's stack pointer.
     c.g[GP][0] = sx(GP_INIT);
-    if !syscall_trap(
-        c,
-        SYSCALL_INIT_MAIN_THREAD,
-        SYSCALL_INIT_MAIN_THREAD_SITE,
-        SYSCALL_INIT_MAIN_THREAD_RET,
-    ) {
+    let Some(sp) = c.firmware(Firmware::InitMainThread {
+        gp: GP_INIT,
+        stack: STACK_BASE,
+        size: STACK_SIZE,
+        args: ARGS_BLOCK,
+    }) else {
         return Ok(());
-    }
-    if event_due(c) {
-        deliver_event_here(c, SYSCALL_INIT_MAIN_THREAD_RET);
-    }
-    c.g[SP][0] = c.g[V0][0];
+    };
+    c.g[SP][0] = sp as u64;
 
     // InitHeap(_end, -1): the heap runs up to the main stack.
-    c.g[A0][0] = sx(HEAP_START);
-    c.g[A1][0] = sx(HEAP_SIZE_UNBOUNDED);
-    if !syscall_trap(
-        c,
-        SYSCALL_INIT_HEAP,
-        SYSCALL_INIT_HEAP_SITE,
-        SYSCALL_INIT_HEAP_RET,
-    ) {
+    if c.firmware(Firmware::InitHeap {
+        start: HEAP_START,
+        size: HEAP_SIZE_UNBOUNDED,
+    })
+    .is_none()
+    {
         return Ok(());
-    }
-    if event_due(c) {
-        deliver_event_here(c, SYSCALL_INIT_HEAP_RET);
     }
 
     // _InitSys() and FlushCache(0).
@@ -221,7 +190,6 @@ mod tests {
     const FIXTURE: u32 = DATA + 0x174_0000;
     const CFG_ARGC: u32 = FIXTURE;
     const CFG_UNWIND_CALL: u32 = FIXTURE + 4;
-    const CFG_UNWIND_SYSCALL: u32 = FIXTURE + 8;
     const RESULT: u32 = FIXTURE + 0x10;
     const RESULT_PC: u32 = FIXTURE + 0x18;
 
@@ -307,25 +275,21 @@ mod tests {
         });
     }
 
-    /// The syscall fixture: the kernel's `InitMainThread` writes the boot argument block
-    /// (here the fixture's `argc`), then records the trap deterministically and unwinds if the
-    /// fixture names that syscall site.
-    fn fixture_syscall(c: &mut Cpu, at: u32) {
-        if at == SYSCALL_INIT_MAIN_THREAD_SITE {
+    /// The firmware fixture: the kernel's `InitMainThread` writes the boot argument block (here
+    /// the fixture's `argc`), then the call is recorded.
+    fn fixture_firmware(c: &mut Cpu, call: Firmware) -> Option<i64> {
+        if let Firmware::InitMainThread { .. } = call {
             let argc = c.bus.read32(CFG_ARGC);
             c.bus.write32(ARGS_BLOCK, argc);
         }
-        fakes::fake_syscall(c, at);
-        if c.bus.read32(CFG_UNWIND_SYSCALL) == at {
-            c.pc = UNWOUND_PC;
-        }
+        fakes::record_firmware(c, call)
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         arm();
         c.bus.write32(GATE, MAGIC);
-        c.hooks.syscall = fixture_syscall;
+        c.hooks.firmware = fixture_firmware;
         c.pc = entry;
         // It ends with a halt behind `exit`.
         fakes::may_not_return();
@@ -338,18 +302,15 @@ mod tests {
             4 => 0xffff_ffff,
             _ => r.next_u32(),
         };
-        let (unwind_call, unwind_syscall) = match seed % 16 {
-            10 => (0, SYSCALL_INIT_MAIN_THREAD_SITE),
-            11 => (0, SYSCALL_INIT_HEAP_SITE),
-            12 => (INIT_SYS, 0),
-            13 => (FLUSH_CACHE, 0),
-            14 => (SSX_MAIN, 0),
-            15 => (EXIT, 0),
-            _ => (0, 0),
+        let unwind_call = match seed % 16 {
+            12 => INIT_SYS,
+            13 => FLUSH_CACHE,
+            14 => SSX_MAIN,
+            15 => EXIT,
+            _ => 0,
         };
         c.bus.write32(CFG_ARGC, argc);
         c.bus.write32(CFG_UNWIND_CALL, unwind_call);
-        c.bus.write32(CFG_UNWIND_SYSCALL, unwind_syscall);
         c.bus.write64(RESULT, 0);
         c.bus.write64(RESULT_PC, 0);
 

@@ -170,7 +170,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::DATA;
-    use crate::difftest::fakes::{boundary, fake_syscall, machine};
+    use crate::difftest::fakes::{boundary, machine, record_firmware};
     use std::cell::RefCell;
 
     thread_local! {
@@ -181,16 +181,14 @@ mod tests {
         static WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
     }
 
-    /// The `syscall` hook: both sides run `Deci2Call`, which traps at its
-    /// `syscall` instruction (`a0` = operation, `a1` = buffer).
-    fn recording_syscall(c: &mut Cpu, at: u32) {
-        if (DECI2_CALL..DECI2_CALL + 0x10).contains(&at) {
-            let buf = c.g[A1][0] as u32;
+    /// The `firmware` hook: both sides run `Deci2Call`, a firmware call (operation, buffer).
+    fn recording_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+        if let ssx3_ee_rt::Firmware::Deci2Call { function, param } = call {
             let n = WORDS.with(|w| w.get());
-            let words = (0..n as u32).map(|i| c.bus.read32(buf + 4 * i)).collect();
-            SEEN.with(|s| s.borrow_mut().push((c.g[A0][0], words)));
+            let words = (0..n as u32).map(|i| c.bus.read32(param + 4 * i)).collect();
+            SEEN.with(|s| s.borrow_mut().push((function as u64, words)));
         }
-        fake_syscall(c, at);
+        record_firmware(c, call)
     }
 
     fn old_run(old: fn(&mut Cpu), c: &mut Cpu) {
@@ -223,7 +221,7 @@ mod tests {
             fn $name() {
                 boundary($old, $typed, 200, &|c, seed| {
                     let mut r = machine(c, seed, $salt, 1);
-                    c.hooks.syscall = recording_syscall;
+                    c.hooks.firmware = recording_firmware;
                     WORDS.with(|w| w.set($n));
                     c.pc = $pc;
                     let args: fn(&mut Cpu, &mut crate::difftest::Rng, u32) = $args;
