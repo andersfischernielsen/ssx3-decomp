@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::cpu::{Cpu, UNWIND, sx};
+use ssx3_ee_rt::Firmware;
 use ssx3_ee_rt::exec::Regs;
 
 /// Fake return address for nested handler calls; never translated code.
@@ -567,25 +568,120 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             c.now()
         );
     }
+    let call = match n {
+        0x02 => Some(Firmware::SetGsCrt {
+            interlace: arg(c, 0),
+            mode: arg(c, 1),
+            field: arg(c, 2),
+        }),
+        0x04 => Some(Firmware::Exit { code: arg(c, 0) }),
+        0x06 | 0x07 => Some(Firmware::LoadExecPs2 { path: arg(c, 0) }),
+        0x3C => Some(Firmware::InitMainThread {
+            gp: arg(c, 0),
+            stack: arg(c, 1),
+            size: arg(c, 2),
+            args: arg(c, 3),
+        }),
+        0x3D => Some(Firmware::InitHeap {
+            start: arg(c, 0),
+            size: arg(c, 1),
+        }),
+        0x3E => Some(Firmware::EndOfHeap),
+        0x4A => Some(Firmware::SetOsdConfigParam { param: arg(c, 0) }),
+        0x4B => Some(Firmware::GetOsdConfigParam { param: arg(c, 0) }),
+        0x6B => Some(Firmware::SifStopDma),
+        0x55..=0x5A | 0x5B | 0x64 | 0x68 => Some(Firmware::KernelPatch),
+        0x6F => Some(Firmware::GetOsdConfigParam2 {
+            out: arg(c, 0),
+            size: arg(c, 1),
+            offset: arg(c, 2),
+        }),
+        0x70 => Some(Firmware::GsGetImr),
+        0x71 => Some(Firmware::GsPutImr { imr: arg(c, 0) }),
+        0x73 => Some(Firmware::SetVSyncFlag {
+            flag: arg(c, 0),
+            data: arg(c, 1),
+        }),
+        0x76 => Some(Firmware::SifDmaStat { id: arg(c, 0) }),
+        0x77 => Some(Firmware::SifSetDma {
+            transfers: arg(c, 0),
+            count: arg(c, 1),
+        }),
+        0x78 => Some(Firmware::SifSetDChain {
+            interrupt: interrupt_variant,
+        }),
+        0x79 => Some(Firmware::SifSetReg {
+            reg: arg(c, 0),
+            value: arg(c, 1),
+        }),
+        0x7A => Some(Firmware::SifGetReg { reg: arg(c, 0) }),
+        0x7B => Some(Firmware::ExecOsd {
+            argc: arg(c, 0),
+            argv: arg(c, 1),
+        }),
+        0x7C => Some(Firmware::Deci2Call {
+            function: arg(c, 0),
+            param: arg(c, 1),
+        }),
+        0x7F => Some(Firmware::MemorySize),
+        0x82 => Some(Firmware::InitTlb),
+        0x83 => Some(Firmware::FindAddress {
+            start: arg(c, 0),
+            end: arg(c, 1),
+            value: arg(c, 2),
+        }),
+        _ => None,
+    };
+    if let Some(call) = call {
+        if let Some(v) = firmware(c, call) {
+            ret(c, v);
+        }
+        return;
+    }
     match n {
         0x01 => ret(c, 0),
-        0x02 => {
-            crate::machine::set_gs_crt(c, arg(c, 0), arg(c, 1), arg(c, 2));
+        // Handlers, interrupt masks, alarms, threads, semaphores, SetSyscall.
+        0x10..=0x1F | 0x20..=0x3A | 0x40..=0x48 | 0x74 | 0xFC..=0xFF => removed(c, n, pc),
+        0x7E => ret(c, 0),
+        0x85 => ret(c, 0),
+        0x4C..=0x4F => ret(c, 0),
+        _ => {
+            eprintln!(
+                "[sys] unhandled syscall {n:#04x} ({}) from {pc:#010x}",
+                syscall_name(n)
+            );
             ret(c, 0)
         }
-        0x04 => {
-            let a0 = arg(c, 0);
-            m!(c).kernel.halted = Some(format!("Exit({})", a0 as i32));
-            c.pc = IDLE | UNWIND;
+    }
+}
+
+/// The hardware and firmware settings ([`Hooks::firmware`](ssx3_ee_rt::Hooks)): what the
+/// game's libkernl stubs ask for, typed. `None` when the call stopped the machine.
+pub fn firmware(c: &mut Cpu, call: Firmware) -> Option<i64> {
+    Some(match call {
+        Firmware::SetGsCrt {
+            interlace,
+            mode,
+            field,
+        } => {
+            crate::machine::set_gs_crt(c, interlace, mode, field);
+            0
         }
-        0x06 | 0x07 => {
-            let path = c.bus.read_cstr(arg(c, 0));
+        Firmware::Exit { code } => {
+            m!(c).kernel.halted = Some(format!("Exit({})", code as i32));
+            c.pc = IDLE | UNWIND;
+            return None;
+        }
+        Firmware::LoadExecPs2 { path } => {
+            let path = c.bus.read_cstr(path);
             m!(c).kernel.halted = Some(format!("LoadExecPS2({path})"));
             c.pc = IDLE | UNWIND;
+            return None;
         }
-        // InitMainThread(gp, stack, size, args, ...): the boot thread's stack and arguments.
-        0x3C => {
-            let (_gp, stack, size, args) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        // The boot thread's stack and its argc/argv block (argc, argv[16], strings).
+        Firmware::InitMainThread {
+            stack, size, args, ..
+        } => {
             let top = if stack == 0xFFFF_FFFF {
                 crate::bus::RAM_SIZE as u32 - 0x1000
             } else {
@@ -594,7 +690,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             m!(c).kernel.main_stack = top - size;
             m!(c).kernel.main_stack_size = size;
             if args != 0 {
-                // argc/argv block: argc, argv[16], strings.
                 let argc = m!(c).kernel.boot_argc.min(16);
                 let mut payload = args + 4 + 16 * 4;
                 for i in 0..argc {
@@ -609,105 +704,80 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 }
                 c.bus.write32(args, argc);
             }
-            ret(c, (top - CONTEXT_RESERVE) as i32 as i64)
+            (top - CONTEXT_RESERVE) as i32 as i64
         }
-        // InitHeap(start, size): the heap ends at the stack when the size is -1.
-        0x3D => {
-            let (start, size) = (arg(c, 0), arg(c, 1));
+        // The heap ends at the stack when the size is -1.
+        Firmware::InitHeap { start, size } => {
             let heap = if size == 0xFFFF_FFFF {
                 m!(c).kernel.main_stack
             } else {
                 start + size
             };
             m!(c).kernel.heap = heap;
-            ret(c, heap as i32 as i64)
+            heap as i32 as i64
         }
-        0x3E => {
-            let h = m!(c).kernel.heap;
-            ret(c, h as i32 as i64)
-        }
-        // Handlers, interrupt masks, alarms, threads, semaphores, SetSyscall.
-        0x10..=0x1F | 0x20..=0x3A | 0x40..=0x48 | 0x74 | 0xFC..=0xFF => removed(c, n, pc),
-        0x4A => {
-            let v = c.bus.read32(arg(c, 0));
+        Firmware::EndOfHeap => m!(c).kernel.heap as i32 as i64,
+        Firmware::SetOsdConfigParam { param } => {
+            let v = c.bus.read32(param);
             m!(c).kernel.osd_config = v;
-            ret(c, 0)
+            0
         }
-        0x4B => {
+        Firmware::GetOsdConfigParam { param } => {
             let v = m!(c).kernel.osd_config;
-            c.bus.write32(arg(c, 0), v);
-            ret(c, 0)
+            c.bus.write32(param, v);
+            0
         }
-        // TLB setup and kernel patching done by _InitSys: accept and ignore.
-        0x55..=0x5A | 0x5B | 0x64 | 0x68 | 0x6B => ret(c, 0),
-        0x70 => {
-            let v = m!(c).hw.gs.read_priv(0x1010);
-            ret(c, v as i64)
-        }
-        0x71 => {
+        // TLB setup and the kernel patching `_InitSys` does: accepted and ignored.
+        Firmware::KernelPatch
+        | Firmware::SifStopDma
+        | Firmware::InitTlb
+        | Firmware::ExecOsd { .. }
+        | Firmware::GetOsdConfigParam2 { .. } => 0,
+        Firmware::GsGetImr => m!(c).hw.gs.read_priv(0x1010) as i64,
+        Firmware::GsPutImr { imr } => {
             let old = m!(c).hw.gs.read_priv(0x1010);
-            let a0 = arg(c, 0);
-            m!(c).hw.gs.write_priv(0x1010, a0 as u64);
-            ret(c, old as i64)
+            m!(c).hw.gs.write_priv(0x1010, imr as u64);
+            old as i64
         }
-        0x73 => {
-            let a0 = arg(c, 0);
-            m!(c).kernel.vsync_flag = a0;
-            let a1 = arg(c, 1);
-            m!(c).kernel.vsync_data = a1;
-            ret(c, 0)
+        Firmware::SetVSyncFlag { flag, data } => {
+            m!(c).kernel.vsync_flag = flag;
+            m!(c).kernel.vsync_data = data;
+            0
         }
-        0x76 => {
-            let r = crate::sif::dma_stat(c, arg(c, 0));
-            ret(c, r as i64)
-        }
-        0x77 => {
-            let r = crate::sif::set_dma(c, arg(c, 0), arg(c, 1));
-            ret(c, r as i64)
-        }
-        0x78 => {
-            if interrupt_variant {
+        Firmware::SifDmaStat { id } => crate::sif::dma_stat(c, id) as i64,
+        Firmware::SifSetDma { transfers, count } => crate::sif::set_dma(c, transfers, count) as i64,
+        Firmware::SifSetDChain { interrupt } => {
+            if interrupt {
                 crate::sif::packet_processed(c);
             }
-            ret(c, 0)
+            0
         }
-        0x79 => {
-            crate::sif::set_reg(c, arg(c, 0), arg(c, 1));
-            ret(c, 0)
+        Firmware::SifSetReg { reg, value } => {
+            crate::sif::set_reg(c, reg, value);
+            0
         }
-        0x7A => {
-            let r = crate::sif::get_reg(c, arg(c, 0));
-            ret(c, r as i32 as i64)
+        Firmware::SifGetReg { reg } => crate::sif::get_reg(c, reg) as i32 as i64,
+        Firmware::Deci2Call { function, .. } => {
+            if (1..=6).contains(&function) {
+                -1
+            } else {
+                0
+            }
         }
-        0x7C => {
-            let f = arg(c, 0);
-            ret(c, if (1..=6).contains(&f) { -1 } else { 0 })
-        }
-        0x7E => ret(c, 0),
-        0x7F => ret(c, crate::bus::RAM_SIZE as i64),
-        // FindAddress(start, end, value): libkernl's _InitSys (0x42c1f0) looks up two
-        // kernel syscall-table entries and loops until `found - 0x20c` (for 0x42c168)
-        // equals `found - 0x168` (for 0x42c130). Answer consistently so both agree on a
-        // fake table base in otherwise unused kernel RAM.
-        0x83 => {
+        Firmware::MemorySize => crate::bus::RAM_SIZE as i64,
+        // libkernl's _InitSys (0x42c1f0) looks up two kernel syscall-table entries and loops
+        // until `found - 0x20c` (for 0x42c168) equals `found - 0x168` (for 0x42c130). Answer
+        // consistently so both agree on a fake table base in otherwise unused kernel RAM.
+        Firmware::FindAddress { value, .. } => {
             const BASE: u32 = 0x8003_0000;
-            let off = match arg(c, 2) {
+            let off = match value {
                 0x0042_c168 => 0x20c,
                 0x0042_c130 => 0x168,
                 _ => 0x100,
             };
-            ret(c, (BASE + off) as i32 as i64)
+            (BASE + off) as i32 as i64
         }
-        0x85 => ret(c, 0),
-        0x4C..=0x4F => ret(c, 0),
-        _ => {
-            eprintln!(
-                "[sys] unhandled syscall {n:#04x} ({}) from {pc:#010x}",
-                syscall_name(n)
-            );
-            ret(c, 0)
-        }
-    }
+    })
 }
 
 #[cfg(test)]

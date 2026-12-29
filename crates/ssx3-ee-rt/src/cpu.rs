@@ -96,6 +96,74 @@ pub struct Hooks {
     /// Start the job registered for `entry` with `arg` in `a0` and the given `gp` and `sp`;
     /// its id (what `CreateThread` + `StartThread` became).
     pub start_job: fn(&mut Cpu, u32, u32, u32, u32) -> i32,
+    /// A hardware or firmware setting the game asks the machine for ([`Firmware`]): its result
+    /// (`v0`), or `None` when the call stopped the machine (`Exit`, `LoadExecPS2`).
+    pub firmware: fn(&mut Cpu, Firmware) -> Option<i64>,
+}
+
+/// The calls of the PS2 kernel that are hardware or firmware settings, not services: what the
+/// game's libkernl stubs asked for with a `syscall`, as typed calls ([`Hooks::firmware`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Firmware {
+    /// `SetGsCrt(interlace, mode, field)`: the display mode.
+    SetGsCrt {
+        interlace: u32,
+        mode: u32,
+        field: u32,
+    },
+    /// `Exit(code)`: stops the machine.
+    Exit { code: u32 },
+    /// `LoadExecPS2(path, ..)`: stops the machine.
+    LoadExecPs2 { path: u32 },
+    /// `InitMainThread(gp, stack, size, args, ..)`: the boot thread's stack and arguments (the
+    /// argument block at `args` is filled); the stack top the thread starts at.
+    InitMainThread {
+        gp: u32,
+        stack: u32,
+        size: u32,
+        args: u32,
+    },
+    /// `InitHeap(start, size)`: the end of the heap.
+    InitHeap { start: u32, size: u32 },
+    /// `EndOfHeap()`.
+    EndOfHeap,
+    /// `SetOsdConfigParam(&param)`: the word at `param`.
+    SetOsdConfigParam { param: u32 },
+    /// `GetOsdConfigParam(&param)`: written to `param`.
+    GetOsdConfigParam { param: u32 },
+    /// `GetOsdConfigParam2(out, size, offset)`: the extended configuration (none: 0).
+    GetOsdConfigParam2 { out: u32, size: u32, offset: u32 },
+    /// `kCopy(dst, src, n)` and the other kernel patching `_InitSys` does: accepted.
+    KernelPatch,
+    /// `SifStopDma()`.
+    SifStopDma,
+    /// `GsGetIMR()`: the GS interrupt mask.
+    GsGetImr,
+    /// `GsPutIMR(imr)`: the old mask.
+    GsPutImr { imr: u32 },
+    /// `SetVSyncFlag(flag, data)`: where the VBlank handler reports.
+    SetVSyncFlag { flag: u32, data: u32 },
+    /// `sceSifDmaStat(id)` (`isceSifDmaStat` too).
+    SifDmaStat { id: u32 },
+    /// `sceSifSetDma(transfers, count)` (`isceSifSetDma` too): the DMA id.
+    SifSetDma { transfers: u32, count: u32 },
+    /// `sceSifSetDChain()`; `interrupt` for `isceSifSetDChain`, which also marks the packet
+    /// in flight processed.
+    SifSetDChain { interrupt: bool },
+    /// `sceSifSetReg(reg, value)`.
+    SifSetReg { reg: u32, value: u32 },
+    /// `sceSifGetReg(reg)`.
+    SifGetReg { reg: u32 },
+    /// `Deci2Call(function, param)`: no debugger (-1 for the calls that open one, else 0).
+    Deci2Call { function: u32, param: u32 },
+    /// `_ExecOSD(argc, argv)`.
+    ExecOsd { argc: u32, argv: u32 },
+    /// `_InitTLB()`.
+    InitTlb,
+    /// `GetMemorySize()`.
+    MemorySize,
+    /// `FindAddress(start, end, value)`: `_InitSys` looks up two syscall-table entries.
+    FindAddress { start: u32, end: u32, value: u32 },
 }
 
 /// A SIF RPC request for [`Hooks::sif_rpc`].
@@ -157,6 +225,9 @@ fn no_irq_enable(_: &mut Cpu, _: bool, _: u32, _: bool) -> bool {
 fn no_start_job(_: &mut Cpu, entry: u32, _: u32, _: u32, _: u32) -> i32 {
     panic!("start_job({entry:#x}) without a platform");
 }
+fn no_firmware(_: &mut Cpu, call: Firmware) -> Option<i64> {
+    panic!("{call:?} without a platform");
+}
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
 }
@@ -177,6 +248,7 @@ impl Hooks {
         remove_handler: no_remove_handler,
         irq_enable: no_irq_enable,
         start_job: no_start_job,
+        firmware: no_firmware,
     };
 }
 
