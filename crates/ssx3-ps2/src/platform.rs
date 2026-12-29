@@ -67,6 +67,7 @@ pub const HOOKS: Hooks = Hooks {
     start_job: crate::kernel::start_job_hook,
     firmware: crate::kernel::firmware,
     tick_timer: crate::machine::tick_timer,
+    hardware: crate::machine::hardware,
     end_job: crate::kernel::end_job_hook,
     job_alive: crate::kernel::job_alive_hook,
 };

@@ -130,6 +130,43 @@ pub fn tick_timer(c: &mut Cpu, timer: Option<ssx3_ee_rt::TickTimer>) {
     m!(c).sched.tick = timer.map(|t| (t, now + t.period));
 }
 
+/// [`ssx3_ee_rt::Hooks::hardware`]: a DMAC/VIF/GIF operation on the model at the current time,
+/// complete on return, with VU0 data memory lent to the model as an I/O write lends it.
+pub fn hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
+    use ssx3_ee_rt::Hardware;
+    let now = c.now();
+    let bus = &mut c.bus;
+    let hw = &mut crate::platform::machine_of(&mut bus.plat).hw;
+    let (ram, spr) = (&mut bus.ram[..], &mut bus.spr[..]);
+    hw.now = now;
+    std::mem::swap(&mut hw.vu0.data, &mut bus.vu0_data);
+    let result = match op {
+        Hardware::GifSend { madr, qwc } => {
+            hw.gif_send(madr, qwc, ram, spr);
+            0
+        }
+        Hardware::Vif0Chain { tadr } => {
+            hw.vif0_chain(tadr, ram, spr);
+            0
+        }
+        Hardware::ResetPath => {
+            hw.reset_path();
+            0
+        }
+        Hardware::ResetVif0 => {
+            hw.reset_vif0();
+            0
+        }
+        Hardware::ResetDmac { channels, enable } => hw.dmac_reset(channels, enable),
+        Hardware::AckDmac { channels } => hw.dmac_ack(channels),
+    };
+    std::mem::swap(&mut hw.vu0.data, &mut bus.vu0_data);
+    if hw.irq_dirty {
+        c.request_event();
+    }
+    result
+}
+
 /// Make the periodic calls that are due, each at its own time: the handler runs as the timer
 /// interrupt's did (on the kernel's interrupt stack, cause 10, argument 0).
 fn service_tick(c: &mut Cpu, now: Time) {

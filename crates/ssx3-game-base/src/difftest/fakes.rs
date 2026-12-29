@@ -915,6 +915,32 @@ fn rec_start_job(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i32 {
     record_hook(c, r) as i32
 }
 
+thread_local! {
+    /// The [`Hooks::hardware`](ssx3_ee_rt::Hooks::hardware) operations made since the last
+    /// [`take_hardware`] in this test thread.
+    static HARDWARE: std::cell::RefCell<Vec<ssx3_ee_rt::Hardware>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Record the hardware operations of the run: `c.hooks.hardware` logs each one
+/// ([`take_hardware`]) and hands it to the machine (`ssx3_ps2::platform::HOOKS.hardware`), so
+/// the machine state stays real. Call it in the fixture. The operations are not in the boundary
+/// call log (the old bodies wrote registers, they made no call); the log keeps every run's
+/// operations until it is taken (only the typed runs make any).
+pub fn record_hardware(c: &mut Cpu) {
+    c.hooks.hardware = rec_hardware;
+}
+
+fn rec_hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
+    HARDWARE.with(|h| h.borrow_mut().push(op));
+    (ssx3_ps2::platform::HOOKS.hardware)(c, op)
+}
+
+/// The hardware operations [`record_hardware`] logged since the last call, in order.
+pub fn take_hardware() -> Vec<ssx3_ee_rt::Hardware> {
+    HARDWARE.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
 /// The libkernel syscall stubs (`[start, end)`, name) the default map knows.
 const STUBS: &[(u32, u32, &str)] = &[
     (0x0042_3a80, 0x0042_3aa0, "AddIntcHandler"),
