@@ -1027,7 +1027,9 @@ mod tests {
     /// VF0..VF31, ACC and Q.
     fn vu0_registers(c: &mut Cpu) -> (Vec<Quad>, Quad, u32) {
         let vf = (0..32).map(|r| c.vu0().vf(r)).collect();
-        (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+        let acc = c.vu0().acc();
+        let q = c.vu0().read_ctrl(22);
+        (vf, acc, q)
     }
 
     /// Every register and ACC set to `filler`, Q to its first word.
@@ -1062,7 +1064,7 @@ mod tests {
             let exit = n % 8 == 7;
 
             dirty(&mut c, filler);
-            let (axis, len, unit) = axis_on_vu0(c.vu0(), from, to, exit);
+            let (axis, len, unit) = axis_on_vu0(&mut *c.vu0(), from, to, exit);
             let want_axis = (axis, len, unit, vu0_registers(&mut c));
             dirty(&mut c, filler);
             let a = rotation_axis(from, to);
@@ -1079,7 +1081,7 @@ mod tests {
             assert_eq!(got_axis, want_axis, "axis {n}: {from:x?} {to:x?}");
 
             dirty(&mut c, filler);
-            let product = product_on_vu0(c.vu0(), from, original);
+            let product = product_on_vu0(&mut *c.vu0(), from, original);
             let want_product = (product, vu0_registers(&mut c));
             dirty(&mut c, filler);
             let (rv, ov) = (lanes(from), lanes(original));
@@ -1104,7 +1106,7 @@ mod tests {
                 high as u32,
                 (high >> 32) as u32,
             ];
-            let scaled_rows = scale_on_vu0(c.vu0(), rows, factor);
+            let scaled_rows = scale_on_vu0(&mut *c.vu0(), rows, factor);
             let want_scale = (scaled_rows, vu0_registers(&mut c));
             dirty(&mut c, filler);
             let got_scale = (

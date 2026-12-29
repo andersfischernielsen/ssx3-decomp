@@ -304,7 +304,8 @@ mod tests {
                     .write32(base + 0x100 + 16 * reg as u32 + 4 * lane as u32, bits);
             }
         }
-        for (lane, bits) in c.vu0().acc().into_iter().enumerate() {
+        let acc = c.vu0().acc();
+        for (lane, bits) in acc.into_iter().enumerate() {
             c.bus.write32(base + 0x300 + 4 * lane as u32, bits);
         }
         // Not the MAC, status and clip flags (16..=18): the typed VU arithmetic does not keep
@@ -535,7 +536,9 @@ mod tests {
         let mut r = difftest::Rng(0x11e0_9811);
         let registers = |c: &mut Cpu| {
             let vf: Vec<_> = (0..32).map(|reg| c.vu0().vf(reg)).collect();
-            (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+            let acc = c.vu0().acc();
+            let q = c.vu0().read_ctrl(22);
+            (vf, acc, q)
         };
         for n in 0..40_000u32 {
             let mut draw = || -> [u32; 4] {
@@ -554,7 +557,8 @@ mod tests {
                 c.vu0().write_ctrl(22, filler[0]);
             };
             dirty(&mut c);
-            let want = (world_matrix_on_vu0(c.vu0(), q, position), registers(&mut c));
+            let matrix = world_matrix_on_vu0(&mut *c.vu0(), q, position);
+            let want = (matrix, registers(&mut c));
             dirty(&mut c);
             let normalized = normalize(q.map(VuF32));
             let b = basis(normalized.unit);

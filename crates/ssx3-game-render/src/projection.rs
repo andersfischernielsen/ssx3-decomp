@@ -121,7 +121,8 @@ mod tests {
                     .write32(RESULT + 0x100 + 16 * reg as u32 + 4 * lane as u32, bits);
             }
         }
-        for (lane, bits) in c.vu0().acc().into_iter().enumerate() {
+        let acc = c.vu0().acc();
+        for (lane, bits) in acc.into_iter().enumerate() {
             c.bus.write32(RESULT + 0x300 + 4 * lane as u32, bits);
         }
         for reg in (1..=23).chain([27]) {

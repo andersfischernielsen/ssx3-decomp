@@ -422,13 +422,14 @@ mod tests {
                 } else {
                     std::array::from_fn(|_| [(); 4].map(|()| r.edge_f32()))
                 };
-                let vu = c.vu0();
+                let mut vu = c.vu0();
                 for (row, lanes) in (10..13).zip(rows) {
                     vu.set_vf(row, lanes);
                 }
                 vu.set_vf(5, [0, 0, 0, (-1.0f32).to_bits()]);
                 vu.set_acc([0, 0, 0, (-2.0f32).to_bits()]);
                 vu.write_ctrl(16, 0);
+                drop(vu);
                 c.g[A0][0] = wide(&mut r, CAMERA);
             },
             fakes::kernel_map,
@@ -502,7 +503,7 @@ mod tests {
             let eye = edge_lanes(&mut r);
             let start: [[u32; 4]; 32] = std::array::from_fn(|_| edge_lanes(&mut r));
             let acc = edge_lanes(&mut r);
-            let vu = c.vu0();
+            let mut vu = c.vu0();
             for (reg, v) in start.iter().enumerate().skip(1) {
                 vu.set_vf(reg, *v);
             }
@@ -511,7 +512,7 @@ mod tests {
                 vu.set_vf(1 + i, *row);
             }
             vu.set_vf(4, q);
-            vu_rotation_rows(vu);
+            vu_rotation_rows(&mut *vu);
             let rows = [10, 11, 12].map(|reg| vu.vf(reg));
             for (i, row) in remap.iter().enumerate() {
                 vu.set_vf(4 + i, *row);
@@ -521,7 +522,7 @@ mod tests {
                 vu.set_vf(8 + i, row);
             }
             for i in 0..4 {
-                vu_transform(vu, 12 + i, 8 + i);
+                vu_transform(&mut *vu, 12 + i, 8 + i);
             }
             let view: [[u32; 4]; 4] = std::array::from_fn(|i| vu.vf(12 + i));
             for (i, row) in view.iter().enumerate() {
@@ -529,7 +530,7 @@ mod tests {
             }
             let back = [eye[0], eye[1], eye[2]].map(|v| (-FpuF32(v)).0);
             vu.set_vf(8, [back[0], back[1], back[2], FpuF32::ONE.0]);
-            vu_transform(vu, 12, 8);
+            vu_transform(&mut *vu, 12, 8);
             let (translation, last) = (vu.vf(12), vu.acc());
 
             let rotation = rotation_rows(q.map(VuF32));
