@@ -1910,7 +1910,7 @@ mod request_tests {
     use super::*;
     use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
-        INFO, LOBBY, NAMES, alone, boundary, interrupt, name, put32, setup, text,
+        INFO, LOBBY, NAMES, alone, boundary, disarm, interrupt, name, put32, setup, text,
     };
 
     /// An apostrophe-led text of `len` characters. The original has room for 254.
@@ -2038,6 +2038,8 @@ mod request_tests {
                 let mut c = crate::difftest::fresh();
                 setup(&mut c, 0, 0x0025_9288, 0x200);
                 crate::tags::data::lobby_data(&mut c);
+                // Typed code on both sides: the lobby's fakes stay out of the setter's calls.
+                disarm(&mut c);
                 let (value, frame) = match case.checked_sub(NAMES) {
                     None => (name(&mut c, case, 0, 0x200), 0x140),
                     Some(i) => {

@@ -465,10 +465,17 @@ mod tests {
     /// This module's gated fake callees: each fake answers only while the
     /// machine's gate word is this module's magic, otherwise falls back to
     /// the previous override.
+    ///
+    /// Each fake `black_box`es its own name: in the skeleton build every `__generated` body is
+    /// the same panic stub, so fakes with the same body (the two replay-stream fakes, the two
+    /// interface-handler fakes) would be folded into one function, and `hook`/`prev_cell`, which
+    /// know a fake by its address, would leave the second slot running its port. `arm` asserts
+    /// that the addresses differ.
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
             $(
                 fn $name($c: &mut Cpu) {
+                    std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                     if $c.bus.read32(GATE) != MAGIC {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
@@ -477,6 +484,12 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
+                let all: &[fn(&mut Cpu)] = &[$($name),*];
+                for (i, f) in all.iter().enumerate() {
+                    for g in &all[..i] {
+                        assert_ne!(*f as usize, *g as usize, "two be fakes were folded into one");
+                    }
+                }
                 $(
                     hook(
                         std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),

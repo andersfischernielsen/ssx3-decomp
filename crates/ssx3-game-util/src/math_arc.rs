@@ -117,9 +117,15 @@ mod tests {
         );
     }
 
+    /// Inputs whose results one recorded outcome covers (a replay has no original to compare
+    /// with: it checks the typed results, folded per this many inputs, against the recording).
+    const PER_OUTCOME: usize = 4096;
+
     /// Both functions against their originals over every exponent and both signs with edge
-    /// mantissas, every neighbour of a switch point, and random bits.
+    /// mantissas, every neighbour of a switch point, and random bits. Without the oracle
+    /// (replay, record) the typed side runs alone and its results are the outcome.
     fn sweep(original: GuestFn, typed: GuestFn) {
+        use crate::difftest::vectors::{self, Digest, check_outcome};
         const MANTISSAS: [u32; 7] = [0, 1, 2, 0x3f_ffff, 0x40_0000, 0x7f_fffe, 0x7f_ffff];
         const SWITCHES: [u32; 5] = [0, 0x3f35_04f3, 0x3f80_0000, 0x3fc9_0fdb, 0x7f80_0000];
         let mut inputs = vec![];
@@ -143,21 +149,32 @@ mod tests {
             crate::difftest::put_words(c, COEFFICIENTS.0, &SERIES_COEFFICIENTS);
             c.g[28][0] = crate::difftest::GAME_GP as u64;
         }
+        let alone = vectors::replay();
+        let run = |c: &mut Cpu, f: GuestFn, x: u32| {
+            c.f[0] = 0x1234_5678;
+            c.f[12] = x;
+            f(c);
+            c.f[0]
+        };
+        let mut outcome = 0;
         for replaced in [false, true] {
             if replaced {
                 for c in &mut machines {
                     crate::difftest::put_words(c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
                 }
             }
-            for &x in &inputs {
-                let [a, b] = [0, 1].map(|side| {
-                    let c = &mut machines[side];
-                    c.f[0] = 0x1234_5678;
-                    c.f[12] = x;
-                    [original, typed][side](c);
-                    c.f[0]
-                });
-                assert_eq!(a, b, "f({x:#010x}) with other coefficients: {replaced}");
+            for chunk in inputs.chunks(PER_OUTCOME) {
+                let mut d = Digest::default();
+                for &x in chunk {
+                    let b = run(&mut *machines[1], typed, x);
+                    if !alone {
+                        let a = run(&mut *machines[0], original, x);
+                        assert_eq!(a, b, "f({x:#010x}) with other coefficients: {replaced}");
+                    }
+                    d.u64(b as u64);
+                }
+                check_outcome(outcome, &d);
+                outcome += 1;
             }
         }
     }

@@ -2689,6 +2689,10 @@ mod tests {
                     (0x0047_be98, "1handplants"),
                     (0x0047_bea8, "1ubertricks"),
                     (0x0047_beb8, "1ubergrinds"),
+                    // The picture's two-byte template: the old body copies both bytes to its
+                    // frame, puts the side digit in the first and hashes up to the zero byte;
+                    // without the terminator it reads on into stale frame bytes.
+                    (0x004a_2c18, "1"),
                 ] {
                     difftest::put_c_str(c, at, name);
                 }

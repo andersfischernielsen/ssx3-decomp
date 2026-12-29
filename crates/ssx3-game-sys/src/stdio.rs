@@ -3570,9 +3570,16 @@ mod tests {
     /// two-instruction body, which the compiler may inline into the gate-off path of their fakes
     /// and then merge the two fakes into one function. `hook` knows fakes by address, so it would
     /// skip the second one in builds with the oracle, and the `_lseek` stub would run its port.
+    ///
+    /// The fake's own name goes through `black_box` too: in the skeleton build every
+    /// `__generated` body is the same panic stub, so fakes sharing a `$body` (the six syscall
+    /// stubs, the two `va_printf` fakes) would differ in nothing and be folded into one
+    /// function. A distinct string constant per fake keeps them apart; `install_fakes` asserts
+    /// that their addresses differ.
     macro_rules! fake {
         ($name:ident, $gen:ident, $body:expr) => {
             fn $name(c: &mut Cpu) {
+                std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                 if c.bus.read32(GATE) != MAGIC {
                     let generated: fn(&mut Cpu) = std::hint::black_box(ssx3_ee::s15::$gen);
                     return fall_back(c, prev_cell($name), generated);
@@ -3688,6 +3695,19 @@ mod tests {
     }
     fake!(fake_thousands, f_0041c788__generated, thousands);
 
+    /// `hook` and `prev_cell` know a fake by its address: two fakes folded into one function
+    /// would leave the second slot unhooked. Fail loudly instead.
+    fn assert_distinct(slots: &[(*mut fn(&mut Cpu), fn(&mut Cpu))]) {
+        for (i, (_, f)) in slots.iter().enumerate() {
+            for (_, g) in &slots[..i] {
+                assert_ne!(
+                    *f as usize, *g as usize,
+                    "two stdio fakes were folded into one"
+                );
+            }
+        }
+    }
+
     fn install_fakes() {
         let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
             (
@@ -3763,6 +3783,7 @@ mod tests {
                 fake_thousands,
             ),
         ];
+        assert_distinct(&slots);
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
         }
@@ -4482,6 +4503,7 @@ mod tests {
                 fake_x_fwalk,
             ),
         ];
+        assert_distinct(&slots);
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
         }
@@ -5167,6 +5189,7 @@ mod tests {
                 fake_n3_float_to_str,
             ),
         ];
+        assert_distinct(&slots);
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
         }

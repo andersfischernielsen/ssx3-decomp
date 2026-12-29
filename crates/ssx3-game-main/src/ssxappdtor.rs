@@ -1066,10 +1066,16 @@ mod tests {
 
     // --- Gated fake callees. -------------------------------------------------------------------
 
+    /// Each fake `black_box`es its own name: in the skeleton build every `__generated` body is
+    /// the same panic stub, so fakes with the same body (all the `v0 = 0` ones, among them
+    /// `fake_stats_update` and `fake_stats_render`) would be folded into one function, and
+    /// `hook`/`prev_cell`, which know a fake by its address, would leave all but the first slot
+    /// running their ports. `arm` asserts that the addresses differ.
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block;)*) => {
             $(
                 fn $name($c: &mut Cpu) {
+                    std::hint::black_box(concat!(module_path!(), "::", stringify!($name)));
                     if $c.bus.read32(GATE) != MAGIC {
                         return fall_back($c, prev_cell($name), ssx3_ee::$shard::$gen);
                     }
@@ -1084,6 +1090,16 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
+                    let all: &[fn(&mut Cpu)] = &[$($name),*];
+                    for (i, f) in all.iter().enumerate() {
+                        for g in &all[..i] {
+                            assert_ne!(
+                                *f as usize,
+                                *g as usize,
+                                "two ssxappdtor fakes were folded into one"
+                            );
+                        }
+                    }
                     $(
                         hook(
                             std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),

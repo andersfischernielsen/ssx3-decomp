@@ -1591,6 +1591,13 @@ pub(crate) mod lobby_fixture {
         };
     }
 
+    /// Turn the fixture's fakes off: each hooked slot falls back to what it held before (the
+    /// ports, or `writer_fixture`'s intercepts), for a test of typed code alone. The producers
+    /// would otherwise run their generated bodies, which a replay does not have.
+    pub(crate) fn disarm(c: &mut Cpu) {
+        put32(c, GATE, 0);
+    }
+
     /// Have the abort of a game setup run as it is installed. Its send is still recorded.
     pub(crate) fn run_abort(c: &mut Cpu) {
         put32(c, REAL_ABORT, 1);
