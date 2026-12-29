@@ -2,7 +2,7 @@
 """Constant-target guest calls between ports become direct calls (docs/plans/delete-oracle.md,
 stage 4).
 
-    python3 tools/direct_calls.py [--write] [CRATE...]
+    python3 tools/direct_calls.py [--write] [--pairs FILE] [CRATE...]
 
 For a callee whose signature is known (`signatures.tsv`, `tools/signatures.py`: its adapter
 reads its arguments through `arg`/`arg64` alone), it writes `call_<name>(c, lanes...) ->
@@ -15,7 +15,10 @@ Each `gcall(c, CONST, [args])` of production code whose callee has such a functi
 crate or in a dependency becomes `call_<name>(c, args...)`: the arguments the callee does not
 declare are dropped (only a literal 0 in a0..a3, so the argument registers the function writes for
 register-level code below the callee are the ones `gcall` wrote), a missing a0..a3 is 0, a missing
-t0..t3 keeps the site as it is. Without `--write` it only counts.
+t0..t3 keeps the site as it is. Without `--write` it only counts. `--pairs FILE` writes the
+calls skipped because the callee's crate is not a dependency: caller crate, callee crate, calls.
+Adapters built by macros are read through `tools/rust_macros.py`; call sites inside
+`#[cfg(test)] mod` items are left alone.
 """
 import glob
 import re
@@ -23,9 +26,12 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rust_macros import definitions, expand, in_spans, test_spans  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SIG = ROOT / "crates/ssx3-game-base/src/difftest/signatures.tsv"
-TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\n\];", re.S)
+TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\];", re.S)
 ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+)\s*,\s*([A-Za-z_][\w:]*)\s*,\s*"([^"]*)"\s*,?\s*\)', re.S)
 CONST = re.compile(r"\bconst ([A-Z_][A-Z0-9_]*)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;")
 ARG = re.compile(r"(?:[\w:]*::)?\b(arg|arg64)\(\s*c\s*,\s*(\d)\s*\)")
@@ -47,6 +53,11 @@ def signatures():
         if floats == "----":
             out[int(start, 16)] = ints
     return out
+
+
+def adapter_body(src, name, macros):
+    """`fn_body` of an adapter, written out or built by a macro call (`tools/rust_macros.py`)."""
+    return fn_body(src, name) or fn_body(expand(src, macros), name)
 
 
 def fn_body(src, name):
@@ -169,10 +180,17 @@ pub fn {name}(c: &mut Cpu{params}) -> Result<u32, {pre}::call::Unwound> {{
 
 def main():
     write = "--write" in sys.argv[1:]
-    only = {a for a in sys.argv[1:] if not a.startswith("--")}
+    args = sys.argv[1:]
+    if "--pairs" in args:
+        k = args.index("--pairs")
+        args = args[:k] + args[k + 2 :]
+    only = {a for a in args if not a.startswith("--")}
     sig = signatures()
     files = sorted(glob.glob(str(ROOT / "crates/*/src/**/*.rs"), recursive=True))
     src = {p: Path(p).read_text() for p in files}
+    macros = {}
+    for p in files:
+        macros.setdefault(Path(p).relative_to(ROOT).parts[1], {}).update(definitions(src[p])[0])
     callees = {}  # start -> (file, adapter, title)
     for p in files:
         for t in TABLE.finditer(src[p]):
@@ -181,6 +199,7 @@ def main():
                 if start in sig and start not in DENY and "::" not in e.group(2):
                     callees[start] = (p, e.group(2), e.group(3))
     stats = Counter()
+    pairs = Counter()  # (caller crate, callee crate) -> calls skipped for a missing dependency
     wanted = defaultdict(set)  # file -> starts that need a wrapper
     edits = defaultdict(list)  # file -> (begin, end, text)
     names = {}
@@ -193,11 +212,11 @@ def main():
         if only and crate not in only:
             continue
         s = src[p]
-        cut = s.find("#[cfg(test)]")
+        tests = test_spans(s)
         consts = {k: int(v.replace("_", ""), 16) for k, v in CONST.findall(s)}
         my_deps = deps(crate)
         for m in GCALL.finditer(s):
-            if 0 <= cut < m.start():
+            if in_spans(m.start(), tests):
                 continue
             t = m.group(1)
             start = int(t.replace("_", ""), 16) if t.startswith("0x") else consts.get(t.split("::")[-1])
@@ -209,6 +228,7 @@ def main():
             cross = ccrate != crate
             if cross and ccrate not in my_deps:
                 stats["callee crate not a dependency"] += 1
+                pairs[(crate, ccrate)] += 1
                 continue
             items, end = split_args(s, m.end())
             if items is None or end >= len(s) or s[end] != ")":
@@ -222,7 +242,7 @@ def main():
             if any(i >= 4 or not ZERO.match(x) for i, x in dropped):
                 stats["drops a nonzero argument"] += 1
                 continue
-            body = fn_body(src[cp], callees[start][1])
+            body = adapter_body(src[cp], callees[start][1], macros[ccrate])
             if body is None or re.search(r"\bx[0-7]\b", body[1]):
                 stats["adapter body not usable"] += 1
                 continue
@@ -241,6 +261,9 @@ def main():
             wanted[cp].add(start)
             stats["converted"] += 1
     print(dict(stats))
+    if "--pairs" in sys.argv[1:]:
+        out = Path(sys.argv[sys.argv.index("--pairs") + 1])
+        out.write_text("".join(f"{a}\t{b}\t{n}\n" for (a, b), n in pairs.most_common()))
     print(f"{sum(len(v) for v in wanted.values())} wrappers in {len(wanted)} files")
     if not write:
         return
@@ -256,7 +279,7 @@ def main():
                 _, adapter, title = callees[start]
                 if re.search(r"\bfn " + names[start] + r"\b", out):
                     continue
-                body = fn_body(out, adapter)
+                body = adapter_body(out, adapter, macros[Path(p).relative_to(ROOT).parts[1]])
                 adds.append(wrapper(names[start], title, start, sig[start], body[1], base))
             at = TABLE.search(out).start()
             out = out[:at] + "".join(adds).lstrip("\n") + "\n" + out[at:]
