@@ -3586,8 +3586,13 @@ mod tests {
             return;
         }
         if target == STRCAT {
-            // Text work the typed side still does through the call: the real body, compared.
-            ee::s15::f_004162d0__generated(c);
+            // Text work the typed side still does through the call: the real body (the slot's
+            // port, so the typed side runs no generated code in replay), compared.
+            fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_004162d0),
+                ee::s15::f_004162d0__generated,
+            );
             return;
         }
         if target == UI_TEXT_SET_STRING
@@ -3911,6 +3916,29 @@ mod tests {
         }
     }
 
+    /// The rodata strings the key names, labels and layout frames are made of. On hash words
+    /// the old bodies' `sprintf` / `strcat` into their small stack buffers runs on until a NUL
+    /// and overwrites the saved return address (the run then ends at an image word: "Q%d"
+    /// spilled from 0x4a1cd8, the layout frame from 0x4a1cf0, a key suffix from 0x45d588).
+    /// Each string fits the gap to the next one (the suffixes and formats are 8 apart).
+    fn key_strings(c: &mut Cpu) {
+        difftest::put_c_str(c, NAME_PREFIX, "keyboard_");
+        difftest::put_c_str(c, NAME_PREFIX_SHIFTED, "cursor_");
+        difftest::put_c_str(c, NUMBER_FORMAT as u32, "Q%d");
+        for key in 0..KEY_COUNT {
+            if let Some(suffix) = key_suffix(key) {
+                difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
+            }
+        }
+        // The three layout frames `TransitionIn` formats (no conversions).
+        difftest::put_c_str(c, 0x004a_1cd0, "lower");
+        difftest::put_c_str(c, 0x0046_6700, "symbol");
+        difftest::put_c_str(c, 0x004a_1cd8, "upper");
+        for (i, label) in LABELS.into_iter().enumerate() {
+            difftest::put_c_str(c, label, &format!("label{i}"));
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3602_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
@@ -3942,6 +3970,9 @@ mod tests {
                     difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
                 }
             }
+        }
+        if matches!(entry, 0x001c_d348 | 0x001c_d708 | 0x001c_d9a0 | 0x001c_db98) {
+            key_strings(c);
         }
         install_fakes();
         c.hooks.miss = miss;

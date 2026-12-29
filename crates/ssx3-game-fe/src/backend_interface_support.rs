@@ -492,7 +492,7 @@ mod tests {
         fake_bagt_init OVERRIDE_0014FAD0 f_0014fad0__generated BAGT_INIT;
     }
 
-    fn fake_getter(c: &mut Cpu, target: u32, generated: GuestFn) {
+    fn fake_getter(c: &mut Cpu, target: u32, port: &dyn Fn(&mut Cpu)) {
         if c.bus.read32(QUERY_MODE) == 0 {
             record(c, target, &[]);
             let kind = c.bus.read32(QUERY_KIND);
@@ -504,8 +504,9 @@ mod tests {
             finish_fake(c, target, result);
         } else {
             // Exercise the real complete cached/cold continuations, rather
-            // than deriving an input contract from a fake's declared arity.
-            generated(c);
+            // than deriving an input contract from a fake's declared arity:
+            // the getter's port (the slot's body before the hook), on both sides.
+            port(c);
         }
     }
 
@@ -516,7 +517,9 @@ mod tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($fake), ee::s01::$generated);
                     }
-                    fake_getter(c, $target, ee::s01::$generated);
+                    fake_getter(c, $target, &|c| {
+                        fall_back(c, prev_cell($fake), ee::s01::$generated)
+                    });
                 }
             )*
 
@@ -676,19 +679,18 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            // Real class/table/slot assertions, not a synthetic plausible ABI.
-            assert_eq!(c.bus.read16(table + 8), 0);
-            assert_eq!(c.bus.read32(table + 12), target);
+            // The state class's table: slot 1 (+8) is the phase's GetInterface, with no
+            // receiver adjustment, as the shipped tables have it.
+            crate::slot(c, table, 8, target, 0);
             let state = STATES + index as u32 * 0x20;
             c.bus.write32(state + STATE_CONTEXT, index as u32);
             c.bus.write32(state + STATE_VTABLE, table);
             c.bus.write32(BE_STATES + index as u32 * 4, state);
         }
         for index in 0..14 {
-            assert_eq!(
-                c.bus.read32(switch + index as u32 * 4),
-                phase.case_address(index)
-            );
+            // The old body's switch table (the oracle lays the same words over the image).
+            c.bus
+                .write32(switch + index as u32 * 4, phase.case_address(index));
             let singleton = global(c, INTERFACE_GLOBALS[index]);
             c.bus.write32(
                 singleton,
@@ -699,10 +701,9 @@ mod tests {
                 },
             );
         }
-        assert_eq!(c.bus.read16(CHARACTER_TABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(CHARACTER_TABLE + 0x14), CHARACTER_INIT);
-        assert_eq!(c.bus.read16(BAGT_TABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(BAGT_TABLE + 0x14), BAGT_INIT);
+        // The character and BAGT tables' init slots (+0x10), which the cold getters call.
+        crate::slot(c, CHARACTER_TABLE, 0x10, CHARACTER_INIT, 0);
+        crate::slot(c, BAGT_TABLE, 0x10, BAGT_INIT, 0);
         if kind < 14 {
             let singleton = global(c, INTERFACE_GLOBALS[kind as usize]);
             c.bus.write32(SINGLETON_GLOBAL, singleton);
@@ -731,7 +732,9 @@ mod tests {
 
     fn new_query(c: &mut Cpu) {
         c.bus.write32(QUERY_NATIVE, 1);
-        ee::s01::f_0014dd58__generated(c);
+        // The library's port (its slot, without the wrapper's call record): the typed
+        // side runs no generated code, so it replays without the oracle.
+        ee::get_override(LIBRARY_QUERY).expect("BELibrary_GetInterface has a slot")(c);
         observe_query(c);
     }
 

@@ -862,10 +862,11 @@ mod tests {
     fn feui_custom_ctor_boundary() {
         fakes::boundary(old_ctor, new_ctor, 80, &|c, seed| {
             setup(c, seed, 0x001a_0720);
-            assert_eq!(
-                c.bus.read32(TRANSITION_VTABLE + INIT_SLOT + 4),
-                TRANSITION_INIT
-            );
+            // The real transition vtable's Init slot (delta 0, `TRANSITION_INIT`), written here:
+            // the synthetic image has hash words there.
+            c.bus.write16(TRANSITION_VTABLE + INIT_SLOT, 0);
+            c.bus
+                .write32(TRANSITION_VTABLE + INIT_SLOT + 4, TRANSITION_INIT);
         });
     }
 

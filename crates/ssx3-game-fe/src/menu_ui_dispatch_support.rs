@@ -181,14 +181,12 @@ mod tests {
 
     fn setup(c: &mut Cpu, seed: u32, real: bool) {
         difftest::elf_image(c);
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT),
-            0,
-        );
-        assert_eq!(
-            c.bus
-                .read32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT + 4),
+        // The graphics manager's own vtable (game data, not in the synthetic image) has the
+        // getter with no `this` adjustment; the fixture's table below copies it.
+        c.bus
+            .write32(GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT, 0);
+        c.bus.write32(
+            GRAPHICS_TABLE + graphics::GET_TV_PARAMETERS_SLOT + 4,
             GET_PARAMETERS,
         );
         c.pc = 0x002e_aa28;

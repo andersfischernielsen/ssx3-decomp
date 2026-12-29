@@ -3985,6 +3985,19 @@ mod tests {
     fn variant_setup(c: &mut Cpu, seed: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3607_0000_0000, 0);
         difftest::elf_image(c);
+        // The subject-key formats (own keys; the game's are `kT_MSGSubject...%d`) and the C
+        // library state of the old body's `sprintf`: on hash words it overflows its 32-byte
+        // stack buffer onto the saved return address.
+        difftest::c_library(c);
+        for (at, format) in [
+            (SUBJECT_FORMAT_LOSE, "SubjLose%d"),
+            (SUBJECT_FORMAT_WIN, "SubjWin%d"),
+            (SUBJECT_FORMAT_AGGRESSION, "SubjAggr%d"),
+            (SUBJECT_FORMAT_FORESHADOW, "SubjFore%d"),
+            (SUBJECT_FORMAT_BEAT_THE_PEAK, "SubjPeak%d"),
+        ] {
+            difftest::put_c_str(c, at, format);
+        }
         install_variant_fakes();
         c.bus.write32(GATE, 0);
         c.bus.write32(VARIANT_GATE, VARIANT_MAGIC);

@@ -916,15 +916,14 @@ mod tests {
             (flow::NEXT_STATE, NEXT_METHOD),
             (flow::PREVIOUS_STATE, PREVIOUS_METHOD),
         ] {
-            assert_eq!(c.bus.read32(REAL_FLOW_TABLE + slot + 4), target);
+            // The synthetic image has hash words in the real table: write its slot's target.
+            c.bus.write32(REAL_FLOW_TABLE + slot + 4, target);
             c.bus
                 .write16(FLOW_TABLE + slot, ((seed as i16 % 5 - 2) * 4) as u16);
             c.bus.write32(FLOW_TABLE + slot + 4, target);
         }
-        assert_eq!(
-            c.bus.read32(EVENT_SELECT_VTABLE + STATE_LEAVING_SLOT + 4),
-            LEAVING_METHOD
-        );
+        c.bus
+            .write32(EVENT_SELECT_VTABLE + STATE_LEAVING_SLOT + 4, LEAVING_METHOD);
         c.bus.write16(
             TOP_TABLE + STATE_LEAVING_SLOT,
             ((seed as i16 % 3 - 1) * 4) as u16,

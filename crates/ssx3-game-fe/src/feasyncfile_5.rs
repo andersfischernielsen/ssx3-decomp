@@ -4750,6 +4750,14 @@ mod tests {
         }
     }
 
+    /// The formats of the chat room's widget names (`"PlayerListItem%02d"`, `"quality%d"`,
+    /// `"whitebar%02d"`) at the addresses the old bodies load.
+    fn chat_formats(c: &mut Cpu) {
+        difftest::put_c_str(c, 0x0046_3a60, "PlayerListItem%02d");
+        difftest::put_c_str(c, 0x0046_3d10, "quality%d");
+        difftest::put_c_str(c, 0x0046_3ea0, "whitebar%02d");
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3505_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
@@ -4768,6 +4776,11 @@ mod tests {
                 _ => fakes::late_stop(seed),
             },
         );
+        // The chat room's private widget names: the old bodies `sprintf` them from these image
+        // formats (the fake formats only these), the typed side formats them natively.
+        if matches!(entry, 0x001b_2eb8 | 0x001b_31a0) {
+            chat_formats(c);
+        }
         // Random contents, then the structure the candidates walk.
         fill_random(c, &mut rng, THIS, 0x800);
         for k in 0..16 {
@@ -4973,6 +4986,10 @@ mod tests {
     /// `FillChallengeText`) the race and screen arguments chosen from the seed.
     fn setup_real_text(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
+        // The real newlib `sprintf` of the CPU rider count: its `"%d"` (the typed side formats
+        // natively) and the C library state its format parser and locale lookups read.
+        difftest::c_library(c);
+        difftest::put_c_str(c, 0x004a_12c0, "%d");
         c.bus.write32(REAL_TEXT, 1);
         c.bus.write32(
             CHALLENGE_CPU_RIDERS,
@@ -6234,6 +6251,12 @@ mod chat_tests {
         c.hooks.firmware = end_of_heap_firmware;
         difftest::elf_image(c);
         install();
+        // The private row and bar names: the old bodies `sprintf` them from these image formats
+        // (the fake formats only these), the typed side formats them natively.
+        if matches!(entry, 0x001b_2378 | 0x001b_3bf0 | 0x001b_3d20) {
+            difftest::put_c_str(c, 0x0046_3a60, "PlayerListItem%02d");
+            difftest::put_c_str(c, 0x0046_3ea0, "whitebar%02d");
+        }
         put(c, GATE, MAGIC);
         put(c, BUMP, HEAP);
         put(c, COUNT, 0);

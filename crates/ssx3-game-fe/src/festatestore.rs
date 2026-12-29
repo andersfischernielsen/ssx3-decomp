@@ -1864,6 +1864,22 @@ mod tests {
 
     fn update_setup(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x0018_4c60);
+        // The `.lit4` constants of the real old `Math_SinCos` the old side composes (`gp -
+        // 0x2ec0`: 2/pi, pi/2 and the sine polynomial, the values the typed core uses). On hash
+        // words the old range reduction leaves a different remainder in `f12`, which the next
+        // calls observe.
+        {
+            use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+            let words = [
+                TWO_OVER_PI,
+                HALF_PI,
+                SIN_POLY[0],
+                SIN_POLY[1],
+                SIN_POLY[2],
+                SIN_POLY[3],
+            ];
+            crate::difftest::put_words(c, 0x004a_0230, &words.map(|v| v.0));
+        }
         c.bus.write32(UPDATE_TEST, 1);
         c.bus.write32(MUTATE, seed / 8 % 2);
         c.bus.write32(APP + APP_MODULE, MODULE);

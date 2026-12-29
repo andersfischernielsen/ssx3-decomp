@@ -5646,6 +5646,20 @@ mod hud_draw_tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, 0x4e45_4832_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if matches!(entry, TIME | TIME_ELEM) {
+            // The clock's strings (`"+"`, `"-"`, `"%02d"`, `".%02d"`) and the C library state
+            // its `sprintf` reads: on hash words the folded `sprintf` writes past the 4-byte
+            // slots of the old frame, over its saved `ra`.
+            difftest::c_library(c);
+            for (at, text) in [
+                (0x004a_2100, "+"),
+                (0x004a_2108, "-"),
+                (0x004a_22f0, "%02d"),
+                (0x004a_22f8, ".%02d"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

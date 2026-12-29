@@ -1596,6 +1596,36 @@ mod tests {
         }
     }
 
+    /// The name templates the old bodies copy to their stack and number there (row lists and
+    /// texts, the hidden-row decorations, the play label's frames): hashed up to their zero
+    /// byte, which the synthetic image does not have where the fixed-size copies end. Also the
+    /// `SetVisible` slots of the game's widget tables those names lead to.
+    fn templates(c: &mut Cpu) {
+        for (at, text) in [
+            (0x004a_16a8, "0b"),
+            (0x004a_16b0, "0t"),
+            (0x004a_13a0, "0"),
+            (0x0045_fad8, "greyedout"),
+            (0x004a_1708, "normal"),
+            (0x0045_fc88, "0arrw_left"),
+            (0x0045_fc98, "0arrw_right"),
+            (0x0045_fca8, "0arrw_left1"),
+            (0x0045_fcb8, "0arrw_right1"),
+            (0x004a_1740, "w11"),
+            (0x004a_1748, "w21"),
+            (0x004a_14f8, "1"),
+            (0x004a_1750, "box1"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
+        // The numbered names resolve to list and text rows too (hidden rows, hidden decorations):
+        // the game's UIText, UIListBox and menu tables hold the shared `SetVisible` in that slot
+        // as the vector table does.
+        for table in [LIST_TABLE, TEXT_TABLE, MENU_TABLE] {
+            crate::slot(c, table, SET_VISIBLE_SLOT, SET_VISIBLE, 0);
+        }
+    }
+
     macro_rules! boundary {
         ($test:ident, $old:path, $typed:ident, $entry:expr, $returns:expr, $seeds:expr,
          |$c:ident, $seed:ident| $setup:block) => {
@@ -1747,6 +1777,7 @@ mod tests {
         false,
         96,
         |c, seed| {
+            templates(c);
             c.bus
                 .write8(EVENT_TYPE, [0, 1, 2, 3, 4, 5, 6, 255][seed as usize % 8]);
         }
@@ -1782,6 +1813,7 @@ mod tests {
         false,
         72,
         |c, seed| {
+            templates(c);
             c.bus.write8(
                 SELF + STATE_ROW_COUNT,
                 [0, 1, 8, 11, 12, 127, 128, 255][seed as usize % 8],
@@ -1802,6 +1834,7 @@ mod tests {
         false,
         96,
         |c, seed| {
+            templates(c);
             c.g[A1][0] = [
                 0,
                 1,
@@ -1849,6 +1882,7 @@ mod tests {
         true,
         192,
         |c, seed| {
+            templates(c);
             c.g[A2][0] = [1, 1, 4, 9, 0, 2, 5, 0x1_0000_0001][seed as usize % 8];
             let row = if seed % 8 == 2 {
                 [0, 1, 7, 0x7f, 0x80, 0xff, 0x1234_5678, 0x8000_0004][seed as usize / 8 % 8]
@@ -1940,6 +1974,7 @@ mod tests {
         false,
         48,
         |c, seed| {
+            templates(c);
             c.g[A1][0] = wide(seed / 4, SCREEN);
             c.bus
                 .write32(SELF + ROW_MASK, [0, 0xff, 0x55, 0xaa][seed as usize % 4]);

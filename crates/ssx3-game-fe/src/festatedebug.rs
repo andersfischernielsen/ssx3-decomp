@@ -262,8 +262,14 @@ mod tests {
     const INPUT_TABLE: u32 = BASE + 0x610;
     const OTHER_INPUT_TABLE: u32 = BASE + 0x700;
     const TEXT_COPY: u32 = BASE + 0x800;
-    const REAL_TEXT_TABLE: u32 = 0x0049_4588;
-    const REAL_INPUT_TABLE: u32 = 0x0046_d1d0;
+    // The fakes stand in for the real virtual targets of cUIText's table (0x494588) and
+    // cUIInput's (0x46d1d0); the fixtures write their own tables.
+    const KEY_PREFIX_TEXT: u32 = 0x0045_d550;
+    const CURSOR_PREFIX_TEXT: u32 = 0x004a_1368;
+    const ARROW_LEFT_TEXT: u32 = 0x004a_1350;
+    const ARROW_RIGHT_TEXT: u32 = 0x0045_d560;
+    const SPACE_TEXT: u32 = 0x004a_1358;
+    const END_TEXT: u32 = 0x004a_1360;
     const STR_HASH: u32 = 0x0031_7670;
     const HASH_ELF: u32 = 0x0031_7618;
     const GET_KEY_NAME: u32 = 0x0018_09b0;
@@ -805,14 +811,39 @@ mod tests {
         c.bus.write32(UNWIND_AT, u32::MAX);
     }
 
+    /// The strings the old name producers and InitKeys read from the image: the name parts
+    /// are the typed side's (`keyboard_support::object_name`), the widget names and key
+    /// labels are this fixture's own.
+    fn ui_strings(c: &mut Cpu) {
+        use crate::difftest::put_c_str;
+        put_c_str(c, KEY_PREFIX_TEXT, "keyboard_");
+        put_c_str(c, CURSOR_PREFIX_TEXT, "cursor_");
+        put_c_str(c, ARROW_LEFT_TEXT, "arrLeft");
+        put_c_str(c, ARROW_RIGHT_TEXT, "arrRight");
+        put_c_str(c, SPACE_TEXT, "spc");
+        put_c_str(c, END_TEXT, "end");
+        for (i, name) in SPECIAL_KEY_NAMES.into_iter().enumerate() {
+            put_c_str(c, name, &format!("special_key{i}"));
+        }
+        for (i, name) in SPECIAL_CURSOR_NAMES.into_iter().enumerate() {
+            put_c_str(c, name, &format!("special_cur{i}"));
+        }
+        put_c_str(c, INITIAL_CURSOR_NAME, "cursor_first");
+        put_c_str(c, TEXT_FIELD_NAME, "text_field");
+        for (text, label) in SPECIAL_KEY_TEXT.into_iter().zip(["<-", "->", "_"]) {
+            put_c_str(c, text, label);
+        }
+        put_c_str(c, EMPTY_TEXT, "");
+    }
+
     fn ui_fixture(c: &mut Cpu, seed: u32) {
         crate::difftest::elf_image(c);
+        ui_strings(c);
         for (slot, target) in [
             (UI_VISIBLE_SLOT, SET_VISIBLE),
             (TEXT_DIRTY_SLOT, TEXT_DIRTY),
             (TEXT_STYLE_SLOT, TEXT_STYLE),
         ] {
-            assert_eq!(c.bus.read32(REAL_TEXT_TABLE + slot + 4), target);
             for (table, delta) in [(VISIBLE_TABLE, -8i16), (OTHER_VISIBLE_TABLE, 8)] {
                 c.bus.write16(table + slot, delta as u16);
                 c.bus.write32(table + slot + 4, target);
@@ -964,7 +995,6 @@ mod tests {
                         .write32(UNWIND_AT, [0, 2, 3, 5][(seed as usize - 96) / 8]);
                 }
                 for ((slot, _), target) in INPUT_ACTIONS.into_iter().zip(INPUT_QUERIES) {
-                    assert_eq!(c.bus.read32(REAL_INPUT_TABLE + slot + 4), target);
                     for (table, delta) in [(INPUT_TABLE, -16i16), (OTHER_INPUT_TABLE, 12)] {
                         c.bus.write16(table + slot, delta as u16);
                         c.bus.write32(table + slot + 4, target);

@@ -3361,6 +3361,33 @@ mod tests {
         difftest::GAME_GP.wrapping_add(offset as u32)
     }
 
+    /// newlib's state as it starts, for an old body whose real code reaches `fcvt`: the C
+    /// library (`difftest::c_library`), the reent's `dtoa` and `fcvt` words empty (`_result`,
+    /// `_result_k`, `_p5s`, `_freelist`, `_cvtlen`, `_cvtbuf`), and `malloc`'s empty bins
+    /// (`av_`: every bin linked to itself, `top` the initial `bin_at(0)`) with its default
+    /// statistics (`trim_threshold` 128 KiB, `top_pad` 0, `sbrk_base` -1, the footprints 0).
+    fn newlib_state(c: &mut Cpu) {
+        const REENT: u32 = 0x0045_4658;
+        const AV: u32 = 0x0045_4ce8;
+        difftest::c_library(c);
+        for offset in (0x40..0x58).step_by(4) {
+            c.bus.write32(REENT + offset, 0);
+        }
+        c.bus.write32(AV, 0);
+        c.bus.write32(AV + 4, 0);
+        for bin in (0..128).map(|i| AV + 8 * i) {
+            c.bus.write32(bin + 8, bin);
+            c.bus.write32(bin + 0xc, bin);
+        }
+        c.bus.write64(0x0045_50f0, 0x2_0000);
+        c.bus.write64(0x0045_50f8, 0);
+        c.bus.write32(0x0045_5100, u32::MAX);
+        c.bus.write32(0x0045_5104, 0);
+        c.bus.write64(0x0045_5108, 0);
+        c.bus.write64(0x0045_5110, 0);
+        c.bus.write32(0x0045_5118, 0);
+    }
+
     fn stacky(value: u64) -> bool {
         (difftest::SP - 0x4000..difftest::SP).contains(&(value as u32))
     }
@@ -4395,6 +4422,40 @@ mod tests {
                     0x0049_d798,
                     &[ROW_OFFLINE, ROW_DEFAULT[0], ROW_DEFAULT[1], ROW_DEFAULT[2]],
                 );
+            }
+            match entry {
+                // SetRowIcon: the three icon names the old body formats.
+                0x001a_63c8 => {
+                    difftest::put_c_str(c, 0x0046_17f8, "IconMessage%02d");
+                    difftest::put_c_str(c, 0x0046_1808, "IconBlocked%02d");
+                    difftest::put_c_str(c, 0x0046_1818, "IconChallenge%02d");
+                }
+                // SetRowName: the row's name.
+                0x001a_6618 => difftest::put_c_str(c, 0x0046_15a0, "persona%02d"),
+                // SetQualityIcons: the icon names and the meter colours the old body loads from
+                // `.sdata` (the typed side's constants; green and yellow twice, as in the game).
+                0x001a_ad50 => {
+                    difftest::put_c_str(c, 0x0046_2678, "quality%d%c");
+                    let colours = [
+                        QUALITY_GREEN,
+                        QUALITY_GREEN,
+                        QUALITY_YELLOW,
+                        QUALITY_YELLOW,
+                        QUALITY_RED,
+                    ];
+                    difftest::put_words(c, gp(-0x5948), &colours.concat());
+                }
+                // ShowPlayerStats: the formats of the real `UStr_SprintfAsciiFmt`, the digit
+                // strings its `USTR_vsprintf` widens first, and the newlib state its `%f` path
+                // (`fcvt`, `_dtoa_r`, `malloc`) starts from.
+                0x001a_fa60 => {
+                    difftest::put_c_str(c, 0x004a_1a88, "%s %d");
+                    difftest::put_c_str(c, 0x0046_3590, "%s %d / %d     %02.2f%%");
+                    difftest::put_c_str(c, 0x0049_5bc0, "0123456789abcdef");
+                    difftest::put_c_str(c, 0x0049_5bd8, "0123456789ABCDEF");
+                    newlib_state(c);
+                }
+                _ => {}
             }
             install_fakes();
             install_folds();
@@ -5889,41 +5950,6 @@ mod tests {
         0x001c_58d0,
         true
     );
-
-    /// The constants and tables the typed bodies embed match the executable.
-    #[test]
-    fn embedded_constants_match_the_image() {
-        let mut c = difftest::fresh();
-        difftest::elf_image(&mut c);
-        for (offset, bits) in [
-            (-0x596c, ROW_HIGHLIGHT[0]),
-            (-0x5968, ROW_HIGHLIGHT[1]),
-            (-0x5964, ROW_CONNECTED[0]),
-            (-0x5960, ROW_CONNECTED[1]),
-            (-0x595c, ROW_CONNECTED[2]),
-            (-0x5958, ROW_OFFLINE),
-            (-0x5954, ROW_DEFAULT[0]),
-            (-0x5950, ROW_DEFAULT[1]),
-            (-0x594c, ROW_DEFAULT[2]),
-            (-0x5948, QUALITY_GREEN[0]),
-            (-0x5944, QUALITY_GREEN[1]),
-            (-0x5940, QUALITY_GREEN[2]),
-            (-0x593c, QUALITY_GREEN[0]),
-            (-0x5938, QUALITY_GREEN[1]),
-            (-0x5934, QUALITY_GREEN[2]),
-            (-0x5930, QUALITY_YELLOW[0]),
-            (-0x592c, QUALITY_YELLOW[1]),
-            (-0x5928, QUALITY_YELLOW[2]),
-            (-0x5924, QUALITY_YELLOW[0]),
-            (-0x5920, QUALITY_YELLOW[1]),
-            (-0x591c, QUALITY_YELLOW[2]),
-            (-0x5918, QUALITY_RED[0]),
-            (-0x5914, QUALITY_RED[1]),
-            (-0x5910, QUALITY_RED[2]),
-        ] {
-            assert_eq!(c.bus.read32(gp(offset)), bits, "gp{offset:+#x}");
-        }
-    }
 
     // ---- n47: bodies with private scratch --------------------------------------------------
 

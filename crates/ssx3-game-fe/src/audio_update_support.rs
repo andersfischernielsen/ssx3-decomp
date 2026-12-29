@@ -704,10 +704,10 @@ mod tests {
             84,
             &|c, seed| {
                 setup(c, seed, 0x002a_b958);
-                assert_eq!(
-                    c.bus.read32(MONITOR_TABLE + MONITOR_UPDATE_SLOT + 4),
-                    BANK_MONITOR_TICK
-                );
+                // The real monitor vtable's update slot, written here: the synthetic image has a
+                // hash word there.
+                c.bus
+                    .write32(MONITOR_TABLE + MONITOR_UPDATE_SLOT + 4, BANK_MONITOR_TICK);
                 c.g[A0][0] = wide(seed / 7, AUDIO);
                 c.f[12] = [
                     0,

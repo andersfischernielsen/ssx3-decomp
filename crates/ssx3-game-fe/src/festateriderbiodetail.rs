@@ -1036,6 +1036,17 @@ mod tests {
         c.g[A3][0] = wide(seed, 0x2468_0000 | seed);
     }
 
+    /// What the old bodies' real `sprintf` reads from the image: the C library state of its
+    /// format parser and its formats (the typed side formats natively).
+    fn formats(c: &mut Cpu) {
+        difftest::c_library(c);
+        difftest::put_c_str(c, 0x0045_f7d0, "kT_FULLBIO1%s");
+        difftest::put_c_str(c, 0x004a_1670, "%s_s");
+        difftest::put_c_str(c, 0x004a_1678, "DNA%d");
+        difftest::put_c_str(c, 0x004a_1680, "FAVES%d");
+        difftest::put_c_str(c, 0x004a_1688, "QNA%d");
+    }
+
     // Missing/found scroll widgets, wide interface/name results and callback changes to
     // the screen/rider fields. The formatted bytes are consumed by the real call boundary.
     #[test]
@@ -1046,6 +1057,7 @@ mod tests {
             24,
             &|c, seed| {
                 setup(c, seed, FILL_BIO);
+                formats(c);
                 let names: &[&[u8]] = &[b"", b"Rider", b"\x80\xff%A", b"First\0ignored"];
                 put_string(c, STRINGS, names[(seed % 4) as usize]);
             },
@@ -1098,6 +1110,12 @@ mod tests {
     fn init_boundary() {
         fakes::boundary(ee::s02::f_001908c0__generated, init_a, 24, &|c, seed| {
             setup(c, seed, 0x0019_08c0);
+            // The screen, list and page-label names both sides hash.
+            put_string(c, BIO_SCREEN_NAME, b"14rid_prof");
+            put_string(c, BIO_LIST_NAME, b"ListBox0000");
+            for (k, label) in PAGE_LABELS.into_iter().enumerate() {
+                put_string(c, label, format!("kT_14Heading{}", k + 1).as_bytes());
+            }
         });
     }
 
@@ -1127,6 +1145,7 @@ mod tests {
             40,
             &|c, seed| {
                 setup(c, seed, SHOW_RIDER_IMAGE);
+                formats(c);
                 for index in 0..10 {
                     let name = STRINGS + 0x100 + index * 0x10;
                     let mut bytes = format!("Rider{index}").into_bytes();
@@ -1150,6 +1169,7 @@ mod tests {
 
     fn setup_rows(c: &mut Cpu, seed: u32, entry: u32, table: u32, rows: u32) {
         setup(c, seed, entry);
+        formats(c);
         for index in 0..10 * rows {
             let name = STRINGS + 0x100 + index * 12;
             put_string(c, name, format!("Text{index}").as_bytes());

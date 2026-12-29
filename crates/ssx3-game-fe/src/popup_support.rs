@@ -1053,9 +1053,11 @@ mod tests {
             &|c, seed| {
                 setup(c, seed, 0x0019_4498);
                 c.g[GP][0] = difftest::GAME_GP as u64;
-                assert_eq!(c.bus.read32(REAL_OBJECT_TABLE + 0x44), STATIC_METHOD);
-                assert_eq!(c.bus.read32(REAL_OBJECT_TABLE + 0x5c), COLOR_METHOD);
-                assert_eq!(c.bus.read32(REAL_VECTOR_TABLE + 0x5c), VECTOR_COLOR_METHOD);
+                // The real vtables' slots the fixture's tables copy, written here: the
+                // synthetic image has hash words there.
+                c.bus.write32(REAL_OBJECT_TABLE + 0x44, STATIC_METHOD);
+                c.bus.write32(REAL_OBJECT_TABLE + 0x5c, COLOR_METHOD);
+                c.bus.write32(REAL_VECTOR_TABLE + 0x5c, VECTOR_COLOR_METHOD);
                 c.bus.write32(THIS + state::VTABLE, TABLE_A);
                 c.bus.write16(TABLE_A + SET_STATIC_SLOT, (-16i16) as u16);
                 c.bus.write32(TABLE_A + SET_STATIC_SLOT + 4, STATIC_METHOD);
@@ -1224,10 +1226,10 @@ mod tests {
             168,
             &|c, seed| {
                 setup(c, seed, 0x0028_f140);
-                assert_eq!(
-                    c.bus.read32(REAL_MUSIC_TABLE + music::SET_EVENT_SLOT + 4),
-                    MUSIC_METHOD
-                );
+                // The real music vtable's slot, written here: the synthetic image has a hash word
+                // there.
+                c.bus
+                    .write32(REAL_MUSIC_TABLE + music::SET_EVENT_SLOT + 4, MUSIC_METHOD);
                 let group = seed / 14;
                 let screen = [
                     0,

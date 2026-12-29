@@ -1706,9 +1706,37 @@ mod tests {
         }
     }
 
+    /// The game data the old bodies read from the image: the C library state and the three
+    /// format strings their folded `sprintf` runs over (on hash words it runs off into hash
+    /// pointers), and the `.lit4` floats of the clock and the pop-in (own values: the tick
+    /// length, the text scale, the pop-in threshold and its shake factors).
+    fn image_data(c: &mut Cpu) {
+        difftest::c_library(c);
+        difftest::put_c_str(c, FMT_CLOCK, "%d:%02d:%02d");
+        difftest::put_c_str(c, FMT_INT, "%d");
+        difftest::put_c_str(c, FMT_COUNT, "%d/%d");
+        let gp = |offset: u32| GAME_GP.wrapping_sub(offset);
+        difftest::put_floats(
+            c,
+            &[
+                (gp(0x5344), 1.0 / 60.0),
+                (gp(0x5340), 0.75),
+                (gp(0x533c), 0.5),
+                (gp(0x5338), 2.0),
+                (gp(0x5334), 3.0),
+                (gp(0x5330), 81.5),
+                (gp(0x532c), 0.25),
+            ],
+        );
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3702_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        // Only the two draws read them (the other tests' recorded outcomes stay as they are).
+        if matches!(entry, 0x0021_f660 | 0x0021_f9b0) {
+            image_data(c);
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

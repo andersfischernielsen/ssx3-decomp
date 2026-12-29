@@ -2879,6 +2879,19 @@ mod tests {
         }
     }
 
+    /// The row-name formats the old bodies hand to sprintf (rodata the synthetic image does
+    /// not hold): the typed side builds the same names (`numbered`, `find_player`).
+    fn row_formats(c: &mut Cpu) {
+        for (at, format) in [
+            (0x0045_e260, "player%d"),
+            (0x004a_12c0, "%d"),
+            (0x004a_15f0, "date%d"),
+            (0x004a_15f8, "time%d"),
+        ] {
+            difftest::put_c_str(c, at, format);
+        }
+    }
+
     #[test]
     fn profile_load_refresh_slots_boundary() {
         // Screen not ready, card absent, both ready -> state3/refresh.
@@ -2890,6 +2903,7 @@ mod tests {
             0x0018_f9d8,
             96,
             |c, seed| {
+                row_formats(c);
                 c.bus.write64(
                     READY_ANSWER,
                     [0, 1, 0x1234_0000_0000_0000][seed as usize % 3],
@@ -2971,6 +2985,7 @@ mod tests {
             0x0019_02c0,
             128,
             |c, seed| {
+                row_formats(c);
                 c.bus.write32(MUTATE, MOVE_SCREEN | CHANGE_TABLE);
                 if seed >= 24 {
                     c.bus.write32(UNWIND_AT, seed - 24);
@@ -3097,6 +3112,7 @@ mod tests {
 
     fn refresh_fixture(c: &mut Cpu, seed: u32) {
         card_ui(c, seed);
+        row_formats(c);
         // The device text's locale strings substitute the slot name (`%s`).
         for (i, unit) in "Rider %s".encode_utf16().chain([0]).enumerate() {
             c.bus.write16(LOCALE_STRING + 2 * i as u32, unit);

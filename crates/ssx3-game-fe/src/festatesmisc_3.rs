@@ -2716,8 +2716,6 @@ mod n35_pages {
 
     fn run_generated(c: &mut Cpu, target: u32) {
         match target {
-            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
-            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
             SET_STRING => ee::s13::f_003a0c50__generated(c),
             BUILD_NAME => ee::s00::f_00116950__generated(c),
             MEM_SET => ee::s14::f_003e6448__generated(c),
@@ -2760,9 +2758,16 @@ mod n35_pages {
                 // A static label is hashed on both sides. Use the installed hash.
                 return fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated);
             }
-            HIDE_OBJECT | SHOW_OBJECT | SET_STRING | BUILD_NAME | MEM_SET => {
-                return run_generated(c, target);
+            // The typed side calls Hide/Show by address too (constant names): both sides run the
+            // installed ports, which replay has as well.
+            HIDE_OBJECT => {
+                return fakes::fall_back(c, &P_HIDE, ee::s13::f_0039e8b8__generated);
             }
+            SHOW_OBJECT => {
+                return fakes::fall_back(c, &P_SHOW, ee::s13::f_0039e948__generated);
+            }
+            // Only the old pages call these (the typed side owns them as values).
+            SET_STRING | BUILD_NAME | MEM_SET => return run_generated(c, target),
             BONUS_NAME => return fakes::fold(c, ee::s00::f_00116e08__generated),
             _ => {}
         }
@@ -3059,6 +3064,79 @@ mod n35_pages {
         rng
     }
 
+    /// Free fixture words between the widgets and the allocation arena: the level names and the
+    /// trick-name parts the highlights page reads through the image's pointer tables.
+    const LEVEL_TEXT: u32 = BASE + 0x3000;
+    const TRICK_PARTS: u32 = BASE + 0x3100;
+
+    /// The image data the three row pages read, which the synthetic image does not hold: the
+    /// widget names and the row-name and text formats (this fixture's own names; on hash words
+    /// the old `sprintf` overruns its stack buffers), the highlight level-name and trick tables,
+    /// the bonus table's trick words, and the trick-name part tables (`Trick_BuildName`'s
+    /// pointers, `0x43cf40..0x43d3a0` and `gp - 0x2100`), each pointing at a one-letter part.
+    fn page_data(c: &mut Cpu) {
+        for (at, text) in [
+            (FMT_INT, "%d"),
+            (FMT_COUNT, "%d/%d"),
+            (FMT_JAM, "%s Jam"),
+            (FS_ARROW_UP, "fsArrowUp"),
+            (FS_ARROW_DOWN, "fsArrowDown"),
+            (FS_HEADER, "fsHeader"),
+            (FS_FORMAT_PEAK, "fsPeak%d"),
+            (FS_FORMAT_TRACK, "fsTrack%d"),
+            (FS_FORMAT_POINTS, "fsPoints%d"),
+            (FS_FORMAT_MEDAL, "fsMedal%d"),
+            (RACE_ARROW_UP, "raceArrowUp"),
+            (RACE_ARROW_DOWN, "raceArrowDown"),
+            (RACE_HEADER, "raceHeader"),
+            (RACE_FORMAT_PEAK, "racePeak%d"),
+            (RACE_FORMAT_TRACK, "raceTrack%d"),
+            (RACE_FORMAT_MEDAL, "raceMedal%d"),
+            (RACE_FORMAT_TIME, "rTime%d"),
+            (RACE_FORMAT_JAM, "%s Race"),
+            (HL_ARROW_UP, "hlArrowUp"),
+            (HL_ARROW_DOWN, "hlArrowDown"),
+            (HL_FORMAT_SLOT, "hlSlt%d"),
+            (HL_FORMAT_LEVEL_NAME, "%s%d"),
+            (HL_FORMAT_ON, "hlOn%d"),
+            (HL_FORMAT_OFF, "hlOff%d"),
+            (HL_FORMAT_TRICK_SLOT, "hlTrk%d"),
+            (HL_FORMAT_TRICK_TEXT, "[%s]"),
+            (HL_FORMAT_REQ_SLOT, "hlReq%d"),
+            (HL_LOCKED_TEXT_ID, "hlLocked"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
+        for level in 0..8u32 {
+            let name = LEVEL_TEXT + 0x10 * level;
+            difftest::put_c_str(c, name, &format!("Level{level}"));
+            c.bus.write32(HL_LEVEL_NAMES + 4 * level, name);
+        }
+        // Trick words with small ids; every third bonus entry names one of them (a hit).
+        for step in 0..24u32 {
+            c.bus.write32(HL_TRICKS + 4 * step, 1 + step % 7);
+        }
+        for entry in 0..BONUS_COUNT {
+            let word = if entry % 3 == 0 {
+                1 + entry % 7
+            } else {
+                0x100 + entry
+            };
+            c.bus.write32(BONUS_TABLE + BONUS_SIZE * entry, word);
+        }
+        for (k, letter) in ('a'..='p').enumerate() {
+            difftest::put_c_str(c, TRICK_PARTS + 2 * k as u32, &letter.to_string());
+        }
+        let part = |k: u32| TRICK_PARTS + 2 * (k % 16);
+        for (k, slot) in (0x0043_cf40..0x0043_d3a0u32).step_by(4).enumerate() {
+            c.bus.write32(slot, part(k as u32));
+        }
+        for k in 0..2u32 {
+            c.bus
+                .write32(difftest::GAME_GP - 0x2100 + 4 * k, part(k + 5));
+        }
+    }
+
     /// What the old chain writes and the owned engine does not: the stack below the fixture's
     /// frame (the `sprintf` and text frames) and `vfprintf`'s own statics (the float digit
     /// buffer and the two buffered-write iov blocks).
@@ -3092,6 +3170,7 @@ mod n35_pages {
             96,
             &|c, seed| {
                 let mut rng = setup(c, seed, 0x001f_6490);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 4, 7, 8, 11, -3, 0][(seed % 9) as usize];
                 let rows = [0i32, 1, 5, 8, 12, 12, 3, 12, 14][((seed / 3 + seed) % 9) as usize];
                 c.bus.write32(STATE + CS_FREESTYLE_ROW, scroll as u32);
@@ -3180,6 +3259,7 @@ mod n35_pages {
             96,
             &|c, seed| {
                 setup(c, seed, 0x001f_5da0);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 3, 5, 9, 14, 18, 20, 21][(seed % 10) as usize];
                 c.bus.write32(STATE + CS_HIGHLIGHT_ROW, scroll as u32);
             },
@@ -3210,6 +3290,7 @@ mod n35_pages {
             96,
             &|c, seed| {
                 let mut rng = setup(c, seed, 0x001f_60e0);
+                page_data(c);
                 let scroll = [0i32, 1, 2, 3, 5, 7, -2, 0, 4][(seed % 9) as usize];
                 let rows = [0i32, 1, 5, 8, 8, 12, 3, 7, 2][((seed / 3 + seed) % 9) as usize];
                 c.bus.write32(STATE + CS_RACE_ROW, scroll as u32);

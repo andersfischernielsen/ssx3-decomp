@@ -726,11 +726,12 @@ mod tests {
             cases.len() as u32 * 2,
             &|c, seed| {
                 setup(c, seed, 0x0018_0840);
-                assert_eq!(c.bus.read16(UI_STATE_TABLE + WIDGET_EVENT_SLOT), 0);
-                assert_eq!(
-                    c.bus
-                        .read32(UI_STATE_TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION),
-                    ON_WIDGET_EVENT
+                // `cUIState`'s own vtable (game data, not in the synthetic image) has the event
+                // slot with no `this` adjustment; the fixture's table below copies it.
+                c.bus.write16(UI_STATE_TABLE + WIDGET_EVENT_SLOT, 0);
+                c.bus.write32(
+                    UI_STATE_TABLE + WIDGET_EVENT_SLOT + SLOT_FUNCTION,
+                    ON_WIDGET_EVENT,
                 );
                 let (key, cursor, maximum, shift) = cases[seed as usize % cases.len()];
                 c.bus.write32(THIS + CURRENT_KEY, key);

@@ -357,6 +357,8 @@ mod tests {
             pair_flat,
             prev_cell(pair_flat),
         );
+        // The real tables' traverseFlat slots, as the ELF has them (the synthetic image
+        // does not); the nodes below use the fixture's own tables.
         for (table, target) in [
             (NODE_TABLE, NODE_FLAT),
             (OBJECT_TABLE, NODE_FLAT),
@@ -364,8 +366,7 @@ mod tests {
             (MENU_TABLE, GROUP_FLAT),
             (PAIR_TABLE, PAIR_FLAT),
         ] {
-            assert_eq!(c.bus.read16(table + TRAVERSE_FLAT_SLOT), 0);
-            assert_eq!(c.bus.read32(table + TRAVERSE_FLAT_SLOT + 4), target);
+            slot(c, table, TRAVERSE_FLAT_SLOT, 0, target);
         }
         slot(c, TABLE_ONE, TRAVERSE_FLAT_SLOT, -24, NODE_FLAT);
         slot(c, TABLE_TWO, TRAVERSE_FLAT_SLOT, 12, GROUP_FLAT);
@@ -382,11 +383,7 @@ mod tests {
             c.bus.write32(node + NODE_NEXT, next);
             c.bus.write32(node + NODE_VTABLE, table);
         }
-        assert_eq!(c.bus.read16(INPUT_OPERATOR_TABLE + TRAVERSE_FLAT_SLOT), 0);
-        assert_eq!(
-            c.bus.read32(INPUT_OPERATOR_TABLE + TRAVERSE_FLAT_SLOT + 4),
-            0x003a_4d00
-        );
+        slot(c, INPUT_OPERATOR_TABLE, TRAVERSE_FLAT_SLOT, 0, 0x003a_4d00);
         c.bus.write32(VISITOR, INPUT_OPERATOR_TABLE);
         c.bus.write32(VISITOR + 4, 0x8123_4567 ^ seed);
         for (i, reg) in [A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
@@ -401,9 +398,9 @@ mod tests {
 
     fn input_setup(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x003a_4d00);
+        // The real onInput slots of the seven UI implementations, as the ELF has them.
         for &(table, target) in INPUT_INTERFACES {
-            assert_eq!(c.bus.read16(table + INPUT_SLOT), 0);
-            assert_eq!(c.bus.read32(table + INPUT_SLOT + 4), target);
+            slot(c, table, INPUT_SLOT, 0, target);
         }
         for (slot, fake) in [
             (

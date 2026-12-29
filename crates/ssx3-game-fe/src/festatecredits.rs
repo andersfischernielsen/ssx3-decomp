@@ -312,9 +312,10 @@ mod tests {
     const AFTER_DOWN_SPEED: u32 = BASE + 0x2b3c;
     const LOOKUP_ANSWERS: u32 = BASE + 0x2c00;
     const JOURNAL: u32 = BASE + 0x3000;
-    const FE_INPUT_VTABLE: u32 = 0x0046_d1d0;
-    const TEXT_SCROLL_VTABLE: u32 = 0x0049_4278;
-    const FE_CUSTOM_VTABLE: u32 = 0x0046_d810;
+    // The fakes stand in for the real virtual targets: cFEInput's vtable (0x46d1d0)
+    // holds Up/Down in its 0x88/0x90 slots, cTextScroll's (0x494278) SetVisible in
+    // 0x48, the custom table (0x46d810) NextState in 0x28. The fixtures write their
+    // own tables, so nothing reads those image words.
     const UP: u32 = 0x0018_0040;
     const DOWN: u32 = 0x0018_0060;
     const SET_VISIBLE: u32 = 0x003a_4a88;
@@ -636,8 +637,6 @@ mod tests {
             base(c, seed, 0x0018_63e8);
             fakes::hook(addr_of_mut!(ee::s02::OVERRIDE_00180040), up, &PREV_UP);
             fakes::hook(addr_of_mut!(ee::s02::OVERRIDE_00180060), down, &PREV_DOWN);
-            assert_eq!(c.bus.read32(FE_INPUT_VTABLE + INPUT_UP_SLOT + 4), UP);
-            assert_eq!(c.bus.read32(FE_INPUT_VTABLE + INPUT_DOWN_SLOT + 4), DOWN);
             let case = seed as usize % 8;
             c.g[A1][0] = wide(seed + 1, PAD);
             c.bus.write32(PAD + OBJECT_VTABLE, TABLE);
@@ -702,10 +701,6 @@ mod tests {
                 addr_of_mut!(ee::s13::OVERRIDE_0039F400),
                 switch,
                 &PREV_SWITCH,
-            );
-            assert_eq!(
-                c.bus.read32(FE_CUSTOM_VTABLE + CUSTOM_NEXT_STATE_SLOT + 4),
-                NEXT_STATE
             );
             c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
             c.bus.write32(CUSTOM + CUSTOM_VTABLE, TABLE);
@@ -873,11 +868,6 @@ mod tests {
                 addr_of_mut!(ee::s13::OVERRIDE_003A4A88),
                 visible,
                 &PREV_VISIBLE,
-            );
-            assert_eq!(
-                c.bus
-                    .read32(TEXT_SCROLL_VTABLE + WIDGET_VISIBLE_SLOT + VIRTUAL_FUNCTION),
-                SET_VISIBLE
             );
             c.bus.write32(WIDGET + OBJECT_VTABLE, TABLE);
             c.bus.write32(FLAGS_WIDGET + OBJECT_VTABLE, TABLE2);

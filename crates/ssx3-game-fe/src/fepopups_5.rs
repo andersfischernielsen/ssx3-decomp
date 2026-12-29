@@ -4734,9 +4734,35 @@ mod tests {
         }
     }
 
+    /// The `%d` formats the old bodies sprintf into a small stack buffer (`LOOKUP_FORMATS`),
+    /// as the typed code documents them: the row widget names (`ROW_NAME_PREFIXES`, in the
+    /// order the old loop tries them), the subject texts of `SetRowSubject` and the option rows
+    /// of the peak results. On hash words the format has conversions the private `sprintf`
+    /// does not know, or runs on and overwrites the saved return address.
+    fn lookup_formats(c: &mut Cpu) {
+        for (format, text) in [
+            (0x0046_e010, "UnreadMail%d"),
+            (0x0046_e020, "FAQIcon%d"),
+            (0x004a_20f8, "From%d"),
+            (0x0046_e030, "Subject%d"),
+            (0x0046_e040, "Number%d"),
+            (FMT_SUBJECT_LOSS, "Loss level %d"),
+            (FMT_SUBJECT_WIN, "Win level %d"),
+            (FMT_SUBJECT_AGGRESSION, "Aggression %d"),
+            (FMT_SUBJECT_FORESHADOW, "Foreshadow %d"),
+            (FMT_SUBJECT_BEAT_PEAK, "Beat peak %d"),
+            (0x0046_e4c0, "overlayOpt%d"),
+        ] {
+            put_string(c, format, text);
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3605_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if matches!(entry, 0x001e_3ec0 | 0x001e_4f70 | 0x001e_8920) {
+            lookup_formats(c);
+        }
         install_fakes();
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;

@@ -4235,25 +4235,48 @@ mod tests {
         let a1 = c.g[A1][0];
         // The heap free runs as real code everywhere but in the n47 fixtures (which answer it
         // as a counted fake: the arena blocks the fake allocator hands out are not a heap).
+        // "Real code" is the callee's port (the slot's body before the hook), on both sides: a
+        // generated body is not there in replay.
+        use crate::difftest::fakes::{fall_back, prev_cell};
         if c.bus.read32(N47) != 0 {
             match target {
-                BX_CTOR_CSTR => return ee::s10::f_003182d8__generated(c),
-                BX_APPEND_CSTR => return ee::s10::f_00318910__generated(c),
-                BX_DTOR => return ee::s10::f_00318260__generated(c),
-                SESSION_INFO => return ee::s01::f_00154678__generated(c),
+                BX_CTOR_CSTR => {
+                    return fall_back(c, prev_cell(fake_003182d8), ee::s10::f_003182d8__generated);
+                }
+                BX_APPEND_CSTR => {
+                    return fall_back(c, prev_cell(fake_00318910), ee::s10::f_00318910__generated);
+                }
+                BX_DTOR => {
+                    return fall_back(c, prev_cell(fake_00318260), ee::s10::f_00318260__generated);
+                }
+                SESSION_INFO => {
+                    return fall_back(c, prev_cell(fake_00154678), ee::s01::f_00154678__generated);
+                }
                 _ => {}
             }
         } else if target == EA_MEM_FREE {
-            return ee::s10::f_00317e98__generated(c);
+            return fall_back(c, prev_cell(fake_00317e98), ee::s10::f_00317e98__generated);
         }
         if c.bus.read32(N37) != 0 {
             match target {
-                FORMAT_ASCII_2 => return ee::s08::f_002c27c0__generated(c),
-                FROM_ASCII_2 => return ee::s08::f_002c2540__generated(c),
-                TO_ASCII_2 => return ee::s08::f_002c2580__generated(c),
-                SET_WIDE => return ee::s13::f_003a0e90__generated(c),
-                SET_STRING => return ee::s13::f_003a0c50__generated(c),
-                ASCII_LENGTH => return ee::s15::f_00416810__generated(c),
+                FORMAT_ASCII_2 => {
+                    return fall_back(c, prev_cell(fake_002c27c0), ee::s08::f_002c27c0__generated);
+                }
+                FROM_ASCII_2 => {
+                    return fall_back(c, prev_cell(fake_002c2540), ee::s08::f_002c2540__generated);
+                }
+                TO_ASCII_2 => {
+                    return fall_back(c, prev_cell(fake_002c2580), ee::s08::f_002c2580__generated);
+                }
+                SET_WIDE => {
+                    return fall_back(c, prev_cell(fake_003a0e90), ee::s13::f_003a0e90__generated);
+                }
+                SET_STRING => {
+                    return fall_back(c, prev_cell(fake_003a0c50), ee::s13::f_003a0c50__generated);
+                }
+                ASCII_LENGTH => {
+                    return fall_back(c, prev_cell(fake_00416810), ee::s15::f_00416810__generated);
+                }
                 _ => {}
             }
         }
@@ -5130,6 +5153,17 @@ mod tests {
     /// session count (call 5 of the transition) and the confirm flag by seed.
     fn n37_fixture(c: &mut Cpu, seed: u32) {
         c.bus.write32(N37, 1);
+        // The formats the old bodies hand `sprintf` and the real wide formatter (the typed side
+        // formats natively): on hash words the text runs over the stack buffers and the saved
+        // registers, or `sprintf` meets a conversion it does not know.
+        for (at, format) in [
+            (0x0047_1808, "SessionPoint%d"),
+            (0x004a_2558, "%s %d"),
+            (0x004a_26f0, "%s: %d"),
+            (0x004a_26f8, "$%d"),
+        ] {
+            difftest::put_c_str(c, at, format);
+        }
         for (base, text) in [(WIDE_A, "Run"), (WIDE_B, "Peak 12 Session")] {
             let mut address = base;
             for unit in text.encode_utf16() {
@@ -5317,6 +5351,8 @@ mod tests {
         160,
         |c, _seed, _rng| {
             c.bus.write32(ALWAYS, 1);
+            // The slot name format the old body hands `sprintf` (the typed side formats it).
+            difftest::put_c_str(c, 0x0045_e260, "player%d");
         }
     );
     boundary_test!(
@@ -5327,6 +5363,10 @@ mod tests {
         24,
         |c, _seed, _rng| {
             c.bus.write32(ALWAYS, 1);
+            // The slot text and name formats the old body hands `sprintf` (the typed side
+            // formats them).
+            difftest::put_c_str(c, 0x004a_12c0, "%d");
+            difftest::put_c_str(c, 0x0045_e260, "player%d");
         }
     );
 

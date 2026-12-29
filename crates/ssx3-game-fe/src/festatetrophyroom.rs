@@ -2940,6 +2940,10 @@ mod n37_tests {
 
     fn stat_setup(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x001c_e9e0);
+        // The price's `"%S"` and the clock's `mm:ss` format (own text), which the old body
+        // formats into its frame buffers: on hash words the text runs over its saved `ra`.
+        difftest::put_c_str(c, STAT_STRING_FORMAT, "%S");
+        difftest::put_c_str(c, STAT_TIME_FORMAT, "%02.0f:%02.0f");
         let h = fakes::mix(u64::from(seed) ^ 0x3737);
         let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;
         let kind = KINDS[seed as usize % 8];
@@ -3147,6 +3151,11 @@ mod n37_tests {
 
     fn event_name_setup(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x001c_e758);
+        // The peaks' rival-time formats (own text), widened into the old frame's buffer: on hash
+        // words they run over its saved `ra`.
+        for (k, &at) in NAME_RIVAL_TIME_FORMATS.iter().enumerate() {
+            difftest::put_c_str(c, at, &format!("Peak{} %s", k + 1));
+        }
         let h = fakes::mix(u64::from(seed) ^ 0x4e47_4e41);
         let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;
         let kind = [

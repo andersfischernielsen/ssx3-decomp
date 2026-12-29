@@ -1514,6 +1514,28 @@ mod tests {
         c.bus.write32(AUDIO + AUDIO_QUIET, seed & 2);
     }
 
+    /// Fixture names of the fourteen icons (`ICON_NAMES` holds one `char*` per item).
+    const ICON_TEXT: u32 = BASE + 0x1800;
+
+    /// The rodata the old bodies' real `sprintf` reads: the widget-number format, the icon
+    /// animation and group formats, and the icon name table (own names). On hash words the
+    /// formatted names overrun the old stack buffers.
+    fn names(c: &mut Cpu) {
+        for (format, text) in [
+            (0x004a_2138, "%d"),
+            (0x004a_2488, "%s_S"),
+            (0x004a_2490, "%s_R"),
+            (0x0046_f840, "%s group"),
+        ] {
+            difftest::put_c_str(c, format, text);
+        }
+        for index in 0..14u32 {
+            let name = ICON_TEXT + 8 * index;
+            difftest::put_c_str(c, name, &format!("icon{index}"));
+            c.bus.write32(ICON_NAMES + 4 * index, name);
+        }
+    }
+
     macro_rules! pairs {
         ($(($old:ident, $new:ident, $section:ident, $generated:ident, $adapter:ident, $returns:expr)),* $(,)?) => {$(
             fn $old(c: &mut Cpu) {
@@ -1711,7 +1733,10 @@ mod tests {
     // mutation of selection/count and noncanonical whole-register previous states.
     #[test]
     fn on_activate_boundary() {
-        boundary(old_activate, new_activate, 0x001f_85c0, 32);
+        exercise(old_activate, new_activate, 32, &|c, seed| {
+            setup(c, seed, 0x001f_85c0);
+            names(c);
+        });
     }
 
     // Full-width notification comparisons, including a low word 6 with nonzero high bits.
@@ -1774,6 +1799,7 @@ mod tests {
     fn play_icon_anim_boundary() {
         exercise(old_icon, new_icon, 32, &|c, seed| {
             setup(c, seed, 0x001f_8df8);
+            names(c);
             c.g[A1][0] = seed as u64 % 14;
             c.g[A2][0] = u64::from(seed & 1 != 0);
             if seed & 2 != 0 {
@@ -1855,7 +1881,10 @@ mod tests {
     // First/repeated transition, missing groups, count limits and packed xyz stores.
     #[test]
     fn transition_in_boundary() {
-        boundary(old_transition, new_transition, 0x001f_8448, 24);
+        exercise(old_transition, new_transition, 24, &|c, seed| {
+            setup(c, seed, 0x001f_8448);
+            names(c);
+        });
     }
 
     // All modes, no/unread messages, pulse lower/interior/upper bounds, HUD absent,

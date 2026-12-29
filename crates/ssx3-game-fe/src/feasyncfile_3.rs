@@ -6582,6 +6582,19 @@ mod widget_created_tests {
     fn setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3535_0000_0000, 14);
         difftest::elf_image(c);
+        // The names, text ids and format the old body hashes and formats from the image (the
+        // values the typed code documents), and the C library's locale for `sprintf`.
+        difftest::c_library(c);
+        for (at, text) in [
+            (DUP_NAME_SELECT_NEW, "SelectNew"),
+            (DUP_NAME_TEXT_TITLE, "TextTitle"),
+            (DUP_ID_TITLE, "kT_TITLEDuplicateUser"),
+            (DUP_NAME_STATIC_MENU, "StaticMenuName"),
+            (DUP_ID_SUGGESTED, "kT_212SuggestedUser"),
+            (DUP_FORMAT_SELECT_NAME, "SelectName%d"),
+        ] {
+            difftest::put_c_str(c, at, text);
+        }
         install();
         c.bus.write32(GATE, MAGIC);
         c.pc = ENTRY;
@@ -7215,6 +7228,9 @@ mod f7c_tests {
 
     fn card_error_setup(c: &mut Cpu, seed: u32) {
         let mut r = base(c, seed, 0x001b_4888, 12);
+        // The card number's ASCII format (`"%d"`, `CHECKING_CARD_NUMBER_FORMAT`), which the old
+        // body hands to the real `UStr_SprintfAsciiFmt` for errors 0x14 and 0x18.
+        difftest::put_c_str(c, CHECKING_CARD_NUMBER_FORMAT, "%d");
         fill(c, &mut r, THIS, 0x800);
         fill(c, &mut r, POPUP, 0x200);
         strings_chain(c);
@@ -7264,6 +7280,10 @@ mod f7c_tests {
 
     fn names_setup(c: &mut Cpu, seed: u32) {
         let mut r = base(c, seed, 0x001b_c400, 12);
+        // The widgets' name format the old body hands to the real `sprintf` (the typed code's
+        // documented value) and the C library's locale it reads.
+        difftest::c_library(c);
+        difftest::put_c_str(c, DUP_NAME_SUGGESTION_FORMAT, "SelectName%d");
         fill(c, &mut r, THIS, 0x800);
         c.bus.write32(THIS + 0x40, SCREEN);
         c.bus.write32(THIS + 0x6d8, SUGG);

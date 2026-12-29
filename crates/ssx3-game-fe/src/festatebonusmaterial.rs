@@ -875,12 +875,10 @@ mod tests {
                 } else {
                     (BASE_CUSTOM_VTABLE, BASE_NEXT_STATE)
                 };
-                assert_eq!(
-                    c.bus
-                        .read32(vtable + CUSTOM_NEXT_STATE_SLOT + VIRTUAL_FUNCTION),
-                    target,
-                    "the fake must implement the actual next-state slot"
-                );
+                // The fake implements the actual next-state slot. The synthetic image has hash
+                // words in the real vtable, so its slot's target is written here.
+                c.bus
+                    .write32(vtable + CUSTOM_NEXT_STATE_SLOT + VIRTUAL_FUNCTION, target);
                 for i in 0..0x38 {
                     let byte = c.bus.read8(vtable + i);
                     c.bus.write8(TABLE + i, byte);

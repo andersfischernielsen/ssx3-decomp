@@ -4815,6 +4815,21 @@ mod tests {
     // is missing or present through the FindObject answers.
 
     /// The attribute arrays of `THIS`: values, levels and bonus points drawn per seed.
+    /// The row-name and level formats the old Update* bodies hand to sprintf (rodata the
+    /// synthetic image does not hold; on hash words the formatted name overruns the stack
+    /// buffer). The typed side builds the same names natively.
+    fn buy_attrib_formats(c: &mut Cpu) {
+        for (at, format) in [
+            (0x004a_2338, "lvl%d"),
+            (0x004a_2340, "%d.%d"),
+            (0x004a_2348, "cost%d"),
+            (0x0046_f080, "Vector%d"),
+            (0x004a_2350, "under%d"),
+        ] {
+            difftest::put_c_str(c, at, format);
+        }
+    }
+
     fn attribute_arrays(c: &mut Cpu, seed: u32) {
         for row in 0..7u32 {
             let key = fakes::mix((seed as u64) << 8 | row as u64) as u32;
@@ -5041,6 +5056,7 @@ mod tests {
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
         }
     );
     boundary_test!(
@@ -5051,6 +5067,7 @@ mod tests {
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
         }
     );
     boundary_test!(
@@ -5061,6 +5078,7 @@ mod tests {
         160,
         |c, seed, _rng| {
             attribute_arrays(c, seed);
+            buy_attrib_formats(c);
             // The bar scale: a few floats, including one the product of which would round.
             c.bus.write32(
                 GAME_GP.wrapping_sub(0x554c),

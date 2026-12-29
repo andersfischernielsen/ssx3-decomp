@@ -4092,7 +4092,13 @@ mod tests {
             OPERATOR_NEW_NAMED => ssx3_ee::s10::f_00317e30__generated(c),
             EA_MEM_FREE => ssx3_ee::s10::f_00317e98__generated(c),
             MEMCPY => ssx3_ee::s15::f_0041605c__generated(c),
-            STRLEN => ssx3_ee::s15::f_00416810__generated(c),
+            // `strlen`'s port (the slot's body before the hook): the text fittings' typed side
+            // calls it, and the typed side runs no generated code (replay has none).
+            STRLEN => fakes::fall_back(
+                c,
+                fakes::prev_cell(fake_00416810),
+                ssx3_ee::s15::f_00416810__generated,
+            ),
             _ => return false,
         }
         true
@@ -5780,6 +5786,9 @@ mod tests {
             pick(&[1.0f32, 0.25, 3.0, 1.0], seed / 25).to_bits(),
         );
         plant_font(c);
+        // The ellipsis both sides append and measure (`ELLIPSIS`): on hash bytes it is a long
+        // run of unknown glyphs, wider than any box, and the old loop cuts forever.
+        put_str(c, ELLIPSIS, "...");
         put_string(c, 0, pick(&SPEECHES, seed));
         arguments(
             c,
@@ -6072,6 +6081,11 @@ mod tests {
         // Real wide texts for the localizer: the old body's default-message escaping runs for
         // real (folded) and the typed side escapes the same text natively.
         own_text(c);
+        // The row label's format (`MESSAGE_LABEL_FORMAT`), which the old body's real `sprintf`
+        // and the typed side's native formatting read, and the C library state that `sprintf`
+        // needs (on hash words its reent pointer leads it into a jump to a hash address).
+        difftest::c_library(c);
+        put_str(c, MESSAGE_LABEL_FORMAT, "message %d");
         let index = pick(&[0u64, 1, 2, 3, 4, 5, 6, 7, 8, 9], seed);
         w32(c, WIDGET + 0x50, 1.0f32.to_bits());
         w32(c, WIDGET + 0x54, 1.0f32.to_bits());

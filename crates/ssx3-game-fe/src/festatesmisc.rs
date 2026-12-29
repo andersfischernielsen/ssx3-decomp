@@ -5982,6 +5982,8 @@ mod tests {
         160,
         |c, seed, _rng| {
             state(c, seed);
+            // The count format the old body hands `sprintf` (the typed side formats it natively).
+            difftest::put_c_str(c, 0x004a_2020, "%d / %d");
             c.g[A1][0] = [0u64, 3, 5, 8, u64::MAX, 0x1_0000_0004][digit(seed, 53, 6)];
             c.g[A2][0] = wide(widget(seed), seed);
         }
@@ -6073,6 +6075,17 @@ mod tests {
         200,
         |c, seed, _rng| {
             state(c, seed);
+            // The four animation name formats the old body hands `sprintf` (into a 0x20-byte
+            // stack buffer, below its saved `ra`): on hash words the text runs over it.
+            for (at, format) in [
+                (0x004a_2440, "0%d"),
+                (0x004a_2428, "name0%d"),
+                (0x004a_2430, "with0%d"),
+                (0x004a_2438, "time0%d"),
+            ] {
+                difftest::put_c_str(c, at, format);
+            }
+            difftest::put_c_str(c, 0x0046_e4e8, "@TextPulseWhiteOrange");
             c.bus.write32(
                 IFACE_OBJ + 0x18,
                 [u32::MAX, 0, 3, 11, 0, 99][digit(seed, 61, 6)],
@@ -6093,6 +6106,10 @@ mod tests {
         200,
         |c, seed, _rng| {
             state(c, seed);
+            // The two text id formats the old body hands `sprintf` (stack buffers at `sp` and
+            // `sp + 0x40`, below its saved `ra`): on hash words the text runs over them.
+            difftest::put_c_str(c, 0x0047_bde8, "kT_FEHINTTitle%d");
+            difftest::put_c_str(c, 0x0047_be00, "kT_FEHINTDES%d");
             c.bus.write8(
                 GAME_GP.wrapping_sub(0x4b8),
                 [0u8, 10, 11, 11, 14, 0xff, 5, 0x7f, 0x80][digit(seed, 64, 9)],
@@ -6107,6 +6124,10 @@ mod tests {
         200,
         |c, seed, rng| {
             state(c, seed);
+            // The widget name and the percentage format the old body hands
+            // `UStr_SprintfAscii` (a stack buffer below its saved `ra`).
+            difftest::put_c_str(c, 0x004a_2bc8, "%");
+            difftest::put_c_str(c, 0x004a_2bd0, "%3d%%");
             gp_word(c, 0x2a74, pool(7));
             let percent =
                 [0.0f32, 1.0, 50.5, 99.9, 100.0, -3.7, 1e20, 12345.0, 7.0][digit(seed, 65, 9)];

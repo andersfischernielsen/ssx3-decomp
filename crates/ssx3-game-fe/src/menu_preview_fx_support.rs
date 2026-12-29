@@ -695,10 +695,11 @@ mod tests {
     fn setup_animation_update(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x0031_23c0);
         crate::difftest::elf_image(c);
-        assert_eq!(
-            c.bus
-                .read32(PRODUCTION_RIDER_ANIM_TABLE + animation::UPDATE_SLOT + 4),
-            RIDER_ANIM_UPDATE_SEQUENCE
+        // The production rider-animation vtable (game data, not in the synthetic image) has
+        // `updateSequence` in its update slot; the fixture's handler tables below copy it.
+        c.bus.write32(
+            PRODUCTION_RIDER_ANIM_TABLE + animation::UPDATE_SLOT + 4,
+            RIDER_ANIM_UPDATE_SEQUENCE,
         );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314760),

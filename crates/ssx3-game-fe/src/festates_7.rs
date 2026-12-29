@@ -9791,6 +9791,10 @@ mod tests {
                     let busy = [1u32, 0, 0x20, 0x8000_0000, 7][s % 5];
                     c.bus.write32(THIS + 4, busy);
                     c.bus.write32(THIS + 8, fb(TIMERS[(s / 5) % TIMERS.len()]));
+                    // The frame step (`.lit4` at `gp - 0x555c`), own plausible values: on a hash
+                    // word (up to 1e38) the subtract-2.0 loop of both bodies never ends.
+                    let step = [1.0f32 / 30.0, 0.05, 0.5][(s / 3) % 3];
+                    c.bus.write32(gp_word(-0x555c), fb(step));
                 }
                 E_INIT => {
                     // The loading text is looked up through the engine's slot 0x20 (chain).

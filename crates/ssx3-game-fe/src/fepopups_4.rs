@@ -2966,6 +2966,17 @@ mod tests {
         counts
     }
 
+    /// The groups' kinds and folder flags (real `.data`, this fixture's own values): kinds 1..5
+    /// (every kind argument but 0 has groups), about a third of the groups folders.
+    fn group_kinds(c: &mut Cpu, seed: u32) {
+        for index in 0..GROUPS {
+            let record = group_record(index);
+            c.bus.write32(record + group::KIND, 1 + index as u32 % 5);
+            let folder = digit(seed, 400 + index as u32, 3) == 0;
+            c.bus.write32(record + group::FOLDER, folder as u32);
+        }
+    }
+
     fn fill_messages(c: &mut Cpu, seed: u32, rng: &mut Rng, counts: &[u32; 61]) {
         let mut group_of = [0u32; 340];
         let mut next = 0usize;
@@ -3292,10 +3303,12 @@ mod tests {
                 ),
             ),
             0x001e_2bb8 => {
+                group_kinds(c, seed);
                 set_arg(c, 0, sel(seed, 3, &[1, 2, 3, 4, 4, 4, 5, 0, 0x1_0000_0004]));
                 set_arg(c, 1, sel(seed, 4, &[0, 0, 1, 0x1_0000_0000]));
             }
             0x001e_2c80 => {
+                group_kinds(c, seed);
                 set_arg(c, 0, sel(seed, 3, &[1, 2, 3, 4, 4, 4, 5, 0, 0x1_0000_0004]));
                 set_arg(
                     c,

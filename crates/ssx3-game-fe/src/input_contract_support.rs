@@ -392,6 +392,11 @@ mod tests {
                     prev_cell(eval_bool),
                 );
                 c.hooks.jump_out = input_switch;
+                // The old body's jump table over the key (`0x45d530`, eight words: key k loads
+                // state 0x72 + k at `0x17fe2c + 8k`). Its targets are function starts of the
+                // generated code, so the oracle does not lay them over the synthetic image.
+                let table: [u32; 8] = std::array::from_fn(|k| 0x0017_fe2c + 8 * k as u32);
+                difftest::put_words(c, 0x0045_d530, &table);
                 let keys: [i8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 127, -128, -1, -64, 64, 15, -2];
                 let key = keys[seed as usize % keys.len()];
                 c.g[A1][0] = wide(seed / 5, 0x1234_5600 | u32::from(key as u8));

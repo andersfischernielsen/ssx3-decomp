@@ -4390,6 +4390,11 @@ mod tests {
         if entry == 0x0019_3338 {
             difftest::put_c_str(c, 0x004a_1788, "11");
         }
+        // The option names the old `OnWidgetCreated` prints (the typed side formats them
+        // natively): the fixture's `sprintf` reads the format.
+        if entry == 0x001d_9f38 {
+            difftest::put_c_str(c, la(0x0046_0000, 0x7a10), "TextOption%d");
+        }
         install_fakes();
         fakes::hook(
             addr_of_mut!(ee::s08::OVERRIDE_002C26D0),
@@ -4675,6 +4680,18 @@ mod tests {
         c.bus
             .write32(MGR_OBJ + 0x130, kinds[(seed as usize / 2) % kinds.len()]);
         if entry == 0x0018_77b0 {
+            // The save name's format, widened by real code into a 32-byte frame buffer (on hash
+            // words it runs over the old frame's saved `ra`), and the product code and tags it is
+            // filled with (own values).
+            for (at, text) in [
+                (STR_SAVE_NAME_FORMAT, "%s-%s*"),
+                (STR_PRODUCT_CODE, "PRODUCT0001"),
+                (STR_TAG_NEW, "NEW"),
+                (STR_TAG_CURRENT, "CUR"),
+                (STR_TAG_OTHER, "OTH"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
             c.bus.write32(NULL_OK, (seed % 3 == 0) as u32);
         } else {
             c.bus.write32(NULL_OK, 0);

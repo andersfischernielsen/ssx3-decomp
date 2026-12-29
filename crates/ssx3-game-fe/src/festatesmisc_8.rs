@@ -4910,13 +4910,31 @@ mod tests {
         put(c, CHOICE_OBJ, 0x68, [0, 1, 1][digit(seed, 3, 3)]);
     }
 
+    /// Our own texts of the first overlay button (the table the text index selects).
+    const OVERLAY_TEXTS: u32 = DATA + 0xf200;
+
+    /// The overlay menu's image data: the `"overlayOpt%d"` button-name format the old body
+    /// formats into its stack frame (on hash bytes the text overran the frame and its saved
+    /// `ra`), and the first button's text table, four pointers to our own texts.
+    fn overlay_strings(c: &mut Cpu) {
+        difftest::put_c_str(c, la(0x0047_0000, -0x1b40), "overlayOpt%d");
+        for index in 0..4u32 {
+            let text = OVERLAY_TEXTS + 0x20 * index;
+            difftest::put_c_str(c, text, &format!("overlayText{index}"));
+            c.bus.write32(OVERLAY_BUTTON_TEXTS + 4 * index, text);
+        }
+    }
+
     boundary_test!(
         overlay_menu_init_boundary,
         0x0020_d1d8,
         ee::s05::f_0020d1d8__generated,
         ov_screen_overlay_menu_init_a,
         60,
-        |c, seed, _rng| overlay(c, seed)
+        |c, seed, _rng| {
+            overlay(c, seed);
+            overlay_strings(c);
+        }
     );
     leaf_test!(
         overlay_menu_on_widget_notify_boundary,
@@ -4997,6 +5015,14 @@ mod tests {
             .write8(SYSTEM_RECORD + 0x49, [0, 1, 2, 2][digit(seed, 7, 4)]);
     }
 
+    /// The slot-name formats the PDA's old bodies format into their stack frames: `"player%d"`
+    /// (`STR_CARD_SLOT_FORMAT`) and the label's `"%d"`. On hash bytes the text overran the frame
+    /// and its saved `ra`.
+    fn pda_formats(c: &mut Cpu) {
+        difftest::put_c_str(c, STR_CARD_SLOT_FORMAT, "player%d");
+        difftest::put_c_str(c, la(0x004a_0000, 0x2138), "%d");
+    }
+
     boundary_test!(
         pda_ctor_boundary,
         0x0021_1088,
@@ -5043,7 +5069,10 @@ mod tests {
         ee::s05::f_00211270__generated,
         ov_screen_profile_save_pda_reset_slot_list_a,
         100,
-        |c, seed, _rng| pda(c, seed)
+        |c, seed, _rng| {
+            pda(c, seed);
+            pda_formats(c);
+        }
     );
     boundary_test!(
         pda_v37_boundary,
@@ -5112,7 +5141,10 @@ mod tests {
         ee::s05::f_00212080__generated,
         ov_screen_profile_save_pda_init_slot_labels_a,
         40,
-        |c, seed, _rng| pda(c, seed)
+        |c, seed, _rng| {
+            pda(c, seed);
+            pda_formats(c);
+        }
     );
     leaf_test!(
         debug_printf_stub_boundary,
@@ -5148,6 +5180,9 @@ mod tests {
     /// text lent to `SetTextId` is a hash of private text, answered by the folded fakes.
     fn credits(c: &mut Cpu, seed: u32) {
         no_unwind(c, seed);
+        // The numbered text-id format the old body formats into its stack frame (on hash bytes
+        // the text overran the frame and its saved `ra`).
+        difftest::put_c_str(c, CREDITS_FORMAT, "kT_CREDITS%03d");
         put(c, THIS, 0x5c, [0, pool(1), pool(2)][digit(seed, 1, 3)]);
         // Some seeds unwind deep into the text-id runs.
         if seed % 4 != 0 && seed % 3 == 0 {
@@ -5400,6 +5435,7 @@ mod tests {
 
     fn pda_refresh(c: &mut Cpu, seed: u32) {
         pda(c, seed);
+        pda_formats(c);
         pda_objects(c, seed, CARD_TEXT_A);
         put(c, THIS, 0x214, [3, 0, 3, 5][digit(seed, 21, 4)]);
     }

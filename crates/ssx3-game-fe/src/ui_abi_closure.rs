@@ -698,10 +698,12 @@ mod tests {
             c.bus.write16(table + STYLE_SLOT, delta as u16);
             c.bus.write32(table + STYLE_SLOT + 4, STYLE);
         }
-        assert_eq!(c.bus.read32(0x0049_4588 + DIRTY_SLOT + 4), DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + STYLE_SLOT + 4), STYLE);
-        assert_eq!(c.bus.read16(INPUT_VISITOR_VTABLE + 0x10), 0);
-        assert_eq!(c.bus.read32(INPUT_VISITOR_VTABLE + 0x14), 0x003a_4d00);
+        // The real vtables' slots (the text vtable's dirty and style slots, the input visitor's
+        // slot at 0x10), written here: the synthetic image has hash words there.
+        c.bus.write32(0x0049_4588 + DIRTY_SLOT + 4, DIRTY);
+        c.bus.write32(0x0049_4588 + STYLE_SLOT + 4, STYLE);
+        c.bus.write16(INPUT_VISITOR_VTABLE + 0x10, 0);
+        c.bus.write32(INPUT_VISITOR_VTABLE + 0x14, 0x003a_4d00);
         let delimiter = (c.g[GP][0] as u32).wrapping_add(0x16b8);
         assert_eq!(delimiter, LINE_BREAK);
         c.bus.write16(delimiter, u16::from(b'\\'));
