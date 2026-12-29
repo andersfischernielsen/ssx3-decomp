@@ -2672,6 +2672,22 @@ mod tests {
             256,
             &|c, seed| {
                 widget_setup(c, seed, 0x0024_72c0);
+                // The nine widget-name templates: the old body copies each to its frame at its
+                // fixed size and hashes it up to the zero byte; the typed side reads the same
+                // rodata up to its zero byte.
+                for (at, name) in [
+                    (0x0047_be60, "1 Player rank numb"),
+                    (0x004a_2c40, "1 rank"),
+                    (0x004a_2c48, "1 time"),
+                    (0x0047_be78, "1knockdowns"),
+                    (0x0047_be88, "1wipeouts"),
+                    (0x004a_2c50, "1tricks"),
+                    (0x0047_be98, "1handplants"),
+                    (0x0047_bea8, "1ubertricks"),
+                    (0x0047_beb8, "1ubergrinds"),
+                ] {
+                    difftest::put_c_str(c, at, name);
+                }
                 c.g[A1][0] = [
                     0u64,
                     1,

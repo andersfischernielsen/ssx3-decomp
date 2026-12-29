@@ -421,6 +421,88 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
+    /// The `.lit4` constants that `LobbyMan_StaticInit` loads its colours from (69 words from
+    /// `gp - 0x4b70`): the colour and the component each one is, from [`LOBBY_COLORS`]. The
+    /// colours of 1.0, 0.5 and 0 are immediates in the old body.
+    const COLOR_CONSTANTS: [(usize, usize); 69] = [
+        (1, 0),
+        (2, 0),
+        (3, 0),
+        (3, 3),
+        (4, 0),
+        (5, 0),
+        (6, 0),
+        (6, 3),
+        (7, 0),
+        (8, 0),
+        (3, 1),
+        (3, 2),
+        (4, 1),
+        (4, 2),
+        (6, 1),
+        (6, 2),
+        (7, 1),
+        (8, 1),
+        (9, 0),
+        (9, 3),
+        (12, 3),
+        (8, 2),
+        (9, 1),
+        (9, 2),
+        (12, 2),
+        (21, 3),
+        (23, 0),
+        (21, 1),
+        (21, 2),
+        (22, 2),
+        (23, 1),
+        (23, 2),
+        (27, 3),
+        (29, 3),
+        (29, 1),
+        (32, 1),
+        (32, 2),
+        (28, 1),
+        (25, 2),
+        (26, 1),
+        (26, 2),
+        (27, 1),
+        (27, 2),
+        (28, 2),
+        (37, 0),
+        (38, 3),
+        (39, 3),
+        (41, 3),
+        (34, 1),
+        (38, 1),
+        (38, 2),
+        (39, 1),
+        (40, 2),
+        (41, 1),
+        (47, 3),
+        (48, 3),
+        (47, 1),
+        (48, 2),
+        (49, 2),
+        (50, 1),
+        (50, 2),
+        (52, 3),
+        (53, 3),
+        (51, 1),
+        (51, 2),
+        (52, 1),
+        (52, 2),
+        (53, 1),
+        (53, 2),
+    ];
+
+    fn color_constants(c: &mut Cpu) {
+        let first = crate::difftest::GAME_GP - 0x4b70;
+        for (at, &(color, component)) in (first..).step_by(4).zip(&COLOR_CONSTANTS) {
+            c.bus.write32(at, LOBBY_COLORS[color][component]);
+        }
+    }
+
     #[test]
     fn lobby_man_static_init_boundary() {
         fakes::boundary_mapped(
@@ -431,6 +513,7 @@ mod tests {
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
                 c.pc = 0x0026_7468;
                 elf_image(c);
+                color_constants(c);
                 fill(c, &mut r, LOBBY_COLOR_TABLE, 56 * 4);
                 fill(c, &mut r, LOBBY_HANDLES, 0x80 / 4);
                 c.bus.write64(RESULT, 0);

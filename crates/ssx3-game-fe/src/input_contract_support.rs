@@ -331,6 +331,41 @@ mod tests {
         run_input(c, input_adapter);
     }
 
+    thread_local! {
+        /// Set by the get-state fixture: the jump-table fragments of the old body under test run
+        /// as generated code (their override slots hold the halting stub of
+        /// `docs/porting/fragments.tsv`, the owner being typed).
+        static INPUT_FRAGMENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    macro_rules! input_fragments {
+        ($(($name:ident, $slot:ident, $generated:ident)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if INPUT_FRAGMENTS.with(|on| on.get()) {
+                        ee::s02::$generated(c)
+                    } else {
+                        fall_back(c, prev_cell($name), ee::s02::$generated)
+                    }
+                }
+            )*
+            /// The fragments of `CFEInput_GetState` back in their slots (gated).
+            fn install_input_fragments() {
+                $(hook(addr_of_mut!(ee::s02::$slot), $name, prev_cell($name));)*
+                INPUT_FRAGMENTS.with(|on| on.set(true));
+            }
+        };
+    }
+    input_fragments!(
+        (input_fragment_2c, OVERRIDE_0017FE2C, f_0017fe2c__generated),
+        (input_fragment_34, OVERRIDE_0017FE34, f_0017fe34__generated),
+        (input_fragment_3c, OVERRIDE_0017FE3C, f_0017fe3c__generated),
+        (input_fragment_44, OVERRIDE_0017FE44, f_0017fe44__generated),
+        (input_fragment_4c, OVERRIDE_0017FE4C, f_0017fe4c__generated),
+        (input_fragment_54, OVERRIDE_0017FE54, f_0017fe54__generated),
+        (input_fragment_5c, OVERRIDE_0017FE5C, f_0017fe5c__generated),
+        (input_fragment_64, OVERRIDE_0017FE64, f_0017fe64__generated),
+    );
+
     // The generator split the one listed source function's switch labels
     // into separate entries. Execute those real entries, without faking the
     // switch result or studying unrelated neighboring implementations.
@@ -392,6 +427,7 @@ mod tests {
                     prev_cell(eval_bool),
                 );
                 c.hooks.jump_out = input_switch;
+                install_input_fragments();
                 // The old body's jump table over the key (`0x45d530`, eight words: key k loads
                 // state 0x72 + k at `0x17fe2c + 8k`). Its targets are function starts of the
                 // generated code, so the oracle does not lay them over the synthetic image.

@@ -644,6 +644,7 @@ mod tests {
     use crate::difftest::{self, fakes};
     use crate::hud_render::tests::{
         ArmFn, ArmSetup, FRAME, THIS, arm_boundary, context_from_frame, fixture, sane_layouts,
+        vfprintf_float_table,
     };
     use crate::hud_render::{after_arm, hud};
     use ssx3_ee_rt::cpu::reg::SP;
@@ -793,6 +794,7 @@ mod tests {
                     difftest::c_library(c);
                     difftest::put_c_str(c, TEXT_MISSION_SUCCESS as u32, "MISSION SUCCESS");
                     difftest::put_c_str(c, 0x004a_12c0, "%d");
+                    vfprintf_float_table(c);
                     sane_layouts(c, seed);
                 }
                 let id = ids[(seed as usize * 5 + 1) % ids.len()];

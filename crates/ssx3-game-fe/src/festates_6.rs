@@ -11682,8 +11682,59 @@ mod tests {
             _ => panic!("jump_out to {pc:#x}"),
         }
     }
+    thread_local! {
+        /// Set by the rewards fixture: the jump-table fragments of the old body under test run
+        /// as generated code (their override slots hold the halting stub of
+        /// `docs/porting/fragments.tsv`, the owner being typed).
+        static FS_MENU_FRAGMENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    macro_rules! fs_menu_fragments {
+        ($(($name:ident, $slot:ident, $generated:ident)),* $(,)?) => {
+            $(
+                fn $name(c: &mut Cpu) {
+                    if FS_MENU_FRAGMENTS.with(|on| on.get()) {
+                        ssx3_ee::s05::$generated(c)
+                    } else {
+                        fakes::fall_back(c, fakes::prev_cell($name), ssx3_ee::s05::$generated)
+                    }
+                }
+            )*
+            /// The fragments of `cOVState_REWARDS::onWidgetMenu` back in their slots (gated).
+            fn install_fs_menu_fragments() {
+                $(fakes::hook(
+                    addr_of_mut!(ssx3_ee::s05::$slot),
+                    $name,
+                    fakes::prev_cell($name),
+                );)*
+                FS_MENU_FRAGMENTS.with(|on| on.set(true));
+            }
+        };
+    }
+    fs_menu_fragments!(
+        (
+            fs_menu_fragment_780,
+            OVERRIDE_001FF780,
+            f_001ff780__generated
+        ),
+        (
+            fs_menu_fragment_790,
+            OVERRIDE_001FF790,
+            f_001ff790__generated
+        ),
+        (
+            fs_menu_fragment_798,
+            OVERRIDE_001FF798,
+            f_001ff798__generated
+        ),
+        (
+            fs_menu_fragment_7a8,
+            OVERRIDE_001FF7A8,
+            f_001ff7a8__generated
+        ),
+    );
     fn fs_fx_rewards_on_widget_menu(c: &mut Cpu, seed: u32, _rng: &mut Rng) {
         c.hooks.jump_out = fs_menu_jump;
+        install_fs_menu_fragments();
         // The old body's jump table over `event - 2` (`0x4703e0`, eight words). Its targets are
         // function starts of the generated code, so the oracle does not lay them over the
         // synthetic image: written here, by the cases of the typed `match` (2, 3: the page

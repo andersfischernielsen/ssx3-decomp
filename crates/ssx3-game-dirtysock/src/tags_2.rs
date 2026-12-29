@@ -1524,6 +1524,13 @@ mod tests {
         // record's last field.
         let divider = (c.g[GP][0] as u32).wrapping_add(0x1980);
         c.bus.write8(divider, b'\n');
+        // The hex digit tables of the escapes (game data at 0x495fc0 and 0x4960c0): a byte's
+        // high and low digit.
+        let digits = b"0123456789abcdef";
+        for byte in 0..256u32 {
+            c.bus.write8(HEX_HIGH + byte, digits[byte as usize >> 4]);
+            c.bus.write8(HEX_LOW + byte, digits[byte as usize & 15]);
+        }
         let mut owned = TagRecord::new(32);
         owned.set_bytes(&mut c, sx(NAME + 3), b"unquoted").unwrap();
         owned.lend(&mut c, FIELD);
