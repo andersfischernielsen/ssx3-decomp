@@ -4,9 +4,8 @@
 //!
 //! Installed here (`TYPED`):
 //! - `NetTick_Wrapper` (0x003f4198) and `NetTick_Wrapper2` (0x003f4330): forward to `NetTick`.
-//! - `NetConnSleep` (0x003f41b8): busy-wait on the network clock, resumable at the loop head
-//!   `0x003f41e0`, keeping the deadline in the old callee-saved `s0` register and the old
-//!   `0x20`-byte frame.
+//! - `NetConnSleep` (0x003f41b8): busy-wait on the network clock, a plain loop with the deadline
+//!   in Rust; a due event is delivered in place at the old loop head `0x003f41e0`.
 //! - `NetConnIdle` (0x003f42a0): throttle on the network clock, process RPC replies and run the
 //!   16-entry idle callback table at `0x0051f030`.
 //! - `NetConn_ReturnTrue` (0x003f43d0): variadic leaf returning 1 (its argument spills were
@@ -32,15 +31,15 @@
 //! `NetConnStatus` fills (`scratch::lend`).
 //!
 //! Floats: none (the variadic leaf only spills and discards its FP argument registers). Not
-//! reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! resumable sleep frame), stale argument
+//! reproduced on purpose: cycle charges, stack frames and register saves (`NetConnSleep`'s deadline
+//! in `s0` included), stale argument
 //! registers for callees that do not read them, and `NetConn_ReturnTrue`'s dead variadic spills.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
 use crate::tags_2::poll;
 use crate::tags_4::seconds_to_calendar;
@@ -103,13 +102,10 @@ const NET_CONN_IDLE_CALLBACKS: u32 = 0x0051_f030;
 const NET_CONN_IDLE_CALLBACK_COUNT: u32 = 16;
 const NET_CONN_IDLE_HEAD: u32 = 0x003f_42f0;
 
-/// `NetConnSleep`'s dispatcher entry/head/extent and old frame layout.
+/// `NetConnSleep`'s entry, old loop head (where a due event is delivered) and extent.
 const NET_CONN_SLEEP_ENTRY: u32 = 0x003f_41b8;
 const NET_CONN_SLEEP_HEAD: u32 = 0x003f_41e0;
 const NET_CONN_SLEEP_END: u32 = 0x003f_420c;
-const NET_CONN_SLEEP_FRAME: u32 = 0x20;
-const NET_CONN_SLEEP_SAVED_RA: u32 = 0x0;
-const NET_CONN_SLEEP_SAVED_S0: u32 = 0x10;
 const NET_CONN_DELAY_MS: u64 = 5;
 
 /// The lobby heap allocator tag and flags passed to `operator new`.
@@ -136,12 +132,6 @@ fn handle(c: &mut Cpu) -> u64 {
     c.lw((c.g[GP][0] as u32).wrapping_add(NET_CONN_HANDLE_GP))
 }
 
-fn open_frame(c: &mut Cpu, size: u32) -> u32 {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    frame
-}
-
 // --- NetTick wrappers. -------------------------------------------------------------------------
 
 /// `void NetTick_Wrapper(void)` (0x3f4198): forward the timer callback to `NetTick` and return
@@ -158,59 +148,34 @@ pub fn net_tick_wrapper2(c: &mut Cpu) -> R<u64> {
 // --- NetConnSleep. -----------------------------------------------------------------------------
 
 /// `void NetConnSleep(int ms)` (0x3f41b8): busy-wait until the network millisecond clock reaches
-/// the deadline (`ms`, or 5 when zero/empty). The deadline is updated to
-/// `deadline + NetTick()` and kept in the old callee-saved `s0` across event unwinds at the loop
-/// head `0x3f41e0`; the old frame (`0x20`) saves the caller's `s0` at `+0x10` and `ra` at `+0`.
-pub fn net_conn_sleep_entry(c: &mut Cpu, delay: u64) -> R<()> {
-    let frame = open_frame(c, NET_CONN_SLEEP_FRAME);
-    let ra = c.g[RA][0];
-    c.sd(frame.wrapping_add(NET_CONN_SLEEP_SAVED_RA), ra);
-    c.sq(S0, frame.wrapping_add(NET_CONN_SLEEP_SAVED_S0));
-    let deadline = if delay != 0 { delay } else { NET_CONN_DELAY_MS };
-    if (deadline as i64) <= 0 {
-        return finish_sleep(c, frame);
+/// the deadline `NetTick() + ms` (`ms` 5 when zero; nothing when negative). Each later round
+/// calls `NetTick` twice and compares the second (unsigned, whole 64 bits); `v0` is left as the
+/// last comparison. A due event is delivered in place at the old loop head `0x3f41e0`.
+pub fn net_conn_sleep(c: &mut Cpu, delay: u64) -> R<()> {
+    let delay = if delay != 0 { delay } else { NET_CONN_DELAY_MS };
+    if (delay as i64) <= 0 {
+        return Ok(());
     }
-    c.g[S0][0] = deadline;
     let tick = call_full(c, NET_TICK, [0; 8])?;
-    let sum = sx((tick as u32).wrapping_add(c.g[S0][0] as u32));
-    c.g[S0][0] = sum;
-    net_conn_sleep_wait(c, false)?;
-    finish_sleep(c, frame)
-}
-
-fn net_conn_sleep_resume(c: &mut Cpu, frame: u32) -> R<()> {
-    net_conn_sleep_wait(c, true)?;
-    finish_sleep(c, frame)
-}
-
-fn net_conn_sleep_wait(c: &mut Cpu, mut resumed: bool) -> R<()> {
+    let deadline = sx((tick as u32).wrapping_add(delay as u32));
+    let mut first = true;
     loop {
-        if resumed {
+        if !first {
             let _ = call_full(c, NET_TICK, [0; 8])?;
         }
         let tick = call_full(c, NET_TICK, [0; 8])?;
-        let deadline = c.g[S0][0];
         let less = tick < deadline;
         c.g[V0][0] = less as u64;
         if !less {
             return Ok(());
         }
-        if back_edge_unwinds(c, NET_CONN_SLEEP_HEAD) {
-            return Err(Unwound);
+        if event_due(c) {
+            deliver_event_here(c, NET_CONN_SLEEP_HEAD);
         }
         // The old loop's charges moved the clock it polls.
         advance_to_event(c);
-        resumed = true;
+        first = false;
     }
-}
-
-fn finish_sleep(c: &mut Cpu, frame: u32) -> R<()> {
-    c.lq(S0, frame.wrapping_add(NET_CONN_SLEEP_SAVED_S0));
-    let ra = c.ld(frame.wrapping_add(NET_CONN_SLEEP_SAVED_RA));
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(NET_CONN_SLEEP_FRAME));
-    c.pc = ra as u32;
-    Ok(())
 }
 
 // --- NetConnIdle. ------------------------------------------------------------------------------
@@ -582,11 +547,9 @@ fn a_net_tick_wrapper2(c: &mut Cpu) {
 fn a_net_conn_sleep(c: &mut Cpu) {
     match c.pc {
         NET_CONN_SLEEP_ENTRY => {
-            let _ = net_conn_sleep_entry(c, arg64(c, 0));
-        }
-        NET_CONN_SLEEP_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let _ = net_conn_sleep_resume(c, frame);
+            let ra = c.g[RA][0];
+            let r = net_conn_sleep(c, arg64(c, 0));
+            done_void(c, ra, r);
         }
         pc => c.jump_out(pc, NET_CONN_SLEEP_ENTRY, NET_CONN_SLEEP_END),
     }
@@ -1074,13 +1037,11 @@ mod tests {
         arm(&mut c);
         c.clock = Some(c.cycles);
         c.next_event = u64::MAX;
-        c.g[RA][0] = sx(0x0040_0000);
         // The deadline is 5; the first of each later pair of answers is dropped.
         script_tick(&mut c, &[0, 1, 9, 4, 9, 5]);
         let start = c.now();
-        assert!(net_conn_sleep_entry(&mut c, 5).is_ok());
+        assert!(net_conn_sleep(&mut c, 5).is_ok());
         assert_eq!(c.now() - start, 2 * crate::waits::SCANLINE_CYCLES);
-        assert_eq!(c.pc, 0x0040_0000);
     }
 
     // --- NetConnIdle. --------------------------------------------------------------------------

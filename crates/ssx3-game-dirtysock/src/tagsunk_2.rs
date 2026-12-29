@@ -15,11 +15,8 @@
 //! stay explicit. `LobbyMan_SendLockChal` also stores the two timeout words (`20.0f` at
 //! `self+0xe0`, `21.0f` at `gp+0x2064`) with the old `swc1` semantics.
 //!
-//! `BuddyMan_ClearMessages` keeps the dispatcher-shaped loop and its event resume head
-//! (`0x261088`, and the head `0x2610ac` for a thread switch inside the message destructor
-//! call): the caller's `ra` and `s0` wait in Rust (`PendingClears`, by stack pointer) instead of
-//! the old `0x20` frame, and the loop registers are left as the original left them before
-//! `back_edge_unwinds` so a re-entering trampoline finds the old context.
+//! `BuddyMan_ClearMessages` is a plain loop over the message vector; a due event is delivered
+//! in place at the old loop head `0x261088`. It has no frame and no resume heads.
 //!
 //! Request records are owned until one send borrows their bytes, lent (`scratch::lend`) at the
 //! base of the old frame. Room formatting and rank decoding also stay in Rust.
@@ -32,7 +29,7 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::back_edge_unwinds;
+use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -155,11 +152,9 @@ const TAG_CHAL: u32 = 0x6368_616c;
 /// Allocator flags `0x20000000` (one of the game's pools).
 const ALLOC_FLAGS: u32 = 0x2000_0000;
 
-/// `BuddyMan_ClearMessages` resume heads and extent.
+/// `BuddyMan_ClearMessages` entry, old loop head (where a due event is delivered) and extent.
 const CLEAR_ENTRY: u32 = 0x0026_1070;
-const CLEAR_RESUME: u32 = 0x0026_1088;
-const CLEAR_RESUME_ALT: u32 = 0x0026_1084;
-const CLEAR_HEAD: u32 = 0x0026_10ac;
+const CLEAR_HEAD: u32 = 0x0026_1088;
 const CLEAR_END: u32 = 0x0026_10cc;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -909,101 +904,30 @@ pub fn buddy_man_destroy(c: &mut Cpu) -> R<()> {
 /// `void BuddyMan_deleteMessages(BuddyMan* self)` (0x261070): pop every message pointer
 /// from the tail of `mMessages`, shrink the finish pointer and call the message's
 /// destructor slot (`item+0xc` vtable, slot at `+8`/`+0xc`) with `(this + delta, 3)`.
-pub fn buddy_man_clear_messages(c: &mut Cpu) -> R<u64> {
-    let sp = c.g[SP][0];
-    let (caller, self64, mut at_body, mut end, mut item) = match c.pc {
-        CLEAR_ENTRY => {
-            let caller = ClearCaller {
-                sp,
-                ra: c.g[RA][0],
-                s0: c.g[S0],
-            };
-            let self64 = c.g[A0][0];
-            c.g[S0][0] = self64;
-            (caller, self64, false, 0u32, 0u64)
-        }
-        pc @ (CLEAR_RESUME | CLEAR_RESUME_ALT) => {
-            let caller = resumed_clear(c, pc, sp);
-            let self64 = c.g[S0][0];
-            let end = c.g[V0][0] as u32;
-            let item = c.g[A2][0];
-            (caller, self64, true, end, item)
-        }
-        CLEAR_HEAD => {
-            let caller = resumed_clear(c, CLEAR_HEAD, sp);
-            let self64 = c.g[S0][0];
-            (caller, self64, false, 0u32, 0u64)
-        }
-        pc => {
-            c.jump_out(pc, CLEAR_ENTRY, CLEAR_END);
-            return Ok(0);
-        }
-    };
-    let self_lo = self64 as u32;
-    let result: u64;
+/// Returns the final finish pointer (the old `v0`).
+pub fn buddy_man_clear_messages(c: &mut Cpu, this: u32) -> R<u64> {
     loop {
-        if !at_body {
-            let begin = c.lw(self_lo.wrapping_add(BUDDY_MESSAGES_START));
-            let finish = c.lw(self_lo.wrapping_add(BUDDY_MESSAGES_FINISH));
-            if begin == finish {
-                result = finish;
-                break;
-            }
-            let popped = c.lw((finish as u32).wrapping_sub(4));
-            c.g[V1][0] = begin;
-            c.g[V0][0] = finish;
-            c.g[A2][0] = popped;
-            c.g[S0][0] = self64;
-            if back_edge_unwinds(c, CLEAR_RESUME) {
-                c.state::<PendingClears>().0.push(caller);
-                return Err(Unwound);
-            }
-            end = finish as u32;
-            item = popped;
+        let begin = c.lw(this.wrapping_add(BUDDY_MESSAGES_START));
+        let finish = c.lw(this.wrapping_add(BUDDY_MESSAGES_FINISH));
+        if begin == finish {
+            return Ok(finish);
         }
-        at_body = false;
-        let new_end = end.wrapping_sub(4);
-        let none = item == 0;
-        c.sw(self_lo.wrapping_add(BUDDY_MESSAGES_FINISH), sx(new_end));
-        if !none {
+        let item = c.lw((finish as u32).wrapping_sub(4));
+        if event_due(c) {
+            deliver_event_here(c, CLEAR_HEAD);
+        }
+        c.sw(
+            this.wrapping_add(BUDDY_MESSAGES_FINISH),
+            sx((finish as u32).wrapping_sub(4)),
+        );
+        if item != 0 {
             let item_lo = item as u32;
             let vt = c.lw(item_lo.wrapping_add(0xc));
             let delta = c.lh((vt as u32).wrapping_add(8));
             let target = c.lw((vt as u32).wrapping_add(0xc));
             let this_addr = sx(item_lo.wrapping_add(delta as u32));
-            let destroyed = call_full(c, target as u32, [this_addr, 3, item, 0, 0, 0, 0, 0]);
-            if destroyed.is_err() {
-                // A thread switch inside the destructor may come back at the loop head.
-                c.state::<PendingClears>().0.push(caller);
-                return Err(Unwound);
-            }
+            call_full(c, target as u32, [this_addr, 3, item, 0, 0, 0, 0, 0])?;
         }
-    }
-    c.g[S0] = caller.s0;
-    c.g[RA][0] = caller.ra;
-    Ok(result)
-}
-
-/// What `BuddyMan_ClearMessages` gives back to its caller: the return address and the whole
-/// `s0` it uses for the list owner, kept in Rust while an event runs at the loop head (the
-/// original kept them in a `0x20` frame).
-#[derive(Clone, Copy)]
-struct ClearCaller {
-    sp: u64,
-    ra: u64,
-    s0: [u64; 2],
-}
-
-/// The clears waiting at their loop head, by stack pointer.
-#[derive(Default)]
-struct PendingClears(Vec<ClearCaller>);
-
-/// The caller of the clear that resumes at `pc` with this `sp`.
-fn resumed_clear(c: &mut Cpu, pc: u32, sp: u64) -> ClearCaller {
-    let pending = &mut c.state::<PendingClears>().0;
-    match pending.iter().rposition(|p| p.sp == sp) {
-        Some(i) => pending.remove(i),
-        None => panic!("BuddyMan_ClearMessages resumed at {pc:#x} with no clear waiting"),
     }
 }
 
@@ -1177,12 +1101,10 @@ fn a_buddy_man_destroy(c: &mut Cpu) {
 
 fn a_buddy_man_clear_messages(c: &mut Cpu) {
     match c.pc {
-        CLEAR_ENTRY | CLEAR_RESUME | CLEAR_RESUME_ALT | CLEAR_HEAD => {
-            // The clear puts the caller's `ra` back.
-            if let Ok(v) = buddy_man_clear_messages(c) {
-                c.g[V0][0] = v;
-                c.pc = c.g[RA][0] as u32;
-            }
+        CLEAR_ENTRY => {
+            let ra = c.g[RA][0];
+            let r = buddy_man_clear_messages(c, arg(c, 0));
+            done_u64(c, ra, r);
         }
         pc => c.jump_out(pc, CLEAR_ENTRY, CLEAR_END),
     }
