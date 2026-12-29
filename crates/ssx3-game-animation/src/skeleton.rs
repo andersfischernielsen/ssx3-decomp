@@ -1,9 +1,9 @@
 //! Rider skeleton transforms (cAnimModel) and animation sequence list operations.
 //! The skeleton, the two bone matrix arrays and the local pose are typed arrays (`skel_bone`,
 //! `skel_matrix`, `local_pose_entry` and their setters). The quaternion and position math runs on
-//! values, with VU arithmetic in the original order. `RiderModel_ApplyPose` leaves the last
-//! bone's vectors and ACC in VU0. Only its last addition updates the flags: the sticky status
-//! bits from before the call stay, those the operations before it would set are not raised.
+//! values, with VU arithmetic in the original order. `RiderModel_ApplyPose` and
+//! `RiderModel_Translate` leave the last bone's vectors and ACC in VU0 as the old bodies did
+//! (`vu0_scratch`); the MAC and status flags their operations set are not kept.
 
 use crate::abi;
 use crate::animmodel::{
@@ -13,11 +13,10 @@ use crate::animmodel::{
 use crate::bone_matrix::BoneTransform;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, msub4, mul4};
+use crate::ps2f::{FpuF32, Vec4, VuF32, add4, madd4, msub4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, Vu0};
 use ssx3_game_base::anim::{read_sequence, read_sequencer, with_sequence, with_sequencer};
 use ssx3_game_base::anim_model::{ModelPart, read_model, read_record};
 
@@ -104,22 +103,6 @@ fn walk_bones<const POSE: bool>(
     }
 }
 
-fn load(vu: &mut dyn Vu0, reg: usize, v: Vec4) {
-    vu.set_vf(reg, [v.x.0, v.y.0, v.z.0, v.w.0]);
-}
-
-fn vector(vu: &dyn Vu0, reg: usize) -> Vec4 {
-    let [x, y, z, w] = vu.vf(reg).map(VuF32);
-    Vec4 { x, y, z, w }
-}
-
-fn add(vu: &mut dyn Vu0, lhs: Vec4, rhs: Vec4) -> Vec4 {
-    load(vu, 3, lhs);
-    load(vu, 4, rhs);
-    vu.add(0b1111, 5, 3, Src::Vec(4));
-    vector(vu, 5)
-}
-
 type Lanes = [VuF32; 4];
 const ONES: Lanes = [VuF32::ONE; 4];
 
@@ -129,6 +112,37 @@ fn lanes(v: Vec4) -> Lanes {
 
 fn with_w([x, y, z, _]: Lanes, w: VuF32) -> Vec4 {
     Vec4 { x, y, z, w }
+}
+
+/// All four lanes added in VU float math (the old `vadd.xyzw vf5, vf3, vf4`).
+fn add(lhs: Vec4, rhs: Vec4) -> Vec4 {
+    let [x, y, z, w] = add4(lanes(lhs), lanes(rhs));
+    Vec4 { x, y, z, w }
+}
+
+/// One of the old bodies' additions: the operands went through VF3 and VF4, the sum through VF5.
+#[derive(Clone, Copy)]
+struct Addition {
+    lhs: Vec4,
+    rhs: Vec4,
+    sum: Vec4,
+}
+
+impl Addition {
+    fn of(lhs: Vec4, rhs: Vec4) -> Addition {
+        Addition {
+            lhs,
+            rhs,
+            sum: add(lhs, rhs),
+        }
+    }
+
+    /// The registers the addition leaves in VU0.
+    fn publish(&self, c: &mut Cpu) {
+        vu0_scratch::set_vf(c, 3, 0b1111, self.lhs);
+        vu0_scratch::set_vf(c, 4, 0b1111, self.rhs);
+        vu0_scratch::set_vf(c, 5, 0b1111, self.sum);
+    }
 }
 
 /// The cross product in x, y and z; w is of no use.
@@ -150,14 +164,13 @@ struct PoseLeftovers {
 
 impl PoseLeftovers {
     /// VF6.w is not written. The addition of the position comes last, and sets
-    /// VF3 to VF5 and the flags.
-    fn publish(&self, vu: &mut dyn Vu0) {
-        let w = vector(vu, 6).w;
-        load(vu, 6, with_w(self.cross, w));
-        load(vu, 7, self.cross_twice);
-        load(vu, 8, self.displacement);
-        vu.set_acc(lanes(self.acc).map(|x| x.0));
-        add(vu, self.displacement, self.parent);
+    /// VF3 to VF5.
+    fn publish(&self, c: &mut Cpu) {
+        vu0_scratch::set_vf(c, 6, 0b1110, with_w(self.cross, VuF32::ZERO));
+        vu0_scratch::set_vf(c, 7, 0b1111, self.cross_twice);
+        vu0_scratch::set_vf(c, 8, 0b1111, self.displacement);
+        vu0_scratch::set_acc(c, 0b1111, self.acc);
+        Addition::of(self.displacement, self.parent).publish(c);
     }
 }
 
@@ -357,7 +370,7 @@ fn apply_pose(c: &mut Cpu, model: Addr, mut roots: Addr) -> (Walk, Option<BoneTr
         last = Some(pose_bone(c, model, bone, parent));
     });
     let last = last.map(|(pose, leftovers)| {
-        leftovers.publish(c.vu0());
+        leftovers.publish(c);
         pose
     });
     (walk, last)
@@ -386,6 +399,8 @@ fn a_apply_pose(c: &mut Cpu) {
 /// refer to the same rows, in which case each row receives both adds.
 fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
     let mut last = None;
+    // The last addition, whose registers stay in VU0 (nothing in the walk reads them).
+    let mut last_add: Option<Addition> = None;
     let walk = walk_bones::<false>(c, model, TRANSLATE, WALK_MSG_TRANSLATE, |c, bone, _| {
         const MSG: &str =
             "RiderModel_Translate: skeleton or matrix array missing or bone past its block";
@@ -393,7 +408,9 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
         let mut rec = skel_record(c, TRANSLATE, MSG, model, bone);
         let old = vec4_of([rec[0], rec[1], rec[2], rec[3]]);
         let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
-        let sum = add(c.vu0(), old, shift);
+        let addition = Addition::of(old, shift);
+        last_add = Some(addition);
+        let sum = addition.sum;
         rec[..4].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
         if !set_skel_bone(c, model.0, index, rec) {
             (c.hooks.fatal)(c, TRANSLATE, MSG);
@@ -407,7 +424,9 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
             };
             let old = vec4_of([m[12], m[13], m[14], m[15]]);
             let shift = c.peek_at(&[delta.0], |c| delta.read_vec4(c));
-            let sum = add(c.vu0(), old, shift);
+            let addition = Addition::of(old, shift);
+            last_add = Some(addition);
+            let sum = addition.sum;
             m[12..].copy_from_slice(&[sum.x.0, sum.y.0, sum.z.0, sum.w.0]);
             if !set_skel_matrix(c, model.0, field, mindex, m) {
                 (c.hooks.fatal)(c, TRANSLATE, MSG);
@@ -415,6 +434,9 @@ fn translate(c: &mut Cpu, model: Addr, delta: Addr) -> (Walk, Option<Vec4>) {
             last = Some(sum);
         }
     });
+    if let Some(addition) = last_add {
+        addition.publish(c);
+    }
     (walk, last)
 }
 
@@ -583,7 +605,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
-    use ssx3_ee_rt::vu0::{W, X, Y, Z};
+    use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -660,6 +682,14 @@ mod tests {
                 assert_eq!(c.pc, 0xdead_0000 + stop * 16);
                 assert_eq!(sp_token(abi::reg(c, SP)), STACK as u64);
             }
+        }
+    }
+
+    /// The journal's MAC, status and clip words (VI16..VI18): the typed VU arithmetic does not
+    /// keep the flags.
+    fn drop_flags(c: &mut Cpu) {
+        for vi in 16..=18 {
+            c.bus.write32(OUT + 0x290 + 4 * vi, 0);
         }
     }
 
@@ -746,6 +776,22 @@ mod tests {
         }
     }
 
+    fn load(vu: &mut dyn Vu0, reg: usize, v: Vec4) {
+        vu.set_vf(reg, [v.x.0, v.y.0, v.z.0, v.w.0]);
+    }
+
+    fn vector(vu: &dyn Vu0, reg: usize) -> Vec4 {
+        let [x, y, z, w] = vu.vf(reg).map(VuF32);
+        Vec4 { x, y, z, w }
+    }
+
+    fn add_on_vu0(vu: &mut dyn Vu0, lhs: Vec4, rhs: Vec4) -> Vec4 {
+        load(vu, 3, lhs);
+        load(vu, 4, rhs);
+        vu.add(0b1111, 5, 3, Src::Vec(4));
+        vector(vu, 5)
+    }
+
     /// The original's operations for one bone: the rotation, the displacement and
     /// the position.
     fn pose_on_vu0(vu: &mut dyn Vu0, [q, local, scaled, origin, parent]: [Vec4; 5]) -> [Vec4; 3] {
@@ -776,14 +822,10 @@ mod tests {
         vu.madda(0b1110, 7, Src::Bc(0, W));
         vu.madd(0b1110, 8, 7, Src::Bc(0, W));
         let displacement = vector(vu, 8);
-        [rotation, displacement, add(vu, displacement, parent)]
+        [rotation, displacement, add_on_vu0(vu, displacement, parent)]
     }
 
-    /// A sticky status bit that no operation here raises.
-    const STICKY_INVALID: u32 = 0x400;
-
-    /// The results, VF1-31, ACC and MAC of one bone, and a sticky status bit from
-    /// before it that stays.
+    /// The results, VF1-31 and ACC of one bone. (The MAC and status flags are not kept.)
     #[test]
     fn posed_bones_match_vu0() {
         let mut c = crate::difftest::fresh();
@@ -798,21 +840,19 @@ mod tests {
             });
             let [q, local, scaled, origin, parent] = inputs;
             let old = std::array::from_fn(|_| r.next_u32());
-            let registers = |c: &mut Cpu, pose: &dyn Fn(&mut dyn Vu0) -> [Vec4; 3]| {
+            let registers = |c: &mut Cpu, pose: &dyn Fn(&mut Cpu) -> [Vec4; 3]| {
                 for reg in 1..32 {
                     c.vu0().set_vf(reg, old);
                 }
                 c.vu0().set_acc(old);
-                c.vu0().write_ctrl(16, STICKY_INVALID);
-                let results = pose(c.vu0());
-                assert_ne!(c.vu0().read_ctrl(16) & STICKY_INVALID, 0);
+                let results = pose(c);
                 let vf: Vec<_> = (0..32).map(|reg| c.vu0().vf(reg)).collect();
-                (results, vf, c.vu0().acc(), c.vu0().read_ctrl(17))
+                (results, vf, c.vu0().acc())
             };
-            let want = registers(&mut c, &|vu| pose_on_vu0(vu, inputs));
-            let got = registers(&mut c, &|vu| {
+            let want = registers(&mut c, &|c| pose_on_vu0(c.vu0(), inputs));
+            let got = registers(&mut c, &|c| {
                 let (rotation, pos, leftovers) = pose(q, local, scaled, origin, parent);
-                leftovers.publish(vu);
+                leftovers.publish(c);
                 [rotation, leftovers.displacement, pos]
             });
             assert_eq!(got, want, "case {n}: {inputs:x?}");
@@ -826,19 +866,13 @@ mod tests {
         fn old(c: &mut Cpu) {
             s10::f_00310200__generated(c);
             journal(c);
-            drop_sticky(c);
+            drop_flags(c);
         }
         fn typed(c: &mut Cpu) {
             c.hooks.fatal = |_, at, what| panic!("{at:#x}: {what}");
             a_apply_pose(c);
             journal(c);
-            drop_sticky(c);
-        }
-        /// The sticky status bits collect every operation's.
-        fn drop_sticky(c: &mut Cpu) {
-            let at = OUT + 0x290 + 4 * 16;
-            let status = c.bus.read32(at);
-            c.bus.write32(at, status & 0x3f);
+            drop_flags(c);
         }
         fakes::boundary_mapped(
             old,
@@ -869,10 +903,12 @@ mod tests {
         fn old(c: &mut Cpu) {
             s10::f_00310530__generated(c);
             journal(c);
+            drop_flags(c);
         }
         fn typed(c: &mut Cpu) {
             a_translate(c);
             journal(c);
+            drop_flags(c);
         }
         fakes::boundary_mapped(
             old,

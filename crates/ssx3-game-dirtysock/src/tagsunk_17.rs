@@ -1715,7 +1715,8 @@ pub(crate) mod lobby_fixture {
         crate::tags::writer_fixture(c);
         hooks(c);
         for i in (1..=16).chain([18, 22]) {
-            c.vu0().write_ctrl(i, rng.next_u32());
+            let v = rng.next_u32();
+            crate::ps2f::vu0_scratch::set_vi(c, i, v);
         }
         fill(c, &mut rng, LOBBY, 0x300 / 4);
         fill(c, &mut rng, INFO, 0x100 / 4);

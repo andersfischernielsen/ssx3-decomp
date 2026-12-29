@@ -25,6 +25,7 @@ use std::sync::{Mutex, OnceLock};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ps2f::{Vec4, VuF32, vu0_scratch};
 
 struct Entry {
     name: &'static str,
@@ -147,10 +148,25 @@ const CTRL: [u32; 22] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22,
 ];
 
+fn lanes(v: Vec4) -> [u32; 4] {
+    [v.x.0, v.y.0, v.z.0, v.w.0]
+}
+
+fn vec4([x, y, z, w]: [u32; 4]) -> Vec4 {
+    Vec4 {
+        x: VuF32(x),
+        y: VuF32(y),
+        z: VuF32(z),
+        w: VuF32(w),
+    }
+}
+
+/// The machine state of one run: the EE registers and the whole VU0 register file (read as
+/// storage, [`vu0_scratch`]).
 fn regs(c: &mut Cpu) -> Regs {
-    let vf = (0..32).map(|r| c.vu0().vf(r)).collect();
-    let acc = c.vu0().acc();
-    let ctrl = CTRL.iter().map(|&r| c.vu0().read_ctrl(r)).collect();
+    let vf = (0..32).map(|r| lanes(vu0_scratch::vf(c, r))).collect();
+    let acc = lanes(vu0_scratch::acc(c));
+    let ctrl = CTRL.iter().map(|&r| vu0_scratch::vi(c, r)).collect();
     Regs {
         g: c.g,
         hi: c.hi,
@@ -173,13 +189,13 @@ fn set_regs(c: &mut Cpu, r: &Regs) {
         (r.g, r.hi, r.lo, r.sa, r.f, r.facc, r.fcr31, r.pc, r.cycles);
     c.clock = r.clock;
     for (i, v) in r.vf.iter().enumerate() {
-        c.vu0().set_vf(i, *v);
+        vu0_scratch::set_vf(c, i, 0b1111, vec4(*v));
     }
-    c.vu0().set_acc(r.acc);
+    vu0_scratch::set_acc(c, 0b1111, vec4(r.acc));
     // (VI, R, I, Q and the clip flags; status and MAC can't be written back.)
     for (k, &reg) in CTRL.iter().enumerate() {
         if !(16..=17).contains(&reg) {
-            c.vu0().write_ctrl(reg, r.ctrl[k]);
+            vu0_scratch::set_vi(c, reg, r.ctrl[k]);
         }
     }
 }

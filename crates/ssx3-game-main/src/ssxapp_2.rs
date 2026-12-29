@@ -42,6 +42,7 @@ use crate::nash_culling::{
     Cell, CullContext, CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting,
     nash_cull_node_cell, set_cache,
 };
+use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use crate::ssxapp::CrowdMan2d;
 use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
@@ -257,18 +258,28 @@ pub fn world_trigger_manager_destroy_instance(c: &mut Cpu) -> R<()> {
 
 /// `void Vu0_UploadMatrixPair(const Mat4* a, const Mat4* b)` (0x229f30): store both 4x4 matrices
 /// to VU0 data memory from qword 0x40 (`vi1 = 0x40`, eight `vsqi`). Leaves `v0 = 0x40`.
+///
+/// VU0's data memory is reached on the bus. VF1..VF4 keep the second matrix's rows and VI1 the
+/// advanced pointer (0x48), as the old macro sequence left them.
 pub fn vu0_upload_matrix_pair(c: &mut Cpu, first: u32, second: u32) -> u64 {
-    c.vu0().write_ctrl(1, 0x40);
+    let mut quad = MATRIX_PAIR_QWORD;
     for matrix in [first, second] {
-        for k in 0..4u32 {
-            c.lqc2(1 + k as usize, matrix.wrapping_add(0x10 * k));
-        }
-        for vf in 1..=4u8 {
-            c.vu0().sqi(0b1111, vf, 1);
+        // `lqc2` ignores the low four address bits; a matrix is loaded before it is stored.
+        let rows: [u128; 4] =
+            std::array::from_fn(|k| c.bus.read128(matrix.wrapping_add(0x10 * k as u32) & !0xf));
+        for (k, row) in rows.into_iter().enumerate() {
+            c.bus.write128(VU0_DATA + 16 * quad, row);
+            quad += 1;
+            vu0_scratch::set_vf(c, 1 + k, 0b1111, Vec4::from_bits(row));
         }
     }
-    0x40
+    vu0_scratch::set_vi(c, 1, quad);
+    u64::from(MATRIX_PAIR_QWORD)
 }
+
+/// VU0's data memory on the bus, and the quad the two matrices start at.
+const VU0_DATA: u32 = 0x1100_4000;
+const MATRIX_PAIR_QWORD: u32 = 0x40;
 
 // --- Nash_CollectPatches (0x0022a698). ---------------------------------------------------------
 
@@ -769,7 +780,8 @@ pub fn nash_gather_visible(
     write_rows(c, this.wrapping_add(NASH_WORLD_MATRIX), world);
     // The old copy went through VF1..VF4; the world matrix is what it left there.
     for (i, row) in world.into_iter().enumerate() {
-        c.vu0().set_vf(1 + i, row);
+        let [x, y, z, w] = row.map(VuF32);
+        vu0_scratch::set_vf(c, 1 + i, 0b1111, Vec4 { x, y, z, w });
     }
 
     let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));

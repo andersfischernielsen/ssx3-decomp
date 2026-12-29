@@ -9,28 +9,28 @@
 //! (same-unit calls included), so the call logs match the generated bodies'. The spawn-position
 //! copy of `Avalanche_UpdateActive` is a body-filled, one-call lent buffer
 //! ([`ssx3_game_base::scratch::lend`], 16 bytes handed to the audio stub). The VU0 vector work of
-//! `Avalanche_ClampVector` and `Avalanche_GetObjectMatrix` runs on the machine's VU0 in the old
-//! instruction order; only the stale non-x lanes of VF3 left by the old `qmtc2` scratch move
-//! (`mfc1` of a scale/limit) are not reproduced. Floats use `FpuF32` in the old FPU operation
-//! order; the update's rate conversion is `per_tick_60` (exact at 60 Hz).
+//! `Avalanche_ClampVector` and `Avalanche_GetObjectMatrix` is [`VuF32`] math in the old VU0
+//! instruction order (#410); the VF/ACC/Q values the old bodies left in VU0 are written back as
+//! residue (`ps2f::vu0_scratch`), the MAC/status flags are not. Floats use `FpuF32` in the old
+//! FPU operation order; the update's rate conversion is `per_tick_60` (exact at 60 Hz).
 //!
 //! The pure value core of the clamp, `avalanche_clamp_vector_value`, is what typed callers use
 //! (`avalanche_4`: `Avalanche_BakeNodeHistory`); a test checks it against the VU0 adapter.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, incidental
 //! `v0` of void bodies (except the destroy-all thunk's pass-through), stale argument registers
-//! for callees that ignore them, the stale non-x VF3 lanes above, and event back-edge delivery
+//! for callees that ignore them, the VU0 MAC/status flags, and event back-edge delivery
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, set_fcc};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -272,41 +272,50 @@ pub fn vfx_avalanche_init(c: &mut Cpu) -> R<()> {
 /// `void Avalanche_ClampVector(void* self, Vec4* v)` (0x2d64d8): if `|v| > limit` replace `v`
 /// by `v / |v| * limit`, then replace `v` by `(10, 10, 10, 0)` when a component is one of the
 /// four PS2 inf/NaN bit patterns.
+///
+/// The arithmetic is [`VuF32`] math in the old VU0 order. Left behind as the old body left it:
+/// `f0` = limit, `f1` = the `sqrt` length, FCC = `limit < length`, and the VU0 residue: `VF6.x`
+/// = 1, `ACC.x` = the partial dot product; without the clamp `VF3` = `v`, `VF4` = `v * v` with
+/// `x` = the dot product, `Q` = the length; with it `VF3` = the `qmtc2` of `v1` (`mfc1` of the
+/// limit, sign-extended, and the upper half `v1` held), `VF4` = `v * rsqrt`, `VF5` = the
+/// clamped vector, `Q` = the `rsqrt`.
 pub fn avalanche_clamp_vector(c: &mut Cpu, v: u32) {
     let gp = c.g[GP][0] as u32;
     let limit = rdf(c, gp.wrapping_add(GP_CLAMP_LIMIT));
+    let src = vec4_lanes(Addr(v).read_vec4(c));
+    let (sq, acc_x) = vu_length_sq(src);
+    let length = VuF32::sqrt(sq[0]);
     c.f[0] = limit.0;
-    let clamp = vu_length(c, v);
-    c.f[1] = clamp.0;
-    let scale = limit.lt(clamp);
+    c.f[1] = length.0;
+    let scale = limit.lt(FpuF32(length.0));
     set_fcc(c, scale);
+    vu0_scratch::set_vf(c, 6, 0b1000, lanes_vec4([VuF32::ZERO + VuF32::ONE; 4]));
+    vu0_scratch::set_acc(c, 0b1000, lanes_vec4([acc_x; 4]));
     if scale {
-        c.lqc2(3, v);
-        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-        c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-        c.vu0().rsqrt(0, 3, 4, 0);
-        c.vu0().waitq();
-        c.vu0().mul(0b1111, 5, 3, Src::Q);
-        let norm = c.vu0().vf(5);
-        c.vu0().set_vf(4, norm);
+        let q = VuF32::rsqrt(VuF32::ONE, sq[0]);
+        let norm = src.map(|x| x * q);
+        let scaled = norm.map(|x| x * VuF32(limit.0));
         let sign_ext = if limit.0 & 0x8000_0000 != 0 {
             0xffff_ffff
         } else {
             0
         };
-        c.vu0().set_vf(3, [limit.0, sign_ext, 0, 0]);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, v);
+        let hi = c.g[V1][1];
+        let vf3 = [limit.0, sign_ext, hi as u32, (hi >> 32) as u32].map(VuF32);
+        vu0_scratch::set_vf(c, 3, 0b1111, lanes_vec4(vf3));
+        vu0_scratch::set_vf(c, 4, 0b1111, lanes_vec4(norm));
+        vu0_scratch::set_vf(c, 5, 0b1111, lanes_vec4(scaled));
+        vu0_scratch::set_q(c, q);
+        Addr(v).write_vec4(c, lanes_vec4(scaled));
+    } else {
+        vu0_scratch::set_vf(c, 3, 0b1111, lanes_vec4(src));
+        vu0_scratch::set_vf(c, 4, 0b1111, lanes_vec4(sq));
+        vu0_scratch::set_q(c, length);
     }
-    let bad = [0u32, 4, 8, 0x0c].iter().any(|&off| {
-        matches!(
-            c.bus.read32(v.wrapping_add(off)),
-            0x7f80_0000 | 0x7fc0_0000 | 0xff80_0000 | 0xffc0_0000
-        )
-    });
+    // The four words at `v` as `lw` reads them (the quadword moves ignore the low address bits).
+    let bad = [0u32, 4, 8, 0x0c]
+        .iter()
+        .any(|&off| is_bad_bits(c.bus.read32(v.wrapping_add(off))));
     if bad {
         let ten = 0x4120_0000u128;
         let q = ten | (ten << 32) | (ten << 64);
@@ -319,19 +328,29 @@ fn is_bad_bits(x: u32) -> bool {
     matches!(x, 0x7f80_0000 | 0x7fc0_0000 | 0xff80_0000 | 0xffc0_0000)
 }
 
-/// The dot product of the old VU0 sequence: `((a.x*b.x + a.y*b.y) + a.z*b.z) + a.w*b.w`, each
-/// product rounded by the VU multiply, then the sums by `adda`/`madda`/`madd` with `VF6.x = 1`.
-fn vu_dot4(a: [VuF32; 4], b: [VuF32; 4]) -> VuF32 {
-    let p = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
-    let acc = p[0] + p[1];
-    let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
-    VuF32::madd(acc, VuF32::ONE, p[3])
+fn vec4_lanes(v: Vec4) -> [VuF32; 4] {
+    [v.x, v.y, v.z, v.w]
+}
+
+fn lanes_vec4([x, y, z, w]: [VuF32; 4]) -> Vec4 {
+    Vec4 { x, y, z, w }
+}
+
+/// The old `add/mul/adda/madda/madd` length sequence on `a`: `VF4` = `a * a` with `x` replaced
+/// by the dot product `((p.x + p.y) + 1 * p.z) + 1 * p.w` (`adda`, `madda`, `madd` with
+/// `VF6.x = 1`), and `ACC.x` = `(p.x + p.y) + 1 * p.z`.
+pub(crate) fn vu_length_sq(a: [VuF32; 4]) -> ([VuF32; 4], VuF32) {
+    let p = [a[0] * a[0], a[1] * a[1], a[2] * a[2], a[3] * a[3]];
+    let one = VuF32::ZERO + VuF32::ONE;
+    let acc = VuF32::madd(p[0] + p[1], one, p[2]);
+    let dot = VuF32::madd(acc, one, p[3]);
+    ([dot, p[1], p[2], p[3]], acc)
 }
 
 /// The scaled vector `Avalanche_ClampVector` writes when `|v| > limit` (`limit < sqrt(v . v)` by
 /// the FPU compare): `v * rsqrt(v . v) * limit`, each product a VU multiply; `None` otherwise.
 pub fn avalanche_clamp_vector_scaled(limit: FpuF32, v: [VuF32; 4]) -> Option<[VuF32; 4]> {
-    let dot = vu_dot4(v, v);
+    let dot = vu_length_sq(v).0[0];
     let length = FpuF32(VuF32::sqrt(dot).0);
     if !limit.lt(length) {
         return None;
@@ -353,20 +372,6 @@ pub fn avalanche_clamp_vector_value(limit: FpuF32, v: [VuF32; 4]) -> [VuF32; 4] 
     } else {
         v
     }
-}
-
-/// The old `add/mul/adda/madda/madd/sqrt/waitq` length sequence; returns the Q length and leaves
-/// VF3/VF4/VF6/ACC/Q as the old code did.
-fn vu_length(c: &mut Cpu, v: u32) -> FpuF32 {
-    c.lqc2(3, v);
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    FpuF32(c.vu0().read_ctrl(22))
 }
 
 // --- Avalanche_ComputeInstanceFade (0x2d7c00). -------------------------------------------------
@@ -823,7 +828,7 @@ pub fn avalanche_free_histories(c: &mut Cpu) -> R<()> {
 
 /// `void Avalanche_GetObjectMatrix(unsigned id, Mat4* out)` (0x2d9c00): find the active node
 /// whose node object's instance id matches `id`, copy its rotation matrix, scale all four rows by
-/// the node's object scale through VU0 and overwrite the last row with the node's position.
+/// the node's object scale and overwrite the last row with the node's position.
 pub fn avalanche_get_object_matrix(c: &mut Cpu, id: u64, out: u32) {
     let mut node_base = ACTIVE_NODES;
     loop {
@@ -834,35 +839,7 @@ pub fn avalanche_get_object_matrix(c: &mut Cpu, id: u64, out: u32) {
             c.lw((node as u32).wrapping_add(NODE_INSTANCE)) == id
         };
         if matched {
-            let matrix = node_base.wrapping_add(NODE_ROTATION);
-            c.lqc2(1, matrix);
-            c.lqc2(2, matrix.wrapping_add(0x10));
-            c.lqc2(3, matrix.wrapping_add(0x20));
-            c.lqc2(4, matrix.wrapping_add(0x30));
-            c.sqc2(1, out);
-            c.sqc2(2, out.wrapping_add(0x10));
-            c.sqc2(3, out.wrapping_add(0x20));
-            c.sqc2(4, out.wrapping_add(0x30));
-            let scale = c.bus.read32(node_base.wrapping_add(NODE_OBJECT_SCALE));
-            c.f[0] = scale;
-            let sign_ext = if scale & 0x8000_0000 != 0 {
-                0xffff_ffff
-            } else {
-                0
-            };
-            c.vu0().set_vf(3, [scale, sign_ext, 0, 0]);
-            c.lqc2(4, out);
-            c.lqc2(5, out.wrapping_add(0x10));
-            c.lqc2(6, out.wrapping_add(0x20));
-            c.lqc2(7, out.wrapping_add(0x30));
-            c.vu0().mul(0b1111, 8, 4, Src::Bc(3, X));
-            c.vu0().mul(0b1111, 9, 5, Src::Bc(3, X));
-            c.vu0().mul(0b1111, 10, 6, Src::Bc(3, X));
-            c.vu0().mul(0b1111, 11, 7, Src::Bc(3, X));
-            c.sqc2(8, out);
-            c.sqc2(9, out.wrapping_add(0x10));
-            c.sqc2(10, out.wrapping_add(0x20));
-            c.sqc2(11, out.wrapping_add(0x30));
+            object_matrix_scaled(c, node_base, out);
             let pos = c.bus.read128(node_base.wrapping_add(NODE_POSITION));
             c.bus.write128(out.wrapping_add(0x30), pos);
             return;
@@ -874,6 +851,46 @@ pub fn avalanche_get_object_matrix(c: &mut Cpu, id: u64, out: u32) {
         if event_due(c) {
             deliver_event_here(c, 0x002d_9c18);
         }
+    }
+}
+
+/// The matched node's part of `Avalanche_GetObjectMatrix`, in the old order of guest accesses:
+/// copy the rotation rows to `out`, read the scale, read the rows back from `out`, store them
+/// times the scale ([`VuF32`] multiplies, `mul.xyzw` by `VF3.x`), then the position over row 3.
+/// Left behind as the old body left it: `f0` = the scale and the VU0 residue `VF1`..`VF4` = the
+/// rotation rows (`VF4` = row 0 of `out` as read back), `VF3` = the `qmtc2` of `v1` (`mfc1` of
+/// the scale, sign-extended, and the upper half `v1` held), `VF5`..`VF7` = rows 1..3 of `out`,
+/// `VF8`..`VF11` = the scaled rows.
+fn object_matrix_scaled(c: &mut Cpu, node_base: u32, out: u32) {
+    let matrix = Addr(node_base.wrapping_add(NODE_ROTATION));
+    let out_row = |i: u32| Addr(out.wrapping_add(0x10 * i));
+    let rows: [Vec4; 4] = [0u32, 1, 2, 3].map(|i| matrix.off(0x10 * i).read_vec4(c));
+    for (i, row) in (0u32..).zip(rows) {
+        out_row(i).write_vec4(c, row);
+    }
+    let scale = c.bus.read32(node_base.wrapping_add(NODE_OBJECT_SCALE));
+    c.f[0] = scale;
+    let back: [Vec4; 4] = [0u32, 1, 2, 3].map(|i| out_row(i).read_vec4(c));
+    let s = VuF32(scale);
+    let scaled = back.map(|r| lanes_vec4(vec4_lanes(r).map(|x| x * s)));
+    for (i, row) in (0u32..).zip(scaled) {
+        out_row(i).write_vec4(c, row);
+    }
+    let sign_ext = if scale & 0x8000_0000 != 0 {
+        0xffff_ffff
+    } else {
+        0
+    };
+    let hi = c.g[V1][1];
+    let vf3 = lanes_vec4([scale, sign_ext, hi as u32, (hi >> 32) as u32].map(VuF32));
+    vu0_scratch::set_vf(c, 1, 0b1111, rows[0]);
+    vu0_scratch::set_vf(c, 2, 0b1111, rows[1]);
+    vu0_scratch::set_vf(c, 3, 0b1111, vf3);
+    for (i, row) in back.into_iter().enumerate() {
+        vu0_scratch::set_vf(c, 4 + i, 0b1111, row);
+    }
+    for (i, row) in scaled.into_iter().enumerate() {
+        vu0_scratch::set_vf(c, 8 + i, 0b1111, row);
     }
 }
 
@@ -1527,52 +1544,219 @@ mod tests {
             old_clamp,
             new_clamp,
             64,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002d_64d8);
-                let bad = [0x7f80_0000u32, 0x7fc0_0000, 0xff80_0000, 0xffc0_0000];
-                let (limit, v) = match seed % 16 {
-                    0 => (
-                        10.0f32.to_bits(),
-                        [
-                            1.0f32.to_bits(),
-                            2.0f32.to_bits(),
-                            3.0f32.to_bits(),
-                            4.0f32.to_bits(),
-                        ],
-                    ),
-                    1 => (2.0f32.to_bits(), [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0]),
-                    2 => (
-                        (-1.0f32).to_bits(),
-                        [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0],
-                    ),
-                    3 => (0.0f32.to_bits(), [0, 0, 0, 0]),
-                    4 => (0x7f7f_ffff, [bad[0], 0, 0, 0]),
-                    5 => (0x7f7f_ffff, [0, bad[1], 0, 0]),
-                    6 => (0x7f7f_ffff, [0, 0, bad[2], 0]),
-                    7 => (0x7f7f_ffff, [0, 0, 0, bad[3]]),
-                    8 => (
-                        10.0f32.to_bits(),
-                        [bad[0], 1.0f32.to_bits(), 1.0f32.to_bits(), 1.0f32.to_bits()],
-                    ),
-                    9 => (10.0f32.to_bits(), [0, 0, 0, bad[2]]),
-                    10 => (2.0f32.to_bits(), [0, 0, 0, 5.0f32.to_bits()]),
-                    11 => (
-                        1.0f32.to_bits(),
-                        [0.0f32.to_bits(), (-3.0f32).to_bits(), 4.0f32.to_bits(), 0],
-                    ),
-                    12 => (0x0000_0001, [1.0f32.to_bits(), 0, 0, 0]),
-                    13 => (10.0f32.to_bits(), [0x0000_0001, 0, 0, 0]),
-                    14 => (0x7f80_0000, [0, 0, 0, 0]),
-                    _ => (10.0f32.to_bits(), [1.0f32.to_bits(), 0, 0, 0]),
-                };
-                put32(c, GP_AVA_LIMIT, limit);
-                put_quad(c, VEC, v);
-                c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
-                c.g[A1][0] = VEC as u64;
-            },
+            &clamp_setup,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The VU0 residue the adapter leaves against the old body's, over the boundary fixtures.
+    #[test]
+    fn avalanche_clamp_vector_vu0_residue() {
+        vu0_residue(old_clamp, new_clamp, 64, &clamp_setup);
+    }
+
+    fn clamp_setup(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x002d_64d8);
+        let bad = [0x7f80_0000u32, 0x7fc0_0000, 0xff80_0000, 0xffc0_0000];
+        let (limit, v) = match seed % 16 {
+            0 => (
+                10.0f32.to_bits(),
+                [
+                    1.0f32.to_bits(),
+                    2.0f32.to_bits(),
+                    3.0f32.to_bits(),
+                    4.0f32.to_bits(),
+                ],
+            ),
+            1 => (2.0f32.to_bits(), [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0]),
+            2 => (
+                (-1.0f32).to_bits(),
+                [3.0f32.to_bits(), 4.0f32.to_bits(), 0, 0],
+            ),
+            3 => (0.0f32.to_bits(), [0, 0, 0, 0]),
+            4 => (0x7f7f_ffff, [bad[0], 0, 0, 0]),
+            5 => (0x7f7f_ffff, [0, bad[1], 0, 0]),
+            6 => (0x7f7f_ffff, [0, 0, bad[2], 0]),
+            7 => (0x7f7f_ffff, [0, 0, 0, bad[3]]),
+            8 => (
+                10.0f32.to_bits(),
+                [bad[0], 1.0f32.to_bits(), 1.0f32.to_bits(), 1.0f32.to_bits()],
+            ),
+            9 => (10.0f32.to_bits(), [0, 0, 0, bad[2]]),
+            10 => (2.0f32.to_bits(), [0, 0, 0, 5.0f32.to_bits()]),
+            11 => (
+                1.0f32.to_bits(),
+                [0.0f32.to_bits(), (-3.0f32).to_bits(), 4.0f32.to_bits(), 0],
+            ),
+            12 => (0x0000_0001, [1.0f32.to_bits(), 0, 0, 0]),
+            13 => (10.0f32.to_bits(), [0x0000_0001, 0, 0, 0]),
+            14 => (0x7f80_0000, [0, 0, 0, 0]),
+            _ => (10.0f32.to_bits(), [1.0f32.to_bits(), 0, 0, 0]),
+        };
+        put32(c, GP_AVA_LIMIT, limit);
+        put_quad(c, VEC, v);
+        c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        c.g[A1][0] = VEC as u64;
+    }
+
+    /// The VU0 registers (VF0..VF31, ACC, Q and the integer registers; not the MAC/status/clip
+    /// flags) `typed` leaves against `old`'s over the fixtures `setup` builds. Without the oracle
+    /// the typed side's whole outcome is checked against its recorded digest.
+    fn vu0_residue(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        seeds: u32,
+        setup: &dyn Fn(&mut Cpu, u32),
+    ) {
+        let replay = crate::difftest::vectors::replay();
+        for seed in 0..crate::difftest::seed_count(seeds) {
+            let r = crate::difftest::compare(old, typed, &|c| setup(c, seed));
+            let hard: Vec<&String> = r
+                .hard
+                .iter()
+                .filter(|m| replay || m.starts_with("vf") || m.starts_with("vu0"))
+                .collect();
+            assert!(hard.is_empty(), "seed {seed}: {hard:#?}");
+        }
+    }
+
+    /// The old `Avalanche_ClampVector` VU0 sequence on the VU0 model, the reference of
+    /// [`avalanche_clamp_vector_matches_vu0_model`]: the macro ops, the `cfc2` of Q and the
+    /// `mfc1`/`qmtc2` move of the limit as the generated body runs them.
+    fn clamp_on_vu0_model(c: &mut Cpu, v: u32) {
+        use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+        let length_seq = |c: &mut Cpu| {
+            c.lqc2(3, v);
+            c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+            c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+            c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+            c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+            c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+        };
+        let gp = c.g[GP][0] as u32;
+        c.lwc1(0, gp + 0x9a4);
+        length_seq(c);
+        c.vu0().sqrt(4, 0);
+        c.vu0().waitq();
+        c.cfc2(2, 22);
+        c.mtc1(2, 1);
+        c.c_lt_s(0, 1);
+        if c.fcc() {
+            length_seq(c);
+            c.vu0().rsqrt(0, 3, 4, 0);
+            c.vu0().waitq();
+            c.vu0().mul(0b1111, 5, 3, Src::Q);
+            let norm = c.vu0().vf(5);
+            c.vu0().set_vf(4, norm);
+            c.mfc1(3, 0);
+            c.qmtc2(3, 3);
+            c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+            c.sqc2(5, v);
+        }
+        let bad = (0..4u32).any(|i| is_bad_bits(c.bus.read32(v + 4 * i)));
+        if bad {
+            let ten = 0x4120_0000u128;
+            c.bus.write128(v, ten | (ten << 32) | (ten << 64));
+        }
+    }
+
+    /// The typed clamp against the old VU0 sequence on the VU0 model, over many edge-valued
+    /// vectors and limits with scrambled registers: the vector written, `f0`/`f1`/FCC and every
+    /// VU0 register but the flags.
+    #[test]
+    fn avalanche_clamp_vector_matches_vu0_model() {
+        let mut a = crate::difftest::fresh();
+        let mut b = crate::difftest::fresh();
+        let mut r = Rng(0x2d64_d8a1_5e47_0410);
+        for case in 0..20_000u32 {
+            let limit = match r.next_u32() % 4 {
+                0 => r.edge_f32(),
+                1 => r.f32(40.0),
+                _ => r.edge_f32() & 0x7fff_ffff,
+            };
+            let v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+            let state = r.next_u32() as u64;
+            for c in [&mut a, &mut b] {
+                crate::difftest::scramble(c, &mut Rng(state | 1));
+                c.g[GP][0] = GAME_GP as u64;
+                put32(c, GP_AVA_LIMIT, limit);
+                put_quad(c, VEC, v);
+            }
+            clamp_on_vu0_model(&mut a, VEC);
+            avalanche_clamp_vector(&mut b, VEC);
+            let words = |c: &mut Cpu| -> [u32; 4] {
+                std::array::from_fn(|i| c.bus.read32(VEC + 4 * i as u32))
+            };
+            assert_eq!(
+                words(&mut *a),
+                words(&mut *b),
+                "case {case}: limit {limit:#x} v {v:x?}"
+            );
+            assert_eq!(
+                (a.f[0], a.f[1], a.fcc()),
+                (b.f[0], b.f[1], b.fcc()),
+                "case {case}: limit {limit:#x} v {v:x?}"
+            );
+            assert_vu0_eq(
+                &mut a,
+                &mut b,
+                &format!("case {case}: limit {limit:#x} v {v:x?}"),
+            );
+        }
+    }
+
+    /// [`vu_length_sq`] and the Q of its `sqrt`/`rsqrt` against the old length sequence on the
+    /// VU0 model (shared with `boardwakefx_9`'s `cBoardWakeFX_BuildTrail`), over many
+    /// edge-valued vectors: `VF4` (the squares with the dot product in `x`), `ACC.x`, `VF6.x`
+    /// and both Q values.
+    #[test]
+    fn vu_length_sq_matches_vu0_model() {
+        use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+        let mut c = crate::difftest::fresh();
+        let mut r = Rng(0x2d64_d8a1_5e47_0411);
+        for case in 0..30_000u32 {
+            let v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+            crate::difftest::scramble(&mut c, &mut Rng(r.next_u32() as u64 | 1));
+            c.vu0().set_vf(3, v);
+            c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+            c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+            c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+            c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+            c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+            c.vu0().sqrt(4, 0);
+            c.vu0().waitq();
+            let sqrt_q = c.vu0().read_ctrl(22);
+            c.vu0().rsqrt(0, 3, 4, 0);
+            c.vu0().waitq();
+            let rsqrt_q = c.vu0().read_ctrl(22);
+            let (sq, acc) = vu_length_sq(v.map(VuF32));
+            let what = format!("case {case}: {v:x?}");
+            assert_eq!(c.bus.plat.vf(4), sq.map(|x| x.0), "{what}: vf4");
+            assert_eq!(c.bus.plat.acc()[0], acc.0, "{what}: acc.x");
+            assert_eq!(c.bus.plat.vf(6)[0], VuF32::ONE.0, "{what}: vf6.x");
+            assert_eq!(sqrt_q, VuF32::sqrt(sq[0]).0, "{what}: sqrt q");
+            assert_eq!(
+                rsqrt_q,
+                VuF32::rsqrt(VuF32::ONE, sq[0]).0,
+                "{what}: rsqrt q"
+            );
+        }
+    }
+
+    /// Every VU0 register but the MAC/status/clip flags (16..18) equal on both machines.
+    fn assert_vu0_eq(a: &mut Cpu, b: &mut Cpu, what: &str) {
+        for reg in 0..32 {
+            assert_eq!(a.bus.plat.vf(reg), b.bus.plat.vf(reg), "{what}: vf{reg}");
+        }
+        assert_eq!(a.bus.plat.acc(), b.bus.plat.acc(), "{what}: acc");
+        for reg in (0..23u32).filter(|r| !(16..=18).contains(r)) {
+            assert_eq!(
+                a.bus.plat.read_ctrl(reg),
+                b.bus.plat.read_ctrl(reg),
+                "{what}: vu0 ctrl {reg}"
+            );
+        }
     }
 
     /// The owned value core against the VU0 adapter: random lengths, limits (negative, zero,
@@ -2233,73 +2417,144 @@ mod tests {
             old_get_matrix,
             new_get_matrix,
             16,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x002d_9c00);
-                fill(c, &mut r, OUT, 0x40 / 4);
-                let variant = seed % 8;
-                let (idx, matched_id) = match variant {
-                    0 => (0u32, 0x1122_3344u32),
-                    1 => (2, 0x5566_7788u32),
-                    2 => (63, 0x1122_3344u32),
-                    3 => (0, 0x1122_3344u32),
-                    4 => (0, 0x1122_3344u32),
-                    5 => (1, 0x5566_7788u32),
-                    6 => (5, 0xffff_fffc),
-                    _ => (2, 0x8000_0000),
-                };
-                if variant == 1 || variant == 5 || variant == 7 {
-                    let other = FIX + 0x1800;
-                    let oentry = ACTIVE_NODES;
-                    put32(c, oentry + 0x2e0, other);
-                    put32(c, other + 0xf8, 0x0bad_0001);
-                }
-                let entry = ACTIVE_NODES + idx * ACTIVE_NODE_STRIDE;
-                let node = FIX + 0x1900;
-                put32(c, entry + 0x2e0, node);
-                let stored_id = if variant == 3 {
-                    matched_id
-                } else if variant == 7 {
-                    matched_id
-                } else if variant == 6 {
-                    matched_id
-                } else if variant == 4 {
-                    0x0bad_0002
-                } else if variant == 5 {
-                    0x0bad_0003
-                } else {
-                    matched_id
-                };
-                put32(c, node + 0xf8, stored_id);
-                put_quad(
-                    c,
-                    entry + 0x60,
-                    [0x0101_0101, 0x0202_0202, 0x0303_0303, 0x3f80_0000],
-                );
-                put_quad(c, entry + 0x70, [0x3f80_0000, 0, 0, 0]);
-                put_quad(c, entry + 0x80, [0, 0x3f80_0000, 0, 0]);
-                put_quad(c, entry + 0x90, [0, 0, 0x3f80_0000, 0]);
-                put_quad(c, entry + 0xa0, [0, 0, 0, 0x3f80_0000]);
-                let scale = match seed % 4 {
-                    0 => 2.0f32.to_bits(),
-                    1 => (-0.5f32).to_bits(),
-                    2 => 0.0f32.to_bits(),
-                    _ => 0x0000_0001,
-                };
-                put32(c, entry + 0xb0, scale);
-                let id_arg: u64 = match variant {
-                    3 => 0xdead_beef_0000_0000u64 | matched_id as u64,
-                    6 => 0xffff_ffff_ffff_fffc,
-                    7 => 0xffff_ffff_8000_0000,
-                    _ => matched_id as u64,
-                };
-                c.g[A0][0] = id_arg;
-                c.g[A1][0] = high_bits(&mut r, seed) | OUT as u64;
-                c.g[A2][0] = full64(&mut r);
-                c.g[A3][0] = full64(&mut r);
-            },
+            &get_matrix_setup,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The VU0 residue the adapter leaves against the old body's, over the boundary fixtures.
+    #[test]
+    fn avalanche_get_object_matrix_vu0_residue() {
+        vu0_residue(old_get_matrix, new_get_matrix, 16, &get_matrix_setup);
+    }
+
+    fn get_matrix_setup(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x002d_9c00);
+        fill(c, &mut r, OUT, 0x40 / 4);
+        let variant = seed % 8;
+        let (idx, matched_id) = match variant {
+            0 => (0u32, 0x1122_3344u32),
+            1 => (2, 0x5566_7788u32),
+            2 => (63, 0x1122_3344u32),
+            3 => (0, 0x1122_3344u32),
+            4 => (0, 0x1122_3344u32),
+            5 => (1, 0x5566_7788u32),
+            6 => (5, 0xffff_fffc),
+            _ => (2, 0x8000_0000),
+        };
+        if variant == 1 || variant == 5 || variant == 7 {
+            let other = FIX + 0x1800;
+            let oentry = ACTIVE_NODES;
+            put32(c, oentry + 0x2e0, other);
+            put32(c, other + 0xf8, 0x0bad_0001);
+        }
+        let entry = ACTIVE_NODES + idx * ACTIVE_NODE_STRIDE;
+        let node = FIX + 0x1900;
+        put32(c, entry + 0x2e0, node);
+        let stored_id = if variant == 3 {
+            matched_id
+        } else if variant == 7 {
+            matched_id
+        } else if variant == 6 {
+            matched_id
+        } else if variant == 4 {
+            0x0bad_0002
+        } else if variant == 5 {
+            0x0bad_0003
+        } else {
+            matched_id
+        };
+        put32(c, node + 0xf8, stored_id);
+        put_quad(
+            c,
+            entry + 0x60,
+            [0x0101_0101, 0x0202_0202, 0x0303_0303, 0x3f80_0000],
+        );
+        put_quad(c, entry + 0x70, [0x3f80_0000, 0, 0, 0]);
+        put_quad(c, entry + 0x80, [0, 0x3f80_0000, 0, 0]);
+        put_quad(c, entry + 0x90, [0, 0, 0x3f80_0000, 0]);
+        put_quad(c, entry + 0xa0, [0, 0, 0, 0x3f80_0000]);
+        let scale = match seed % 4 {
+            0 => 2.0f32.to_bits(),
+            1 => (-0.5f32).to_bits(),
+            2 => 0.0f32.to_bits(),
+            _ => 0x0000_0001,
+        };
+        put32(c, entry + 0xb0, scale);
+        let id_arg: u64 = match variant {
+            3 => 0xdead_beef_0000_0000u64 | matched_id as u64,
+            6 => 0xffff_ffff_ffff_fffc,
+            7 => 0xffff_ffff_8000_0000,
+            _ => matched_id as u64,
+        };
+        c.g[A0][0] = id_arg;
+        c.g[A1][0] = high_bits(&mut r, seed) | OUT as u64;
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+    }
+
+    /// The old matched-node part of `Avalanche_GetObjectMatrix` on the VU0 model, the reference
+    /// of [`object_matrix_matches_vu0_model`]: the `lqc2`/`sqc2` copies, the `mfc1`/`qmtc2` move
+    /// of the scale and the four `mul.xyzw` by `VF3.x`, as the generated body runs them.
+    fn object_matrix_on_vu0_model(c: &mut Cpu, node_base: u32, out: u32) {
+        use ssx3_ee_rt::vu0::{Src, X};
+        let m = node_base + 0x70;
+        for i in 0..4u32 {
+            c.lqc2(1 + i as usize, m + 0x10 * i);
+        }
+        for i in 0..4u32 {
+            c.sqc2(1 + i as usize, out + 0x10 * i);
+        }
+        c.lwc1(0, node_base + 0xb0);
+        c.mfc1(3, 0);
+        c.lqc2(4, out);
+        c.qmtc2(3, 3);
+        for i in 1..4u32 {
+            c.lqc2(4 + i as usize, out + 0x10 * i);
+        }
+        for i in 0..4u8 {
+            c.vu0().mul(0b1111, 8 + i, 4 + i, Src::Bc(3, X));
+        }
+        for i in 0..4u32 {
+            c.sqc2(8 + i as usize, out + 0x10 * i);
+        }
+        let pos = c.bus.read128(node_base + 0x60);
+        c.bus.write128(out + 0x30, pos);
+    }
+
+    /// The typed matched-node part against the old sequence on the VU0 model, over many
+    /// edge-valued rows and scales with scrambled registers: the matrix written, `f0` and every
+    /// VU0 register but the flags.
+    #[test]
+    fn object_matrix_matches_vu0_model() {
+        let mut a = crate::difftest::fresh();
+        let mut b = crate::difftest::fresh();
+        let mut r = Rng(0x2d9c_0041_0e47_0410);
+        let node_base = NODE_AREA;
+        for case in 0..20_000u32 {
+            let rows: [u32; 21] = std::array::from_fn(|_| r.edge_f32());
+            let state = r.next_u32() as u64;
+            for c in [&mut a, &mut b] {
+                crate::difftest::scramble(c, &mut Rng(state | 1));
+                c.g[GP][0] = GAME_GP as u64;
+                // The position row, the four rotation rows and the scale word.
+                for (i, w) in (0u32..).zip(rows) {
+                    put32(c, node_base + 0x60 + 4 * i, w);
+                }
+                fill(c, &mut Rng(state), OUT, 0x40 / 4);
+            }
+            object_matrix_on_vu0_model(&mut a, node_base, OUT);
+            object_matrix_scaled(&mut b, node_base, OUT);
+            let pos = b.bus.read128(node_base + 0x60);
+            b.bus.write128(OUT + 0x30, pos);
+            let words = |c: &mut Cpu| -> [u32; 16] {
+                std::array::from_fn(|i| c.bus.read32(OUT + 4 * i as u32))
+            };
+            assert_eq!(words(&mut *a), words(&mut *b), "case {case}: {rows:x?}");
+            assert_eq!(a.f[0], b.f[0], "case {case}: {rows:x?}");
+            assert_vu0_eq(&mut a, &mut b, &format!("case {case}: {rows:x?}"));
+        }
     }
 
     // --- Avalanche_SetHistoryData. -------------------------------------------------------------

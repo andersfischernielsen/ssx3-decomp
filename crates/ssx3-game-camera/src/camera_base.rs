@@ -1,16 +1,16 @@
 //! The camera base class: construction, yaw and the world-to-camera matrix.
-//! `VU0_SaveContext` stores VU0 state in memory, so the matrix code runs the
-//! game's own VU0 operations and leaves the same registers and flags.
+//! The matrix is [`VuF32`] math in the order of the game's VU0 code. `VU0_SaveContext` stores
+//! VU0 state in memory, so the registers that code left (VF1 to VF15, ACC) are written as it left
+//! them; the status and MAC flags are not reproduced.
 
 use crate::abi;
 use crate::call::{Unwound, call_ptr};
 use crate::chase_view::returning;
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 use ssx3_game_base::race::{camera_base, read_camera_base};
 
 const VTABLE: u32 = 0x0045_b8b0;
@@ -32,11 +32,6 @@ const GP_TURN_POSITIVE: u32 = 0x6cb8;
 const GP_TURN_NEGATIVE: u32 = 0x6cb4;
 
 const XYZW: u8 = 0b1111;
-const XYZ: u8 = 0b1110;
-const ONLY_X: u8 = 0b1000;
-const ONLY_Y: u8 = 0b0100;
-const ONLY_Z: u8 = 0b0010;
-const ONLY_W: u8 = 0b0001;
 
 /// A quadword as the camera's four-word field.
 fn lanes(v: Vec4) -> [u32; 4] {
@@ -139,48 +134,59 @@ fn a_yaw(c: &mut Cpu) {
     });
 }
 
-/// Rotation rows of the quaternion in VF4, into the xyz of VF10 to VF12. VF1
-/// becomes one, VF6 the doubled squares, VF7 the doubled products with w and
-/// VF8 the doubled products of two axes. A wider mask writes only lanes that are
-/// replaced later, but it can still set a sticky status flag.
-fn rotation_rows(vu: &mut dyn Vu0) {
-    vu.add(XYZ, 1, 0, Src::Bc(0, W));
-    vu.add(XYZ, 5, 4, Src::Vec(4));
-    for row in 10..13 {
-        vu.sub(ONLY_W, row, row, Src::Vec(row));
-    }
-    vu.mul(XYZ, 6, 5, Src::Vec(4));
-    vu.mul(XYZ, 7, 5, Src::Bc(4, W));
-    vu.opmula(5, 4);
-    vu.madd(XYZ, 8, 0, Src::Vec(0));
-    // One minus two doubled squares on the diagonal.
-    vu.suba(ONLY_X, 1, Src::Bc(6, Y));
-    vu.msub(ONLY_X, 10, 1, Src::Bc(6, Z));
-    vu.suba(ONLY_Y, 1, Src::Bc(6, Z));
-    vu.msub(ONLY_Y, 11, 1, Src::Bc(6, X));
-    vu.suba(ONLY_Z, 1, Src::Bc(6, X));
-    vu.msub(ONLY_Z, 12, 1, Src::Bc(6, Y));
-    // Sums and differences of the products off it.
-    vu.adda(ONLY_Y, 0, Src::Bc(8, Z));
-    vu.madd(ONLY_Y, 10, 1, Src::Bc(7, Z));
-    vu.adda(ONLY_Z, 0, Src::Bc(8, X));
-    vu.madd(ONLY_Z, 11, 1, Src::Bc(7, X));
-    vu.adda(ONLY_Y, 0, Src::Bc(8, X));
-    vu.msub(ONLY_Y, 12, 1, Src::Bc(7, X));
-    vu.adda(ONLY_Z, 0, Src::Bc(8, Y));
-    vu.msub(ONLY_Z, 10, 1, Src::Bc(7, Y));
-    vu.adda(ONLY_X, 0, Src::Bc(8, Z));
-    vu.msub(ONLY_X, 11, 1, Src::Bc(7, Z));
-    vu.adda(ONLY_X, 0, Src::Bc(8, Y));
-    vu.madd(ONLY_X, 12, 1, Src::Bc(7, Y));
+type Lanes = [VuF32; 4];
+
+const ZERO: VuF32 = VuF32::ZERO;
+const ONE: VuF32 = VuF32::ONE;
+/// The constant register VF0.
+const VF0: Lanes = [ZERO, ZERO, ZERO, ONE];
+
+/// The rotation rows of quaternion `q`, as the game's VU0 code builds them in VF10 to VF12. Their
+/// w lanes are the VU's self-subtraction, +0 for every input. With VF1.xyz
+/// = 1, VF5 the doubled axes, VF6 the doubled squares (`vmul`), VF7 the doubled products with w
+/// and VF8 the doubled products of two axes (`vopmula`, then `vmadd` by VF0 squared), the
+/// diagonal is one minus two doubled squares (`vsuba`, `vmsub`) and the rest sums and differences
+/// of the products (`vadda` from VF0, `vmadd` / `vmsub`).
+fn rotation_rows(q: Lanes) -> [Lanes; 3] {
+    let doubled = [q[0] + q[0], q[1] + q[1], q[2] + q[2]];
+    let squares = [doubled[0] * q[0], doubled[1] * q[1], doubled[2] * q[2]];
+    let with_w = doubled.map(|d| d * q[3]);
+    let outer = [doubled[1] * q[2], doubled[2] * q[0], doubled[0] * q[1]];
+    let axes = outer.map(|a| VuF32::madd(a, ZERO, ZERO));
+    let from = |a: VuF32| ZERO + a;
+    [
+        [
+            VuF32::msub(ONE - squares[1], ONE, squares[2]),
+            VuF32::madd(from(axes[2]), ONE, with_w[2]),
+            VuF32::msub(from(axes[1]), ONE, with_w[1]),
+            ZERO,
+        ],
+        [
+            VuF32::msub(from(axes[2]), ONE, with_w[2]),
+            VuF32::msub(ONE - squares[2], ONE, squares[0]),
+            VuF32::madd(from(axes[0]), ONE, with_w[0]),
+            ZERO,
+        ],
+        [
+            VuF32::madd(from(axes[1]), ONE, with_w[1]),
+            VuF32::msub(from(axes[0]), ONE, with_w[0]),
+            VuF32::msub(ONE - squares[0], ONE, squares[1]),
+            ZERO,
+        ],
+    ]
 }
 
-/// VF`out` = VF`row` times the matrix in VF4 to VF7.
-fn transform(vu: &mut dyn Vu0, out: u8, row: u8) {
-    vu.mula(XYZW, 4, Src::Bc(row, X));
-    vu.madda(XYZW, 5, Src::Bc(row, Y));
-    vu.madda(XYZW, 6, Src::Bc(row, Z));
-    vu.madd(XYZW, out, 7, Src::Bc(row, W));
+/// `row` times `matrix` (`vmula` / `vmadda` / `vmadda` by the broadcast lanes of `row`, then
+/// `vmadd`), and the accumulator before the last step.
+fn transform(matrix: &[Lanes; 4], row: Lanes) -> (Lanes, Lanes) {
+    let acc = mul4(matrix[0], [row[0]; 4]);
+    let acc = madd4(acc, matrix[1], [row[1]; 4]);
+    let acc = madd4(acc, matrix[2], [row[2]; 4]);
+    (madd4(acc, matrix[3], [row[3]; 4]), acc)
+}
+
+fn vec4([x, y, z, w]: Lanes) -> Vec4 {
+    Vec4 { x, y, z, w }
 }
 
 /// Rebuild the view matrix: the rotation times the axis permutation, then the
@@ -196,44 +202,51 @@ fn update_matrices(c: &mut Cpu, camera: Addr) -> [FpuF32; 3] {
         }
         cam.orientation
     });
-    let vu = c.vu0();
-    for (i, row) in remap.iter().enumerate() {
-        vu.set_vf(1 + i, *row);
-    }
-    vu.set_vf(4, orientation);
-    rotation_rows(vu);
-
-    for (i, row) in remap.iter().enumerate() {
-        vu.set_vf(4 + i, *row);
-    }
-    // The rows and the constant VF0 as the last row move to VF8 to VF11.
-    let rows = [10, 11, 12, 0].map(|r| vu.vf(r));
-    for (i, row) in rows.into_iter().enumerate() {
-        vu.set_vf(8 + i, row);
-    }
-    for i in 0..4 {
-        transform(vu, 12 + i, 8 + i);
-    }
-    let view: [[u32; 4]; 4] = std::array::from_fn(|i| vu.vf(12 + i));
+    let remap = remap.map(|row| row.map(VuF32));
+    let rotation = rotation_rows(orientation.map(VuF32));
+    // The rows and the constant VF0 as the last row, times the permutation.
+    let rows = [rotation[0], rotation[1], rotation[2], VF0];
+    let view: [Lanes; 4] = rows.map(|row| transform(&remap, row).0);
     let eye = camera_base(c, camera.0, |cam| {
         for (i, row) in view.iter().enumerate() {
-            cam.view_matrix[4 * i..4 * i + 4].copy_from_slice(row);
+            cam.view_matrix[4 * i..4 * i + 4].copy_from_slice(&row.map(|v| v.0));
         }
         let [x, y, z, _] = cam.eye;
         [x, y, z].map(FpuF32)
     });
 
-    let vu = c.vu0();
-    for (i, row) in view.iter().enumerate() {
-        vu.set_vf(4 + i, *row);
-    }
-    let [x, y, z] = eye.map(|v| (-v).0);
-    vu.set_vf(8, [x, y, z, FpuF32::ONE.0]);
-    transform(vu, 12, 8);
-    let translation = vu.vf(12);
+    let [x, y, z] = eye.map(|v| VuF32((-v).0));
+    let back = [x, y, z, ONE];
+    let (translation, acc) = transform(&view, back);
     camera_base(c, camera.0, |cam| {
-        cam.view_matrix[12..16].copy_from_slice(&translation)
+        cam.view_matrix[12..16].copy_from_slice(&translation.map(|v| v.0))
     });
+
+    // What the game's code leaves: VF1.xyz one over the permutation's first row, its next two
+    // rows in VF2 and VF3, the view rows in VF4 to VF7 and VF13 to VF15, the negated eye in VF8,
+    // the last rotation rows and VF0 in VF9 to VF11, the translation in VF12.
+    let one = [ONE, ONE, ONE, remap[0][3]];
+    let left = [
+        one,
+        remap[1],
+        remap[2],
+        view[0],
+        view[1],
+        view[2],
+        view[3],
+        back,
+        rows[1],
+        rows[2],
+        rows[3],
+        translation,
+        view[1],
+        view[2],
+        view[3],
+    ];
+    for (i, v) in left.into_iter().enumerate() {
+        vu0_scratch::set_vf(c, 1 + i, XYZW, vec4(v));
+    }
+    vu0_scratch::set_acc(c, XYZW, vec4(acc));
     eye
 }
 
@@ -269,6 +282,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, put_vec};
     use crate::ssx3_ee::{s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::A0;
+    use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
     use std::ptr::addr_of_mut;
 
     const CAMERA: u32 = DATA + 0x5000;
@@ -384,21 +398,18 @@ mod tests {
         );
     }
 
-    // Lanes the masks leave alone hold values that would set the sticky sign or
-    // overflow flag. The game's own operations set only the sticky zero flag.
+    // Lanes the masks leave alone: the w lanes of VF10 to VF12 (each subtracted from itself, +0,
+    // then a row's w), VF5.w and ACC.w, zero, negative or edge values. The flags are not
+    // reproduced (the game's own operations set the sticky zero flag).
     #[test]
-    fn camera_base_update_matrices_sticky_flags_boundary() {
-        fn run_flags(c: &mut Cpu, entry: GuestFn) {
-            run(c, entry);
-            assert_eq!(c.vu0().read_ctrl(16) & 0xfc0, 0x40);
-        }
+    fn camera_base_update_matrices_masked_lanes_boundary() {
         fakes::boundary_mapped(
-            |c| run_flags(c, s01::f_0015d928__generated),
-            |c| run_flags(c, a_update_matrices),
-            2,
+            |c| run(c, s01::f_0015d928__generated),
+            |c| run(c, a_update_matrices),
+            12,
             &|c, seed| {
                 let mut r = setup(c, 0x0015_d928, seed);
-                let rotation = [[0x3f00_0000; 4], [0, 0, 0, 0x7f7f_ffff]][seed as usize];
+                let rotation = [[0x3f00_0000; 4], [0, 0, 0, 0x7f7f_ffff]][seed as usize % 2];
                 put_vec(c, CAMERA + 0x20, [(-1.0f32).to_bits(); 4]);
                 put_vec(c, CAMERA + 0x30, rotation);
                 for i in 0..16u32 {
@@ -406,9 +417,14 @@ mod tests {
                     c.bus
                         .write32(AXIS_REMAP.0 + 4 * i, u32::from(one) * 0x3f80_0000);
                 }
+                let rows: [[u32; 4]; 3] = if seed < 2 {
+                    [[0; 4]; 3]
+                } else {
+                    std::array::from_fn(|_| [(); 4].map(|()| r.edge_f32()))
+                };
                 let vu = c.vu0();
-                for row in 10..13 {
-                    vu.set_vf(row, [0; 4]);
+                for (row, lanes) in (10..13).zip(rows) {
+                    vu.set_vf(row, lanes);
                 }
                 vu.set_vf(5, [0, 0, 0, (-1.0f32).to_bits()]);
                 vu.set_acc([0, 0, 0, (-2.0f32).to_bits()]);
@@ -418,6 +434,114 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    const ONLY_X: u8 = 0b1000;
+    const ONLY_Y: u8 = 0b0100;
+    const ONLY_Z: u8 = 0b0010;
+    const ONLY_W: u8 = 0b0001;
+    const XYZ: u8 = 0b1110;
+
+    /// The game's VU0 code for the rotation rows (quaternion in VF4, rows into VF10 to VF12),
+    /// as the old body ran it.
+    fn vu_rotation_rows(vu: &mut dyn Vu0) {
+        vu.add(XYZ, 1, 0, Src::Bc(0, W));
+        vu.add(XYZ, 5, 4, Src::Vec(4));
+        for row in 10..13 {
+            vu.sub(ONLY_W, row, row, Src::Vec(row));
+        }
+        vu.mul(XYZ, 6, 5, Src::Vec(4));
+        vu.mul(XYZ, 7, 5, Src::Bc(4, W));
+        vu.opmula(5, 4);
+        vu.madd(XYZ, 8, 0, Src::Vec(0));
+        vu.suba(ONLY_X, 1, Src::Bc(6, Y));
+        vu.msub(ONLY_X, 10, 1, Src::Bc(6, Z));
+        vu.suba(ONLY_Y, 1, Src::Bc(6, Z));
+        vu.msub(ONLY_Y, 11, 1, Src::Bc(6, X));
+        vu.suba(ONLY_Z, 1, Src::Bc(6, X));
+        vu.msub(ONLY_Z, 12, 1, Src::Bc(6, Y));
+        vu.adda(ONLY_Y, 0, Src::Bc(8, Z));
+        vu.madd(ONLY_Y, 10, 1, Src::Bc(7, Z));
+        vu.adda(ONLY_Z, 0, Src::Bc(8, X));
+        vu.madd(ONLY_Z, 11, 1, Src::Bc(7, X));
+        vu.adda(ONLY_Y, 0, Src::Bc(8, X));
+        vu.msub(ONLY_Y, 12, 1, Src::Bc(7, X));
+        vu.adda(ONLY_Z, 0, Src::Bc(8, Y));
+        vu.msub(ONLY_Z, 10, 1, Src::Bc(7, Y));
+        vu.adda(ONLY_X, 0, Src::Bc(8, Z));
+        vu.msub(ONLY_X, 11, 1, Src::Bc(7, Z));
+        vu.adda(ONLY_X, 0, Src::Bc(8, Y));
+        vu.madd(ONLY_X, 12, 1, Src::Bc(7, Y));
+    }
+
+    /// VF`out` = VF`row` times the matrix in VF4 to VF7.
+    fn vu_transform(vu: &mut dyn Vu0, out: u8, row: u8) {
+        vu.mula(XYZW, 4, Src::Bc(row, X));
+        vu.madda(XYZW, 5, Src::Bc(row, Y));
+        vu.madda(XYZW, 6, Src::Bc(row, Z));
+        vu.madd(XYZW, out, 7, Src::Bc(row, W));
+    }
+
+    fn edge_lanes(r: &mut Rng) -> [u32; 4] {
+        [(); 4].map(|()| r.edge_f32())
+    }
+
+    fn bits(v: Lanes) -> [u32; 4] {
+        v.map(|x| x.0)
+    }
+
+    /// The rotation rows and both transforms against the game's VU0 code on the VU model, over
+    /// edge-valued quaternions, permutations, eyes and masked lanes.
+    #[test]
+    fn matrix_math_matches_the_vu0_code() {
+        let mut c = crate::difftest::fresh();
+        let mut r = Rng(0x0410_15d9_28ca_3e01);
+        for case in 0..20_000 {
+            let remap: [[u32; 4]; 4] = std::array::from_fn(|_| edge_lanes(&mut r));
+            let q = edge_lanes(&mut r);
+            let eye = edge_lanes(&mut r);
+            let start: [[u32; 4]; 32] = std::array::from_fn(|_| edge_lanes(&mut r));
+            let acc = edge_lanes(&mut r);
+            let vu = c.vu0();
+            for (reg, v) in start.iter().enumerate().skip(1) {
+                vu.set_vf(reg, *v);
+            }
+            vu.set_acc(acc);
+            for (i, row) in remap.iter().enumerate() {
+                vu.set_vf(1 + i, *row);
+            }
+            vu.set_vf(4, q);
+            vu_rotation_rows(vu);
+            let rows = [10, 11, 12].map(|reg| vu.vf(reg));
+            for (i, row) in remap.iter().enumerate() {
+                vu.set_vf(4 + i, *row);
+            }
+            let moved = [10, 11, 12, 0].map(|reg| vu.vf(reg));
+            for (i, row) in moved.into_iter().enumerate() {
+                vu.set_vf(8 + i, row);
+            }
+            for i in 0..4 {
+                vu_transform(vu, 12 + i, 8 + i);
+            }
+            let view: [[u32; 4]; 4] = std::array::from_fn(|i| vu.vf(12 + i));
+            for (i, row) in view.iter().enumerate() {
+                vu.set_vf(4 + i, *row);
+            }
+            let back = [eye[0], eye[1], eye[2]].map(|v| (-FpuF32(v)).0);
+            vu.set_vf(8, [back[0], back[1], back[2], FpuF32::ONE.0]);
+            vu_transform(vu, 12, 8);
+            let (translation, last) = (vu.vf(12), vu.acc());
+
+            let rotation = rotation_rows(q.map(VuF32));
+            assert_eq!(rotation.map(bits), rows, "case {case}: rows");
+            let remap = remap.map(|row| row.map(VuF32));
+            let native = [rotation[0], rotation[1], rotation[2], VF0];
+            let native_view = native.map(|row| transform(&remap, row).0);
+            assert_eq!(native_view.map(bits), view, "case {case}: view");
+            let back = [back[0], back[1], back[2], FpuF32::ONE.0].map(VuF32);
+            let (moved, acc) = transform(&native_view, back);
+            assert_eq!((bits(moved), bits(acc)), (translation, last), "case {case}");
+        }
     }
 
     #[test]

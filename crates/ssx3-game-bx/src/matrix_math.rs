@@ -1,16 +1,17 @@
 //! BX matrix minors, inversion and quaternion construction (ps2main).
-//! Scalar arithmetic uses PS2 single precision. The vector kernels operate
-//! on owned quads through VU0 so the context saves see the same VF, ACC,
-//! Q, MAC and status as the macro instructions left behind.
+//! Scalar arithmetic uses PS2 single precision. The vector kernels are VU
+//! float math in the old macro instructions' order; afterwards they write the
+//! VF registers, ACC and Q the old body left behind (`vu0_scratch`), so the
+//! context saves see the same values. The MAC and status flags are not kept.
 
 use crate::abi::{self, arg, arg64, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32 as Float;
+use crate::ps2f::{Vec4, VuF32, mul4, vu0_scratch};
 use crate::ps2main::sin_cos;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_base::scratch::lend;
 
 const DET2: u32 = 0x0031_b088;
@@ -82,25 +83,48 @@ fn a_det3(c: &mut Cpu) {
     }
 }
 
+/// All four lanes written (the VU `dest` mask).
+const XYZW: u8 = 0b1111;
+/// Lanes x, y and z.
+const XYZ: u8 = 0b1110;
+/// `VF0.w`, the constant the macro code multiplies and adds by (`VF0 = (0, 0, 0, 1)`).
+const VF0_W: VuF32 = VuF32::ONE;
+
+fn lanes(q: Quad) -> [VuF32; 4] {
+    q.map(VuF32)
+}
+
+fn quad(v: [VuF32; 4]) -> Quad {
+    v.map(|x| x.0)
+}
+
+fn vec4([x, y, z, w]: [VuF32; 4]) -> Vec4 {
+    Vec4 { x, y, z, w }
+}
+
+/// Every lane times one scalar (`vmul fd, fs, ft.x`).
+fn scaled(v: [VuF32; 4], s: VuF32) -> [VuF32; 4] {
+    mul4(v, [s; 4])
+}
+
 /// Scale all four rows before committing any, including when the determinant is zero.
+/// The rows passed through VF4..VF7 and came out in VF8..VF11; VF3 held the reciprocal
+/// as the 64-bit transfer left it (sign-extended into y, the last callee's `v0` high half in
+/// z,w). Those twelve registers are the residue.
 fn scale_adjoint(c: &mut Cpu, rows: [Quad; 4], reciprocal: Float, high: u64) -> [Quad; 4] {
-    // The scalar transfer sign-extends into y, keeping the last callee's z,w.
-    c.vu0().set_vf(
-        3,
-        [
-            reciprocal.0,
-            (sx(reciprocal.0) >> 32) as u32,
-            high as u32,
-            (high >> 32) as u32,
-        ],
-    );
-    for (i, row) in rows.into_iter().enumerate() {
-        c.vu0().set_vf(4 + i, row);
+    let factor = [
+        reciprocal.0,
+        (sx(reciprocal.0) >> 32) as u32,
+        high as u32,
+        (high >> 32) as u32,
+    ];
+    let scaled_rows = rows.map(|row| scaled(lanes(row), VuF32(reciprocal.0)));
+    vu0_scratch::set_vf(c, 3, XYZW, vec4(lanes(factor)));
+    for (i, (row, out)) in rows.into_iter().zip(scaled_rows).enumerate() {
+        vu0_scratch::set_vf(c, 4 + i, XYZW, vec4(lanes(row)));
+        vu0_scratch::set_vf(c, 8 + i, XYZW, vec4(out));
     }
-    for i in 0..4 {
-        c.vu0().mul(0b1111, 8 + i, 4 + i, Src::Bc(3, X));
-    }
-    std::array::from_fn(|i| c.vu0().vf(8 + i))
+    scaled_rows.map(quad)
 }
 
 /// Invert the matrix in place. Division by zero uses the EE saturated reciprocal.
@@ -244,77 +268,131 @@ fn a_to_pos_quat(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Dot all four lanes, including w. The length uses the cross product
-/// twice, leaving the second input in VF5 for the zero-length exit.
-fn dot4(c: &mut Cpu, a: Quad, b: Option<Quad>) -> Quad {
-    c.vu0().set_vf(3, a);
-    let rhs = if let Some(b) = b {
-        c.vu0().set_vf(5, b);
-        5
-    } else {
-        3
-    };
-    let vu = c.vu0();
-    vu.add(0b1000, 6, 0, Src::Bc(0, W));
-    vu.mul(0b1111, 4, 3, Src::Vec(rhs));
-    vu.adda(0b1000, 4, Src::Bc(4, Y));
-    vu.madda(0b1000, 6, Src::Bc(4, Z));
-    vu.madd(0b1000, 4, 6, Src::Bc(4, W));
-    vu.vf(4)
+/// The four-lane dot product of the game's VU0 macro blocks: the lane products of `a` and `b`
+/// (left in VF4), with x replaced by `((xx + yy) + 1 * zz) + 1 * ww` in the old macro order
+/// (`vaddw.x vf6, vf0, vf0w` makes the 1 in VF6.x, then `vadday.x`, `vmaddaz.x` and `vmaddw.x`
+/// by VF6.x), and ACC.x on the way.
+pub struct Dot {
+    pub vf4: [VuF32; 4],
+    pub acc_x: VuF32,
 }
 
-fn rotation_axis(c: &mut Cpu, from: Quad, to: Quad) -> (Quad, Float) {
-    let vu = c.vu0();
-    vu.set_vf(4, from);
-    vu.set_vf(5, to);
-    vu.opmula(4, 5);
-    vu.opmsub(6, 5, 4);
-    vu.sub(0b0001, 6, 6, Src::Vec(6));
-    let axis = vu.vf(6);
-    dot4(c, axis, None);
-    let vu = c.vu0();
-    vu.sqrt(4, X);
-    vu.waitq();
-    (axis, Float(vu.read_ctrl(22)))
+pub fn dot4(a: [VuF32; 4], b: [VuF32; 4]) -> Dot {
+    let mut vf4 = mul4(a, b);
+    let acc = vf4[0] + vf4[1];
+    let acc_x = VuF32::madd(acc, VF0_W, vf4[2]);
+    vf4[0] = VuF32::madd(acc_x, VF0_W, vf4[3]);
+    Dot { vf4, acc_x }
 }
 
-fn normalize(c: &mut Cpu, axis: Quad, len: Float) -> Quad {
-    let vu = c.vu0();
-    // Only x feeds the divide. The following dot replaces all four lanes.
-    vu.set_vf(3, [len.0; 4]);
-    vu.div(0, W, 3, X);
-    vu.set_vf(4, axis);
-    vu.waitq();
-    vu.mul(0b1111, 5, 4, Src::Q);
-    vu.vf(5)
+/// The cross product as `vopmula`/`vopmsub` compute it: `ACC.xyz = s.yzx * t.zxy`, then
+/// `s.yzx * t.zxy - t.yzx * s.zxy` (one MSUB per lane). Returns ACC.xyz and the product.
+fn cross(s: [VuF32; 4], t: [VuF32; 4]) -> ([VuF32; 3], [VuF32; 3]) {
+    let acc = [s[1] * t[2], s[2] * t[0], s[0] * t[1]];
+    let out = [
+        VuF32::msub(acc[0], t[1], s[2]),
+        VuF32::msub(acc[1], t[2], s[0]),
+        VuF32::msub(acc[2], t[0], s[1]),
+    ];
+    (acc, out)
 }
 
-fn quat_product(c: &mut Cpu, rotation: Quad, original: Quad) -> Quad {
-    let vu = c.vu0();
-    vu.set_vf(4, rotation);
-    vu.set_vf(5, original);
-    vu.mul(0b1111, 7, 4, Src::Vec(5));
-    vu.opmula(4, 5);
-    vu.opmsub(6, 5, 4);
-    vu.mula(0b1110, 4, Src::Bc(5, W));
-    vu.madda(0b1110, 5, Src::Bc(4, W));
-    vu.suba(0b0001, 7, Src::Bc(7, X));
-    vu.msuba(0b0001, 0, Src::Bc(7, Y));
-    vu.msub(0b0001, 8, 0, Src::Bc(7, Z));
-    vu.madd(0b1110, 8, 6, Src::Bc(0, W));
-    vu.vf(8)
+/// The rotation axis and its length, as the old macro block left them:
+/// `axis = from x to` with w = +0 (`vsub.w vf6, vf6, vf6`: `x - x` is +0 for every word, see
+/// `ps2f::tests::self_sub_is_plus_zero`), then `dot4(axis, axis)` and `vsqrt Q, vf4x`.
+struct Axis {
+    from: [VuF32; 4],
+    to: [VuF32; 4],
+    cross_acc: [VuF32; 3],
+    axis: [VuF32; 4],
+    dot: Dot,
+    length: VuF32,
+}
+
+fn rotation_axis(from: Quad, to: Quad) -> Axis {
+    let (from, to) = (lanes(from), lanes(to));
+    let (cross_acc, [x, y, z]) = cross(from, to);
+    let axis = [x, y, z, VuF32::ZERO];
+    let dot = dot4(axis, axis);
+    let length = VuF32::sqrt(dot.vf4[0]);
+    Axis {
+        from,
+        to,
+        cross_acc,
+        axis,
+        dot,
+        length,
+    }
+}
+
+/// The unit axis: `Q = VF0.w / len` (`vdiv Q, vf0w, vf3x`, VF3 = len in all lanes), then
+/// `axis * Q`. Returns Q and the product.
+fn normalize(axis: [VuF32; 4], length: VuF32) -> (VuF32, [VuF32; 4]) {
+    let q = VuF32::div(VF0_W, length);
+    (q, scaled(axis, q))
+}
+
+/// The quaternion product `r * o` (x, y, z, w) of the game's VU0 macro blocks, in their order:
+/// with `r` in VF4 and `o` in VF5, the lane products (VF7), the cross product (VF6.xyz), ACC and
+/// the product (VF8).
+pub struct QuatProduct {
+    pub lane_products: [VuF32; 4],
+    pub cross: [VuF32; 3],
+    pub acc: [VuF32; 4],
+    pub product: [VuF32; 4],
+}
+
+pub fn quat_product(r: [VuF32; 4], o: [VuF32; 4]) -> QuatProduct {
+    let p = mul4(r, o);
+    let (_, cross) = cross(r, o);
+    // ACC.xyz = r.xyz * o.w + o.xyz * r.w (`vmulaw.xyz`, `vmaddaw.xyz`).
+    let acc_xyz: [VuF32; 3] = std::array::from_fn(|l| VuF32::madd(r[l] * o[3], o[l], r[3]));
+    // ACC.w = (p.w - p.x) - 1 * p.y (`vsubax.w`, `vmsubay.w` on VF0.w).
+    let acc_w = VuF32::msub(p[3] - p[0], VF0_W, p[1]);
+    let acc = [acc_xyz[0], acc_xyz[1], acc_xyz[2], acc_w];
+    let product = [
+        VuF32::madd(acc[0], cross[0], VF0_W),
+        VuF32::madd(acc[1], cross[1], VF0_W),
+        VuF32::madd(acc[2], cross[2], VF0_W),
+        VuF32::msub(acc_w, VF0_W, p[2]),
+    ];
+    QuatProduct {
+        lane_products: p,
+        cross,
+        acc,
+        product,
+    }
+}
+
+/// The VU0 registers the axis block leaves (VF3..VF6, ACC.xyz and Q), with `dot` the last
+/// `dot4` (of the axis, or of `from` and `to`) and `q` the last Q.
+fn leave_axis(c: &mut Cpu, a: &Axis, vf3: [VuF32; 4], dot: &Dot, vf5: [VuF32; 4], q: VuF32) {
+    vu0_scratch::set_vf(c, 3, XYZW, vec4(vf3));
+    vu0_scratch::set_vf(c, 4, XYZW, vec4(dot.vf4));
+    vu0_scratch::set_vf(c, 5, XYZW, vec4(vf5));
+    // `dot4` wrote VF6.x = 1 over the axis.
+    let [_, y, z, w] = a.axis;
+    vu0_scratch::set_vf(c, 6, XYZW, vec4([VF0_W, y, z, w]));
+    let [_, acc_y, acc_z] = a.cross_acc;
+    vu0_scratch::set_acc(c, XYZ, vec4([dot.acc_x, acc_y, acc_z, VuF32::ZERO]));
+    vu0_scratch::set_q(c, q);
 }
 
 /// Apply the rotation from one direction to another to the existing quaternion.
 fn from_two_vectors(c: &mut Cpu, out: u32, from: Quad, to: Quad, gp: u32) -> ResultOf<Quad> {
-    let (axis, length) = rotation_axis(c, from, to);
+    let a = rotation_axis(from, to);
+    let length = Float(a.length.0);
     if length.eq_s(Float::ZERO) {
-        return Ok(axis);
+        leave_axis(c, &a, a.axis, &a.dot, a.to, a.length);
+        return Ok(quad(a.axis));
     }
     let limit = Float(c.bus.read32(gp.wrapping_sub(CROSS_LIMIT_GP)));
-    let unit = normalize(c, axis, length);
+    let (q, unit) = normalize(a.axis, a.length);
     let sine = if limit.lt(length) { limit } else { length };
-    let dot = dot4(c, from, Some(to));
+    // The angle's dot product overwrites VF3..VF5 (the unit axis in VF5 included).
+    let angle_dot = dot4(a.from, a.to);
+    leave_axis(c, &a, a.from, &angle_dot, a.to, q);
+    let dot = quad(angle_dot.vf4);
     let obtuse = Float(dot[0]).lt(Float::ZERO);
     c.g[V0] = halves(dot);
     c.f[12] = sine.0;
@@ -331,13 +409,22 @@ fn from_two_vectors(c: &mut Cpu, out: u32, from: Quad, to: Quad, gp: u32) -> Res
     ssx3_ee_rt::prof::enter(c, SIN_COS);
     let (sin, cos) = sin_cos(half);
     let rotation = [
-        (sin * Float(unit[0])).0,
-        (sin * Float(unit[1])).0,
-        (sin * Float(unit[2])).0,
+        (sin * Float(unit[0].0)).0,
+        (sin * Float(unit[1].0)).0,
+        (sin * Float(unit[2].0)).0,
         cos.0,
     ];
     let original = read_quad(c, out);
-    let product = quat_product(c, rotation, original);
+    let (r, o) = (lanes(rotation), lanes(original));
+    let p = quat_product(r, o);
+    vu0_scratch::set_vf(c, 4, XYZW, vec4(r));
+    vu0_scratch::set_vf(c, 5, XYZW, vec4(o));
+    let [x, y, z] = p.cross;
+    vu0_scratch::set_vf(c, 6, XYZ, vec4([x, y, z, VuF32::ZERO]));
+    vu0_scratch::set_vf(c, 7, XYZW, vec4(p.lane_products));
+    vu0_scratch::set_vf(c, 8, XYZW, vec4(p.product));
+    vu0_scratch::set_acc(c, XYZW, vec4(p.acc));
+    let product = quad(p.product);
     c.bus.write128(out, pack(product));
     Ok(product)
 }
@@ -388,6 +475,7 @@ mod tests {
         fakes::{self, fall_back, hook, prev_cell},
     };
     use crate::ssx3_ee::s10;
+    use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 
     const GATE: u32 = DATA + 0x4d00;
     const MAGIC: u32 = 0x31b0_8831;
@@ -442,7 +530,13 @@ mod tests {
         }
         let acc = c.vu0().acc();
         difftest::put_vec(c, RESULTS + 0x100, acc);
+        // The typed VU kernels (the inverse's scaling, the rotation) do not keep the MAC,
+        // status and clip flags (16..=18).
+        let typed_vu = matches!(entry, 0x31b6c8 | 0x31bb30);
         for i in (1..=23).chain([27]) {
+            if typed_vu && (16..=18).contains(&i) {
+                continue;
+            }
             let value = c.vu0().read_ctrl(i);
             c.bus.write32(RESULTS + 0x300 + 4 * i, value);
         }
@@ -857,5 +951,170 @@ mod tests {
             },
             &[],
         );
+    }
+
+    /// The old macro block of the dot product (`dot4(a, b)`; `b = None` is `a` with itself).
+    fn dot4_on_vu0(vu: &mut dyn Vu0, a: Quad, b: Option<Quad>) -> Quad {
+        vu.set_vf(3, a);
+        let rhs = if let Some(b) = b {
+            vu.set_vf(5, b);
+            5
+        } else {
+            3
+        };
+        vu.add(0b1000, 6, 0, Src::Bc(0, W));
+        vu.mul(0b1111, 4, 3, Src::Vec(rhs));
+        vu.adda(0b1000, 4, Src::Bc(4, Y));
+        vu.madda(0b1000, 6, Src::Bc(4, Z));
+        vu.madd(0b1000, 4, 6, Src::Bc(4, W));
+        vu.vf(4)
+    }
+
+    /// The old macro blocks of `Quat_FromTwoVectors` up to the arcsine (the axis, its length,
+    /// the unit axis and the angle's dot product), with the zero-length exit after the length.
+    fn axis_on_vu0(vu: &mut dyn Vu0, from: Quad, to: Quad, exit: bool) -> (Quad, u32, Quad) {
+        vu.set_vf(4, from);
+        vu.set_vf(5, to);
+        vu.opmula(4, 5);
+        vu.opmsub(6, 5, 4);
+        vu.sub(0b0001, 6, 6, Src::Vec(6));
+        let axis = vu.vf(6);
+        dot4_on_vu0(vu, axis, None);
+        vu.sqrt(4, X);
+        vu.waitq();
+        let len = vu.read_ctrl(22);
+        if exit {
+            return (axis, len, [0; 4]);
+        }
+        vu.set_vf(3, [len; 4]);
+        vu.div(0, W, 3, X);
+        vu.set_vf(4, axis);
+        vu.waitq();
+        vu.mul(0b1111, 5, 4, Src::Q);
+        let unit = vu.vf(5);
+        dot4_on_vu0(vu, from, Some(to));
+        (axis, len, unit)
+    }
+
+    /// The old macro block of the quaternion product.
+    fn product_on_vu0(vu: &mut dyn Vu0, r: Quad, o: Quad) -> Quad {
+        vu.set_vf(4, r);
+        vu.set_vf(5, o);
+        vu.mul(0b1111, 7, 4, Src::Vec(5));
+        vu.opmula(4, 5);
+        vu.opmsub(6, 5, 4);
+        vu.mula(0b1110, 4, Src::Bc(5, W));
+        vu.madda(0b1110, 5, Src::Bc(4, W));
+        vu.suba(0b0001, 7, Src::Bc(7, X));
+        vu.msuba(0b0001, 0, Src::Bc(7, Y));
+        vu.msub(0b0001, 8, 0, Src::Bc(7, Z));
+        vu.madd(0b1110, 8, 6, Src::Bc(0, W));
+        vu.vf(8)
+    }
+
+    /// The old macro block of the inverse's scaling.
+    fn scale_on_vu0(vu: &mut dyn Vu0, rows: [Quad; 4], factor: Quad) -> [Quad; 4] {
+        vu.set_vf(3, factor);
+        for (i, row) in rows.into_iter().enumerate() {
+            vu.set_vf(4 + i, row);
+        }
+        for i in 0..4 {
+            vu.mul(0b1111, 8 + i, 4 + i, Src::Bc(3, X));
+        }
+        std::array::from_fn(|i| vu.vf(8 + i))
+    }
+
+    /// VF0..VF31, ACC and Q.
+    fn vu0_registers(c: &mut Cpu) -> (Vec<Quad>, Quad, u32) {
+        let vf = (0..32).map(|r| c.vu0().vf(r)).collect();
+        (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+    }
+
+    /// Every register and ACC set to `filler`, Q to its first word.
+    fn dirty(c: &mut Cpu, filler: Quad) {
+        for r in 1..32 {
+            c.vu0().set_vf(r, filler);
+        }
+        c.vu0().set_acc(filler);
+        c.vu0().write_ctrl(22, filler[0]);
+    }
+
+    /// The VU float kernels against the old macro blocks on the VU0 model: the results and
+    /// every VF register, ACC and Q they leave, over any bits, edge values and ordinary
+    /// numbers (the MAC and status flags are not kept).
+    #[test]
+    fn vu_kernels_match_vu0() {
+        let mut c = difftest::fresh();
+        let mut r = difftest::Rng(0x31bb_3031);
+        for n in 0..40_000u32 {
+            let draw = |r: &mut difftest::Rng| -> Quad {
+                std::array::from_fn(|_| match n % 4 {
+                    0 => r.edge_f32(),
+                    1 => r.next_u32(),
+                    _ => r.f32(3.0),
+                })
+            };
+            let (from, to, original) = (draw(&mut r), draw(&mut r), draw(&mut r));
+            let rows: [Quad; 4] = std::array::from_fn(|_| draw(&mut r));
+            let filler = draw(&mut r);
+            let reciprocal = Float(draw(&mut r)[0]);
+            let high = (u64::from(r.next_u32()) << 32) | u64::from(r.next_u32());
+            let exit = n % 8 == 7;
+
+            dirty(&mut c, filler);
+            let (axis, len, unit) = axis_on_vu0(c.vu0(), from, to, exit);
+            let want_axis = (axis, len, unit, vu0_registers(&mut c));
+            dirty(&mut c, filler);
+            let a = rotation_axis(from, to);
+            let unit = if exit {
+                leave_axis(&mut c, &a, a.axis, &a.dot, a.to, a.length);
+                [0; 4]
+            } else {
+                let (q, unit) = normalize(a.axis, a.length);
+                let d = dot4(a.from, a.to);
+                leave_axis(&mut c, &a, a.from, &d, a.to, q);
+                quad(unit)
+            };
+            let got_axis = (quad(a.axis), a.length.0, unit, vu0_registers(&mut c));
+            assert_eq!(got_axis, want_axis, "axis {n}: {from:x?} {to:x?}");
+
+            dirty(&mut c, filler);
+            let product = product_on_vu0(c.vu0(), from, original);
+            let want_product = (product, vu0_registers(&mut c));
+            dirty(&mut c, filler);
+            let (rv, ov) = (lanes(from), lanes(original));
+            let p = quat_product(rv, ov);
+            vu0_scratch::set_vf(&mut c, 4, XYZW, vec4(rv));
+            vu0_scratch::set_vf(&mut c, 5, XYZW, vec4(ov));
+            let [x, y, z] = p.cross;
+            vu0_scratch::set_vf(&mut c, 6, XYZ, vec4([x, y, z, VuF32::ZERO]));
+            vu0_scratch::set_vf(&mut c, 7, XYZW, vec4(p.lane_products));
+            vu0_scratch::set_vf(&mut c, 8, XYZW, vec4(p.product));
+            vu0_scratch::set_acc(&mut c, XYZW, vec4(p.acc));
+            let got_product = (quad(p.product), vu0_registers(&mut c));
+            assert_eq!(
+                got_product, want_product,
+                "product {n}: {from:x?} {original:x?}"
+            );
+
+            dirty(&mut c, filler);
+            let factor = [
+                reciprocal.0,
+                (sx(reciprocal.0) >> 32) as u32,
+                high as u32,
+                (high >> 32) as u32,
+            ];
+            let scaled_rows = scale_on_vu0(c.vu0(), rows, factor);
+            let want_scale = (scaled_rows, vu0_registers(&mut c));
+            dirty(&mut c, filler);
+            let got_scale = (
+                scale_adjoint(&mut c, rows, reciprocal, high),
+                vu0_registers(&mut c),
+            );
+            assert_eq!(
+                got_scale, want_scale,
+                "scale {n}: {rows:x?} {reciprocal:x?}"
+            );
+        }
     }
 }

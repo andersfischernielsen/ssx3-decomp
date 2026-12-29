@@ -9,13 +9,14 @@
 //! `EA_MemFree`, the avalanche/history helpers, the emitter setup and weather colour getters,
 //! the audio interface and `FILESYS_writesync`) stay whole-64-bit `call_full`/`gcall` calls by
 //! address (same-unit calls included), so the call logs match the generated bodies'. The
-//! `Avalanche_AddNode` bounding-extent arithmetic and the 30 Hz field scalings use [`FpuF32`]
-//! in the old FPU operation order; the identity-matrix copies use the old `lqc2`/`sqc2` pairs
-//! (preserving VF1..VF4), and the quad copies use the old aligned `lq`/`sq` (read then write)
-//! effects. Whole 64-bit argument and return lanes that the old bodies compare or forward
-//! (node ids, the script kind, `direct`, handles, offsets, source and allocation pointers, rows,
-//! the audio pointer, and `Avalanche_Start`'s return) are kept whole; pointers and indices that
-//! the old body only reads with `lw` or uses as 32-bit addresses are carried as `u32`.
+//! `Avalanche_AddNode` bounding-extent arithmetic and the 30 Hz field scalings use [`FpuF32`] in
+//! the old FPU operation order; the identity-matrix copies read and write the rows as the old
+//! `lqc2`/`sqc2` pairs did and leave them in VF1..VF4 as VU0 residue, and the quad copies use the
+//! old aligned `lq`/`sq` (read then write) effects. Whole 64-bit argument and return lanes that the
+//! old bodies compare or forward (node ids, the script kind, `direct`, handles, offsets, source and
+//! allocation pointers, rows, the audio pointer, and `Avalanche_Start`'s return) are kept whole;
+//! pointers and indices that the old body only reads with `lw` or uses as 32-bit addresses are
+//! carried as `u32`.
 //!
 //! `Avalanche_LoadState` and `Avalanche_UpdateInstance` call the owned core
 //! `avalanche_3::sample_history_value` and keep the sampled record in Rust. The only lent
@@ -31,7 +32,7 @@ use crate::abi::{arg, arg64, farg, ret};
 use crate::avalanche_3::{sample_history_value, words_quad};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -214,16 +215,17 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Copy the 4x4 matrix at `from` to `to` through VU0 VF1..VF4 as the old `lqc2`/`sqc2` pairs.
+/// Copy the 4x4 matrix at `from` to `to` as the old `lqc2`/`sqc2` pairs did: the four rows read
+/// (quadword reads, the low four address bits ignored), then written. The rows stay behind in
+/// VF1..VF4 as the old moves left them (VU0 residue, `ps2f::vu0_scratch`).
 fn copy_matrix(c: &mut Cpu, from: u32, to: u32) {
-    c.lqc2(1, from);
-    c.lqc2(2, from.wrapping_add(0x10));
-    c.lqc2(3, from.wrapping_add(0x20));
-    c.lqc2(4, from.wrapping_add(0x30));
-    c.sqc2(1, to);
-    c.sqc2(2, to.wrapping_add(0x10));
-    c.sqc2(3, to.wrapping_add(0x20));
-    c.sqc2(4, to.wrapping_add(0x30));
+    let rows: [Vec4; 4] = [0u32, 1, 2, 3].map(|i| Addr(from.wrapping_add(0x10 * i)).read_vec4(c));
+    for (i, row) in (0u32..).zip(rows) {
+        Addr(to.wrapping_add(0x10 * i)).write_vec4(c, row);
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        vu0_scratch::set_vf(c, 1 + i, 0b1111, row);
+    }
 }
 
 /// A quadword copy as the old `lq`/`sq` pair.
@@ -1619,6 +1621,56 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    // --- copy_matrix (the identity-matrix copies of Avalanche_Start). --------------------------
+    // Against the old `lqc2`/`sqc2` pairs on the VU0 model, typed side only: random rows,
+    // scrambled registers, aligned and unaligned (low four bits ignored) source and destination,
+    // and a destination overlapping the source.
+
+    #[test]
+    fn copy_matrix_matches_vu0_model() {
+        let mut a = crate::difftest::fresh();
+        let mut b = crate::difftest::fresh();
+        let mut r = Rng(0x2d97_a841_0e47_0006);
+        for case in 0..4_000u32 {
+            let from = F + 0x20000 + (r.next_u32() % 4) * 0x10 + (r.next_u32() % 4) * 4;
+            let to = match r.next_u32() % 3 {
+                0 => F + 0x21000 + (r.next_u32() % 4) * 4,
+                1 => from + 0x10,
+                _ => from.wrapping_sub(0x20),
+            };
+            let state = r.next_u32() as u64;
+            for c in [&mut a, &mut b] {
+                crate::difftest::scramble(c, &mut Rng(state | 1));
+                fill(c, &mut Rng(state), F + 0x1ff00, 0x1300 / 4);
+            }
+            for i in 0..4u32 {
+                a.lqc2(1 + i as usize, from + 0x10 * i);
+            }
+            for i in 0..4u32 {
+                a.sqc2(1 + i as usize, to + 0x10 * i);
+            }
+            copy_matrix(&mut b, from, to);
+            let ram = |c: &mut Cpu| -> Vec<u32> {
+                (0..0x1300 / 4)
+                    .map(|i| c.bus.read32(F + 0x1ff00 + 4 * i))
+                    .collect()
+            };
+            assert_eq!(
+                ram(&mut *a),
+                ram(&mut *b),
+                "case {case}: {from:#x} -> {to:#x}"
+            );
+            for reg in 0..32 {
+                assert_eq!(
+                    a.bus.plat.vf(reg),
+                    b.bus.plat.vf(reg),
+                    "case {case}: vf{reg}"
+                );
+            }
+            assert_eq!(a.bus.plat.acc(), b.bus.plat.acc(), "case {case}: acc");
+        }
     }
 
     // --- Avalanche_Start (0x2d97a8). -----------------------------------------------------------

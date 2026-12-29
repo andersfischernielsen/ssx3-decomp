@@ -550,7 +550,7 @@ mod tests {
         }
         let acc = c.vu0().acc();
         put_vec(c, END + 0x700, acc);
-        for vi in (1..=23).chain([27]) {
+        for vi in (1..=15).chain([19, 20, 21, 22, 23, 27]) {
             let value = c.vu0().read_ctrl(vi);
             c.bus.write32(END + 0x710 + 4 * vi, value);
         }

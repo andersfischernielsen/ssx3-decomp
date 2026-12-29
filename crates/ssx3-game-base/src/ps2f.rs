@@ -389,4 +389,28 @@ pub mod vu0_scratch {
     pub fn set_q(c: &mut Cpu, q: super::VuF32) {
         c.bus.plat.write_ctrl(22, q.0);
     }
+
+    /// VF register `reg` as a caller left it (an input the function did not compute itself).
+    pub fn vf(c: &Cpu, reg: usize) -> Vec4 {
+        let [x, y, z, w] = c.bus.plat.vf(reg).map(super::VuF32);
+        Vec4 { x, y, z, w }
+    }
+
+    /// The accumulator ACC as a caller left it.
+    pub fn acc(c: &Cpu) -> Vec4 {
+        let [x, y, z, w] = c.bus.plat.acc().map(super::VuF32);
+        Vec4 { x, y, z, w }
+    }
+
+    /// An integer or control register as plain storage: VI0..VI15, status (16), MAC (17), clip
+    /// (18), R (20), I (21), Q (22). Not for the registers whose writes act on the hardware
+    /// (FBRST, CMSAR0/1, VPU-STAT and TPC are `libdev`'s).
+    pub fn vi(c: &mut Cpu, reg: u32) -> u32 {
+        c.bus.plat.read_ctrl(reg)
+    }
+
+    /// See [`vi`].
+    pub fn set_vi(c: &mut Cpu, reg: u32, v: u32) {
+        c.bus.plat.write_ctrl(reg, v);
+    }
 }

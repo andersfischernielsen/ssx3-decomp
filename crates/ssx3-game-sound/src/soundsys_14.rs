@@ -13,27 +13,28 @@
 //!
 //! Floats: all FPU arithmetic goes through `FpuF32` in the exact operation order of the twin
 //! (pitch-bend time/curve, edge-loop level smoothing, curve outputs and 4096 pitch scale), and
-//! the VU0 length reduction of `SSXAudioSystem_GetRiderSpeedVolume` runs the same VU0 macro
-//! sequence as the old body so its Q/scratched vector registers match. The edge-loop curve
+//! the VU0 length reduction of `SSXAudioSystem_GetRiderSpeedVolume` is `VuF32` math in the old
+//! VU0 operation order (`vmul`, `adda`/`madda`/`madd` with `vf6.x = 1.0`, `vsqrt`), bit for bit,
+//! with the VF registers, `ACC.x` and `Q` it wrote left in VU0 as the old body leaves them. The edge-loop curve
 //! buffers (two 0x28-byte `.rodata` curves) are copied with the old unaligned `ldl`/`ldr`
 //! pairs into a stack scratch buffer lent to `Audio_EvalCurve5`; the scratch is not read back
 //! by typed code.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the lent curve buffers), the stale argument registers the old bodies leave behind for
-//! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
+//! callees that ignore them, the `cfc2` copy of `Q` in `v1` and the VU0 MAC/status flags of
+//! `GetRiderSpeedVolume`, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg};
 use crate::board_loops::LoopOutput;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, vu0_scratch};
 use crate::sound_state::{BankMonitorInstance, CrowdInstance};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::scratch;
@@ -236,8 +237,12 @@ pub fn crowd_audio_update_pitch_bend(c: &mut Cpu, self_: u32, voice: u32, dt: Fp
 // --- SSXAudioSystem_GetRiderSpeedVolume. -------------------------------------------------------
 
 /// `int SSXAudioSystem_GetRiderSpeedVolume(void* self, Rider* rider)` (0x290c40): the rider
-/// physics object's virtual speed vector, its VU0 x/y length into `f12`, curve table 3 at that
-/// speed and the truncated value clamped to 0..127.
+/// physics object's virtual speed vector, its length (the old VU0 sequence over all four lanes,
+/// then `vsqrt`) into `f12`, curve table 3 at that speed and the truncated value clamped to
+/// 0..127.
+///
+/// VU0 is left as the old body leaves it at the curve call: `vf3` the speed vector, `vf4`,
+/// `vf6.x` and `ACC.x` the steps of its squared length, `Q` the length.
 pub fn ssx_audio_system_get_rider_speed_volume(c: &mut Cpu, rider: u32) -> R<u64> {
     let audio = rider.wrapping_add(RIDER_AUDIO);
     let vt = rd32(c, audio);
@@ -245,19 +250,61 @@ pub fn ssx_audio_system_get_rider_speed_volume(c: &mut Cpu, rider: u32) -> R<u64
     let func = rd32(c, vt.wrapping_add(0x14));
     let recv = audio.wrapping_add(delta);
     let speed_vec = gcall(c, func, [recv, audio])?;
-    c.peek_at(&[speed_vec], |c| c.lqc2(3, speed_vec));
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    let q = c.vu0().read_ctrl(22);
-    c.f[12] = q;
+    let v = c.peek_at(&[speed_vec], |c| Addr(speed_vec & !0xf).read_vec4(c));
+    let speed = speed_length(v);
+    vu0_scratch::set_vf(c, 3, 0b1111, v);
+    speed.leave(c);
+    c.f[12] = speed.q.0;
     gcall(c, AUDIO_EVAL_CURVE_TABLE, [3, audio])?;
     let raw = FpuF32(c.f[0]).to_i32();
     Ok(raw.clamp(0, 127) as u64)
+}
+
+/// The steps of the old VU0 length sequence on `vf3`: `vf6.x = vf0.x + vf0.w` (1.0), `vf4 =
+/// vf3 * vf3`, `ACC.x = vf4.x + vf4.y`, `ACC.x += vf6.x * vf4.z`, `vf4.x = ACC.x + vf6.x *
+/// vf4.w`, `Q = sqrt(vf4.x)`.
+#[derive(Clone, Copy)]
+struct VuLength {
+    /// `vf6.x`.
+    one: VuF32,
+    /// `vf4`: the lane squares, with their sum in x.
+    prod: Vec4,
+    /// `ACC.x`.
+    acc: VuF32,
+    /// `Q`: the length.
+    q: VuF32,
+}
+
+impl VuLength {
+    /// Leave `vf4`, `vf6.x`, `ACC.x` and `Q` as the old sequence does.
+    fn leave(&self, c: &mut Cpu) {
+        vu0_scratch::set_vf(c, 4, 0b1111, self.prod);
+        vu0_scratch::set_vf(c, 6, 0b1000, x_lane(self.one));
+        vu0_scratch::set_acc(c, 0b1000, x_lane(self.acc));
+        vu0_scratch::set_q(c, self.q);
+    }
+}
+
+/// The length of `v` over all four lanes in the old VU0 order.
+fn speed_length(v: Vec4) -> VuLength {
+    let one = VuF32::ZERO + VuF32::ONE;
+    let [x, y, z, w] = mul4([v.x, v.y, v.z, v.w], [v.x, v.y, v.z, v.w]);
+    let acc = VuF32::madd(x + y, one, z);
+    let sum = VuF32::madd(acc, one, w);
+    VuLength {
+        one,
+        prod: Vec4 { x: sum, y, z, w },
+        acc,
+        q: VuF32::sqrt(sum),
+    }
+}
+
+/// A vector with `x` in its x lane (for a write of the x lane alone).
+fn x_lane(x: VuF32) -> Vec4 {
+    Vec4 {
+        x,
+        ..Vec4::default()
+    }
 }
 
 // --- SSXAudioSystem_CalcSurfaceLoopRemoteGroup1. -----------------------------------------------
@@ -1985,5 +2032,93 @@ mod tests {
                 c.f[12] = (0.5f32).to_bits();
             },
         );
+    }
+}
+
+/// The VU0 length of `GetRiderSpeedVolume` against the VU0 model's macro ops: edge-valued and
+/// random lanes, with leftovers in every register the sequence touches, compared over VF0..VF7,
+/// ACC and Q.
+#[cfg(test)]
+mod vu0_tests {
+    use super::*;
+    use crate::difftest::Rng;
+    use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+
+    /// Zeros, denormals, one, the smallest and largest normals, the PS2's largest values (no
+    /// infinities or NaNs), negative squares for `vsqrt`, and values whose squares overflow or
+    /// underflow.
+    const EDGE: [u32; 13] = [
+        0,
+        0x8000_0000,
+        1,
+        0x807f_ffff,
+        0x3f80_0000,
+        0xbf80_0000,
+        0x0080_0000,
+        0x7f7f_ffff,
+        0xff7f_ffff,
+        0x7fff_ffff,
+        0xffff_ffff,
+        0x5f80_0000,
+        0x1f80_0000,
+    ];
+
+    fn lane(r: &mut Rng) -> u32 {
+        match r.next_u32() % 4 {
+            0 => EDGE[(r.next_u32() % EDGE.len() as u32) as usize],
+            1 => (r.next_u32() & 0x807f_ffff) | ((0x76 + r.next_u32() % 20) << 23),
+            _ => r.next_u32(),
+        }
+    }
+
+    fn vector(r: &mut Rng) -> [u32; 4] {
+        [lane(r), lane(r), lane(r), lane(r)]
+    }
+
+    fn regs(c: &mut Cpu) -> ([[u32; 4]; 8], [u32; 4], u32) {
+        let mut vf = [[0; 4]; 8];
+        for (i, v) in vf.iter_mut().enumerate() {
+            *v = c.vu0().vf(i);
+        }
+        (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+    }
+
+    #[test]
+    fn speed_length_matches_vu0() {
+        let mut old = crate::difftest::fresh();
+        let mut new = crate::difftest::fresh();
+        let mut r = Rng(0x5e20_0014);
+        for _ in 0..20_000 {
+            for reg in 1..8 {
+                let v = vector(&mut r);
+                old.vu0().set_vf(reg, v);
+                new.vu0().set_vf(reg, v);
+            }
+            let acc = vector(&mut r);
+            old.vu0().set_acc(acc);
+            new.vu0().set_acc(acc);
+            let q = lane(&mut r);
+            old.vu0().write_ctrl(22, q);
+            new.vu0().write_ctrl(22, q);
+            let v = vector(&mut r);
+            old.vu0().set_vf(3, v);
+            old.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+            old.vu0().mul(0b1111, 4, 3, Src::Vec(3));
+            old.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+            old.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+            old.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+            old.vu0().sqrt(4, 0);
+            old.vu0().waitq();
+            let v4 = crate::ps2f::Vec4 {
+                x: VuF32(v[0]),
+                y: VuF32(v[1]),
+                z: VuF32(v[2]),
+                w: VuF32(v[3]),
+            };
+            let len = speed_length(v4);
+            vu0_scratch::set_vf(&mut new, 3, 0b1111, v4);
+            len.leave(&mut new);
+            assert_eq!(regs(&mut old), regs(&mut new), "{v:x?}");
+        }
     }
 }

@@ -158,7 +158,7 @@ Profile of the game thread after the single-loop rework (2026-12-01, `SSX3_EVENT
 | `ai_update` | 24% | Rider animation and the state tables; look at `anim_controller_evaluate_pose` and `rider_model_blend_anim_pose` first. |
 | `nash_gather_visible` | 11% | `nash_cull_node` 5.3%, of it the VU `box_clip` closures 4%: a typed fast path at the call site instead of the VU0 library. |
 | Sound (`snd_ee_mix`, `snd_native::run_tick`, SPU2 `render_batch`) | about 17% | The PS2-exact float resampler and `snd_utk_lpc_filter` (3.5% self). Must stay bit-exact against the gate. |
-| VU macro ops (`commit_macro`, `madd`, `mul`, `flush`) | about 12% self | The bookkeeping per macro op; typed call sites remove it. |
+| VU macro ops (`commit_macro`, `madd`, `mul`, `flush`) | about 12% self | ✅ Under 1% by 2026-12-29 (typed state), and gone with #410: no production code runs a macro op. |
 | Frame snapshot (`take_snapshot`) | 3.2% | malloc and memcpy of the RAM copy per frame; copy only what the build thread reads. |
 | Wait for the depth (`Renderer::depth_of`) | 2.5% | The game thread blocks on the render thread. Pipelining by a frame changes when the game sees the answer: needs care. |
 | Per-frame allocations (`RibbonInput::verts_join`, `draw_model`, `bone_batch`) | about 2% | Reusable buffers. |
@@ -302,10 +302,10 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    `Cpu::cycles` is left for the generated code (oracle runs, `SSX3_CHARGES` with
    `ee-reference`) and the test harness; the recompiled IOP (`ssx3-iop`, idle in the default
    build) keeps its own counter.
-4. **PS2 arithmetic.** PS2 float rules and the VU0 macro-op bookkeeping (about 12% of the game
-   thread) stay bit-exact where the gate needs them; typed call sites remove the VU0 library.
-   `Rider_UpdateVisibility` now uses a typed sphere/plane test, checked against the real VU0
-   microprogram over 20,000 edge-valued cases. The util/object frustum walks remain.
+4. **PS2 arithmetic.** PS2 float rules stay bit-exact where the gate needs them (`VuF32`,
+   `FpuF32`). No production code runs a VU0 macro op (#410): the VU0 math is typed, the
+   microprograms are `vu0lib`'s typed routines, and the VF/ACC/Q values the old code left
+   behind are plain storage for the context savers until the VU0 model goes (#412).
 5. **Hardware state.** DMAC/INTC/timer registers and the VIF model the frame build replays
    through (`native-rendering.md`, N6).
 6. **Oracle and generated code**: see "Delete the generated code".

@@ -4,11 +4,10 @@
 use crate::abi;
 use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, add4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
 
 const ADD_DIRECTIONAL_SCALED: u32 = 0x0038_9308;
@@ -55,8 +54,12 @@ fn a_add_directional(c: &mut Cpu) {
     call_and_return(c, |c| add_directional(c, direction, rgb));
 }
 
-fn lanes(v: Vec4) -> [u32; 4] {
-    [v.x.0, v.y.0, v.z.0, v.w.0]
+fn lanes(v: Vec4) -> [VuF32; 4] {
+    [v.x, v.y, v.z, v.w]
+}
+
+fn vec4([x, y, z, w]: [VuF32; 4]) -> Vec4 {
+    Vec4 { x, y, z, w }
 }
 
 /// One irradiance sample as an owned value: ten coefficient quadwords (`0xa0` bytes).
@@ -75,19 +78,15 @@ pub fn write_sample(c: &mut Cpu, at: Addr, sample: &Sample) {
     with_irradiance(c, at.0, |i| i.set_qwords(&q));
 }
 
-/// `Irradiance_Add` as a value: the lane-wise sum `lhs + rhs` of two samples, computed through
-/// VU0 `vadd` quad by quad as the old body did (so the VU0 `vf3`..`vf5` and flag state it leaves
-/// behind is the same).
+/// `Irradiance_Add` as a value: the lane-wise sum `lhs + rhs` of two samples, quad by quad (one
+/// VU `vadd.xyzw` each, as the old body). The old body moved every quad through VU0 `vf3`
+/// (`lhs`), `vf4` (`rhs`) and `vf5` (the sum); the last quad's values are left there as its
+/// residue (the MAC and status flags of the adds are not reproduced).
 pub fn add_value(c: &mut Cpu, lhs: &Sample, rhs: &Sample) -> Sample {
-    let mut sums = [Vec4::default(); QUADS];
-    for (i, sum) in sums.iter_mut().enumerate() {
-        let vu = c.vu0();
-        vu.set_vf(3, lanes(lhs[i]));
-        vu.set_vf(4, lanes(rhs[i]));
-        vu.add(XYZW, 5, 3, Src::Vec(4));
-        let [x, y, z, w] = vu.vf(5).map(VuF32);
-        *sum = Vec4 { x, y, z, w };
-    }
+    let sums: Sample = std::array::from_fn(|i| vec4(add4(lanes(lhs[i]), lanes(rhs[i]))));
+    vu0_scratch::set_vf(c, 3, XYZW, lhs[QUADS - 1]);
+    vu0_scratch::set_vf(c, 4, XYZW, rhs[QUADS - 1]);
+    vu0_scratch::set_vf(c, 5, XYZW, sums[QUADS - 1]);
     sums
 }
 
@@ -113,27 +112,25 @@ fn a_add(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `Irradiance_ScaleInPlace` as a value, with the upper half of the old `v0` that the VU0
-/// broadcast register keeps in its z and w lanes (`vf3` = `[factor, sign, upper]`; only the
-/// x lane scales).
+/// `Irradiance_ScaleInPlace` as a value: every lane of every quad times `factor` (one VU
+/// `vmulx.xyzw` each, as the old body). The old body moved the factor through VU0 `vf3`
+/// (`[factor, sign, upper]`: the scalar transfer sign-extends into y and leaves the upper half
+/// of the old `v0` in z and w) and each quad through `vf4`, with the product in `vf5`; those and
+/// the last quad's values are left there as its residue (the MAC and status flags of the
+/// multiplies are not reproduced).
 fn scale_lanes(c: &mut Cpu, sample: &Sample, factor: FpuF32, upper: u64) -> Sample {
-    // The scalar transfer sign-extends into y and leaves zw intact.
     let sign = (factor.0 as i32 >> 31) as u32;
-    let scale = [factor.0, sign, upper as u32, (upper >> 32) as u32];
-    let mut scaled = [Vec4::default(); QUADS];
-    for (out, value) in scaled.iter_mut().zip(sample) {
-        let vu = c.vu0();
-        vu.set_vf(4, lanes(*value));
-        vu.set_vf(3, scale);
-        vu.mul(XYZW, 5, 4, Src::Bc(3, X));
-        let [x, y, z, w] = vu.vf(5).map(VuF32);
-        *out = Vec4 { x, y, z, w };
-    }
+    let scale = [factor.0, sign, upper as u32, (upper >> 32) as u32].map(VuF32);
+    let by = [VuF32(factor.0); 4];
+    let scaled: Sample = sample.map(|value| vec4(mul4(lanes(value), by)));
+    vu0_scratch::set_vf(c, 3, XYZW, vec4(scale));
+    vu0_scratch::set_vf(c, 4, XYZW, sample[QUADS - 1]);
+    vu0_scratch::set_vf(c, 5, XYZW, scaled[QUADS - 1]);
     scaled
 }
 
 /// `Irradiance_ScaleInPlace` as a value: every lane of all ten coefficient vectors times
-/// `factor` (through VU0 `vmulx`, as the old body). The broadcast register's z and w lanes
+/// `factor` (one VU `vmulx` per quad, as the old body). The broadcast register's z and w lanes
 /// (the old `v0` upper half, which the result does not depend on) are left zero.
 pub fn scale_in_place_value(c: &mut Cpu, sample: &Sample, factor: FpuF32) -> Sample {
     scale_lanes(c, sample, factor, 0)
@@ -255,6 +252,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, fill, put_vec};
     use crate::ssx3_ee::{s12, s15};
     use ssx3_ee_rt::cpu::reg::{A2, SP};
+    use ssx3_ee_rt::vu0::Src;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x69_1000;
@@ -287,6 +285,8 @@ mod tests {
         r
     }
 
+    /// Run `entry` and journal what a caller or a VU0 context saver can see into RAM: v0, v1, sp,
+    /// ra, pc, f0, LO/HI, VF1..VF31, ACC and the VU0 control registers except the flags.
     fn run(c: &mut Cpu, entry: GuestFn) {
         entry(c);
         // After an unwind the old body leaves its frame open; the typed side opens none.
@@ -307,7 +307,10 @@ mod tests {
         }
         let acc = c.vu0().acc();
         put_vec(c, RESULT + 0x280, acc);
-        for vi in (1..=23).chain([27]) {
+        // VI1..VI15, 19 (reads zero), R, I, Q, P and CMSAR0; not the status, MAC and clip flags
+        // (16..18), which the typed bodies do not reproduce (#410: plain `VuF32` math sets no VU0
+        // flags).
+        for vi in (1..=15).chain(19..=23).chain([27]) {
             let value = c.vu0().read_ctrl(vi);
             c.bus.write32(RESULT + 0x290 + 4 * vi, value);
         }

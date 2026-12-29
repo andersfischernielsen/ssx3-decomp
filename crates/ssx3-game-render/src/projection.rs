@@ -2,7 +2,7 @@
 
 use crate::abi;
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::float::value::{add4, madd4, mul4};
@@ -21,13 +21,24 @@ fn a_vu0_rand_next(c: &mut Cpu) {
     let seed = state.read_fpu(c);
     let sample = vu0_rand_next(seed);
 
-    // Only x changes in the vector carrying the seed. Both vf3 and v0 retain
-    // the old sign extension in y and the caller's upper half of v0 in zw.
+    // Residue of the old body's `qmtc2`/`vrinit`/`vrnext.x`/`qmfc2`: only x changes in the vector
+    // carrying the seed. Both vf3 and v0 retain the old sign extension in y and the caller's
+    // upper half of v0 in zw; R keeps the new sample (its mantissa, with the exponent of 1.0).
     let sign = (seed.0 as i32 >> 31) as u32;
     let upper = (abi::gpr128(c, V0) >> 64) as u64;
-    c.vu0()
-        .set_vf(3, [sample.0, sign, upper as u32, (upper >> 32) as u32]);
-    c.vu0().write_ctrl(20, sample.0);
+    let vf3 = [sample.0, sign, upper as u32, (upper >> 32) as u32].map(VuF32);
+    vu0_scratch::set_vf(
+        c,
+        3,
+        0b1111,
+        Vec4 {
+            x: vf3[0],
+            y: vf3[1],
+            z: vf3[2],
+            w: vf3[3],
+        },
+    );
+    vu0_scratch::set_vi(c, 20, sample.0);
     abi::set_reg(c, V0, u64::from(sign) << 32 | u64::from(sample.0));
     abi::set_fret(c, sample);
     state.write_fpu(c, sample);

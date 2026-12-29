@@ -1,16 +1,18 @@
 //! The chase view, from the rider's heading to camera pitch and yaw.
-//! The game's VU0 instructions keep the partial products, accumulator and
-//! flags visible to the next user of the vector unit.
+//!
+//! The chase passes' vector helpers ([`Vu0Left`]) compute with [`VuF32`] in the game's operation
+//! order. The game did that arithmetic on VU0, and the VU0 context savers copy the registers it
+//! left (VF3 to VF6, ACC, Q) to memory, so the helpers record those registers and write them once
+//! before the next call out or return. The status and MAC flags are not reproduced.
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
 use crate::camera_dispatch::velocity_value;
 use crate::guest::Addr;
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, add4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider, with_chase};
@@ -56,58 +58,176 @@ pub(crate) fn per_tick_step(c: &mut Cpu, step: FpuF32) -> FpuF32 {
     }
 }
 
-pub(crate) fn set_vec(c: &mut Cpu, reg: usize, v: Vec4) {
-    c.vu0().set_vf(reg, [v.x.0, v.y.0, v.z.0, v.w.0]);
+const ALL: u8 = 0b1111;
+const XYZ: u8 = 0b1110;
+const ONLY_X: u8 = 0b1000;
+
+fn quad(v: Vec4) -> [VuF32; 4] {
+    [v.x, v.y, v.z, v.w]
 }
 
-pub(crate) fn vector(c: &mut Cpu, reg: usize) -> Vec4 {
-    let [x, y, z, w] = c.vu0().vf(reg).map(VuF32);
+fn vec4([x, y, z, w]: [VuF32; 4]) -> Vec4 {
     Vec4 { x, y, z, w }
 }
 
-pub(crate) fn add(c: &mut Cpu, a: Vec4, b: Vec4) -> Vec4 {
-    set_vec(c, 3, a);
-    set_vec(c, 4, b);
-    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    vector(c, 5)
+/// Lanes `dest` (x = 8, y = 4, z = 2, w = 1) of `v` into a register record.
+fn merge(slot: &mut (u8, [VuF32; 4]), dest: u8, v: [VuF32; 4]) {
+    for (l, lane) in slot.1.iter_mut().enumerate() {
+        if dest & (8 >> l) != 0 {
+            *lane = v[l];
+        }
+    }
+    slot.0 |= dest;
 }
 
-pub(crate) fn sub(c: &mut Cpu, a: Vec4, b: Vec4) -> Vec4 {
-    set_vec(c, 3, a);
-    set_vec(c, 4, b);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    vector(c, 5)
+/// The VU0 registers the chase helpers write (VF3 to VF6, ACC and Q), with the lanes written so
+/// far. The helpers are plain [`VuF32`] math in the order of the game's VU0 code; [`flush`]
+/// writes their residue for the next reader (a callee, a VU0 context saver), once. Flush before
+/// every call out and at the end.
+///
+/// [`flush`]: Vu0Left::flush
+#[derive(Default)]
+pub(crate) struct Vu0Left {
+    vf: [(u8, [VuF32; 4]); 4],
+    acc: (u8, [VuF32; 4]),
+    q: Option<VuF32>,
 }
 
-pub(crate) fn scale(c: &mut Cpu, v: Vec4, k: FpuF32) -> Vec4 {
-    set_vec(c, 4, v);
-    set_vec(c, 3, Vec4::from_bits(abi::mfc1(k).into()));
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-    vector(c, 5)
+impl Vu0Left {
+    fn set(&mut self, reg: usize, dest: u8, v: [VuF32; 4]) {
+        merge(&mut self.vf[reg - 3], dest, v);
+    }
+
+    /// Write the registers recorded since the last flush.
+    pub(crate) fn flush(&mut self, c: &mut Cpu) {
+        let left = std::mem::take(self);
+        for (i, (dest, v)) in left.vf.into_iter().enumerate() {
+            if dest != 0 {
+                vu0_scratch::set_vf(c, 3 + i, dest, vec4(v));
+            }
+        }
+        if left.acc.0 != 0 {
+            vu0_scratch::set_acc(c, left.acc.0, vec4(left.acc.1));
+        }
+        if let Some(q) = left.q {
+            vu0_scratch::set_q(c, q);
+        }
+    }
+
+    /// `vadd.xyzw vf5, vf3, vf4` with `a` in VF3 and `b` in VF4.
+    pub(crate) fn add(&mut self, a: Vec4, b: Vec4) -> Vec4 {
+        let (a, b) = (quad(a), quad(b));
+        let sum = add4(a, b);
+        self.set(3, ALL, a);
+        self.set(4, ALL, b);
+        self.set(5, ALL, sum);
+        vec4(sum)
+    }
+
+    /// `vsub.xyzw vf5, vf3, vf4` with `a` in VF3 and `b` in VF4.
+    pub(crate) fn sub(&mut self, a: Vec4, b: Vec4) -> Vec4 {
+        let (a, b) = (quad(a), quad(b));
+        let difference = sub4(a, b);
+        self.set(3, ALL, a);
+        self.set(4, ALL, b);
+        self.set(5, ALL, difference);
+        vec4(difference)
+    }
+
+    /// `vmulx.xyzw vf5, vf4, vf3` with `v` in VF4 and VF3 the quadword `qmtc2` makes of the
+    /// sign-extended `mfc1` of `k`.
+    pub(crate) fn scale(&mut self, v: Vec4, k: FpuF32) -> Vec4 {
+        let v = quad(v);
+        let scaled = mul4(v, [VuF32(k.0); 4]);
+        self.set(4, ALL, v);
+        self.set(3, ALL, quad(Vec4::from_bits(abi::mfc1(k).into())));
+        self.set(5, ALL, scaled);
+        vec4(scaled)
+    }
+
+    /// VF3 (`a`) times `b` into VF4, the four products summed in VF4.x: `vadd.x vf6, vf0, vf0w`
+    /// (one), `vmul`, then `vadda.x` (x plus y), `vmadda.x` and `vmadd.x` by VF6.x (plus z, plus
+    /// w). VF4's other lanes keep their products, ACC.x the sum of three.
+    fn products(&mut self, a: [VuF32; 4], b: [VuF32; 4]) -> [VuF32; 4] {
+        let p = mul4(a, b);
+        let three = VuF32::madd(p[0] + p[1], VuF32::ONE, p[2]);
+        let all = [VuF32::madd(three, VuF32::ONE, p[3]), p[1], p[2], p[3]];
+        self.set(6, ONLY_X, [VuF32::ONE; 4]);
+        merge(&mut self.acc, ONLY_X, [three; 4]);
+        self.set(4, ALL, all);
+        all
+    }
+
+    /// The length of `v` (in VF3): its products, then `vsqrt Q, vf4x`.
+    pub(crate) fn length(&mut self, v: Vec4) -> VuF32 {
+        let v = quad(v);
+        self.set(3, ALL, v);
+        let q = VuF32::sqrt(self.products(v, v)[0]);
+        self.q = Some(q);
+        q
+    }
+
+    /// VF4 after the products of `a` (VF3) and `b` (VF5): the dot product in x.
+    pub(crate) fn dot(&mut self, a: Vec4, b: Vec4) -> Vec4 {
+        let (a, b) = (quad(a), quad(b));
+        self.set(3, ALL, a);
+        self.set(5, ALL, b);
+        vec4(self.products(a, b))
+    }
+
+    /// `vopmula.xyz ACC, vf4, vf5`, `vopmsub.xyz vf6, vf5, vf4` and `vsub.w vf6, vf6, vf6` with
+    /// `up` in VF4 and `along` in VF5: the unnormalised `up x along`. Its w lane is the VU's
+    /// self-subtraction, +0 for every input.
+    pub(crate) fn cross(&mut self, up: Vec4, along: Vec4) -> Vec4 {
+        let (s, t) = (quad(up), quad(along));
+        let acc = [s[1] * t[2], s[2] * t[0], s[0] * t[1]];
+        let cross = [
+            VuF32::msub(acc[0], t[1], s[2]),
+            VuF32::msub(acc[1], t[2], s[0]),
+            VuF32::msub(acc[2], t[0], s[1]),
+            VuF32::ZERO,
+        ];
+        self.set(4, ALL, s);
+        self.set(5, ALL, t);
+        merge(&mut self.acc, XYZ, [acc[0], acc[1], acc[2], VuF32::ZERO]);
+        self.set(6, ALL, cross);
+        vec4(cross)
+    }
+
+    /// `vdiv Q, vf0w, vf3x` with `divisor` in VF3, then `vmulq.xyzw vf5, vf4, Q` with `v` in VF4.
+    pub(crate) fn over(&mut self, divisor: Vec4, v: Vec4) -> Vec4 {
+        let q = VuF32::div(VuF32::ONE, divisor.x);
+        let v = quad(v);
+        let scaled = mul4(v, [q; 4]);
+        self.set(3, ALL, quad(divisor));
+        self.set(4, ALL, v);
+        self.set(5, ALL, scaled);
+        self.q = Some(q);
+        vec4(scaled)
+    }
+
+    /// `d` (in VF3) times `vrsqrt Q, vf0w, vf4x` of its products, into VF5.
+    pub(crate) fn unit(&mut self, d: Vec4) -> Vec4 {
+        let d = quad(d);
+        self.set(3, ALL, d);
+        let q = VuF32::rsqrt(VuF32::ONE, self.products(d, d)[0]);
+        let unit = mul4(d, [q; 4]);
+        self.set(5, ALL, unit);
+        self.q = Some(q);
+        vec4(unit)
+    }
 }
 
-/// Sum all four products in x. The other three lanes retain their products.
-pub(crate) fn products(c: &mut Cpu, rhs: Src) {
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, rhs);
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-}
-
+/// [`Vu0Left::length`] for a caller with no other VU0 work: the registers are written at once.
 pub(crate) fn length(c: &mut Cpu, v: Vec4) -> VuF32 {
-    set_vec(c, 3, v);
-    products(c, Src::Vec(3));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    VuF32(c.vu0().read_ctrl(22))
+    let mut vu = Vu0Left::default();
+    let size = vu.length(v);
+    vu.flush(c);
+    size
 }
 
-fn dot(c: &mut Cpu, a: Vec4, b: Vec4, dest: usize) -> FpuF32 {
-    set_vec(c, 3, a);
-    set_vec(c, 5, b);
-    products(c, Src::Vec(5));
-    let result = vector(c, 4);
+fn dot(c: &mut Cpu, vu: &mut Vu0Left, a: Vec4, b: Vec4, dest: usize) -> FpuF32 {
+    let result = vu.dot(a, b);
     abi::set_gpr128(c, dest, result.to_bits());
     FpuF32(result.x.0)
 }
@@ -186,19 +306,19 @@ fn lanes_of(v: Vec4) -> [u32; 4] {
     [v.x.0, v.y.0, v.z.0, v.w.0]
 }
 
-fn view_direction(c: &mut Cpu, algorithm: Addr) -> Vec4 {
+fn view_direction(c: &mut Cpu, vu: &mut Vu0Left, algorithm: Addr) -> Vec4 {
     let (look, eye) = read_chase(c, algorithm.0, |a| {
         (vec4_of(a.target_pos), vec4_of(a.position))
     });
-    let direction = sub(c, look, eye);
+    let direction = vu.sub(look, eye);
     abi::set_gpr128(c, V0, direction.to_bits());
     direction
 }
 
-fn check_distance(c: &mut Cpu, algorithm: Addr) {
+fn check_distance(c: &mut Cpu, vu: &mut Vu0Left, algorithm: Addr) {
     abi::set_word(c, AT, 20f32.to_bits());
-    let direction = view_direction(c, algorithm);
-    let distance = FpuF32(length(c, direction).0);
+    let direction = view_direction(c, vu, algorithm);
+    let distance = FpuF32(vu.length(direction).0);
     abi::set_word(c, V1, distance.0);
     c.f[1] = distance.0;
     if !abi::c_lt_s(c, distance, FpuF32(20f32.to_bits())) {
@@ -211,12 +331,12 @@ fn check_distance(c: &mut Cpu, algorithm: Addr) {
     let target = read_chase(c, algorithm.0, |a| a.target);
     let (rider, forward) = rider_forward(c, target);
     let position = hips(c, Addr(rider));
-    let behind = scale(c, forward, FpuF32(200f32.to_bits()));
-    let base = sub(c, position, behind);
+    let behind = vu.scale(forward, FpuF32(200f32.to_bits()));
+    let base = vu.sub(position, behind);
     let up = WORLD_UP.read_vec4(c);
     abi::set_word(c, AT, 50f32.to_bits());
-    let lift = scale(c, up, FpuF32(50f32.to_bits()));
-    let eye = add(c, base, lift);
+    let lift = vu.scale(up, FpuF32(50f32.to_bits()));
+    let eye = vu.add(base, lift);
     with_chase(c, algorithm.0, |a| {
         a.do_snap = 1;
         a.position = lanes_of(eye);
@@ -231,30 +351,30 @@ fn check_distance(c: &mut Cpu, algorithm: Addr) {
 
 fn a_check_distance(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0));
-    check_distance(c, algorithm);
+    let mut vu = Vu0Left::default();
+    check_distance(c, &mut vu, algorithm);
+    vu.flush(c);
     abi::ret(c);
 }
 
 fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, drop: FpuF32) {
-    let horizontal = scale(c, forward, reach);
+    let mut vu = Vu0Left::default();
+    let horizontal = vu.scale(forward, reach);
     with_chase(c, algorithm.0, |a| a.last_cam_dir = lanes_of(horizontal));
     let up = WORLD_UP.read_vec4(c);
-    let vertical = scale(c, up, drop);
-    let direction = sub(c, horizontal, vertical);
-    let size = length(c, direction);
+    let vertical = vu.scale(up, drop);
+    let direction = vu.sub(horizontal, vertical);
+    let size = vu.length(direction);
     // The scalar moves retain the high halves of the last two quad loads.
     abi::set_gpr128(c, V0, vertical.to_bits());
     abi::set_gpr128(c, V1, forward.to_bits());
     abi::set_word(c, V0, size.0);
     abi::set_word(c, V1, size.0);
     c.f[0] = size.0;
-    set_vec(c, 3, Vec4::from_bits(abi::gpr128(c, V1)));
-    c.vu0().div(0, 3, 3, 0);
-    set_vec(c, 4, direction);
-    c.vu0().waitq();
-    c.vu0().mul(0b1111, 5, 4, Src::Q);
-    let unit = vector(c, 5);
+    // VF3 is the quadword `qmtc2` makes of v1: the size, over forward's high half.
+    let unit = vu.over(Vec4::from_bits(abi::gpr128(c, V1)), direction);
     with_chase(c, algorithm.0, |a| a.last_cam_dir = lanes_of(unit));
+    vu.flush(c);
 }
 
 fn a_init_from_rider(c: &mut Cpu) {
@@ -272,14 +392,14 @@ fn a_init_from_rider(c: &mut Cpu) {
 
 /// Heading is measured from the first reference axis. The second chooses
 /// the half of the circle, including which epsilon and half-pi to use.
-fn heading(c: &mut Cpu, flat: Vec4) -> Flow {
+fn heading(c: &mut Cpu, vu: &mut Vu0Left, flat: Vec4) -> Flow {
     let side = Addr(0x004f_f150).read_vec4(c);
-    let projection = dot(c, flat, side, V0);
+    let projection = dot(c, vu, flat, side, V0);
     let positive = abi::c_lt_s(c, ZERO, projection);
     abi::set_word(c, A0, 0x0050_0000);
     let axis = Addr(0x004f_f140).read_vec4(c);
-    let distance_sq = dot(c, flat, flat, V0);
-    let axis_sq = dot(c, axis, axis, V1);
+    let distance_sq = dot(c, vu, flat, flat, V0);
+    let axis_sq = dot(c, vu, axis, axis, V1);
     let denominator = (distance_sq * axis_sq).sqrt();
     let epsilon = gp_float(c, if positive { 0x68b4 } else { 0x68ac });
     c.f[2] = epsilon.0;
@@ -289,7 +409,7 @@ fn heading(c: &mut Cpu, flat: Vec4) -> Flow {
         }
         ZERO
     } else {
-        let along = dot(c, flat, axis, V0);
+        let along = dot(c, vu, flat, axis, V0);
         let cos = along.div(denominator);
         let lo = -ONE;
         c.f[0] = along.0;
@@ -305,6 +425,7 @@ fn heading(c: &mut Cpu, flat: Vec4) -> Flow {
             abi::set_word(c, AT, lo.0);
             lo.0
         };
+        vu.flush(c);
         call_ptr(c, ASIN, if positive { 0x0016_67bc } else { 0x0016_6884 })?;
         let quarter = gp_float(c, if positive { 0x68b0 } else { 0x68a8 });
         if positive {
@@ -321,20 +442,21 @@ fn heading(c: &mut Cpu, flat: Vec4) -> Flow {
     Ok(())
 }
 
-fn compute_angles(c: &mut Cpu, algorithm: Addr) -> Flow {
-    let mut flat = view_direction(c, algorithm);
+fn compute_angles(c: &mut Cpu, vu: &mut Vu0Left, algorithm: Addr) -> Flow {
+    let mut flat = view_direction(c, vu, algorithm);
     let height = FpuF32(flat.z.0);
     flat.z = VuF32(0);
-    let span = FpuF32(length(c, flat).0);
+    let span = FpuF32(vu.length(flat).0);
     abi::set_word(c, V0, span.0);
     c.f[12] = height.div(span).0;
+    vu.flush(c);
     call_ptr(c, ATAN, 0x0016_66b0)?;
     c.f[3] = 0;
     c.f[0] = (-FpuF32(c.f[0])).0;
     let pitch_bits = c.f[0];
     with_chase(c, algorithm.0, |a| a.pitch = pitch_bits);
     let yaw = if abi::c_lt_s(c, ZERO, span) {
-        heading(c, flat)?;
+        heading(c, vu, flat)?;
         c.f[0]
     } else {
         0
@@ -345,7 +467,12 @@ fn compute_angles(c: &mut Cpu, algorithm: Addr) -> Flow {
 
 fn a_compute_angles(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0));
-    returning(c, |c| compute_angles(c, algorithm));
+    returning(c, |c| {
+        let mut vu = Vu0Left::default();
+        let flow = compute_angles(c, &mut vu, algorithm);
+        vu.flush(c);
+        flow
+    });
 }
 
 const PRESETS: Addr = Addr(0x004c_53e0);
@@ -489,12 +616,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::difftest::Rng;
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, SP as STACK, adopt_stale, elf_image, fakes, fill, fresh,
         put_vec,
     };
     use crate::ssx3_ee::{s00, s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
+    use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
@@ -561,7 +690,9 @@ pub(crate) mod tests {
         }
         let acc = c.vu0().acc();
         put_vec(c, at + 0x340, acc);
-        for i in (1..=23).chain([27]) {
+        // The status, MAC and clip flags (16 to 18) are not reproduced: the harness compares
+        // them softly.
+        for i in (1..=15).chain([19, 20, 21, 22, 23, 27]) {
             let value = c.vu0().read_ctrl(i);
             c.bus.write32(at + 0x350 + 4 * i, value);
         }
@@ -784,6 +915,167 @@ pub(crate) mod tests {
             BONES + 32 * index,
             [1.25f32, -2.5, 3.75, 1.0].map(f32::to_bits),
         );
+    }
+
+    /// The game's VU0 code of each helper, run on the VU model: what the helpers did before
+    /// they were plain arithmetic.
+    #[derive(Clone, Copy, Debug)]
+    enum Op {
+        Add(Vec4, Vec4),
+        Sub(Vec4, Vec4),
+        Scale(Vec4, FpuF32),
+        Length(Vec4),
+        Dot(Vec4, Vec4),
+        Cross(Vec4, Vec4),
+        Over(Vec4, Vec4),
+        Unit(Vec4),
+    }
+
+    fn vu_set(c: &mut Cpu, reg: usize, v: Vec4) {
+        c.vu0().set_vf(reg, lanes_of(v));
+    }
+
+    fn vu_get(c: &mut Cpu, reg: usize) -> Vec4 {
+        vec4_of(c.vu0().vf(reg))
+    }
+
+    fn vu_products(c: &mut Cpu, rhs: Src) {
+        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+        c.vu0().mul(0b1111, 4, 3, rhs);
+        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    }
+
+    fn on_vu0(c: &mut Cpu, op: Op) -> Vec4 {
+        match op {
+            Op::Add(a, b) | Op::Sub(a, b) => {
+                vu_set(c, 3, a);
+                vu_set(c, 4, b);
+                if matches!(op, Op::Add(..)) {
+                    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+                } else {
+                    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+                }
+                vu_get(c, 5)
+            }
+            Op::Scale(v, k) => {
+                vu_set(c, 4, v);
+                vu_set(c, 3, Vec4::from_bits(abi::mfc1(k).into()));
+                c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+                vu_get(c, 5)
+            }
+            Op::Length(v) => {
+                vu_set(c, 3, v);
+                vu_products(c, Src::Vec(3));
+                c.vu0().sqrt(4, 0);
+                c.vu0().waitq();
+                Vec4 {
+                    x: VuF32(c.vu0().read_ctrl(22)),
+                    ..Vec4::default()
+                }
+            }
+            Op::Dot(a, b) => {
+                vu_set(c, 3, a);
+                vu_set(c, 5, b);
+                vu_products(c, Src::Vec(5));
+                vu_get(c, 4)
+            }
+            Op::Cross(up, along) => {
+                vu_set(c, 4, up);
+                vu_set(c, 5, along);
+                c.vu0().opmula(4, 5);
+                c.vu0().opmsub(6, 5, 4);
+                c.vu0().sub(0b0001, 6, 6, Src::Vec(6));
+                vu_get(c, 6)
+            }
+            Op::Over(divisor, v) => {
+                vu_set(c, 3, divisor);
+                c.vu0().div(0, 3, 3, 0);
+                vu_set(c, 4, v);
+                c.vu0().waitq();
+                c.vu0().mul(0b1111, 5, 4, Src::Q);
+                vu_get(c, 5)
+            }
+            Op::Unit(d) => {
+                vu_set(c, 3, d);
+                vu_products(c, Src::Vec(3));
+                c.vu0().rsqrt(0, 3, 4, 0);
+                c.vu0().waitq();
+                c.vu0().mul(0b1111, 5, 3, Src::Q);
+                vu_get(c, 5)
+            }
+        }
+    }
+
+    fn native(vu: &mut Vu0Left, op: Op) -> Vec4 {
+        match op {
+            Op::Add(a, b) => vu.add(a, b),
+            Op::Sub(a, b) => vu.sub(a, b),
+            Op::Scale(v, k) => vu.scale(v, k),
+            Op::Length(v) => Vec4 {
+                x: vu.length(v),
+                ..Vec4::default()
+            },
+            Op::Dot(a, b) => vu.dot(a, b),
+            Op::Cross(up, along) => vu.cross(up, along),
+            Op::Over(divisor, v) => vu.over(divisor, v),
+            Op::Unit(d) => vu.unit(d),
+        }
+    }
+
+    fn edge_lanes(r: &mut Rng) -> [u32; 4] {
+        [(); 4].map(|()| r.edge_f32())
+    }
+
+    fn any_op(r: &mut Rng) -> Op {
+        let mut v = || vec4_of(edge_lanes(r));
+        let (a, b) = (v(), v());
+        match r.next_u32() % 8 {
+            0 => Op::Add(a, b),
+            1 => Op::Sub(a, b),
+            2 => Op::Scale(a, FpuF32(b.x.0)),
+            3 => Op::Length(a),
+            4 => Op::Dot(a, b),
+            5 => Op::Cross(a, b),
+            6 => Op::Over(a, b),
+            _ => Op::Unit(a),
+        }
+    }
+
+    /// The helpers' results and the registers they leave (VF0 to VF31, ACC, Q) against the game's
+    /// VU0 code, over edge-valued inputs and registers, one to three helpers per flush.
+    #[test]
+    fn helpers_match_the_vu0_code() {
+        let (mut old, mut new) = (fresh(), fresh());
+        let mut r = Rng(0x0410_1681_50c4_a5e1);
+        for case in 0..20_000u32 {
+            for reg in 1..32 {
+                let v = edge_lanes(&mut r);
+                old.vu0().set_vf(reg, v);
+                new.vu0().set_vf(reg, v);
+            }
+            let acc = edge_lanes(&mut r);
+            old.vu0().set_acc(acc);
+            new.vu0().set_acc(acc);
+            let q = r.edge_f32();
+            old.vu0().write_ctrl(22, q);
+            new.vu0().write_ctrl(22, q);
+            let mut vu = Vu0Left::default();
+            for _ in 0..1 + case % 3 {
+                let op = any_op(&mut r);
+                let expected = on_vu0(&mut old, op);
+                let got = native(&mut vu, op);
+                assert_eq!(expected.to_bits(), got.to_bits(), "case {case}: {op:?}");
+            }
+            vu.flush(&mut new);
+            for reg in 0..32 {
+                assert_eq!(old.vu0().vf(reg), new.vu0().vf(reg), "case {case}: vf{reg}");
+            }
+            assert_eq!(old.vu0().acc(), new.vu0().acc(), "case {case}: acc");
+            let q = [&mut old, &mut new].map(|c| c.vu0().read_ctrl(22));
+            assert_eq!(q[0], q[1], "case {case}: q");
+        }
     }
 
     #[test]

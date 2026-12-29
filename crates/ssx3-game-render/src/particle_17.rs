@@ -741,7 +741,7 @@ pub fn ps2_graphics_man_project_point_to_screen_int(
     vu0_scratch::set_vf(c, VF_VEC10, 0b1111, as_vec4(v));
     vu0_scratch::set_vf(c, VF_OUT11, 0b1111, as_vec4(vf11));
     vu0_scratch::set_acc(c, 0b1111, as_vec4(acc));
-    c.vu0().write_ctrl(1, vi1 as u32);
+    vu0_scratch::set_vi(c, 1, vi1 as u32);
     let cfc = sx(vi1 as u32);
     Ok(((cfc.wrapping_shl(32) as i64) >> 32) as u64)
 }
@@ -859,14 +859,14 @@ pub fn rail_tube_render(c: &mut Cpu, this_full: u64) -> R<()> {
     vu0_scratch::set_vf(c, 4, 0b1111, as_vec4(final_vf4));
     vu0_scratch::set_vf(c, 5, 0b1111, as_vec4(final_vf5));
     vu0_scratch::set_vf(c, 6, 0b1111, as_vec4(final_vf6));
-    let init_acc = c.vu0().acc();
+    // No op of the old body writes ACC.w: it stays the caller's.
     let final_acc = Vec4 {
         x: VuF32(cross_norm_res.acc_x.0),
         y: VuF32(cross_acc[1].0),
         z: VuF32(cross_acc[2].0),
-        w: VuF32(init_acc[3]),
+        w: VuF32::ZERO,
     };
-    vu0_scratch::set_acc(c, 0b1111, final_acc);
+    vu0_scratch::set_acc(c, 0b1110, final_acc);
     vu0_scratch::set_q(c, cross_norm_res.q);
 
     let gm = c.lw(gp.wrapping_add(GP_PARTICLE_CTX)) as u32;

@@ -5,13 +5,14 @@
 //! The wake object, the typed trail lines ([`crate::fx_buffers::WakeLines`]), ring segments and the default point table stay in
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code
 //! that is still register-level go through `gcall` / `call_full` by address with whole 64-bit
-//! argument lanes, so the call logs match the generated bodies'. `cBoardWakeFX_BuildTrail`
-//! computes its vector operations with [`VuF32`] in the old operation order (the velocity
-//! length runs the old `add/mul/adda/madda/madd/sqrt/waitq` VU0 sequence on the machine) and
-//! reads the two gp-relative `.lit4` factors at their real words; `LensFX_DrawFlareQuad`
-//! fills its colour/position/size/UV buffers in lent guest memory (`scratch::lend`) for the
-//! renderer's `DrawRotatedSprites` slot (0x003781a0). Floats use [`FpuF32`] in the old
-//! operation order wherever a comparison or a guest value is produced.
+//! argument lanes, so the call logs match the generated bodies'. `cBoardWakeFX_BuildTrail` computes
+//! its vector operations with [`VuF32`] in the old operation order (the velocity length is the old
+//! `add/mul/adda/madda/madd/sqrt` VU0 sequence as values, #410), leaves the VF3..VF6/ACC/Q values
+//! the old body left in VU0 (`ps2f::vu0_scratch`; not the MAC/status flags), and reads the two
+//! gp-relative `.lit4` factors at their real words; `LensFX_DrawFlareQuad` fills its
+//! colour/position/size/UV buffers in lent guest memory (`scratch::lend`) for the renderer's
+//! `DrawRotatedSprites` slot (0x003781a0). Floats use [`FpuF32`] in the old operation order
+//! wherever a comparison or a guest value is produced.
 //! The rider handler's `cBoardWakeFX` and `cDynamicSprayFX` parts goes through the typed accessors in `rider_handler`, not raw offsets.
 //!
 //! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter8`
@@ -22,20 +23,20 @@
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
-//! never make an event due), stale argument registers for callees that ignore them, FPU/VU
-//! register leftovers outside the old `vu_length` sequence and the void functions'
-//! incidental `v0` values. Kernel services: none.
+//! never make an event due), stale argument registers for callees that ignore them, FPU
+//! register leftovers, the VU0 MAC/status flags and the void functions' incidental `v0`
+//! values. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
+use crate::avalanche::vu_length_sq;
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::fx_buffers::{WAKE_LINES, with_wake_lines};
 use crate::lensfx_state::FlareElement;
-use crate::ps2f::{FpuF32, VuF32, floats, lanes};
+use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
@@ -153,18 +154,11 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// The old `add/mul/adda/madda/madd/sqrt/waitq` length sequence; returns the Q length and
-/// leaves VF3/VF4/VF6/ACC/Q as the old code did.
-fn vu_length(c: &mut Cpu, src: V4) -> FpuF32 {
-    c.vu0().set_vf(3, src.map(|lane| lane.0));
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(3));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    c.vu0().sqrt(4, 0);
-    c.vu0().waitq();
-    FpuF32(c.vu0().read_ctrl(22))
+/// The lanes as a VU0 register value (for the residue `vu0_scratch` writes).
+#[inline]
+fn vec4(v: V4) -> Vec4 {
+    let [x, y, z, w] = v;
+    Vec4 { x, y, z, w }
 }
 
 /// A gcc 2.9x vtable slot `{i16 delta; i16; u32 fn}` at `vt + off`.
@@ -227,8 +221,10 @@ pub fn build_trail(c: &mut Cpu, wake: u32, pos: V4, width: FpuF32) -> R<()> {
     let neg_back = vscale(back, neg_one);
     let rider = vbase(c, wake.wrapping_add(WAKE_RIDER));
     let vel = lanes(read_rider(c, rider, |x| x.velocity));
-    let length = vu_length(c, vel);
-    let neg_back_len = vscale(neg_back, VuF32(length.0));
+    // The old `add/mul/adda/madda/madd/sqrt/waitq` sequence: the length is the Q value.
+    let (vel_sq, vel_acc) = vu_length_sq(vel);
+    let length = VuF32::sqrt(vel_sq[0]);
+    let neg_back_len = vscale(neg_back, length);
     let neg_vel = vscale(vel, neg_one);
     let dir = vscale(vsub(neg_back_len, neg_vel), dir_scale_v);
 
@@ -277,10 +273,10 @@ pub fn build_trail(c: &mut Cpu, wake: u32, pos: V4, width: FpuF32) -> R<()> {
     let rider = vbase(c, wake.wrapping_add(WAKE_RIDER));
     let ground = lanes(read_rider(c, rider, |x| x.ground_normal));
     let up5 = vscale(ground, VuF32(K_FIVE));
-    let seg_pos = vsub(pos, up5);
+    let seg_lanes = vsub(pos, up5);
     let alpha_scaled = FpuF32::from_f32(alpha) * FpuF32(K_128);
     let alpha_i = alpha_scaled.to_i32();
-    let seg_pos = floats(seg_pos);
+    let seg_pos = floats(seg_lanes);
     with_wake_vertex(c, seg, |v| {
         v.p = seg_pos;
         v.a = alpha_i;
@@ -294,6 +290,17 @@ pub fn build_trail(c: &mut Cpu, wake: u32, pos: V4, width: FpuF32) -> R<()> {
             v.a = alpha_i;
         });
     }
+
+    // The VU0 registers as the old body left them (it calls nothing after its VU0 work): the
+    // last `lqc2`s and `vsub` of the head segment (VF3 = pos, VF4 = 5 * ground, VF5 = their
+    // difference) and the length sequence's VF6.x = 1, ACC.x and Q. Every other VF3/VF4/VF5
+    // value the old body moved through is overwritten by these.
+    vu0_scratch::set_vf(c, 3, 0b1111, vec4(pos));
+    vu0_scratch::set_vf(c, 4, 0b1111, vec4(up5));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(seg_lanes));
+    vu0_scratch::set_vf(c, 6, 0b1000, vec4([VuF32::ZERO + VuF32::ONE; 4]));
+    vu0_scratch::set_acc(c, 0b1000, vec4([vel_acc; 4]));
+    vu0_scratch::set_q(c, length);
     Ok(())
 }
 
@@ -860,87 +867,108 @@ mod tests {
     }
 
     fn build_trail_boundary(typed: fn(&mut Cpu)) {
-        fakes::boundary(old_build_trail, typed, 96, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_dd30, 0);
-            c.pc = 0x002d_dd30;
-            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-            for i in 0..8u32 {
-                put32(c, CFG + 4 * i, 0);
-            }
-            put32(c, CFG + CFG_NOISE, r.edge_f32());
-            put32(c, CFG + CFG_NOISE_UNWIND, (seed % 17 == 0) as u32);
-            arm_noise(c);
+        fakes::boundary(old_build_trail, typed, 96, &build_trail_setup);
+    }
 
-            fill(c, &mut r, T_WAKE, 0x100 / 4);
-            fill(c, &mut r, T_RIDER, 0x380 / 4);
-            fill(c, &mut r, T_ELEMS, 0x600 / 4);
-            fill(c, &mut r, T_RINGS, 0x1e00 / 4);
-            c.note_block(T_RINGS, 0x1e00);
-            fill(c, &mut r, T_POS, 0x40 / 4);
-            let n = [-1i32, 0, 1, 2, 3, 5][(seed % 6) as usize];
-            let head = (seed / 6) % 4;
-            put32(c, T_WAKE + WAKE_RIDER, T_RIDER);
-            put32(c, T_WAKE + WAKE_HEAD, head);
-            put32(c, T_WAKE + WAKE_ELEMS, T_ELEMS);
-            for j in 0..6u32 {
-                put32(c, T_WAKE + WAKE_RINGS + 4 * j, T_RINGS + 0x600 * j);
-            }
-            put32(c, T_WAKE + WAKE_PHASE, r.f32(50.0));
-            let v = |r: &mut Rng| -> [u32; 4] {
-                if seed % 13 == 0 {
-                    [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()]
-                } else {
-                    [r.f32(10.0), r.f32(10.0), r.f32(10.0), r.f32(2.0)]
-                }
-            };
-            let q = v(&mut r);
-            put_vec(c, T_WAKE + WAKE_SPREAD, q);
-            let q = v(&mut r);
-            put_vec(c, T_WAKE + WAKE_CURVE, q);
-            let q = v(&mut r);
-            put_vec(c, T_WAKE + WAKE_BACK, q);
-            put32(
-                c,
-                T_WAKE + WAKE_WIDTH,
-                if seed % 19 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(4.0)
-                },
-            );
-            put32(
-                c,
-                T_WAKE + WAKE_ALPHA,
-                if seed % 9 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(2.0)
-                },
-            );
-            put32(c, T_WAKE + WAKE_POINTS, n as u32);
-            let q = if seed % 11 == 0 {
-                [0, 0, 0, 0]
+    /// The VU0 registers (VF0..VF31, ACC, Q and the integer registers; not the MAC/status/clip
+    /// flags) the adapter leaves against the old body's, over the boundary fixtures. Without the
+    /// oracle the typed side's whole outcome is checked against its recorded digest.
+    #[test]
+    fn board_wake_fx_build_trail_vu0_residue() {
+        let replay = crate::difftest::vectors::replay();
+        for seed in 0..crate::difftest::seed_count(96) {
+            let r = crate::difftest::compare(old_build_trail, new_build_trail, &|c| {
+                build_trail_setup(c, seed)
+            });
+            let hard: Vec<&String> = r
+                .hard
+                .iter()
+                .filter(|m| replay || m.starts_with("vf") || m.starts_with("vu0"))
+                .collect();
+            assert!(hard.is_empty(), "seed {seed}: {hard:#?}");
+        }
+    }
+
+    fn build_trail_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002d_dd30, 0);
+        c.pc = 0x002d_dd30;
+        c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+        for i in 0..8u32 {
+            put32(c, CFG + 4 * i, 0);
+        }
+        put32(c, CFG + CFG_NOISE, r.edge_f32());
+        put32(c, CFG + CFG_NOISE_UNWIND, (seed % 17 == 0) as u32);
+        arm_noise(c);
+
+        fill(c, &mut r, T_WAKE, 0x100 / 4);
+        fill(c, &mut r, T_RIDER, 0x380 / 4);
+        fill(c, &mut r, T_ELEMS, 0x600 / 4);
+        fill(c, &mut r, T_RINGS, 0x1e00 / 4);
+        c.note_block(T_RINGS, 0x1e00);
+        fill(c, &mut r, T_POS, 0x40 / 4);
+        let n = [-1i32, 0, 1, 2, 3, 5][(seed % 6) as usize];
+        let head = (seed / 6) % 4;
+        put32(c, T_WAKE + WAKE_RIDER, T_RIDER);
+        put32(c, T_WAKE + WAKE_HEAD, head);
+        put32(c, T_WAKE + WAKE_ELEMS, T_ELEMS);
+        for j in 0..6u32 {
+            put32(c, T_WAKE + WAKE_RINGS + 4 * j, T_RINGS + 0x600 * j);
+        }
+        put32(c, T_WAKE + WAKE_PHASE, r.f32(50.0));
+        let v = |r: &mut Rng| -> [u32; 4] {
+            if seed % 13 == 0 {
+                [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()]
             } else {
-                v(&mut r)
-            };
-            put_vec(c, T_RIDER + RIDER_VEL, q);
-            let q = v(&mut r);
-            put_vec(c, T_RIDER + RIDER_UP, q);
-            let q = v(&mut r);
-            put_vec(c, T_POS, q);
-            let q = v(&mut r);
-            put_vec(c, DEFAULT_POINT, q);
-            put32(c, GAME_GP.wrapping_sub(GP_DIR_SCALE), 0x3f59_999a);
-            put32(c, GAME_GP.wrapping_sub(GP_LAST_T_SCALE), 0x3f66_6666);
-            c.g[A0][0] = high_bits(&mut r, seed) | T_WAKE as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | T_POS as u64;
-            c.f[12] = if seed % 23 == 0 {
+                [r.f32(10.0), r.f32(10.0), r.f32(10.0), r.f32(2.0)]
+            }
+        };
+        let q = v(&mut r);
+        put_vec(c, T_WAKE + WAKE_SPREAD, q);
+        let q = v(&mut r);
+        put_vec(c, T_WAKE + WAKE_CURVE, q);
+        let q = v(&mut r);
+        put_vec(c, T_WAKE + WAKE_BACK, q);
+        put32(
+            c,
+            T_WAKE + WAKE_WIDTH,
+            if seed % 19 == 0 {
                 r.edge_f32()
             } else {
-                r.f32(3.0)
-            };
-            c.f[13] = r.edge_f32();
-        });
+                r.f32(4.0)
+            },
+        );
+        put32(
+            c,
+            T_WAKE + WAKE_ALPHA,
+            if seed % 9 == 0 {
+                r.edge_f32()
+            } else {
+                r.f32(2.0)
+            },
+        );
+        put32(c, T_WAKE + WAKE_POINTS, n as u32);
+        let q = if seed % 11 == 0 {
+            [0, 0, 0, 0]
+        } else {
+            v(&mut r)
+        };
+        put_vec(c, T_RIDER + RIDER_VEL, q);
+        let q = v(&mut r);
+        put_vec(c, T_RIDER + RIDER_UP, q);
+        let q = v(&mut r);
+        put_vec(c, T_POS, q);
+        let q = v(&mut r);
+        put_vec(c, DEFAULT_POINT, q);
+        put32(c, GAME_GP.wrapping_sub(GP_DIR_SCALE), 0x3f59_999a);
+        put32(c, GAME_GP.wrapping_sub(GP_LAST_T_SCALE), 0x3f66_6666);
+        c.g[A0][0] = high_bits(&mut r, seed) | T_WAKE as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | T_POS as u64;
+        c.f[12] = if seed % 23 == 0 {
+            r.edge_f32()
+        } else {
+            r.f32(3.0)
+        };
+        c.f[13] = r.edge_f32();
     }
 
     // --- LensFX_DrawFlareQuad. ----------------------------------------------------------------

@@ -28,7 +28,8 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::ps2f::FpuF32;
+use crate::guest::Addr;
+use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use crate::snd_state::{
     self, SndOptions, max_banks, output_channels, output_lfe, output_rate, output_rate_iop,
     read_set, read_settings, render_mode, route_main_fx_to_iop, spdif_mode, speaker_angle,
@@ -1288,46 +1289,13 @@ pub fn udiv64by32(x: u64, d: u32) -> u32 {
 
 // --- VU0 flags. --------------------------------------------------------------------------------
 
-/// `void SND_RestoreVu0Flags(int status)` (0x3c07a8): rebuild the VU0 MAC / status flags the
-/// sound mixer saved by multiplying two vectors built from `status` (one lane per bit, shifted
-/// each lane): `a` is 0 / 1.0 (no overflow or underflow bit, 0x8800) or 1e-30 / 1e30 (bit 8
-/// selects the small value), `b` is `a` with the sign flipped where bit 0x80 is set. VF1 and VF2
-/// are kept across the `vmul`.
-pub fn restore_vu0_flags(c: &mut Cpu, status: u32) {
-    use ssx3_ee_rt::vu0::Src;
-    let mut a = [0u32; 4];
-    let mut b = [0u32; 4];
-    let mut bits = status;
-    for lane in 0..4 {
-        let small = bits & 0x8 != 0;
-        let value = if bits & 0x8800 != 0 {
-            if small {
-                0x0da2_4260 // 1e-30
-            } else {
-                0x7149_f2ca // 1e30
-            }
-        } else if small {
-            0 // 0.0
-        } else {
-            0x3f80_0000 // 1.0
-        };
-        a[lane] = value;
-        b[lane] = if bits & 0x80 != 0 {
-            value ^ 0x8000_0000
-        } else {
-            value
-        };
-        bits <<= 1;
-    }
-    let saved1 = c.vu0().vf(1);
-    let saved2 = c.vu0().vf(2);
-    c.vu0().set_vf(1, a);
-    c.vu0().set_vf(2, b);
-    c.vu0().mul(0b1111, 1, 1, Src::Vec(2));
-    c.vu0().set_vf(1, saved1);
-    c.vu0().set_vf(2, saved2);
-    c.vu0().vnop();
-}
+/// `void SND_RestoreVu0Flags(int status)` (0x3c07a8): rebuilt the VU0 MAC / status flags the
+/// sound mixer saved, by a `vmul` of two vectors built from `status` (VF1 and VF2 kept across
+/// it). The flags were its only effect, and nothing reads them: its only caller is
+/// `SND_RestoreVu0Context`, which nothing in the game calls (the mixer no longer saves the VU0
+/// context, `snd_ee::ee_thread_pass`). Kept as a no-op for its override slot: it writes no
+/// register and no memory.
+pub fn restore_vu0_flags(_c: &mut Cpu, _status: u32) {}
 
 // --- List `list-n5-snd-2`: more of the core API. -----------------------------------------------
 
@@ -1449,22 +1417,39 @@ fn halt(c: &mut Cpu, what: &str) -> Unwound {
 /// `SND_SaveVu0Context`: ACC from the saved slot (`+0x1f0`, through `ACC = vf1 + vf0.x`), vf1 to
 /// vf6, the MAC / status flags (`+0x200`, rebuilt by `SND_RestoreVu0Flags`), vf7 to vf31 and the
 /// control register vi16 (`+0x204`).
+///
+/// A context saver: it writes the register file itself. ACC is the saved slot plus vf0.x, one
+/// ADD per lane (the old `vadda` read the slot through vf1, which the load of `+0` then
+/// overwrites); vf1 to vf6 hold their saved values at the `SND_RestoreVu0Flags` call, vf7 to
+/// vf31 after it, vi16 is the saved status word. The MAC and status flags (the `vadda`'s, and
+/// the ones `SND_RestoreVu0Flags` rebuilt) are not reproduced: nothing in the game calls this
+/// function any more.
 pub fn restore_vu0_context(c: &mut Cpu, ctx: u32) -> R<()> {
-    use ssx3_ee_rt::vu0::{Src, X};
-    c.lqc2(1, ctx.wrapping_add(0x1f0));
-    c.vu0().adda(0b1111, 1, Src::Bc(0, X));
+    let slot = |vf: u32| Addr(ctx.wrapping_add((vf - 1) * 0x10));
+    let saved = Addr(ctx.wrapping_add(0x1f0)).read_vec4(c);
+    let bc = vu0_scratch::vf(c, 0).x;
+    let acc = Vec4 {
+        x: saved.x + bc,
+        y: saved.y + bc,
+        z: saved.z + bc,
+        w: saved.w + bc,
+    };
+    vu0_scratch::set_acc(c, 0b1111, acc);
     for vf in 1..=6u32 {
-        c.lqc2(vf as usize, ctx.wrapping_add((vf - 1) * 0x10));
+        let v = slot(vf).read_vec4(c);
+        vu0_scratch::set_vf(c, vf as usize, 0b1111, v);
     }
     let flags = rd32(c, ctx.wrapping_add(0x200));
     gcall(c, RESTORE_VU0_FLAGS, [flags])?;
     for vf in 7..=14u32 {
-        c.lqc2(vf as usize, ctx.wrapping_add((vf - 1) * 0x10));
+        let v = slot(vf).read_vec4(c);
+        vu0_scratch::set_vf(c, vf as usize, 0b1111, v);
     }
     let status = rd32(c, ctx.wrapping_add(0x204));
-    c.vu0().write_ctrl(16, status);
+    vu0_scratch::set_vi(c, 16, status);
     for vf in 15..=31u32 {
-        c.lqc2(vf as usize, ctx.wrapping_add((vf - 1) * 0x10));
+        let v = slot(vf).read_vec4(c);
+        vu0_scratch::set_vf(c, vf as usize, 0b1111, v);
     }
     Ok(())
 }
@@ -6211,17 +6196,13 @@ mod tests {
 
     // --- VU0 flags. -------------------------------------------------------------------------------
 
-    /// VF1, VF2 and the VU0 status and MAC flags, in RAM.
+    /// VF1 and VF2, in RAM (the flags are not reproduced).
     fn store_vu(c: &mut Cpu) {
         for (n, reg) in [1usize, 2].into_iter().enumerate() {
             let v = c.vu0().vf(reg);
             for (k, w) in v.into_iter().enumerate() {
                 c.bus.write32(RES + 16 * n as u32 + 4 * k as u32, w);
             }
-        }
-        for (n, reg) in [16u32, 17].into_iter().enumerate() {
-            let v = c.vu0().read_ctrl(reg);
-            c.bus.write32(RES + 0x20 + 4 * n as u32, v);
         }
     }
 
@@ -6235,8 +6216,8 @@ mod tests {
     }
 
     /// Every combination of the bits that pick the lane values (0x8800, 0x8, 0x80), shifted
-    /// through the four lanes; the flags the multiply leaves and the two kept registers are
-    /// compared.
+    /// through the four lanes; the two kept registers are compared (the flags the old multiply
+    /// leaves are not reproduced).
     #[test]
     fn restore_vu0_flags_boundary() {
         with_vu!(o, ssx3_ee::s13::f_003c07a8__generated);
@@ -6398,7 +6379,7 @@ mod tests {
 
     // --- VU0 context. -----------------------------------------------------------------------------
 
-    /// VF1 to VF31, ACC and the VU0 status and MAC flags, in RAM.
+    /// VF1 to VF31 and ACC, in RAM (the flags are not reproduced).
     fn store_vu_all(c: &mut Cpu) {
         for reg in 1..32usize {
             let v = c.vu0().vf(reg);
@@ -6409,10 +6390,6 @@ mod tests {
         let acc = c.vu0().acc();
         for (k, w) in acc.into_iter().enumerate() {
             c.bus.write32(RES + 0x1f0 + 4 * k as u32, w);
-        }
-        for (n, reg) in [16u32, 17].into_iter().enumerate() {
-            let v = c.vu0().read_ctrl(reg);
-            c.bus.write32(RES + 0x200 + 4 * n as u32, v);
         }
     }
 
@@ -6427,7 +6404,7 @@ mod tests {
 
     /// Random context words; the flag word the way the flags test picks them (random, the bit
     /// combinations that choose the lane values, only those bits). The real
-    /// `SND_RestoreVu0Flags` runs. VF1 to VF31, ACC and the flags are compared.
+    /// `SND_RestoreVu0Flags` runs. VF1 to VF31 and ACC are compared (not the flags).
     #[test]
     fn restore_vu0_context_boundary() {
         with_vu_all!(o, ssx3_ee::s13::f_003c08f8__generated);
