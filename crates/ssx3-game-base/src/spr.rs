@@ -30,9 +30,12 @@ fn scratch(sadr: u32) -> u32 {
 
 /// Channel 9: `qwords` quadwords from `madr` into the scratchpad at `sadr`.
 pub fn to_scratchpad(c: &mut Cpu, madr: u32, sadr: u32, qwords: u32) {
-    copy(c, qwords, |i| memory(madr.wrapping_add(i * QWORD)), |i| {
-        scratch(sadr.wrapping_add(i * QWORD))
-    });
+    copy(
+        c,
+        qwords,
+        |i| memory(madr.wrapping_add(i * QWORD)),
+        |i| scratch(sadr.wrapping_add(i * QWORD)),
+    );
 }
 
 /// Channel 8: `qwords` quadwords from the scratchpad at `sadr` to `madr`.
